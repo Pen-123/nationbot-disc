@@ -20,8 +20,9 @@ Fallback rules (never double-execute a mutating command):
 - Timeout / malformed output after spawn: unknown whether the Rust
   transaction applied, so no fallback — error message instead.
 
-The Rust binary reads the SQLite/Turso `documents` schema only. On the
-Firestore backend with no SQLITE_DATABASE_PATH configured, routing is
+The Rust binary reads the SQLite/Turso `documents` schema only
+(including the Turso remote store, branch `rust`). On the Firestore
+backend with no SQLite path or Turso remote configured, routing is
 detected as unavailable and commands fall back to Python (the toggle
 itself still stores fine, so a guild can pre-enable Rust mode).
 """
@@ -36,7 +37,9 @@ import discord
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_COMMANDS = ("status", "gather", "leaderboard", "lb", "map", "attack")
+SUPPORTED_COMMANDS = ("status", "gather", "leaderboard", "lb", "map",
+                      "attack", "start", "daily", "census", "tax",
+                      "overview", "conquer")
 ENGINES = ("python", "rust")
 CACHE_TTL_SECS = 60.0
 NOTICE_THROTTLE_SECS = 3600.0
@@ -55,7 +58,10 @@ def default_engine(env=None):
 
 
 def parse_routed_command(content):
-    """(command, target_id|None) for a supported prefix command, else None."""
+    """(command, target_id|None, args) for a supported prefix command,
+    else None. `args` is the list[str] sent via --args-json: the whole
+    remainder as one string for start/conquer (multiword civ/territory
+    names), the first token for daily (e.g. "claim"), else []."""
     if not content:
         return None
     match = _COMMAND_RE.match(content.lstrip())
@@ -64,13 +70,21 @@ def parse_routed_command(content):
     command = match.group(1).lower()
     if command not in SUPPORTED_COMMANDS:
         return None
+    rest = match.group(2) or ""
     target_id = None
+    args = []
     if command == "attack":
-        rest = match.group(2) or ""
         mention = _MENTION_RE.search(rest) or _RAW_ID_RE.search(rest)
         if mention:
             target_id = mention.group(1)
-    return command, target_id
+    elif command in ("start", "conquer"):
+        if rest.strip():
+            args = [rest.strip()]
+    elif command == "daily":
+        tokens = rest.strip().split()
+        if tokens:
+            args = [tokens[0]]
+    return command, target_id, args
 
 
 def rust_availability(env=None):
@@ -78,10 +92,11 @@ def rust_availability(env=None):
 
     Needs RUST_BOT_BINARY pointing at an executable file AND a database
     the binary can read: SQLITE_DATABASE_PATH (shared SQLite file), or
-    DATABASE_BACKEND=sqlite with DATABASE_PATH, or TURSO_* (attempted;
-    the binary currently returns a fallback-safe infra error for Turso
-    remote, which the router handles). Plain Firestore with no SQLite
-    path is unavailable: Rust cannot read Firestore.
+    DATABASE_BACKEND=sqlite with DATABASE_PATH, or the Turso remote
+    store (the Rust binary implements it, branch `rust`), which needs
+    BOTH TURSO_DATABASE_URL and TURSO_AUTH_TOKEN — either one alone is
+    unavailable. Plain Firestore with no SQLite path/Turso remote is
+    unavailable: Rust cannot read Firestore.
     """
     env = os.environ if env is None else env
     binary = (env.get("RUST_BOT_BINARY") or "").strip()
@@ -94,8 +109,16 @@ def rust_availability(env=None):
     backend = (env.get("DATABASE_BACKEND") or "firestore").strip().lower()
     if backend == "sqlite" and (env.get("DATABASE_PATH") or "").strip():
         return True, "SQLite backend configured"
-    if (env.get("TURSO_DATABASE_URL") or "").strip():
-        return True, "Turso configured (remote store still experimental)"
+    turso_url = (env.get("TURSO_DATABASE_URL") or "").strip()
+    turso_token = (env.get("TURSO_AUTH_TOKEN") or "").strip()
+    if turso_url and turso_token:
+        return True, "Turso remote configured"
+    if turso_url:
+        return False, ("TURSO_DATABASE_URL is set but TURSO_AUTH_TOKEN is "
+                       "missing — Turso remote needs both")
+    if turso_token:
+        return False, ("TURSO_AUTH_TOKEN is set but TURSO_DATABASE_URL is "
+                       "missing — Turso remote needs both")
     return False, ("no shared SQLite/Turso database configured for Rust "
                    "(it cannot read Firestore)")
 
@@ -197,7 +220,7 @@ class EngineRouter:
         parsed = parse_routed_command(getattr(message, "content", ""))
         if parsed is None:
             return False
-        command, target_id = parsed
+        command, target_id, args = parsed
         if await self.get_engine(message.guild.id) != "rust":
             return False
 
@@ -216,7 +239,15 @@ class EngineRouter:
             env["SQLITE_DATABASE_PATH"] = env.get("DATABASE_PATH", "")
         argv = [env["RUST_BOT_BINARY"].strip(), "--exec", command,
                 "--user-id", str(message.author.id),
-                "--guild-id", str(message.guild.id)]
+                "--guild-id", str(message.guild.id),
+                "--args-json", json.dumps(args)]
+        # Identity for .start civ creation parity with Python.
+        username = getattr(message.author, "name", None)
+        if username:
+            argv += ["--username", str(username)]
+        display_name = getattr(message.author, "display_name", None)
+        if display_name:
+            argv += ["--display-name", str(display_name)]
         if target_id:
             argv += ["--target-id", target_id]
 
