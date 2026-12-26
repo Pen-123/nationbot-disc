@@ -1,0 +1,11 @@
+# Render service config for NationBot.
+# NOTE: for an existing manually-created Render service, the dashboard's
+# Start Command setting wins over this file — set it to: python main.py
+# (not "py main.py"; `py` is a Windows launcher and does not exist on Render).
+services:
+  - type: web
+    name: nationbot-disc
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /health
