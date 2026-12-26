@@ -4,6 +4,10 @@
 //!   nationbot-rs             run the Discord bot (needs DISCORD_TOKEN)
 //!   nationbot-rs --selftest  seed a temp DB, run core ops, print results
 //!   nationbot-rs --bench     local micro-benchmarks (no Discord)
+//!   nationbot-rs --exec <cmd> --user-id <id> [--guild-id <id>]
+//!                [--target-id <id>]
+//!                            run one command, print one JSON object
+//!                            (Python bot routes here in Rust mode)
 //!   nationbot-rs --help      usage
 //!
 //! Env: DISCORD_TOKEN, DATABASE_PATH (default nationbot.db).
@@ -12,6 +16,7 @@
 
 use anyhow::Result;
 use nationbot_rs::db::{DocumentStore, SqliteStore};
+use nationbot_rs::exec::{self, ExecResponse};
 use nationbot_rs::game::{self, AttackOutcome, GatherOutcome};
 use nationbot_rs::models::Civilization;
 use nationbot_rs::timeutil::now_unix;
@@ -112,6 +117,7 @@ async fn attack(
         Ok(AttackOutcome::NoCivilization) => "❌ You need a civilization first!".to_string(),
         Ok(AttackOutcome::TargetNotFound) => "❌ That player has no civilization.".to_string(),
         Ok(AttackOutcome::SelfAttack) => "❌ You cannot attack yourself.".to_string(),
+        Ok(AttackOutcome::NoSoldiers) => "❌ You have no soldiers.".to_string(),
         Err(e) => format!("❌ {e}"),
     };
     ctx.say(reply).await?;
@@ -233,12 +239,83 @@ fn bench() -> Result<()> {
     Ok(())
 }
 
+/// `--exec` mode: exactly one JSON object on stdout. Exit 0 for game
+/// outcomes, 1 for infra errors (fallback_safe=true in the JSON).
+fn exec_mode(args: &[String]) -> i32 {
+    let print = |resp: &ExecResponse| {
+        println!("{}", serde_json::to_string(resp).unwrap_or_else(|_| "{}".into()));
+    };
+    let parsed = match exec::parse_exec_args(args) {
+        Ok(p) => p,
+        Err(e) => {
+            print(&ExecResponse::infra_error("bad_args", e));
+            return 1;
+        }
+    };
+    // DB: local SQLite shared with the Python bot. Turso remote store is
+    // not implemented yet — say so as a fallback-safe infra error rather
+    // than silently opening an empty local file.
+    let sqlite_path = std::env::var("SQLITE_DATABASE_PATH")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| std::env::var("DATABASE_PATH").ok().filter(|v| !v.trim().is_empty()));
+    let Some(db_path) = sqlite_path else {
+        let kind = if std::env::var("TURSO_DATABASE_URL").is_ok() {
+            "turso_not_implemented"
+        } else {
+            "no_database_configured"
+        };
+        print(&ExecResponse::infra_error(
+            kind,
+            "Rust engine needs SQLITE_DATABASE_PATH/DATABASE_PATH pointing at the \
+             shared SQLite database (Turso remote store not implemented yet)."
+                .to_string(),
+        ));
+        return 1;
+    };
+    let store = match SqliteStore::open(&db_path) {
+        Ok(s) => s,
+        Err(e) => {
+            print(&ExecResponse::infra_error(
+                "database_open_failed",
+                format!("Could not open shared database: {e}"),
+            ));
+            return 1;
+        }
+    };
+    let mut rng = rand::rng();
+    match exec::run_exec(
+        &store,
+        &parsed.command,
+        &parsed.user_id,
+        parsed.target_id.as_deref(),
+        now_unix(),
+        &mut rng,
+    ) {
+        Ok(resp) => {
+            let code = if resp.fallback_safe { 1 } else { 0 };
+            print(&resp);
+            code
+        }
+        Err(e) => {
+            // Transaction rolled back on error: nothing was written.
+            print(&ExecResponse::infra_error(
+                "execution_failed",
+                format!("Rust engine error: {e}"),
+            ));
+            1
+        }
+    }
+}
+
 fn print_help() {
     println!(
         "nationbot-rs — NationBot Rust prototype\n\n\
          USAGE:\n  nationbot-rs             run Discord bot (DISCORD_TOKEN required)\n\
          \x20 nationbot-rs --selftest  seed temp DB and run core ops\n\
          \x20 nationbot-rs --bench     local micro-benchmarks\n\
+         \x20 nationbot-rs --exec <cmd> --user-id <id> [--target-id <id>]\n\
+         \x20                          run one command, print JSON (Rust-mode routing)\n\
          \x20 nationbot-rs --help      this text\n\n\
          ENV:\n  DISCORD_TOKEN       bot token (never commit it)\n\
          \x20 DATABASE_PATH       SQLite file (default: nationbot.db)\n\
@@ -256,6 +333,7 @@ async fn main() -> Result<()> {
         }
         Some("--selftest") => return selftest(),
         Some("--bench") => return bench(),
+        Some("--exec") => std::process::exit(exec_mode(&args[1..])),
         Some(other) => {
             eprintln!("unknown argument: {other}\n");
             print_help();

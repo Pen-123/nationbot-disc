@@ -5,7 +5,7 @@
 use crate::db::{DocumentStore, SqliteStore, Tx};
 use crate::models::{Civilization, Resources, TerritoryDoc};
 use crate::timeutil::{format_iso_utc, parse_iso_utc};
-use anyhow::{bail, Result};
+use anyhow::Result;
 use rand::Rng;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -276,6 +276,7 @@ pub enum AttackOutcome {
     NoCivilization,
     TargetNotFound,
     SelfAttack,
+    NoSoldiers,
 }
 
 /// Simplified `.attack @user`: one transaction over both civs — winner
@@ -313,7 +314,7 @@ pub fn attack<R: Rng>(
             });
         }
         if attacker.military.soldiers <= 0 {
-            bail!("attacker has no soldiers");
+            return Ok(AttackOutcome::NoSoldiers);
         }
         write_cooldown(tx, attacker_id, "attack", now)?;
         if battle_attacker_wins(attacker.power(), defender.power(), roll) {

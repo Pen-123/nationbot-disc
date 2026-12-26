@@ -59,7 +59,7 @@ Cooldown documents written by Python (ISO `last_used_at`) are honoured.
 
 ```bash
 cd rust
-cargo test                 # 13 integration tests, in-memory DB
+cargo test                 # 19 tests, in-memory DB
 cargo build --release      # binary: target/release/nationbot-rs
 ./target/release/nationbot-rs --selftest   # demo without Discord
 ./target/release/nationbot-rs --bench      # local micro-benchmarks
@@ -74,6 +74,29 @@ Without a token the binary exits with a clear message, it does not crash.
 Stack: poise 0.6 + serenity (prefix `.` + slash hybrid), tokio,
 serde/serde_json, rusqlite (bundled SQLite), rand. `Cargo.lock` is
 committed.
+
+## `--exec` protocol (per-server Rust mode)
+
+The Python bot is the gateway; server admins toggle Rust mode with
+`/rust` / `/py`. In Rust mode, supported prefix commands route here:
+
+```bash
+SQLITE_DATABASE_PATH=/path/shared.db \
+  ./nationbot-rs --exec status --user-id 111 --guild-id 555
+./nationbot-rs --exec attack --user-id 111 --target-id 222
+```
+
+Exactly one JSON object on stdout:
+`{ok, title, description, fields[{name,value,inline}], error_kind,
+fallback_safe}`. Exit 0 for game outcomes (cooldown/no-civ are
+`ok=false`, `error_kind="game_*"`, `fallback_safe=false` — Python
+must not re-run). Nonzero only for infra errors
+(`error_kind="infra_*"`, `fallback_safe=true` — nothing written,
+Python may fall back). Supported: `status`, `gather`,
+`leaderboard`/`lb`, `map`, `attack`. DB env:
+`SQLITE_DATABASE_PATH` or `DATABASE_PATH`; Turso-only config returns
+`infra_turso_not_implemented` until the remote store lands.
+
 
 ## Honest findings from prototyping
 
