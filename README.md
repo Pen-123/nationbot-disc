@@ -311,6 +311,20 @@ blown day's quota — it resets at **midnight Pacific**; wait, or
 upgrade the Firebase project to Blaze.
 
 
+
+**Usernames + server list on the dashboard:** nations show their
+leader's Discord `@username` (homepage, country page, map legend/
+tooltip, `/api/civilizations`, `/api/ownership`), and the homepage
+lists every Discord server the bot is in with member counts. The
+server list and live usernames come from an in-memory snapshot
+`main.py` publishes from the Discord gateway cache — zero DB reads,
+honest empty state while the bot is offline. Durably, civ docs store
+`discord_username`/`discord_display_name`: set at `.start`, and
+backfilled for existing civs on their next completed command
+(throttled to one check/user/day, skipped while the quota breaker is
+open; `bot/identity.py`). Until a civ is backfilled, the live
+snapshot covers anyone sharing a server with the bot.
+
 ## Tests
 
 No Firebase/Discord credentials needed (fake Firestore in

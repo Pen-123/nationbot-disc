@@ -45,7 +45,7 @@ a.owner:hover{border-color:#3d5a80}
 {% for owner in owners %}
 {% if owner.slug %}<a class="owner" href="/{{ owner.slug }}">{% else %}<div class="owner">{% endif %}
 <span class="swatch" style="background:{{ owner.color }}"></span>
-<span>{{ owner.name }}</span>
+<span>{{ owner.name }}{% if owner.owner_username %} <span class="count">(@{{ owner.owner_username }})</span>{% elif owner.owner_usernames %} <span class="count">({% for u in owner.owner_usernames %}@{{ u }}{% if not loop.last %}, {% endif %}{% endfor %})</span>{% endif %}</span>
 <span class="count">{{ owner.province_count }} province{{ 's' if owner.province_count != 1 }}</span>
 {% if owner.slug %}</a>{% else %}</div>{% endif %}
 {% endfor %}
@@ -91,7 +91,9 @@ for (const country of COUNTRIES) {
     path.classList.add("country");
     if (info) path.classList.add("owned");
     const label = info
-      ? country.name + " — " + info.owner_name + (info.rebel ? " (rebels)" : "")
+      ? country.name + " — " + info.owner_name
+        + (info.owner_username ? " (@" + info.owner_username + ")" : "")
+        + (info.rebel ? " (rebels)" : "")
       : country.name + " — unowned";
     const title = document.createElementNS(NS, "title");
     title.textContent = label;

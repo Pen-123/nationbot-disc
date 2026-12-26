@@ -10,7 +10,9 @@ from discord import app_commands
 from dotenv import load_dotenv
 from discord.ext import commands
 
-from web.dashboard import BOT_STATE, app as flask_app
+from web.dashboard import (BOT_STATE, app as flask_app,
+                           clear_bot_snapshot, note_username,
+                           publish_bot_snapshot)
 from bot.database import Database
 from bot.async_db import AsyncDatabase, AsyncFacade, UserLockRegistry
 from bot.civilization import CivilizationManager
@@ -40,6 +42,7 @@ from bot.commands.war_depth import WarDepthCog
 from bot.commands.tech import TechCog
 from bot.commands.prestige import PrestigeCog
 from bot.events import EventManager
+from bot.identity import UsernameRefresher, author_names
 from bot.utils import describe_app_command_error, describe_command_error
 from bot import config
 
@@ -83,6 +86,9 @@ class WarBot(commands.Bot):
         self.events_task = None
         self.happiness_task = None
         self._last_victory_check = {}
+        # Backfills discord_username on civ docs (throttled 1/day/user,
+        # quota-breaker aware) so the dashboard can show @username.
+        self.username_refresher = UsernameRefresher(self.db)
 
     async def _auto_sync_commands(self):
         do_sync = os.getenv("AUTO_SYNC_COMMANDS", "false").lower() in {"1", "true", "yes", "on"}
@@ -243,8 +249,91 @@ class WarBot(commands.Bot):
 
     async def on_ready(self):
         BOT_STATE["connected"] = True
+        self._publish_dashboard_snapshot()
         logger.info(f'{self.user} has connected to Discord!')
         logger.info('WarBot is online as %s', self.user)
+
+    # ---- Dashboard live snapshot (guilds + usernames, zero DB) ----
+    def _guild_snapshot(self):
+        guilds = []
+        for guild in self.guilds:
+            icon = getattr(guild, "icon", None)
+            guilds.append({
+                "name": guild.name,
+                "member_count": guild.member_count,
+                "icon_url": str(icon.url) if icon else None,
+            })
+        guilds.sort(key=lambda g: (-(g["member_count"] or 0),
+                                   g["name"].casefold()))
+        return guilds
+
+    def _publish_dashboard_snapshot(self):
+        """Publish guild list + username map from the gateway cache
+        (members intent is on, so guild.members is populated). Covers
+        existing civ owners on the website before they next run a
+        command; stored discord_username fills in durably over time."""
+        try:
+            usernames = {}
+            for guild in self.guilds:
+                for member in guild.members:
+                    if member.bot:
+                        continue
+                    username, display = author_names(member)
+                    if username:
+                        usernames[str(member.id)] = {
+                            "username": username,
+                            "display_name": display,
+                        }
+            publish_bot_snapshot(guilds=self._guild_snapshot(),
+                                 usernames=usernames)
+        except Exception:
+            logger.exception("Dashboard snapshot publish failed")
+
+    async def on_guild_join(self, guild):
+        self._publish_dashboard_snapshot()
+
+    async def on_guild_remove(self, guild):
+        self._publish_dashboard_snapshot()
+
+    async def on_member_join(self, member):
+        publish_bot_snapshot(guilds=self._guild_snapshot())
+        username, display = author_names(member)
+        if username and not member.bot:
+            note_username(member.id, username, display)
+
+    async def on_member_remove(self, member):
+        publish_bot_snapshot(guilds=self._guild_snapshot())
+
+    async def on_member_update(self, before, after):
+        username, display = author_names(after)
+        if username and not after.bot:
+            note_username(after.id, username, display)
+
+    async def on_user_update(self, before, after):
+        username, display = author_names(after)
+        if username and not after.bot:
+            note_username(after.id, username, display)
+
+    # ---- Username backfill on command completion ----
+    def _note_author_identity(self, author):
+        """Live snapshot update (free) + throttled durable backfill
+        in a worker thread. Fire-and-forget; never breaks commands."""
+        try:
+            if author is None or getattr(author, "bot", False):
+                return
+            username, display = author_names(author)
+            if username:
+                note_username(author.id, username, display)
+            asyncio.create_task(asyncio.to_thread(
+                self.username_refresher.maybe_refresh, author))
+        except Exception:
+            logger.debug("Author identity note failed", exc_info=True)
+
+    async def on_command_completion(self, ctx):
+        self._note_author_identity(getattr(ctx, "author", None))
+
+    async def on_app_command_completion(self, interaction, command):
+        self._note_author_identity(getattr(interaction, "user", None))
 
     async def on_message(self, message: discord.Message):
         if message.author == self.user:
@@ -438,7 +527,7 @@ async def run_discord_bot():
     """Start and supervise Discord bot connection."""
     token = os.getenv('DISCORD_BOT_TOKEN')
     if not token:
-        BOT_STATE["connected"] = False
+        clear_bot_snapshot()
         logger.warning("DISCORD_BOT_TOKEN is not set. Dashboard will run without the Discord bot.")
         return
 
@@ -457,6 +546,7 @@ async def run_discord_bot():
         except Exception as e:
             logger.error(f"Discord bot crashed: {e}", exc_info=True)
         finally:
+            clear_bot_snapshot()
             # --- Cancel events task ---
             if bot.events_task and not bot.events_task.done():
                 bot.events_task.cancel()

@@ -293,7 +293,9 @@ class Database:
 
     # -------------------- CIVILISATION CRUD --------------------
     def create_civilization(self, user_id: str, name: str, bonus_resources: Dict = None,
-                            bonuses: Dict = None, hyper_item: str = None) -> bool:
+                            bonuses: Dict = None, hyper_item: str = None,
+                            discord_username: str = None,
+                            discord_display_name: str = None) -> bool:
         try:
             doc_ref = self.client.collection("civilizations").document(user_id)
             if doc_ref.get().exists:
@@ -338,6 +340,11 @@ class Database:
                 "last_active": now,
                 "purchased_cards": [],
                 "victory_achieved": False,
+                # Who leads this nation (dashboard display). Optional
+                # for legacy callers; backfilled on command completion
+                # by bot.identity.UsernameRefresher when missing.
+                "discord_username": discord_username,
+                "discord_display_name": discord_display_name,
             }
             doc_ref.set(data)
             self.invalidate_bulk_cache("civilizations")

@@ -1195,7 +1195,10 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
         if random.random() < 0.05:
             common_items = ["Lucky Charm", "Propaganda Kit", "Mercenary Contract"]
             hyper_item = random.choice(common_items)
-        (await self.bot.aciv.create_civilization(user_id, civ_name, bonus_resources, name_bonuses, hyper_item))
+        (await self.bot.aciv.create_civilization(
+            user_id, civ_name, bonus_resources, name_bonuses, hyper_item,
+            discord_username=getattr(ctx.author, "name", None),
+            discord_display_name=getattr(ctx.author, "display_name", None)))
         embed = discord.Embed(title=f"🏛️ The Founding of {civ_name}", description=f"{intro_art}\n\n{event_text}\n{special_message}", color=0x00ff00)
         if hyper_item:
             embed.add_field(name="🎁 Rare Discovery!", value=f"Your scouts found a **{hyper_item}**! This powerful item unlocks special abilities.", inline=False)
