@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from bot.database import Database
 from bot.utils import get_territory_modifier
 from bot.wonders import wonder_buffs
+from bot.prestige import prestige_pct_for
 
 logger = logging.getLogger(__name__)
 
@@ -939,9 +940,11 @@ class CivilizationManager:
 
             defense_bonus = bonuses.get('defense_strength', 0)
             wonder_power_pct = wonder_buffs(civ)["power_pct"]
+            prestige_power_pct = prestige_pct_for(self.db, user_id)
             total = (resource_power + population_power + military_power +
                      tech_power + territory_power + happiness_power)
-            return int(total * (1 + (defense_bonus + wonder_power_pct) / 100))
+            return int(total * (1 + (defense_bonus + wonder_power_pct
+                                     + prestige_power_pct) / 100))
         except Exception as e:
             logger.error(f"Error calculating civilization power for {user_id}: {e}")
             return 0

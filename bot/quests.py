@@ -41,7 +41,8 @@ COUNTER_COMMANDS = {
 
 # Commands that should not count towards the generic commands_used counter
 # (otherwise .quests itself would farm the quest).
-EXCLUDED_FROM_COMMANDS_USED = {"quests", "questclaim", "warhelp", "help"}
+EXCLUDED_FROM_COMMANDS_USED = {"quests", "questclaim", "warhelp", "help",
+                               "tutorial", "daily"}
 
 QUEST_POOL = [
     {"id": "active_ruler", "counter": "commands_used", "target": 5,

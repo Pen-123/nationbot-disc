@@ -164,7 +164,9 @@ class Database:
             "territory_history", "industrial_revolutions", "unions", "navy",
             "airforce", "cards", "cooldowns", "daily_quests",
             "daily_quest_profiles", "achievements", "espionage",
-            "choice_events", "seasons", "season_results"
+            "choice_events", "seasons", "season_results",
+            "tutorial_progress", "daily_streaks", "market_listings",
+            "market_sellers", "prestige", "ceasefires"
         ]
         try:
             for collection_name in collections:
@@ -670,7 +672,7 @@ class Database:
             else:
                 defaults = {"ground_tech": 1, "naval_tech": 1, "air_tech": 1}
                 for k, v in updates.items():
-                    defaults[k] = v
+                    defaults[k] = max(1, min(10, 1 + v))
                 doc_ref.set(defaults)
             return True
         except Exception as e:
@@ -1282,13 +1284,17 @@ class Database:
             return False
 
     # -------------------- PEACE OFFERS --------------------
-    def create_peace_offer(self, offerer_id: str, receiver_id: str) -> Optional[str]:
+    def create_peace_offer(self, offerer_id: str, receiver_id: str,
+                           offer_type: str = "peace",
+                           terms: Dict = None) -> Optional[str]:
         try:
             doc_ref = self.client.collection("peace_offers").document()
             doc_ref.set({
                 "offerer_id": offerer_id,
                 "receiver_id": receiver_id,
                 "status": "pending",
+                "type": offer_type,
+                "terms": terms or {},
                 "offered_at": _utc_now_iso(),
                 "responded_at": None,
             })
@@ -1296,6 +1302,81 @@ class Database:
         except Exception as e:
             logger.error(f"create_peace_offer error: {e}")
             return None
+
+    def get_peace_offer_by_id(self, offer_id) -> Optional[Dict]:
+        try:
+            doc = self.client.collection("peace_offers").document(
+                str(offer_id)).get()
+            if not doc.exists:
+                return None
+            data = doc.to_dict() or {}
+            if data.get("status") != "pending":
+                return None
+            data["id"] = doc.id
+            return data
+        except Exception as e:
+            logger.error(f"get_peace_offer_by_id error: {e}")
+            return None
+
+    def delete_peace_offer(self, offer_id) -> bool:
+        try:
+            self.client.collection("peace_offers").document(
+                str(offer_id)).delete()
+            return True
+        except Exception as e:
+            logger.error(f"delete_peace_offer error: {e}")
+            return False
+
+    # -------------------- CEASEFIRES --------------------
+    def create_ceasefire(self, civ_a: str, civ_b: str, hours) -> Optional[str]:
+        try:
+            expires = datetime.now(timezone.utc) + timedelta(hours=float(hours))
+            doc_ref = self.client.collection("ceasefires").document()
+            doc_ref.set({
+                "civ_a": civ_a,
+                "civ_b": civ_b,
+                "created_at": _utc_now_iso(),
+                "expires_at": expires.isoformat(),
+            })
+            return doc_ref.id
+        except Exception as e:
+            logger.error(f"create_ceasefire error: {e}")
+            return None
+
+    def _active_ceasefires(self) -> List[Dict]:
+        now = datetime.now(timezone.utc)
+        result = []
+        for doc in self.client.collection("ceasefires").stream():
+            data = doc.to_dict() or {}
+            try:
+                expires = datetime.fromisoformat(data.get("expires_at", ""))
+                if expires.tzinfo is None:
+                    expires = expires.replace(tzinfo=timezone.utc)
+            except Exception:
+                continue
+            if expires > now:
+                data["id"] = doc.id
+                result.append(data)
+        return result
+
+    def get_active_ceasefire(self, user_a: str, user_b: str) -> Optional[Dict]:
+        try:
+            for cf in self._active_ceasefires():
+                pair = {cf.get("civ_a"), cf.get("civ_b")}
+                if pair == {user_a, user_b}:
+                    return cf
+            return None
+        except Exception as e:
+            logger.error(f"get_active_ceasefire error: {e}")
+            return None
+
+    def get_all_ceasefires_for_user(self, user_id: str) -> List[Dict]:
+        try:
+            return [cf for cf in self._active_ceasefires()
+                    if user_id in (cf.get("civ_a"), cf.get("civ_b"))]
+        except Exception as e:
+            logger.error(f"get_all_ceasefires_for_user error: {e}")
+            return []
 
     def get_peace_offers(self, user_id: str = None) -> List[Dict]:
         try:

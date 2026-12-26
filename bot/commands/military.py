@@ -537,6 +537,14 @@ class MilitaryCommands(commands.Cog):
                                     guilded.Color.gold()
                                 )
                                 await ctx.send(embed=capture_embed)
+                                try:
+                                    from bot import war_score as _ws
+                                    await asyncio.to_thread(
+                                        _ws.record_territory_capture,
+                                        self.db, user_id, target_id,
+                                        captured_province)
+                                except Exception:
+                                    logger.exception("war score capture hook failed")
             else:
                 defeat_margin = final_defender / max(1, final_attacker)
                 await self._process_attack_defeat(ctx, user_id, target_id, civ, target_civ, defeat_margin, level)
@@ -575,7 +583,40 @@ class MilitaryCommands(commands.Cog):
                 (await self.bot.aciv.update_resources(defender_id, {"gold": -extra}))
                 embed.add_field(name="Destruction Bonus", value=f"Extra damage! (-{format_number(extra)} enemy gold)", inline=False)
 
-            await ctx.send(embed=embed)
+            try:
+                from bot import war_score as _ws
+                from bot.battle_report import battle_report_file
+                _rec = await asyncio.to_thread(
+                    _ws.record_battle, self.db, attacker_id, defender_id,
+                    winner_id=attacker_id,
+                    attacker_forces=attacker_civ['military']['soldiers'],
+                    defender_forces=defender_civ['military']['soldiers'],
+                    attacker_losses=attacker_losses,
+                    defender_losses=defender_losses,
+                    attacker_name=attacker_civ['name'],
+                    defender_name=defender_civ['name'],
+                    territory=f"{territory_gained:,} km²" if territory_gained else None,
+                    battle_kind="Direct Attack", level=level, spoils=spoils)
+                _delta = None
+                if _rec:
+                    _d = _rec["delta"]
+                    _delta = {"attacker": _d.get(attacker_id, 0),
+                              "defender": _d.get(defender_id, 0)}
+                _file = await asyncio.to_thread(
+                    battle_report_file,
+                    attacker_name=attacker_civ['name'],
+                    defender_name=defender_civ['name'],
+                    attacker_forces=attacker_civ['military']['soldiers'],
+                    defender_forces=defender_civ['military']['soldiers'],
+                    attacker_losses=attacker_losses,
+                    defender_losses=defender_losses, outcome="attacker",
+                    war_score_delta=_delta, spoils=spoils,
+                    battle_kind="Direct Attack", level=level)
+                embed.set_image(url="attachment://battle_report.png")
+                await ctx.send(embed=embed, file=_file)
+            except Exception:
+                logger.exception("battle report hook failed")
+                await ctx.send(embed=embed)
             (await self.bot.adb.log_event(attacker_id, "victory", "Battle Victory", f"Defeated {defender_civ['name']} (Level {level})!"))
             (await self.bot.adb.log_event(defender_id, "defeat", "Battle Defeat", f"Defeated by {attacker_civ['name']} (Level {level})."))
         except Exception as e:
@@ -606,7 +647,39 @@ class MilitaryCommands(commands.Cog):
             if defender_civ.get('ideology') == 'pacifist':
                 if random.random() > 0.7:
                     embed.add_field(name="Pacifist Appeal", value="The defenders offer peace! Use `.peace @user`.", inline=False)
-            await ctx.send(embed=embed)
+            try:
+                from bot import war_score as _ws
+                from bot.battle_report import battle_report_file
+                _rec = await asyncio.to_thread(
+                    _ws.record_battle, self.db, attacker_id, defender_id,
+                    winner_id=defender_id,
+                    attacker_forces=attacker_civ['military']['soldiers'],
+                    defender_forces=defender_civ['military']['soldiers'],
+                    attacker_losses=attacker_losses,
+                    defender_losses=defender_losses,
+                    attacker_name=attacker_civ['name'],
+                    defender_name=defender_civ['name'],
+                    battle_kind="Direct Attack", level=level)
+                _delta = None
+                if _rec:
+                    _d = _rec["delta"]
+                    _delta = {"attacker": _d.get(attacker_id, 0),
+                              "defender": _d.get(defender_id, 0)}
+                _file = await asyncio.to_thread(
+                    battle_report_file,
+                    attacker_name=attacker_civ['name'],
+                    defender_name=defender_civ['name'],
+                    attacker_forces=attacker_civ['military']['soldiers'],
+                    defender_forces=defender_civ['military']['soldiers'],
+                    attacker_losses=attacker_losses,
+                    defender_losses=defender_losses, outcome="defender",
+                    war_score_delta=_delta,
+                    battle_kind="Direct Attack", level=level)
+                embed.set_image(url="attachment://battle_report.png")
+                await ctx.send(embed=embed, file=_file)
+            except Exception:
+                logger.exception("battle report hook failed")
+                await ctx.send(embed=embed)
             (await self.bot.adb.log_event(attacker_id, "defeat", "Battle Defeat", f"Defeated by {defender_civ['name']} (Level {level})."))
             (await self.bot.adb.log_event(defender_id, "victory", "Battle Victory", f"Defended against {attacker_civ['name']} (Level {level})!"))
         except Exception as e:
@@ -939,6 +1012,11 @@ class MilitaryCommands(commands.Cog):
 
             if not offer_id:
                 await ctx.send("❌ No pending peace offer from this civilization!")
+                return
+
+            _offer = next((o for o in offers if o.get("id") == offer_id), {})
+            if (_offer.get("war_depth") or {}).get("amount"):
+                await ctx.send("🕊️ This offer has terms — decide it with the buttons or `.wars`.")
                 return
 
             (await self.bot.adb.end_war(user_id, offerer_id, "peace"))

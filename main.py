@@ -33,6 +33,11 @@ from bot.commands.wonders import WondersCog
 from bot.commands.espionage import EspionageCog
 from bot.commands.events_cog import EventsCog
 from bot.commands.seasons import SeasonsCog
+from bot.commands.tutorial import TutorialCog, DailyCog
+from bot.commands.market import MarketCog
+from bot.commands.war_depth import WarDepthCog
+from bot.commands.tech import TechCog
+from bot.commands.prestige import PrestigeCog
 from bot.events import EventManager
 from bot.utils import describe_app_command_error, describe_command_error
 from bot import config
@@ -185,6 +190,12 @@ class WarBot(commands.Bot):
             await self.add_cog(EspionageCog(self))
             await self.add_cog(EventsCog(self))
             await self.add_cog(SeasonsCog(self))
+            await self.add_cog(TutorialCog(self))
+            await self.add_cog(DailyCog(self))
+            await self.add_cog(MarketCog(self))
+            await self.add_cog(WarDepthCog(self))
+            await self.add_cog(TechCog(self))
+            await self.add_cog(PrestigeCog(self))
             logger.info("Round 3 cogs loaded (wonders/espionage/events/seasons)")
 
             logger.info("All command cogs loaded successfully")

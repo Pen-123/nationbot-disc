@@ -19,6 +19,7 @@ from bot.database import Database
 from bot.civilization import CivilizationManager
 from bot.map_render import PALETTE, UNOWNED, render_map_png
 from bot.achievements import civ_stats, evaluate, title_for
+from bot import market as market_core
 from bot.utils import format_number, get_civilization_rank, get_happiness_status
 try:
     from bot.seasons import hall_of_fame as _seasons_hall_of_fame
@@ -470,6 +471,27 @@ def interactive_map():
         database_available=payload["database_available"],
         map_width=_MAP_W, map_height=_MAP_H,
         hall_of_fame=_hall_of_fame())
+
+
+@app.route('/market')
+def marketplace():
+    """Player marketplace listings (read-only; trading happens in Discord).
+    expire=False keeps the GET side-effect free — stale listings are hidden
+    here and refunded on the next Discord browse/buy."""
+    listings, available = [], False
+    try:
+        initialize_services()
+        if db is not None:
+            available = True
+            listings = [{**l,
+                         "emoji": market_core.SELLABLE.get(l["resource"], "📦"),
+                         "unit_price": l["price"] / max(1, l["amount"])}
+                        for l in market_core.list_active(db, expire=False)]
+    except Exception:
+        logger.exception("Marketplace lookup failed")
+        available = False
+    return render_template('market.html', listings=listings,
+                           database_available=available)
 
 
 @app.route('/api/ownership')

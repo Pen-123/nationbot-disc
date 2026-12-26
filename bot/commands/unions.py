@@ -278,6 +278,24 @@ class UnionCommands(commands.Cog):
         if wonder_lines:
             embed.add_field(name="🏛️ Wonders",
                             value=NL.join(wonder_lines), inline=False)
+        try:
+            from bot.daily import get_profile as _daily_profile, status_line as _daily_line
+            from bot.tutorial import get_progress as _tut_progress, progress_summary as _tut_line
+            _lines = [l for l in (
+                _daily_line(await asyncio.to_thread(_daily_profile, self.db, uid)),
+                _tut_line(await asyncio.to_thread(_tut_progress, self.db, uid))) if l]
+            if _lines:
+                embed.add_field(name="📅 Daily", value=NL.join(_lines), inline=False)
+        except Exception:
+            pass
+        try:
+            from bot.prestige import get_prestige, status_line as prestige_line
+            _prestige = await asyncio.to_thread(get_prestige, self.bot.db, uid)
+            _pline = prestige_line(_prestige["points"], _prestige["prestiges"])
+            if _pline:
+                embed.add_field(name="🌟 Prestige", value=_pline, inline=False)
+        except Exception:
+            pass
         view = ProfileView(ctx.author.id, self._profile_handlers(uid))
         view.message = await ctx.send(embed=embed, view=view)
 

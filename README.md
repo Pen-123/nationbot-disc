@@ -90,7 +90,8 @@ shading for rebel-held provinces.
   checked automatically (throttled) and announced in-channel
 - Slash versions: `/map`, `/quests`, `/questclaim`, `/warhelp`,
   `/status`, `/overview`, `/leaderboard`, `/achievements`, `/wonders`,
-  `/spy`, `/event`, `/season`, `/seasonclaim`
+  `/spy`, `/event`, `/season`, `/seasonclaim`, `/tutorial`, `/daily`,
+  `/market`, `/wars`, `/lastbattle`, `/techtree`, `/prestige`
   (sync behaviour unchanged — see `AUTO_SYNC_COMMANDS`)
 
 Quest state lives in the `daily_quests` / `daily_quest_profiles`
@@ -125,6 +126,49 @@ Achievements live in the `achievements` collection, same deal.
   click a country for its overview; `/api/ownership` JSON.
 - Friendlier command errors (usage lines, humanized cooldowns,
   suggestions); unexpected errors never leak exception text.
+
+## Onboarding, marketplace, war depth, tech & prestige (round 4)
+
+- `.tutorial` — 8-step guided questline (found → gather → tax →
+  build/buy → territory/map → quests → alliance/trade/spy →
+  wonders/season), auto-detected from real state, Claim/Next/Skip
+  buttons, 1,200 gold total one-time. Veterans (civ ≥48h at first
+  contact, ≥10 quests claimed, a wonder, or tech ≥3) auto-complete
+  with rewards capped at 200 gold total. State: `tutorial_progress`.
+- `.daily` — login streak calendar, 7-day cycle
+  100/125/150/175/200/250/350 gold (1,350/week, under quest income),
+  UTC days, missing a day resets the streak (best kept). Streak +
+  tutorial progress show on `.status`. State: `daily_streaks`.
+- `.market` — player marketplace for food/wood/stone priced in gold.
+  Listings escrow goods at list time; browse (paginated, select +
+  Buy), `.market list <resource> <amount> <total price>`,
+  `.market buy/cancel <id>`, `.market mine`. Buy is one transaction
+  (5% tax burned, double-buy impossible); 5 active listings/player,
+  7-day lazy expiry with escrow refund, self/same-union buys blocked.
+  Dashboard `/market` lists current offers read-only. (The old
+  black-market info command moved to `.marketinfo`.) Collections:
+  `market_listings`, `market_sellers`.
+- War depth — `.attack` victories/defeats now attach a Pillow battle
+  report image and record war score on the war doc (win +8, losses
+  inflicted +1/5 capped +6, province +15). `.wars` shows active wars
+  + score with Offer Peace / Demand Tribute (50–2,500 gold, ≤25% of
+  payer gold) / White Peace buttons; recipients Accept/Decline via
+  buttons, tribute moves transactionally once. `.lastbattle` re-sends
+  your latest report. Diplomacy peace/ceasefire DB methods
+  (`get_peace_offer_by_id`, ceasefires, …) implemented — those
+  commands previously called missing methods.
+- `.techtree` — honest tier view of the 4 flat tech tracks (general
+  2,000g/level via `.buytech`; ground/naval/air 500g/level via
+  `.tech <branch>`), select + Research button at existing prices,
+  transactional for solo civs. (First-ever `.tech` upgrade no longer
+  eats 500g without levelling.)
+- `.prestige` — reset your civ for permanent prestige points
+  (`min(15, √(power/1000) + territories/10 + wonders)` per prestige),
+  +1% gather & power per point capped at +25%. Two-step confirm
+  listing exactly what's lost (civ/resources/land/military/wonders)
+  vs kept (prestige, achievements+title, quest profile). Blocked in
+  a union. Points live in the `prestige` collection and show on
+  `.status`/`.leaderboard`.
 
 ## Performance notes
 

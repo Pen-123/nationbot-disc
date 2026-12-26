@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Marketplace | NationBot</title>
+<style>
+body{margin:0;background:#07111f;color:#eaf2ff;font-family:Inter,system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:32px 22px}
+h1{font-size:36px;margin:0 0 6px}.muted{color:#91a4bd}
+.notice{padding:12px 16px;border:1px solid #5b4a1f;border-radius:12px;background:#241d0b;color:#ffd98a;margin:14px 0}
+table{width:100%;border-collapse:collapse;margin-top:18px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid #20334d}
+th{color:#91a4bd;font-weight:600}code{color:#9ed0ff}
+</style>
+</head>
+<body><main>
+<h1>🛒 Player Marketplace</h1>
+<p class="muted">Live listings from Discord — buy with <code>.market</code> in the server. Prices are total gold per lot; a 5% tax is burned on each sale.</p>
+{% if not database_available %}
+<div class="notice">Database unavailable — listings will appear once the database reconnects.</div>
+{% elif not listings %}
+<div class="notice">Nothing for sale right now. Be the first with <code>.market list wood 200 400</code> in Discord!</div>
+{% else %}
+<table>
+<thead><tr><th>Resource</th><th>Amount</th><th>Price (gold)</th><th>Per unit</th><th>Seller</th><th>Listing</th><th>Expires</th></tr></thead>
+<tbody>
+{% for l in listings %}
+<tr>
+<td>{{ l.emoji }} {{ l.resource }}</td>
+<td>{{ "{:,}".format(l.amount) }}</td>
+<td>{{ "{:,}".format(l.price) }}</td>
+<td>{{ "%.2f"|format(l.unit_price) }}</td>
+<td>{{ l.seller_name }}</td>
+<td><code>{{ l.id }}</code></td>
+<td>{{ l.expires_at[:10] }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+</main></body>
+</html>

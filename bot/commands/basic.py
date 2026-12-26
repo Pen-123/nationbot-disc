@@ -665,6 +665,10 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                     "event": "Face a choice event (buttons, risk vs reward)",
                     "season": "Weekly season standings (power gained)",
                     "seasonclaim": "Claim last week's top-3 season reward",
+                    "tutorial": "Guided new-player tutorial with step rewards",
+                    "daily": "Daily login streak calendar and reward",
+                    "techtree": "View tech tiers and research the next level",
+                    "prestige": "Reset your civ for permanent prestige points (+1%/pt gather & power)",
                     "warhelp": "Show this help menu",
                     "updates": "Show the roadmap and update log"
                 }
@@ -758,6 +762,8 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                     "find": "Search for wandering soldiers (1min cooldown)",
                     "navy": "View your navy fleet",
                     "peace": "Offer peace to an enemy civilization",
+                    "wars": "Your wars, war score, and peace-offer buttons",
+                    "lastbattle": "Battle report image of your last battle",
                     "rectract": "Assign soldiers to the border (1min cooldown)",
                     "removeborder": "Remove your border and retrieve soldiers (2min)",
                     "retrieve": "Retrieve soldiers from the border (1min cooldown)",
@@ -775,7 +781,8 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                     "blackmarket": "Purchase random HyperItems",
                     "buycard": "Purchase a random card for 500 gold",
                     "inventory": "View your HyperItems and store upgrades",
-                    "market": "Display information about the Black Market",
+                    "market": "Player marketplace: .market / list / buy / cancel / mine",
+                    "marketinfo": "Display information about the Black Market",
                     "store": "View the civilization store and purchase upgrades"
                 }
             },
@@ -1234,9 +1241,15 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                 power = self.civ_manager.get_civilization_power(uid)
             except Exception:
                 power = 0
+            try:
+                from bot.prestige import get_prestige
+                prestige_pts = get_prestige(self.db, uid)["points"]
+            except Exception:
+                prestige_pts = 0
             rows.append((power, civ.get("name", "Unknown"),
                          len(civ.get("owned_territories") or []),
-                         (civ.get("resources") or {}).get("gold", 0)))
+                         (civ.get("resources") or {}).get("gold", 0),
+                         prestige_pts))
         rows.sort(reverse=True)
         return rows[:50]
 
@@ -1255,13 +1268,14 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                 title="👑 Leaderboard — Top Civilizations",
                 color=discord.Color.gold())
             lines = []
-            for i, (power, name, territories, gold) in enumerate(
+            for i, (power, name, territories, gold, prestige_pts) in enumerate(
                     rows[start:start + 10], start=start):
                 lines.append(
                     f"{medals.get(i, f'#{i + 1}')} **{name}** — "
                     f"{format_number(power)} power · "
                     f"{territories} territories · "
-                    f"🪙 {format_number(gold)}")
+                    f"🪙 {format_number(gold)}"
+                    + (f" · 🌟 {prestige_pts}" if prestige_pts else ""))
             embed.description = "\n".join(lines)
             embed.set_footer(
                 text=f"Page {start // 10 + 1}/{(len(rows) + 9) // 10}")

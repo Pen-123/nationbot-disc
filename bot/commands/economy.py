@@ -16,6 +16,7 @@ from bot.utils import (
 )
 from bot import config
 from bot.wonders import scale as _wonder_scale, wonder_buffs
+from bot.prestige import apply_prestige, prestige_pct_for
 from functools import wraps
 from typing import List, Literal, Optional, Dict, Any
 
@@ -307,6 +308,12 @@ Return ONLY valid JSON."""
             gathered = {r: _wonder_scale(a, wonder_gather_pct)
                         for r, a in gathered.items()}
 
+        prestige_gather_pct = await asyncio.to_thread(
+            prestige_pct_for, self.bot.db, user_id)
+        if prestige_gather_pct:
+            gathered = {r: apply_prestige(a, prestige_gather_pct)
+                        for r, a in gathered.items()}
+
         (await self.bot.aciv.update_resources(user_id, gathered))
         embed = create_embed("🔍 Resource Gathering", "Your scouts return with valuable resources!", guilded.Color.green())
         icons = {"gold": "🪙", "wood": "🪵", "stone": "🪨", "food": "🌾"}
@@ -316,6 +323,10 @@ Return ONLY valid JSON."""
         if wonder_gather_pct:
             embed.add_field(name="🏛️ Wonder Bonus",
                             value=f"+{wonder_gather_pct}% gather yield (included above)",
+                            inline=False)
+        if prestige_gather_pct:
+            embed.add_field(name="🌟 Prestige Bonus",
+                            value=f"+{prestige_gather_pct}% gather yield (included above)",
                             inline=False)
         await ctx.send(embed=embed)
 

@@ -600,6 +600,11 @@ def test_all_cogs_load_on_real_bot_offline(db, tmp_path):
         from bot.commands.espionage import EspionageCog
         from bot.commands.events_cog import EventsCog
         from bot.commands.seasons import SeasonsCog
+        from bot.commands.tutorial import TutorialCog, DailyCog
+        from bot.commands.market import MarketCog
+        from bot.commands.war_depth import WarDepthCog
+        from bot.commands.tech import TechCog
+        from bot.commands.prestige import PrestigeCog
 
         # Same order as main.py setup_hook.
         await bot.add_cog(BasicCommands(bot))
@@ -609,7 +614,8 @@ def test_all_cogs_load_on_real_bot_offline(db, tmp_path):
                     HyperItemCommands, AdminCommands, IndustrialCog,
                     TerritoryCog, MapCog, CountryballCog, UnionCommands,
                     QuestsCog, AchievementsCog, WondersCog, EspionageCog,
-                    EventsCog, SeasonsCog):
+                    EventsCog, SeasonsCog, TutorialCog, DailyCog,
+                    MarketCog, WarDepthCog, TechCog, PrestigeCog):
             await bot.add_cog(cls(bot))
 
         names = [c.name for c in bot.commands]
@@ -619,7 +625,9 @@ def test_all_cogs_load_on_real_bot_offline(db, tmp_path):
         for name in ("quests", "questclaim", "achievements", "map",
                      "warhelp", "store", "leaderboard", "status",
                      "wonders", "spy", "spyname", "event", "season",
-                     "seasonclaim"):
+                     "seasonclaim", "tutorial", "daily", "market",
+                     "marketinfo", "wars", "lastbattle", "techtree",
+                     "prestige"):
             assert bot.get_command(name) is not None, name
 
         app_commands = bot.tree.get_commands()
