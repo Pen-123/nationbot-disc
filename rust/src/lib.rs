@@ -5,4 +5,5 @@ pub mod db;
 pub mod exec;
 pub mod game;
 pub mod models;
+pub mod provinces;
 pub mod timeutil;

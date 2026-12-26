@@ -13,9 +13,17 @@
 //! must NOT re-run the command, Rust already decided). Nonzero only for
 //! infra errors (`error_kind="infra_..."`, `fallback_safe=true` — nothing
 //! was written, Python may safely run its own implementation).
+//!
+//! Arguments beyond the target ride in `--args-json '<JSON array of
+//! strings>'`: the raw remainder as one string for start/conquer
+//! (multiword names), `["claim"]` or `[]` for daily. `--username` /
+//! `--display-name` carry the author's Discord identity for `.start`.
 
-use crate::db::SqliteStore;
-use crate::game::{self, AttackOutcome, GatherOutcome};
+use crate::db::Store;
+use crate::game::{
+    self, AttackOutcome, ConquerOutcome, DailyOutcome, GatherOutcome, StartOutcome, TaxOutcome,
+    DAILY_REWARDS,
+};
 use rand::Rng;
 use serde::Serialize;
 
@@ -82,7 +90,22 @@ impl ExecResponse {
     }
 }
 
-pub const SUPPORTED: [&str; 6] = ["status", "gather", "leaderboard", "lb", "map", "attack"];
+/// Exactly the routed set (mirrors Python `bot/engine.py`
+/// SUPPORTED_COMMANDS). `lb` is the leaderboard alias.
+pub const SUPPORTED: [&str; 12] = [
+    "status",
+    "gather",
+    "leaderboard",
+    "lb",
+    "map",
+    "attack",
+    "start",
+    "daily",
+    "census",
+    "tax",
+    "overview",
+    "conquer",
+];
 
 fn fmt(n: i64) -> String {
     let sign = if n < 0 { "-" } else { "" };
@@ -97,15 +120,42 @@ fn fmt(n: i64) -> String {
     format!("{sign}{out}")
 }
 
+fn no_civ() -> ExecResponse {
+    ExecResponse::game_error(
+        "no_civilization",
+        "❌ No civilization",
+        "You need to start a civilization first! Use `.start <name>`.".to_string(),
+    )
+}
+
+fn cooldown(cmd: &str, retry_in_secs: i64) -> ExecResponse {
+    ExecResponse::game_error(
+        "cooldown",
+        &format!("⏳ {cmd} on cooldown"),
+        format!("Try again in {retry_in_secs}s."),
+    )
+}
+
+/// Everything one routed command needs besides the store/clock/RNG.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ExecContext {
+    pub target_id: Option<String>,
+    /// Raw string args (`--args-json`): start/conquer = [full rest],
+    /// daily = ["claim"] or [].
+    pub args: Vec<String>,
+    pub username: Option<String>,
+    pub display_name: Option<String>,
+}
+
 /// Run one routed command against the store. Game outcomes (including
 /// errors like cooldown) return `Ok(response)`; only store/infra
 /// failures return `Err`, which the caller maps to an infra response —
 /// note a failed transaction rolls back, so that is fallback-safe too.
 pub fn run_exec<R: Rng>(
-    store: &SqliteStore,
+    store: &Store,
     command: &str,
     user_id: &str,
-    target_id: Option<&str>,
+    ctx: &ExecContext,
     now: i64,
     rng: &mut R,
 ) -> anyhow::Result<ExecResponse> {
@@ -113,7 +163,7 @@ pub fn run_exec<R: Rng>(
         "status" => match game::status(store, user_id)? {
             Some(report) => {
                 let c = &report.civ;
-                ExecResponse::ok(
+                let mut resp = ExecResponse::ok(
                     &format!("🏛️ {}", c.display_name()),
                     format!("⚡ Power: **{}**", fmt(report.power)),
                 )
@@ -148,14 +198,399 @@ pub fn run_exec<R: Rng>(
                         c.owned_territories.len()
                     ),
                     false,
+                );
+                if report.prestige_points > 0 {
+                    resp = resp.field(
+                        "Prestige",
+                        format!(
+                            "🌟 {} pts (+{}% gather & power)",
+                            report.prestige_points,
+                            crate::models::prestige_pct(report.prestige_points)
+                        ),
+                        true,
+                    );
+                }
+                let wonders = c.wonder_ids();
+                if !wonders.is_empty() {
+                    resp = resp.field(
+                        "Wonders",
+                        format!("🏛️ {}/8: {}", wonders.len(), wonders.join(", ")),
+                        false,
+                    );
+                }
+                resp
+            }
+            None => no_civ(),
+        },
+        "start" => {
+            let name = ctx.args.first().map(String::as_str).unwrap_or("");
+            match game::start(
+                store,
+                user_id,
+                name,
+                ctx.username.as_deref(),
+                ctx.display_name.as_deref(),
+                now,
+                rng,
+            )? {
+                StartOutcome::Founded {
+                    name,
+                    event_text,
+                    special_message,
+                    hyper_item,
+                    resources,
+                    citizens,
+                    happiness,
+                } => {
+                    let mut desc = event_text;
+                    if !special_message.is_empty() {
+                        desc.push_str(&format!("\n{special_message}"));
+                    }
+                    let mut resp = ExecResponse::ok(&format!("🏛️ The Founding of {name}"), desc)
+                        .field(
+                            "Starting resources",
+                            format!(
+                                "🪙 {} gold · 🌾 {} food · 🪵 {} wood · 🪨 {} stone\n\
+                                 👥 {} citizens (happiness {}) · 🪖 10 soldiers · 🕵️ 2 spies",
+                                fmt(resources.gold),
+                                fmt(resources.food),
+                                fmt(resources.wood),
+                                fmt(resources.stone),
+                                fmt(citizens),
+                                happiness
+                            ),
+                            false,
+                        );
+                    if let Some(item) = hyper_item {
+                        resp = resp.field(
+                            "🎁 Rare Discovery!",
+                            format!(
+                                "Your scouts found a **{item}**! This powerful item unlocks special abilities."
+                            ),
+                            false,
+                        );
+                    }
+                    resp.field(
+                        "📋 Next Steps",
+                        "Choose your government ideology with `.ideology <type>`\n\
+                         Select your region with `.regions`\n\
+                         View your status with `.status`"
+                            .to_string(),
+                        false,
+                    )
+                }
+                StartOutcome::AlreadyExists { name } => ExecResponse::game_error(
+                    "already_exists",
+                    "❌ Already founded",
+                    format!("You already have a civilization (**{name}**)! Use `.status` to view it."),
+                ),
+                StartOutcome::MissingName => ExecResponse::game_error(
+                    "missing_name",
+                    "❌ Start",
+                    "Please provide a civilization name: `.start <civilization_name>`".to_string(),
+                ),
+            }
+        }
+        "daily" => {
+            let claim = ctx
+                .args
+                .first()
+                .map(|a| a.trim().eq_ignore_ascii_case("claim"))
+                .unwrap_or(false);
+            match game::daily(store, user_id, claim, now)? {
+                DailyOutcome::Preview(info) => {
+                    let calendar: Vec<String> = DAILY_REWARDS
+                        .iter()
+                        .enumerate()
+                        .map(|(i, reward)| {
+                            let day = i as i64 + 1;
+                            let marker = if day < info.cycle_day {
+                                "✅"
+                            } else if day == info.cycle_day {
+                                if info.claimed_today { "✅" } else { "🎁" }
+                            } else {
+                                "⬜"
+                            };
+                            format!("{marker} Day {day}: 🪙 {}", fmt(*reward))
+                        })
+                        .collect();
+                    let desc = if info.claimed_today {
+                        format!(
+                            "✅ Already claimed today — your {}-day streak is safe until 00:00 UTC tomorrow.",
+                            info.streak
+                        )
+                    } else if info.streak > 0 {
+                        format!(
+                            "🔥 {}-day streak (best {}). Claim today for 🪙 {} gold with `.daily claim`.",
+                            info.streak,
+                            info.best_streak,
+                            fmt(info.reward_today)
+                        )
+                    } else {
+                        format!(
+                            "Claim today for 🪙 {} gold with `.daily claim` and start a streak!",
+                            fmt(info.reward_today)
+                        )
+                    };
+                    ExecResponse::ok("📅 Daily Login Streak", desc)
+                        .field("7-day calendar", calendar.join("\n"), false)
+                }
+                DailyOutcome::Claimed { streak, best_streak, cycle_day, gold } => {
+                    ExecResponse::ok(
+                        "📅 Daily Login Streak",
+                        format!(
+                            "🎁 **Daily reward claimed:** +🪙 {} gold\n\
+                             🔥 {}-day streak (cycle day {}/7, best {})",
+                            fmt(gold),
+                            streak,
+                            cycle_day,
+                            best_streak
+                        ),
+                    )
+                }
+                DailyOutcome::AlreadyClaimed { streak, .. } => ExecResponse::ok(
+                    "📅 Daily Login Streak",
+                    format!(
+                        "✅ Already claimed today — your {streak}-day streak is safe until 00:00 UTC tomorrow."
+                    ),
+                ),
+                DailyOutcome::NoCivilization => ExecResponse::game_error(
+                    "no_civilization",
+                    "❌ No civilization",
+                    "You need to start a civilization first! Use `.start <name>`. Your streak won't be consumed."
+                        .to_string(),
+                ),
+            }
+        }
+        "census" => match game::census(store, user_id)? {
+            Some(report) => {
+                let c = &report.civ;
+                ExecResponse::ok(
+                    "📊 National Census Report",
+                    format!("Status of {}", c.name),
+                )
+                .field(
+                    "💰 Resources",
+                    format!(
+                        "🪙 Gold: {}\n🌾 Food: {}\n🪵 Wood: {}\n🪨 Stone: {}",
+                        fmt(c.resources.gold),
+                        fmt(c.resources.food),
+                        fmt(c.resources.wood),
+                        fmt(c.resources.stone)
+                    ),
+                    true,
+                )
+                .field(
+                    "👥 Population",
+                    format!(
+                        "👥 Citizens: {}\n💼 Employed: {}\n📈 Rate: {:.1}%\n😊 Happiness: {}%\n🍽️ Hunger: {}%",
+                        fmt(c.population.citizens),
+                        fmt(c.population.employed),
+                        report.employment_rate,
+                        c.population.happiness,
+                        c.population.hunger
+                    ),
+                    true,
                 )
             }
-            None => ExecResponse::game_error(
-                "no_civilization",
-                "❌ No civilization",
-                "You need to start a civilization first! Use `.start` (Python).".to_string(),
-            ),
+            None => no_civ(),
         },
+        "tax" => match game::tax(store, user_id, now, rng)? {
+            TaxOutcome::Collected {
+                gold,
+                happiness_cost,
+                capped,
+                population_loss,
+                soldier_loss,
+                riot,
+            } => {
+                let mut resp = ExecResponse::ok(
+                    "💰 Tax Collection",
+                    format!("Collected {} gold in taxes.", fmt(gold)),
+                )
+                .field("Social Cost", format!("😡 Happiness: {happiness_cost}"), true);
+                if capped {
+                    resp = resp.field(
+                        "⚠️ Hard Cap",
+                        format!("Tax capped at {} per collection.", fmt(game::TAX_CAP)),
+                        false,
+                    );
+                }
+                if population_loss > 0 {
+                    resp = resp.field(
+                        "💀 Population Loss",
+                        format!("{} citizens emigrated!", fmt(population_loss)),
+                        false,
+                    );
+                }
+                if soldier_loss > 0 {
+                    resp = resp.field(
+                        "⚔️ Desertion",
+                        format!("{} soldiers deserted!", fmt(soldier_loss)),
+                        false,
+                    );
+                }
+                if riot {
+                    resp = resp.field("🔥 Tax Revolt", "Riots broke out!".to_string(), false);
+                }
+                resp
+            }
+            TaxOutcome::OnCooldown { retry_in_secs } => cooldown("Tax", retry_in_secs),
+            TaxOutcome::NoCivilization => no_civ(),
+        },
+        "overview" => {
+            let website = std::env::var("WEBSITE_URL").ok();
+            match game::overview(store, user_id, website.as_deref())? {
+                Some(report) => {
+                    let desc = match &report.url {
+                        Some(url) => format!(
+                            "🌐 **{} overview:** {url}\nAnyone with the link can view the AI-generated country overview.",
+                            report.civ_name
+                        ),
+                        None => format!(
+                            "🌐 **{} overview** (website URL not configured — set WEBSITE_URL)",
+                            report.civ_name
+                        ),
+                    };
+                    let mut resp = ExecResponse::ok("🌐 Country Overview", desc)
+                        .field(
+                            "World",
+                            format!(
+                                "🏛️ {} civilizations\n🗺️ {}/{} territories claimed",
+                                fmt(report.civ_count as i64),
+                                fmt(report.territories_claimed as i64),
+                                fmt(report.territories_total as i64)
+                            ),
+                            true,
+                        )
+                        .field(
+                            "Totals",
+                            format!(
+                                "🪙 {} gold\n👥 {} citizens\n🪖 {} soldiers",
+                                fmt(report.total_gold),
+                                fmt(report.total_citizens),
+                                fmt(report.total_soldiers)
+                            ),
+                            true,
+                        );
+                    if let Some((name, power)) = &report.top_civ {
+                        resp = resp.field(
+                            "Top civilization",
+                            format!("👑 {name} — ⚡ {}", fmt(*power)),
+                            false,
+                        );
+                    }
+                    resp
+                }
+                None => no_civ(),
+            }
+        }
+        "conquer" => {
+            let query = ctx.args.first().map(String::as_str).unwrap_or("");
+            match game::conquer(store, user_id, query, now, rng)? {
+                ConquerOutcome::Conquered {
+                    territory,
+                    area,
+                    cost,
+                    soldier_cost,
+                    reduction_reason,
+                    overseas,
+                } => ExecResponse::ok(
+                    "🏹 Conquest Successful!",
+                    format!("Your civilization has conquered **{territory}**!"),
+                )
+                .field(
+                    "Cost",
+                    format!(
+                        "🪙 {} gold · 🌾 {} food · 🪵 {} wood · 🪨 {} stone\n⚔️ {} soldiers",
+                        fmt(cost.gold),
+                        fmt(cost.food),
+                        fmt(cost.wood),
+                        fmt(cost.stone),
+                        fmt(soldier_cost)
+                    ),
+                    true,
+                )
+                .field("Area Added", format!("+{} km²", fmt(area)), true)
+                .field("Reduction Applied", reduction_reason, false)
+                .field(
+                    "Overseas",
+                    if overseas { "✅" } else { "❌" }.to_string(),
+                    true,
+                ),
+                ConquerOutcome::Repelled { territory, lost, lost_soldiers } => {
+                    ExecResponse::ok(
+                        "🛡️ Expansion Repelled!",
+                        format!("The defenders of **{territory}** have repelled your invasion!"),
+                    )
+                    .field(
+                        "Lost Resources",
+                        format!(
+                            "🪙 {} gold · 🌾 {} food · 🪵 {} wood · 🪨 {} stone",
+                            fmt(lost.gold),
+                            fmt(lost.food),
+                            fmt(lost.wood),
+                            fmt(lost.stone)
+                        ),
+                        true,
+                    )
+                    .field("Lost Soldiers", format!("⚔️ {}", fmt(lost_soldiers)), true)
+                }
+                ConquerOutcome::MissingName => ExecResponse::game_error(
+                    "missing_territory",
+                    "❌ Conquer",
+                    "Usage: `.conquer <territory>` (e.g. `.conquer France`)".to_string(),
+                ),
+                ConquerOutcome::UnknownTerritory { query } => ExecResponse::game_error(
+                    "unknown_territory",
+                    "❌ Conquer",
+                    format!("Unknown country: `{query}`."),
+                ),
+                ConquerOutcome::AlreadyOwnedByYou { territory } => ExecResponse::game_error(
+                    "already_owned",
+                    "❌ Conquer",
+                    format!("You already own **{territory}**."),
+                ),
+                ConquerOutcome::AlreadyOwned { territory, owner_name } => {
+                    ExecResponse::game_error(
+                        "already_owned",
+                        "❌ Conquer",
+                        format!("**{territory}** is already owned by **{owner_name}**."),
+                    )
+                }
+                ConquerOutcome::OverseasNoNavy { territory } => ExecResponse::game_error(
+                    "overseas_no_navy",
+                    "❌ Conquer",
+                    format!("**{territory}** is overseas! You need a navy to expand there."),
+                ),
+                ConquerOutcome::CannotAfford { territory, cost, soldier_cost } => {
+                    ExecResponse::game_error(
+                        "cannot_afford",
+                        "❌ Conquer",
+                        format!(
+                            "Cannot afford to claim **{territory}**. Requires: 🪙 {} gold, 🌾 {} food, 🪵 {} wood, 🪨 {} stone, ⚔️ {} soldiers.",
+                            fmt(cost.gold),
+                            fmt(cost.food),
+                            fmt(cost.wood),
+                            fmt(cost.stone),
+                            fmt(soldier_cost)
+                        ),
+                    )
+                }
+                ConquerOutcome::NotEnoughSoldiers { territory, needed, have } => {
+                    ExecResponse::game_error(
+                        "not_enough_soldiers",
+                        "❌ Conquer",
+                        format!(
+                            "You need at least {} soldiers to claim **{territory}**! You have {}.",
+                            fmt(needed),
+                            fmt(have)
+                        ),
+                    )
+                }
+                ConquerOutcome::NoCivilization => no_civ(),
+            }
+        }
         "gather" => match game::gather(store, user_id, now, rng)? {
             GatherOutcome::Gathered(g) => ExecResponse::ok(
                 "🔍 Gather",
@@ -171,16 +606,8 @@ pub fn run_exec<R: Rng>(
                 "🔍 Gather",
                 "Your scouts searched but found nothing of value this time.".to_string(),
             ),
-            GatherOutcome::OnCooldown { retry_in_secs } => ExecResponse::game_error(
-                "cooldown",
-                "⏳ Gather on cooldown",
-                format!("Try again in {retry_in_secs}s."),
-            ),
-            GatherOutcome::NoCivilization => ExecResponse::game_error(
-                "no_civilization",
-                "❌ No civilization",
-                "You need to start a civilization first! Use `.start` (Python).".to_string(),
-            ),
+            GatherOutcome::OnCooldown { retry_in_secs } => cooldown("Gather", retry_in_secs),
+            GatherOutcome::NoCivilization => no_civ(),
         },
         "leaderboard" | "lb" => {
             let rows = game::leaderboard(store, 10)?;
@@ -214,7 +641,7 @@ pub fn run_exec<R: Rng>(
             ExecResponse::ok("🗺️ World Map", desc)
         }
         "attack" => {
-            let Some(target) = target_id.filter(|t| !t.is_empty()) else {
+            let Some(target) = ctx.target_id.as_deref().filter(|t| !t.is_empty()) else {
                 return Ok(ExecResponse::game_error(
                     "missing_target",
                     "❌ Attack",
@@ -222,33 +649,22 @@ pub fn run_exec<R: Rng>(
                 ));
             };
             match game::attack(store, user_id, target, now, rng)? {
-                AttackOutcome::Victory {
-                    gold_looted,
-                    defender_soldiers_lost,
-                } => ExecResponse::ok(
-                    "⚔️ Victory!",
-                    format!(
-                        "Looted 🪙 {} gold; the defender lost {} soldiers.",
-                        fmt(gold_looted),
-                        fmt(defender_soldiers_lost)
-                    ),
-                ),
-                AttackOutcome::Defeat {
-                    attacker_soldiers_lost,
-                } => ExecResponse::ok(
+                AttackOutcome::Victory { gold_looted, defender_soldiers_lost } => {
+                    ExecResponse::ok(
+                        "⚔️ Victory!",
+                        format!(
+                            "Looted 🪙 {} gold; the defender lost {} soldiers.",
+                            fmt(gold_looted),
+                            fmt(defender_soldiers_lost)
+                        ),
+                    )
+                }
+                AttackOutcome::Defeat { attacker_soldiers_lost } => ExecResponse::ok(
                     "💀 Defeat",
                     format!("You lost {} soldiers.", fmt(attacker_soldiers_lost)),
                 ),
-                AttackOutcome::OnCooldown { retry_in_secs } => ExecResponse::game_error(
-                    "cooldown",
-                    "⏳ Attack on cooldown",
-                    format!("Try again in {retry_in_secs}s."),
-                ),
-                AttackOutcome::NoCivilization => ExecResponse::game_error(
-                    "no_civilization",
-                    "❌ No civilization",
-                    "You need a civilization first! Use `.start` (Python).".to_string(),
-                ),
+                AttackOutcome::OnCooldown { retry_in_secs } => cooldown("Attack", retry_in_secs),
+                AttackOutcome::NoCivilization => no_civ(),
                 AttackOutcome::TargetNotFound => ExecResponse::game_error(
                     "target_not_found",
                     "❌ Attack",
@@ -262,7 +678,7 @@ pub fn run_exec<R: Rng>(
                 AttackOutcome::NoSoldiers => ExecResponse::game_error(
                     "no_soldiers",
                     "❌ Attack",
-                    "You have no soldiers. Recruit some first (`.recruit`, Python).".to_string(),
+                    "You have no soldiers. Recruit some first (`.recruit`).".to_string(),
                 ),
             }
         }
@@ -279,29 +695,38 @@ pub struct ExecArgs {
     pub command: String,
     pub user_id: String,
     pub guild_id: Option<String>,
-    pub target_id: Option<String>,
+    pub ctx: ExecContext,
 }
 
 /// Parse `--exec <command> --user-id <id> [--guild-id <id>]
-/// [--target-id <id>]` (the part after `--exec`).
+/// [--target-id <id>] [--args-json '<json array>']
+/// [--username <name>] [--display-name <name>]` (the part after
+/// `--exec`).
 pub fn parse_exec_args(args: &[String]) -> Result<ExecArgs, String> {
     let mut command: Option<String> = None;
     let mut user_id: Option<String> = None;
     let mut guild_id: Option<String> = None;
-    let mut target_id: Option<String> = None;
+    let mut ctx = ExecContext::default();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--user-id" | "--guild-id" | "--target-id" => {
-                let flag = args[i].clone();
+            flag @ ("--user-id" | "--guild-id" | "--target-id" | "--args-json" | "--username"
+            | "--display-name") => {
                 let value = args
                     .get(i + 1)
                     .ok_or_else(|| format!("{flag} needs a value"))?
                     .clone();
-                match flag.as_str() {
+                match flag {
                     "--user-id" => user_id = Some(value),
                     "--guild-id" => guild_id = Some(value),
-                    _ => target_id = Some(value),
+                    "--target-id" => ctx.target_id = Some(value),
+                    "--username" => ctx.username = Some(value),
+                    "--display-name" => ctx.display_name = Some(value),
+                    "--args-json" => {
+                        ctx.args = serde_json::from_str::<Vec<String>>(&value)
+                            .map_err(|e| format!("--args-json is not a JSON string array: {e}"))?;
+                    }
+                    _ => unreachable!(),
                 }
                 i += 2;
             }
@@ -316,19 +741,20 @@ pub fn parse_exec_args(args: &[String]) -> Result<ExecArgs, String> {
         command: command.ok_or("missing command")?,
         user_id: user_id.ok_or("missing --user-id")?,
         guild_id,
-        target_id,
+        ctx,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::DocumentStore;
+    use crate::db::{DocumentStore, PipelineTransport, SqliteStore, TursoStore};
     use crate::models::Civilization;
     use rand::SeedableRng;
+    use serde_json::{json, Value};
 
-    fn seeded() -> SqliteStore {
-        let store = SqliteStore::in_memory().unwrap();
+    fn seeded() -> Store {
+        let store = Store::Sqlite(SqliteStore::in_memory().unwrap());
         let mut france = Civilization::new("Napoleonic France");
         france.resources.gold = 12_400;
         france.military.soldiers = 320;
@@ -341,11 +767,7 @@ mod tests {
                 .unwrap();
         }
         store
-            .put(
-                game::TERRITORIES,
-                "France",
-                &serde_json::json!({"owner_id": "111"}),
-            )
+            .put(game::TERRITORIES, "France", &json!({"owner_id": "111"}))
             .unwrap();
         store
     }
@@ -354,10 +776,21 @@ mod tests {
         rand::rngs::StdRng::seed_from_u64(42)
     }
 
+    fn ctx() -> ExecContext {
+        ExecContext::default()
+    }
+
+    fn ctx_args(args: &[&str]) -> ExecContext {
+        ExecContext {
+            args: args.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn exec_status_json_shape() {
         let store = seeded();
-        let resp = run_exec(&store, "status", "111", None, 1_000, &mut rng()).unwrap();
+        let resp = run_exec(&store, "status", "111", &ctx(), 1_000, &mut rng()).unwrap();
         assert!(resp.ok);
         assert!(!resp.fallback_safe);
         assert!(resp.error_kind.is_none());
@@ -370,7 +803,7 @@ mod tests {
     #[test]
     fn exec_no_civ_is_game_error_no_fallback() {
         let store = seeded();
-        let resp = run_exec(&store, "status", "999", None, 1_000, &mut rng()).unwrap();
+        let resp = run_exec(&store, "status", "999", &ctx(), 1_000, &mut rng()).unwrap();
         assert!(!resp.ok);
         assert_eq!(resp.error_kind.as_deref(), Some("game_no_civilization"));
         assert!(!resp.fallback_safe);
@@ -379,9 +812,9 @@ mod tests {
     #[test]
     fn exec_gather_then_cooldown() {
         let store = seeded();
-        let first = run_exec(&store, "gather", "111", None, 10_000, &mut rng()).unwrap();
+        let first = run_exec(&store, "gather", "111", &ctx(), 10_000, &mut rng()).unwrap();
         assert!(first.ok, "{first:?}");
-        let second = run_exec(&store, "gather", "111", None, 10_000, &mut rng()).unwrap();
+        let second = run_exec(&store, "gather", "111", &ctx(), 10_000, &mut rng()).unwrap();
         assert!(!second.ok);
         assert_eq!(second.error_kind.as_deref(), Some("game_cooldown"));
         assert!(!second.fallback_safe);
@@ -390,41 +823,170 @@ mod tests {
     #[test]
     fn exec_leaderboard_map_attack() {
         let store = seeded();
-        let lb = run_exec(&store, "lb", "111", None, 1_000, &mut rng()).unwrap();
+        let lb = run_exec(&store, "lb", "111", &ctx(), 1_000, &mut rng()).unwrap();
         assert!(lb.ok && lb.description.contains("Napoleonic France"));
-        let map = run_exec(&store, "map", "111", None, 1_000, &mut rng()).unwrap();
+        let map = run_exec(&store, "map", "111", &ctx(), 1_000, &mut rng()).unwrap();
         assert!(map.ok && map.description.contains("1/1"));
-        let atk = run_exec(&store, "attack", "111", Some("222"), 1_000, &mut rng()).unwrap();
+        let atk_ctx = ExecContext { target_id: Some("222".into()), ..Default::default() };
+        let atk = run_exec(&store, "attack", "111", &atk_ctx, 1_000, &mut rng()).unwrap();
         assert!(atk.ok, "{atk:?}");
-        let missing = run_exec(&store, "attack", "111", None, 1_000, &mut rng()).unwrap();
+        let missing = run_exec(&store, "attack", "111", &ctx(), 1_000, &mut rng()).unwrap();
         assert_eq!(missing.error_kind.as_deref(), Some("game_missing_target"));
-        let self_atk =
-            run_exec(&store, "attack", "111", Some("111"), 1_000, &mut rng()).unwrap();
+        let self_ctx = ExecContext { target_id: Some("111".into()), ..Default::default() };
+        let self_atk = run_exec(&store, "attack", "111", &self_ctx, 1_000, &mut rng()).unwrap();
         assert_eq!(self_atk.error_kind.as_deref(), Some("game_self_attack"));
+    }
+
+    #[test]
+    fn exec_start_daily_census_tax_overview_conquer() {
+        let store = seeded();
+        // start: new user, ink name bonus, username stored.
+        let start_ctx = ExecContext {
+            args: vec!["Ink Empire".into()],
+            username: Some("pen".into()),
+            display_name: Some("Pen".into()),
+            ..Default::default()
+        };
+        let founded = run_exec(&store, "start", "333", &start_ctx, 1_700_000_000, &mut rng()).unwrap();
+        assert!(founded.ok, "{founded:?}");
+        assert!(founded.description.contains("pen will never forget"));
+        let civ = game::get_civ(&store, "333").unwrap().unwrap();
+        assert_eq!(civ.discord_username.as_deref(), Some("pen"));
+        // again: already exists game error; missing name game error.
+        let again = run_exec(&store, "start", "333", &start_ctx, 1_700_000_100, &mut rng()).unwrap();
+        assert_eq!(again.error_kind.as_deref(), Some("game_already_exists"));
+        let missing = run_exec(&store, "start", "444", &ctx(), 1_700_000_100, &mut rng()).unwrap();
+        assert_eq!(missing.error_kind.as_deref(), Some("game_missing_name"));
+
+        // daily: preview writes nothing, claim pays once.
+        let preview = run_exec(&store, "daily", "333", &ctx(), 1_700_000_000, &mut rng()).unwrap();
+        assert!(preview.ok && preview.description.contains("100"));
+        assert!(store.get(game::DAILY_STREAKS, "333").unwrap().is_none());
+        let gold_before = game::get_civ(&store, "333").unwrap().unwrap().resources.gold;
+        let claim = run_exec(&store, "daily", "333", &ctx_args(&["claim"]), 1_700_000_000, &mut rng()).unwrap();
+        assert!(claim.ok && claim.description.contains("+🪙 100"), "{claim:?}");
+        let gold_after = game::get_civ(&store, "333").unwrap().unwrap().resources.gold;
+        assert_eq!(gold_after, gold_before + 100);
+        let reclaim = run_exec(&store, "daily", "333", &ctx_args(&["claim"]), 1_700_000_100, &mut rng()).unwrap();
+        assert!(reclaim.ok && reclaim.description.contains("Already claimed"));
+        assert_eq!(game::get_civ(&store, "333").unwrap().unwrap().resources.gold, gold_after);
+        // no civ: doesn't consume.
+        let ghost = run_exec(&store, "daily", "999", &ctx_args(&["claim"]), 1_700_000_000, &mut rng()).unwrap();
+        assert_eq!(ghost.error_kind.as_deref(), Some("game_no_civilization"));
+        assert!(store.get(game::DAILY_STREAKS, "999").unwrap().is_none());
+
+        // census + tax + overview.
+        let census = run_exec(&store, "census", "111", &ctx(), 1_000, &mut rng()).unwrap();
+        assert!(census.ok && census.description.contains("Napoleonic France"));
+        let tax = run_exec(&store, "tax", "111", &ctx(), 100_000, &mut rng()).unwrap();
+        assert!(tax.ok, "{tax:?}");
+        let tax2 = run_exec(&store, "tax", "111", &ctx(), 100_100, &mut rng()).unwrap();
+        assert_eq!(tax2.error_kind.as_deref(), Some("game_cooldown"));
+        let overview = run_exec(&store, "overview", "111", &ctx(), 1_000, &mut rng()).unwrap();
+        assert!(overview.ok, "{overview:?}");
+        assert!(overview.fields.iter().any(|f| f.value.contains("civilizations")));
+
+        // conquer: France already owned by 111; unknown; missing.
+        let owned = run_exec(&store, "conquer", "222", &ctx_args(&["france"]), 1_000, &mut rng()).unwrap();
+        assert_eq!(owned.error_kind.as_deref(), Some("game_already_owned"));
+        let unknown = run_exec(&store, "conquer", "222", &ctx_args(&["Atlantis"]), 1_000, &mut rng()).unwrap();
+        assert_eq!(unknown.error_kind.as_deref(), Some("game_unknown_territory"));
+        let missing = run_exec(&store, "conquer", "222", &ctx(), 1_000, &mut rng()).unwrap();
+        assert_eq!(missing.error_kind.as_deref(), Some("game_missing_territory"));
     }
 
     #[test]
     fn exec_unsupported_is_infra_fallback_safe() {
         let store = seeded();
-        let resp = run_exec(&store, "tax", "111", None, 1_000, &mut rng()).unwrap();
+        let resp = run_exec(&store, "quests", "111", &ctx(), 1_000, &mut rng()).unwrap();
         assert!(!resp.ok && resp.fallback_safe);
-        assert_eq!(
-            resp.error_kind.as_deref(),
-            Some("infra_unsupported_command")
-        );
+        assert_eq!(resp.error_kind.as_deref(), Some("infra_unsupported_command"));
+        assert_eq!(SUPPORTED.len(), 12);
     }
 
     #[test]
     fn parse_args() {
-        let args: Vec<String> = ["attack", "--user-id", "111", "--guild-id", "5",
-            "--target-id", "222"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let args: Vec<String> = [
+            "attack", "--user-id", "111", "--guild-id", "5", "--target-id", "222",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let parsed = parse_exec_args(&args).unwrap();
         assert_eq!(parsed.command, "attack");
         assert_eq!(parsed.user_id, "111");
-        assert_eq!(parsed.target_id.as_deref(), Some("222"));
+        assert_eq!(parsed.ctx.target_id.as_deref(), Some("222"));
         assert!(parse_exec_args(&["status".to_string()]).is_err());
+
+        let args: Vec<String> = [
+            "start",
+            "--user-id",
+            "111",
+            "--args-json",
+            "[\"Ink Empire\"]",
+            "--username",
+            "pen",
+            "--display-name",
+            "Pen",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let parsed = parse_exec_args(&args).unwrap();
+        assert_eq!(parsed.ctx.args, ["Ink Empire"]);
+        assert_eq!(parsed.ctx.username.as_deref(), Some("pen"));
+        assert_eq!(parsed.ctx.display_name.as_deref(), Some("Pen"));
+        // Bad args-json is a parse error (infra bad_args upstream).
+        let bad: Vec<String> = ["daily", "--user-id", "1", "--args-json", "claim"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(parse_exec_args(&bad).is_err());
+    }
+
+    /// Fake Hrana transport: serves one civ doc for SELECTs on
+    /// civilizations, empty otherwise. Proves exec runs over Turso.
+    struct FakeTurso;
+
+    impl PipelineTransport for FakeTurso {
+        fn pipeline(&self, _url: &str, token: &str, payload: &Value) -> anyhow::Result<Value> {
+            assert_eq!(token, "tok");
+            let requests = payload["requests"].as_array().unwrap();
+            let sql = requests[0]["stmt"]["sql"].as_str().unwrap_or("");
+            let rows = if sql.contains("SELECT data") {
+                let args = requests[0]["stmt"]["args"].as_array().unwrap();
+                if args[0]["value"] == "civilizations" {
+                    let civ = Civilization::new("Remote Empire");
+                    json!([[{"type": "text",
+                             "value": serde_json::to_string(&civ).unwrap()}]])
+                } else {
+                    json!([])
+                }
+            } else {
+                json!([])
+            };
+            Ok(json!({
+                "baton": null, "base_url": null,
+                "results": [
+                    {"type": "ok", "response": {"type": "execute",
+                        "result": {"cols": [], "rows": rows,
+                                   "affected_row_count": 0,
+                                   "last_insert_rowid": null}}},
+                    {"type": "ok", "response": {"type": "close"}}
+                ]
+            }))
+        }
+    }
+
+    #[test]
+    fn exec_status_over_mock_turso() {
+        let store = Store::Turso(TursoStore::with_transport(
+            "libsql://example.turso.io",
+            "tok",
+            Box::new(FakeTurso),
+        ));
+        let resp = run_exec(&store, "status", "111", &ctx(), 1_000, &mut rng()).unwrap();
+        assert!(resp.ok, "{resp:?}");
+        assert!(resp.title.contains("Remote Empire"));
     }
 }

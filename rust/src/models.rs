@@ -25,7 +25,17 @@ pub struct Resources {
 
 impl Resources {
     pub fn total(&self) -> i64 {
-        self.gold + self.food + self.wood + self.stone
+        // Python power uses sum(resources.values()) — extra resource
+        // keys count too.
+        self.gold
+            + self.food
+            + self.wood
+            + self.stone
+            + self
+                .extra
+                .values()
+                .map(|v| v.as_i64().unwrap_or(0))
+                .sum::<i64>()
     }
     pub fn add(&mut self, other: &Resources) {
         self.gold += other.gold;
@@ -176,16 +186,54 @@ impl Civilization {
         self.population.employed as f64 / self.population.citizens as f64 * 100.0
     }
 
-    /// Power score: same formula as Python
-    /// `CivilizationManager.power_from_civ`, minus wonder/prestige buffs
-    /// (those live in Python-owned fields; see README parity notes).
+    /// Owned wonder ids (valid ones, deduped, WONDERS order) from the
+    /// Python-owned `wonders` field — `bot/wonders.py::owned_ids`.
+    pub fn wonder_ids(&self) -> Vec<&'static str> {
+        let raw: Vec<&str> = self
+            .extra
+            .get("wonders")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        WONDER_BUFFS
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|id| raw.contains(id))
+            .collect()
+    }
+
+    /// Stacked wonder buffs — `bot/wonders.py::wonder_buffs`.
+    pub fn wonder_buffs(&self) -> WonderBuffs {
+        let mut total = WonderBuffs::default();
+        for id in self.wonder_ids() {
+            if let Some((_, buff)) = WONDER_BUFFS.iter().find(|(w, _)| *w == id) {
+                total.gather_pct += buff.gather_pct;
+                total.tax_pct += buff.tax_pct;
+                total.happiness_points += buff.happiness_points;
+                total.power_pct += buff.power_pct;
+                total.quest_pct += buff.quest_pct;
+            }
+        }
+        total
+    }
+
+    /// Power with no prestige points (wonder buffs included).
     pub fn power(&self) -> i64 {
+        self.power_with(0)
+    }
+
+    /// Power score: exact Python `CivilizationManager.power_from_civ`,
+    /// including wonder happiness/power buffs and the prestige buff
+    /// (+1%/point, capped at +25 — `bot/prestige.py::prestige_pct`).
+    /// Pure: callers fetch prestige points from the store.
+    pub fn power_with(&self, prestige_points: i64) -> i64 {
+        let buffs = self.wonder_buffs();
         let resource_power = self.resources.total() / 25;
         let population_power = self.population.citizens;
         let military_power = self.military.soldiers * 3 + self.military.spies * 5;
         let tech_power = self.military.tech_level * 50;
         let territory_power = self.territory.land_size / 500;
-        let happiness_power = self.population.happiness.max(0);
+        let happiness_power = (self.population.happiness + buffs.happiness_points).max(0);
         let defense_bonus = self
             .extra
             .get("bonuses")
@@ -198,7 +246,10 @@ impl Civilization {
             + tech_power
             + territory_power
             + happiness_power;
-        (total as f64 * (1.0 + defense_bonus / 100.0)) as i64
+        (total as f64
+            * (1.0
+                + (defense_bonus + buffs.power_pct as f64 + prestige_pct(prestige_points) as f64)
+                    / 100.0)) as i64
     }
 
     pub fn display_name(&self) -> String {
@@ -216,4 +267,41 @@ pub struct TerritoryDoc {
     pub owner_id: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// Stacked wonder buff totals (`bot/wonders.py::BUFF_KEYS`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct WonderBuffs {
+    pub gather_pct: i64,
+    pub tax_pct: i64,
+    pub happiness_points: i64,
+    pub power_pct: i64,
+    pub quest_pct: i64,
+}
+
+/// The 8 wonders' buffs, verbatim from `bot/wonders.py::WONDERS`
+/// (costs/names live in Python; Rust only needs the buff math).
+pub const WONDER_BUFFS: [(&str, WonderBuffs); 8] = [
+    ("hanging_gardens", WonderBuffs { gather_pct: 0, tax_pct: 0, happiness_points: 10, power_pct: 0, quest_pct: 0 }),
+    ("great_pyramid", WonderBuffs { gather_pct: 0, tax_pct: 0, happiness_points: 0, power_pct: 15, quest_pct: 0 }),
+    ("colossus", WonderBuffs { gather_pct: 20, tax_pct: 0, happiness_points: 0, power_pct: 0, quest_pct: 0 }),
+    ("lighthouse", WonderBuffs { gather_pct: 0, tax_pct: 20, happiness_points: 0, power_pct: 0, quest_pct: 0 }),
+    ("great_library", WonderBuffs { gather_pct: 0, tax_pct: 0, happiness_points: 0, power_pct: 0, quest_pct: 25 }),
+    ("statue_of_zeus", WonderBuffs { gather_pct: 0, tax_pct: 0, happiness_points: 10, power_pct: 10, quest_pct: 0 }),
+    ("mausoleum", WonderBuffs { gather_pct: 0, tax_pct: 0, happiness_points: 0, power_pct: 20, quest_pct: 0 }),
+    ("orbital_spire", WonderBuffs { gather_pct: 10, tax_pct: 10, happiness_points: 5, power_pct: 10, quest_pct: 10 }),
+];
+
+/// `bot/wonders.py::scale` / `bot/prestige.py::apply_prestige`:
+/// apply a +% buff, floored, never negative.
+pub fn scale_pct(amount: i64, pct: i64) -> i64 {
+    if pct == 0 {
+        return amount;
+    }
+    ((amount as f64 * (1.0 + pct as f64 / 100.0)) as i64).max(0)
+}
+
+/// `bot/prestige.py::prestige_pct`: +1% per point, capped at +25.
+pub fn prestige_pct(points: i64) -> i64 {
+    points.clamp(0, 25)
 }

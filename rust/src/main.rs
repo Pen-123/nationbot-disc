@@ -5,19 +5,25 @@
 //!   nationbot-rs --selftest  seed a temp DB, run core ops, print results
 //!   nationbot-rs --bench     local micro-benchmarks (no Discord)
 //!   nationbot-rs --exec <cmd> --user-id <id> [--guild-id <id>]
-//!                [--target-id <id>]
+//!                [--target-id <id>] [--args-json '<json array>']
+//!                [--username <name>] [--display-name <name>]
 //!                            run one command, print one JSON object
 //!                            (Python bot routes here in Rust mode)
 //!   nationbot-rs --help      usage
 //!
-//! Env: DISCORD_TOKEN, DATABASE_PATH (default nationbot.db).
-//! Turso remote (TURSO_DATABASE_URL / TURSO_AUTH_TOKEN) is detected and
-//! reported, but the remote store is not implemented yet — see README.
+//! Env: DISCORD_TOKEN; database: TURSO_DATABASE_URL + TURSO_AUTH_TOKEN
+//! (Turso remote) or SQLITE_DATABASE_PATH / DATABASE_PATH (SQLite).
+//! Bot mode defaults to nationbot.db; exec mode has no default file.
+
+// poise #[rest] macro expansion trips unreachable_code on start/conquer.
+#![allow(unreachable_code)]
 
 use anyhow::Result;
-use nationbot_rs::db::{DocumentStore, SqliteStore};
+use nationbot_rs::db::{DocumentStore, SqliteStore, Store};
 use nationbot_rs::exec::{self, ExecResponse};
-use nationbot_rs::game::{self, AttackOutcome, GatherOutcome};
+use nationbot_rs::game::{
+    self, AttackOutcome, ConquerOutcome, DailyOutcome, GatherOutcome, StartOutcome, TaxOutcome,
+};
 use nationbot_rs::models::Civilization;
 use nationbot_rs::timeutil::now_unix;
 use poise::serenity_prelude as serenity;
@@ -26,7 +32,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 struct Data {
-    store: Arc<SqliteStore>,
+    store: Arc<Store>,
 }
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Context<'a> = poise::Context<'a, Data, Error>;
@@ -37,9 +43,7 @@ async fn status(ctx: Context<'_>) -> Result<(), Error> {
     let user_id = ctx.author().id.to_string();
     let reply = match game::status(ctx.data().store.as_ref(), &user_id)? {
         Some(report) => report.render(),
-        None => "❌ You need to start a civilization first! (`.start` is not ported yet — \
-                 create one with the Python bot, same database.)"
-            .to_string(),
+        None => "❌ You need to start a civilization first! Use `.start <name>`.".to_string(),
     };
     ctx.say(reply).await?;
     Ok(())
@@ -124,7 +128,224 @@ async fn attack(
     Ok(())
 }
 
-fn seed_demo(store: &SqliteStore) -> Result<()> {
+/// Found a new civilization
+#[poise::command(prefix_command, slash_command)]
+async fn start(
+    ctx: Context<'_>,
+    #[description = "Name of your civilization"]
+    #[rest]
+    name: Option<String>,
+) -> Result<(), Error> {
+    let user_id = ctx.author().id.to_string();
+    let outcome = {
+        let mut rng = rand::rng();
+        game::start(
+            &ctx.data().store,
+            &user_id,
+            name.as_deref().unwrap_or(""),
+            Some(&ctx.author().name),
+            Some(&ctx.author().display_name()),
+            now_unix(),
+            &mut rng,
+        )?
+    };
+    let reply = match outcome {
+        StartOutcome::Founded { name, event_text, special_message, hyper_item, .. } => {
+            let mut out = format!("🏛️ **The Founding of {name}**\n{event_text}");
+            if !special_message.is_empty() {
+                out.push_str(&format!("\n{special_message}"));
+            }
+            if let Some(item) = hyper_item {
+                out.push_str(&format!("\n🎁 Rare Discovery! Your scouts found a **{item}**!"));
+            }
+            out.push_str("\nUse `.status` to view your nation.");
+            out
+        }
+        StartOutcome::AlreadyExists { name } => {
+            format!("❌ You already have a civilization (**{name}**)! Use `.status`.")
+        }
+        StartOutcome::MissingName => {
+            "❌ Please provide a civilization name: `.start <civilization_name>`".to_string()
+        }
+    };
+    ctx.say(reply).await?;
+    Ok(())
+}
+
+/// Daily login streak calendar; `.daily claim` claims today's reward
+#[poise::command(prefix_command, slash_command)]
+async fn daily(
+    ctx: Context<'_>,
+    #[description = "Optional: 'claim' today's reward"] action: Option<String>,
+) -> Result<(), Error> {
+    let user_id = ctx.author().id.to_string();
+    let claim = action
+        .as_deref()
+        .map(|a| a.trim().eq_ignore_ascii_case("claim"))
+        .unwrap_or(false);
+    let reply = match game::daily(&ctx.data().store, &user_id, claim, now_unix())? {
+        DailyOutcome::Preview(info) => {
+            if info.claimed_today {
+                format!("✅ Already claimed today — your {}-day streak is safe.", info.streak)
+            } else {
+                format!(
+                    "📅 Daily streak: {} day(s) (best {}). Claim today for 🪙 {} gold with `.daily claim`.",
+                    info.streak, info.best_streak, info.reward_today
+                )
+            }
+        }
+        DailyOutcome::Claimed { streak, best_streak, cycle_day, gold } => format!(
+            "🎁 **Daily reward claimed:** +🪙 {gold} gold\n🔥 {streak}-day streak (cycle day {cycle_day}/7, best {best_streak})"
+        ),
+        DailyOutcome::AlreadyClaimed { streak, .. } => {
+            format!("✅ Already claimed today — your {streak}-day streak is safe.")
+        }
+        DailyOutcome::NoCivilization => {
+            "❌ You need to start a civilization first! Use `.start <name>`.".to_string()
+        }
+    };
+    ctx.say(reply).await?;
+    Ok(())
+}
+
+/// National census: resources + population snapshot
+#[poise::command(prefix_command, slash_command)]
+async fn census(ctx: Context<'_>) -> Result<(), Error> {
+    let user_id = ctx.author().id.to_string();
+    let reply = match game::census(&ctx.data().store, &user_id)? {
+        Some(report) => {
+            let c = &report.civ;
+            format!(
+                "📊 **National Census — {}**\n🪙 {} gold · 🌾 {} food · 🪵 {} wood · 🪨 {} stone\n\
+                 👥 {} citizens · 💼 {} employed ({:.1}%) · 😊 happiness {}% · 🍽️ hunger {}%",
+                c.name,
+                c.resources.gold,
+                c.resources.food,
+                c.resources.wood,
+                c.resources.stone,
+                c.population.citizens,
+                c.population.employed,
+                report.employment_rate,
+                c.population.happiness,
+                c.population.hunger
+            )
+        }
+        None => "❌ You need a civilization first!".to_string(),
+    };
+    ctx.say(reply).await?;
+    Ok(())
+}
+
+/// Collect taxes (5 minute cooldown)
+#[poise::command(prefix_command, slash_command)]
+async fn tax(ctx: Context<'_>) -> Result<(), Error> {
+    let user_id = ctx.author().id.to_string();
+    let outcome = {
+        let mut rng = rand::rng();
+        game::tax(&ctx.data().store, &user_id, now_unix(), &mut rng)?
+    };
+    let reply = match outcome {
+        TaxOutcome::Collected { gold, happiness_cost, population_loss, soldier_loss, riot, .. } => {
+            let mut out = format!("💰 Collected {gold} gold in taxes. 😡 Happiness: {happiness_cost}");
+            if population_loss > 0 {
+                out.push_str(&format!("\n💀 {population_loss} citizens emigrated!"));
+            }
+            if soldier_loss > 0 {
+                out.push_str(&format!("\n⚔️ {soldier_loss} soldiers deserted!"));
+            }
+            if riot {
+                out.push_str("\n🔥 Tax Revolt — riots broke out!");
+            }
+            out
+        }
+        TaxOutcome::OnCooldown { retry_in_secs } => {
+            format!("⏳ Tax is on cooldown — try again in {retry_in_secs}s.")
+        }
+        TaxOutcome::NoCivilization => {
+            "❌ You need to start a civilization first! Use `.start <name>`".to_string()
+        }
+    };
+    ctx.say(reply).await?;
+    Ok(())
+}
+
+/// Public country overview page link + world stats
+#[poise::command(prefix_command, slash_command)]
+async fn overview(ctx: Context<'_>) -> Result<(), Error> {
+    let user_id = ctx.author().id.to_string();
+    let website = std::env::var("WEBSITE_URL").ok();
+    let reply = match game::overview(&ctx.data().store, &user_id, website.as_deref())? {
+        Some(report) => {
+            let mut out = match &report.url {
+                Some(url) => format!("🌐 **{} overview:** {url}", report.civ_name),
+                None => format!("🌐 **{} overview** (WEBSITE_URL not configured)", report.civ_name),
+            };
+            out.push_str(&format!(
+                "\n🏛️ {} civilizations · 🗺️ {}/{} territories claimed",
+                report.civ_count, report.territories_claimed, report.territories_total
+            ));
+            if let Some((name, power)) = &report.top_civ {
+                out.push_str(&format!("\n👑 Top: {name} — ⚡ {power}"));
+            }
+            out
+        }
+        None => "❌ You need to start a civilization first! Use .start <name>".to_string(),
+    };
+    ctx.say(reply).await?;
+    Ok(())
+}
+
+/// Conquer an unowned territory (Python `.expand` mechanics)
+#[poise::command(prefix_command, slash_command)]
+async fn conquer(
+    ctx: Context<'_>,
+    #[description = "Territory to conquer (e.g. France)"]
+    #[rest]
+    territory: Option<String>,
+) -> Result<(), Error> {
+    let user_id = ctx.author().id.to_string();
+    let outcome = {
+        let mut rng = rand::rng();
+        game::conquer(
+            &ctx.data().store,
+            &user_id,
+            territory.as_deref().unwrap_or(""),
+            now_unix(),
+            &mut rng,
+        )?
+    };
+    let reply = match outcome {
+        ConquerOutcome::Conquered { territory, area, soldier_cost, .. } => {
+            format!("🏹 **{territory} conquered!** +{area} km² (⚔️ {soldier_cost} soldiers)")
+        }
+        ConquerOutcome::Repelled { territory, lost_soldiers, .. } => format!(
+            "🛡️ The defenders of **{territory}** repelled your invasion! Lost {lost_soldiers} soldiers."
+        ),
+        ConquerOutcome::MissingName => "Usage: `.conquer <territory>`".to_string(),
+        ConquerOutcome::UnknownTerritory { query } => format!("❌ Unknown country: `{query}`."),
+        ConquerOutcome::AlreadyOwnedByYou { territory } => {
+            format!("❌ You already own **{territory}**.")
+        }
+        ConquerOutcome::AlreadyOwned { territory, owner_name } => {
+            format!("❌ **{territory}** is already owned by **{owner_name}**.")
+        }
+        ConquerOutcome::OverseasNoNavy { territory } => {
+            format!("❌ **{territory}** is overseas! You need a navy to expand there.")
+        }
+        ConquerOutcome::CannotAfford { territory, cost, soldier_cost } => format!(
+            "❌ Cannot afford **{territory}**: 🪙 {} · 🌾 {} · 🪵 {} · 🪨 {} · ⚔️ {}",
+            cost.gold, cost.food, cost.wood, cost.stone, soldier_cost
+        ),
+        ConquerOutcome::NotEnoughSoldiers { territory, needed, have } => format!(
+            "❌ You need at least {needed} soldiers to claim **{territory}**! You have {have}."
+        ),
+        ConquerOutcome::NoCivilization => "❌ You need a civilization first! Use `.start`.".to_string(),
+    };
+    ctx.say(reply).await?;
+    Ok(())
+}
+
+fn seed_demo(store: &Store) -> Result<()> {
     let mut france = Civilization::new("Napoleonic France");
     france.discord_username = Some("pen".to_string());
     france.resources.gold = 12_400;
@@ -160,7 +381,7 @@ fn seed_demo(store: &SqliteStore) -> Result<()> {
 
 fn selftest() -> Result<()> {
     println!("🧱 nationbot-rs selftest (temp in-memory DB, no Discord)");
-    let store = SqliteStore::in_memory()?;
+    let store = Store::Sqlite(SqliteStore::in_memory()?);
     seed_demo(&store)?;
     let now = now_unix();
 
@@ -191,7 +412,7 @@ fn selftest() -> Result<()> {
 
 fn bench() -> Result<()> {
     println!("🧱 nationbot-rs local micro-benchmark (SQLite :memory:, no Discord/network)");
-    let store = SqliteStore::in_memory()?;
+    let store = Store::Sqlite(SqliteStore::in_memory()?);
     for i in 0..100 {
         let mut civ = Civilization::new(&format!("Nation {i}"));
         civ.resources.gold = 1_000 + i * 37;
@@ -252,34 +473,14 @@ fn exec_mode(args: &[String]) -> i32 {
             return 1;
         }
     };
-    // DB: local SQLite shared with the Python bot. Turso remote store is
-    // not implemented yet — say so as a fallback-safe infra error rather
-    // than silently opening an empty local file.
-    let sqlite_path = std::env::var("SQLITE_DATABASE_PATH")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .or_else(|| std::env::var("DATABASE_PATH").ok().filter(|v| !v.trim().is_empty()));
-    let Some(db_path) = sqlite_path else {
-        let kind = if std::env::var("TURSO_DATABASE_URL").is_ok() {
-            "turso_not_implemented"
-        } else {
-            "no_database_configured"
-        };
-        print(&ExecResponse::infra_error(
-            kind,
-            "Rust engine needs SQLITE_DATABASE_PATH/DATABASE_PATH pointing at the \
-             shared SQLite database (Turso remote store not implemented yet)."
-                .to_string(),
-        ));
-        return 1;
-    };
-    let store = match SqliteStore::open(&db_path) {
+    // DB: Turso remote when both TURSO_* vars are set, else the shared
+    // SQLite file. No default file here — opening an empty local DB
+    // would silently diverge from the Python bot, so a missing/partial
+    // config is a fallback-safe infra error instead.
+    let store = match Store::from_env() {
         Ok(s) => s,
         Err(e) => {
-            print(&ExecResponse::infra_error(
-                "database_open_failed",
-                format!("Could not open shared database: {e}"),
-            ));
+            print(&ExecResponse::infra_error("no_database_configured", e));
             return 1;
         }
     };
@@ -288,7 +489,7 @@ fn exec_mode(args: &[String]) -> i32 {
         &store,
         &parsed.command,
         &parsed.user_id,
-        parsed.target_id.as_deref(),
+        &parsed.ctx,
         now_unix(),
         &mut rng,
     ) {
@@ -310,16 +511,20 @@ fn exec_mode(args: &[String]) -> i32 {
 
 fn print_help() {
     println!(
-        "nationbot-rs — NationBot Rust prototype\n\n\
+        "nationbot-rs — NationBot Rust engine\n\n\
          USAGE:\n  nationbot-rs             run Discord bot (DISCORD_TOKEN required)\n\
          \x20 nationbot-rs --selftest  seed temp DB and run core ops\n\
          \x20 nationbot-rs --bench     local micro-benchmarks\n\
          \x20 nationbot-rs --exec <cmd> --user-id <id> [--target-id <id>]\n\
+         \x20                          [--args-json '<json array>'] [--username <name>]\n\
          \x20                          run one command, print JSON (Rust-mode routing)\n\
          \x20 nationbot-rs --help      this text\n\n\
+         ROUTED COMMANDS: status gather leaderboard lb map attack start daily\n\
+         \x20 census tax overview conquer\n\n\
          ENV:\n  DISCORD_TOKEN       bot token (never commit it)\n\
-         \x20 DATABASE_PATH       SQLite file (default: nationbot.db)\n\
-         \x20 TURSO_DATABASE_URL / TURSO_AUTH_TOKEN  detected, remote store TODO (see rust/README.md)"
+         \x20 TURSO_DATABASE_URL + TURSO_AUTH_TOKEN  Turso remote store (both required)\n\
+         \x20 SQLITE_DATABASE_PATH / DATABASE_PATH   shared SQLite file\n\
+         \x20 WEBSITE_URL         base for .overview page links"
     );
 }
 
@@ -342,31 +547,40 @@ async fn main() -> Result<()> {
         None => {}
     }
 
-    if std::env::var("TURSO_DATABASE_URL").is_ok() {
-        eprintln!(
-            "note: TURSO_DATABASE_URL is set, but the Turso remote store is not \
-             implemented in this prototype yet (see rust/README.md). Falling back \
-             to local SQLite."
-        );
-    }
     let token = match std::env::var("DISCORD_TOKEN") {
         Ok(t) if !t.trim().is_empty() => t,
         _ => {
             eprintln!(
                 "DISCORD_TOKEN is not set, so the bot cannot connect to Discord.\n\
                  Try `nationbot-rs --selftest` to see the core game ops locally, \
-                 or set DISCORD_TOKEN (and DATABASE_PATH) to run the bot."
+                 or set DISCORD_TOKEN to run the bot."
             );
             std::process::exit(1);
         }
     };
-    let db_path = std::env::var("DATABASE_PATH").unwrap_or_else(|_| "nationbot.db".to_string());
-    let store = Arc::new(SqliteStore::open(&db_path)?);
-    println!("🧱 nationbot-rs starting (database: {db_path})");
+    // Bot mode defaults to a local file when nothing is configured
+    // (standalone Rust bot); exec mode never does (see exec_mode).
+    let store = match Store::from_env() {
+        Ok(s) => Arc::new(s),
+        Err(_) => Arc::new(Store::Sqlite(SqliteStore::open("nationbot.db")?)),
+    };
+    println!("🧱 nationbot-rs starting (database: {})", store.describe());
 
     let framework = poise::Framework::builder()
         .options(poise::FrameworkOptions {
-            commands: vec![status(), gather(), leaderboard(), map(), attack()],
+            commands: vec![
+                status(),
+                gather(),
+                leaderboard(),
+                map(),
+                attack(),
+                start(),
+                daily(),
+                census(),
+                tax(),
+                overview(),
+                conquer(),
+            ],
             prefix_options: poise::PrefixFrameworkOptions {
                 prefix: Some(".".to_string()),
                 ..Default::default()
