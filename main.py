@@ -12,6 +12,7 @@ from discord.ext import commands
 
 from web.dashboard import app as flask_app
 from bot.database import Database
+from bot.async_db import AsyncDatabase, AsyncFacade
 from bot.civilization import CivilizationManager
 from bot.commands.basic import BasicCommands
 from bot.commands.economy import EconomyCommands
@@ -26,6 +27,7 @@ from bot.commands.territory import TerritoryCog
 from bot.commands.map_cog import MapCog
 from bot.commands.countryballs import CountryballCog
 from bot.commands.unions import UnionCommands
+from bot.commands.quests import QuestsCog
 from bot.events import EventManager
 from bot import config
 
@@ -59,7 +61,11 @@ class WarBot(commands.Bot):
         )
 
         self.db = Database(db_path=get_db_path())
+        # Async facades: Firestore client is blocking, so async code must
+        # go through these (worker threads) instead of bot.db directly.
+        self.adb = AsyncDatabase(self.db)
         self.civ_manager = CivilizationManager(self.db)
+        self.aciv = AsyncFacade(self.civ_manager)
         self.event_manager = EventManager(self.db)
         self.events_task = None
         self.happiness_task = None
@@ -101,13 +107,13 @@ class WarBot(commands.Bot):
         while not self.is_closed():
             try:
                 await asyncio.sleep(300)  # 5 minutes
-                civs = self.db.get_all_civilizations()
+                civs = await self.adb.get_all_civilizations()
                 for civ in civs:
                     uid = civ.get('user_id')
                     if not uid:
                         continue
                     try:
-                        self.civ_manager.apply_happiness_effects(uid)
+                        await self.aciv.apply_happiness_effects(uid)
                     except Exception as e:
                         logger.error(f"Happiness effect error for {uid}: {e}")
             except asyncio.CancelledError:
@@ -164,6 +170,8 @@ class WarBot(commands.Bot):
             logger.info("CountryballCog loaded successfully")
             await self.add_cog(UnionCommands(self))
             logger.info("UnionCommands loaded successfully")
+            await self.add_cog(QuestsCog(self))
+            logger.info("QuestsCog loaded successfully")
 
             logger.info("All command cogs loaded successfully")
             await self._auto_sync_commands()
@@ -299,18 +307,18 @@ class WarBot(commands.Bot):
     # =================================================================
     async def check_victory(self, user_id: str, ctx_or_message=None):
         """Check if a player has achieved any victory condition."""
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = await self.aciv.get_civilization(user_id)
         if not civ:
             return
 
         if civ.get("victory_achieved", False):
             return
 
-        result = self.db.check_victory(user_id)
+        result = await self.adb.check_victory(user_id)
         if not result:
             return
 
-        self.db.update_civilization(user_id, {"victory_achieved": True})
+        await self.adb.update_civilization(user_id, {"victory_achieved": True})
 
         victory_type = next(iter(result.keys()))
         victory_names = {

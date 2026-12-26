@@ -128,13 +128,13 @@ class IndustrialCog(commands.Cog):
         while not self.bot.is_closed():
             try:
                 await asyncio.sleep(300)  # 5 minutes
-                await self._apply_passive_income()
+                await asyncio.to_thread(self._apply_passive_income_sync)
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 logger.error(f"Error in passive income loop: {e}", exc_info=True)
 
-    async def _apply_passive_income(self):
+    def _apply_passive_income_sync(self):
         for user_id, data in list(self._active_revolutions.items()):
             if not data["active"] or data.get("completed", False):
                 continue

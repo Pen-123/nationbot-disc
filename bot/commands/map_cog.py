@@ -9,6 +9,7 @@ import discord
 from discord.ext import commands
 
 from bot.map_render import map_data_available, render_map_png
+from bot.views import AuthorOnlyView
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +82,23 @@ class MapCog(commands.Cog):
             json.dumps(ownership_data, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
 
+    async def render_current_map(self, force=True):
+        """Ownership -> PNG bytes, with signature cache + render dedup."""
+        ownership = await asyncio.to_thread(self.get_ownership_data, force)
+        key = self._signature(ownership)
+        png_bytes = self._map_cache.get(key)
+        if png_bytes is None:
+            async with self._map_lock:
+                ownership = await asyncio.to_thread(self.get_ownership_data, force)
+                key = self._signature(ownership)
+                png_bytes = self._map_cache.get(key)
+                if png_bytes is None:
+                    png_bytes = await asyncio.to_thread(render_map_png, ownership)
+                    self._map_cache[key] = png_bytes
+                    if len(self._map_cache) > self._map_cache_limit:
+                        self._map_cache.pop(next(iter(self._map_cache)), None)
+        return png_bytes
+
     @commands.command(name="map")
     async def show_map(self, ctx):
         if not map_data_available():
@@ -91,28 +109,43 @@ class MapCog(commands.Cog):
             )
             return
 
-        ownership = await asyncio.to_thread(self.get_ownership_data, True)
-        key = self._signature(ownership)
-        png_bytes = self._map_cache.get(key)
-
-        if png_bytes is None:
-            # Deduplicate simultaneous .map requests. Without this, 10 users
-            # spamming .map could trigger 10 renders.
-            async with self._map_lock:
-                ownership = await asyncio.to_thread(self.get_ownership_data, True)
-                key = self._signature(ownership)
-                png_bytes = self._map_cache.get(key)
-                if png_bytes is None:
-                    png_bytes = await asyncio.to_thread(render_map_png, ownership)
-                    self._map_cache[key] = png_bytes
-                    if len(self._map_cache) > self._map_cache_limit:
-                        self._map_cache.pop(next(iter(self._map_cache)), None)
-
-        await ctx.send(
+        png_bytes = await self.render_current_map(force=True)
+        view = MapRefreshView(self, ctx.author.id)
+        view.message = await ctx.send(
             "🗺️ Here's the current world map:",
             file=discord.File(BytesIO(png_bytes), filename="world_map.png"),
+            view=view,
         )
 
 
 async def setup(bot):
     await bot.add_cog(MapCog(bot))
+
+
+class MapRefreshView(AuthorOnlyView):
+    """Refresh button under .map — re-renders with fresh ownership."""
+
+    def __init__(self, cog, author_id):
+        super().__init__(author_id, timeout=300)
+        self.cog = cog
+        self._last_refresh = 0.0
+
+    @discord.ui.button(label="Refresh map", style=discord.ButtonStyle.primary,
+                       emoji="🔄")
+    async def refresh_button(self, interaction: discord.Interaction,
+                             button: discord.ui.Button):
+        now = time.monotonic()
+        if now - self._last_refresh < 10:
+            await interaction.response.send_message(
+                "⏳ Map was just refreshed — give it a few seconds.",
+                ephemeral=True)
+            return
+        self._last_refresh = now
+        await interaction.response.defer()
+        png_bytes = await self.cog.render_current_map(force=True)
+        await interaction.edit_original_response(
+            content="🗺️ Here's the current world map:",
+            attachments=[discord.File(BytesIO(png_bytes),
+                                      filename="world_map.png")],
+            view=self,
+        )

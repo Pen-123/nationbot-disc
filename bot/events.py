@@ -244,8 +244,8 @@ class EventManager:
     async def process_random_events(self, bot):
         """Process random events for all civilizations"""
         try:
-            # Get all active civilizations
-            civilizations = self.db.get_all_civilizations()
+            # Get all active civilizations (blocking Firestore -> thread)
+            civilizations = await asyncio.to_thread(self.db.get_all_civilizations)
             
             if not civilizations:
                 return
@@ -268,11 +268,14 @@ class EventManager:
                     # Apply to all civilizations
                     affected_civs = []
                     for civ in civilizations:
-                        self._apply_event_effects(civ['user_id'], event["effects"])
+                        await asyncio.to_thread(
+                            self._apply_event_effects, civ['user_id'], event["effects"])
                         affected_civs.append(civ['name'])
                         
                     # Log global event
-                    self.db.log_event(None, "global_event", event["name"], event["description"])
+                    await asyncio.to_thread(
+                        self.db.log_event, None, "global_event",
+                        event["name"], event["description"])
                     
                     # Announce globally (simplified)
                     logger.info(f"Global event triggered: {event['name']} - {len(affected_civs)} civilizations affected")
@@ -280,8 +283,11 @@ class EventManager:
                 else:
                     # Apply to random civilization
                     target_civ = random.choice(civilizations)
-                    self._apply_event_effects(target_civ['user_id'], event["effects"])
-                    self.db.log_event(target_civ['user_id'], "global_event", event["name"], event["description"])
+                    await asyncio.to_thread(
+                        self._apply_event_effects, target_civ['user_id'], event["effects"])
+                    await asyncio.to_thread(
+                        self.db.log_event, target_civ['user_id'], "global_event",
+                        event["name"], event["description"])
                     
                     # Try to notify the affected user
                     await self._notify_user_of_event(bot, target_civ['user_id'], event)
@@ -312,11 +318,13 @@ class EventManager:
             event = self._select_weighted_event(available_events)
             
             if event:
-                # Apply effects
-                self._apply_event_effects(user_id, event["effects"])
-                
+                # Apply effects (blocking Firestore -> thread)
+                await asyncio.to_thread(self._apply_event_effects, user_id, event["effects"])
+
                 # Log event
-                self.db.log_event(user_id, "random_event", event["name"], event["description"])
+                await asyncio.to_thread(
+                    self.db.log_event, user_id, "random_event",
+                    event["name"], event["description"])
                 
                 # Notify user
                 await self._notify_user_of_event(bot, user_id, event)
@@ -464,8 +472,10 @@ class EventManager:
                 return False
                 
             # Apply event
-            self._apply_event_effects(user_id, target_event["effects"])
-            self.db.log_event(user_id, "manual_event", target_event["name"], target_event["description"])
+            await asyncio.to_thread(self._apply_event_effects, user_id, target_event["effects"])
+            await asyncio.to_thread(
+                self.db.log_event, user_id, "manual_event",
+                target_event["name"], target_event["description"])
             
             # Notify user
             await self._notify_user_of_event(bot, user_id, target_event)

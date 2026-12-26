@@ -476,7 +476,7 @@ class CountryballCog(commands.Cog):
             await ctx.send("❌ Territory system not available (TerritoryCog is not loaded).")
             return
 
-        ok, msg = self._check_cooldown(ctx, "openpacks")
+        ok, msg = await asyncio.to_thread(self._check_cooldown, ctx, "openpacks")
         if not ok:
             await ctx.send(msg)
             return
@@ -522,7 +522,7 @@ class CountryballCog(commands.Cog):
             await ctx.send("❌ Territory system not available (TerritoryCog is not loaded).")
             return
 
-        ok, msg = self._check_cooldown(ctx, "evolve")
+        ok, msg = await asyncio.to_thread(self._check_cooldown, ctx, "evolve")
         if not ok:
             await ctx.send(msg)
             return
@@ -550,7 +550,7 @@ class CountryballCog(commands.Cog):
     @commands.command(name='packs')
     async def packs_list(self, ctx):
         user_id = str(ctx.author.id)
-        ok, msg = self._check_cooldown(ctx, "packs")
+        ok, msg = await asyncio.to_thread(self._check_cooldown, ctx, "packs")
         if not ok:
             await ctx.send(msg)
             return
@@ -608,7 +608,7 @@ class CountryballCog(commands.Cog):
     @app_commands.describe(ball_name="Name of the countryball to activate")
     async def activate_manager(self, ctx, *, ball_name: str):
         user_id = str(ctx.author.id)
-        ok, msg = self._check_cooldown(ctx, "activate")
+        ok, msg = await asyncio.to_thread(self._check_cooldown, ctx, "activate")
         if not ok:
             await ctx.send(msg)
             return
@@ -637,7 +637,7 @@ class CountryballCog(commands.Cog):
     @app_commands.describe(ball_name="Name of the countryball to deactivate")
     async def deactivate_manager(self, ctx, *, ball_name: str):
         user_id = str(ctx.author.id)
-        ok, msg = self._check_cooldown(ctx, "deactivate")
+        ok, msg = await asyncio.to_thread(self._check_cooldown, ctx, "deactivate")
         if not ok:
             await ctx.send(msg)
             return
@@ -663,7 +663,7 @@ class CountryballCog(commands.Cog):
     @commands.command(name='synergies')
     async def show_synergies(self, ctx):
         user_id = str(ctx.author.id)
-        ok, msg = self._check_cooldown(ctx, "synergies")
+        ok, msg = await asyncio.to_thread(self._check_cooldown, ctx, "synergies")
         if not ok:
             await ctx.send(msg)
             return

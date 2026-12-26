@@ -319,7 +319,7 @@ class EconomyCog(commands.Cog):
                             continue
                         miner_count = sum(1 for i in items if i == "crypto_miner")
                         if miner_count > 0:
-                            self.manager.add_gold(suid, config.EXTRACONOMY["crypto_miner_income"] * miner_count)
+                            await asyncio.to_thread(self.manager.add_gold, suid, config.EXTRACONOMY["crypto_miner_income"] * miner_count)
                 except Exception:
                     logger.exception("crypto miner loop error")
         except asyncio.CancelledError:
@@ -348,12 +348,12 @@ class EconomyCog(commands.Cog):
                                 if now - last >= interval:
                                     payout = random.randint(config.EXTRACONOMY["product_messenger_viral_payout_min"],
                                                             config.EXTRACONOMY["product_messenger_viral_payout_max"])
-                                    self.manager.add_gold(suid, payout)
+                                    await asyncio.to_thread(self.manager.add_gold, suid, payout)
                                     self.product_last_pay.setdefault(suid, {})["messenger"] = now
                             else:
                                 interval = config.EXTRACONOMY["product_messenger_base_interval"]
                                 if now - last >= interval:
-                                    self.manager.add_gold(suid, config.EXTRACONOMY["product_messenger_base_payout"])
+                                    await asyncio.to_thread(self.manager.add_gold, suid, config.EXTRACONOMY["product_messenger_base_payout"])
                                     self.product_last_pay.setdefault(suid, {})["messenger"] = now
                 except Exception:
                     logger.exception("product income loop error")
@@ -374,7 +374,7 @@ class EconomyCog(commands.Cog):
                     if proj == "website":
                         payout = random.randint(config.EXTRACONOMY["coding_projects"]["website"]["reward_min"],
                                                 config.EXTRACONOMY["coding_projects"]["website"]["reward_max"])
-                        self.manager.add_gold(suid, payout)
+                        await asyncio.to_thread(self.manager.add_gold, suid, payout)
                     elif proj == "virus":
                         risk = config.EXTRACONOMY["coding_projects"]["virus"]["risk"]
                         if random.random() < risk:
@@ -382,14 +382,14 @@ class EconomyCog(commands.Cog):
                         else:
                             payout = random.randint(config.EXTRACONOMY["coding_projects"]["virus"]["reward_min"],
                                                     config.EXTRACONOMY["coding_projects"]["virus"]["reward_max"])
-                            self.manager.add_gold(suid, payout)
+                            await asyncio.to_thread(self.manager.add_gold, suid, payout)
                     elif proj == "messenger":
-                        prods = self.manager.get_products(suid)
+                        prods = await asyncio.to_thread(self.manager.get_products, suid)
                         if random.random() < config.EXTRACONOMY["coding_projects"]["messenger"]["viral_chance"]:
                             prods["messenger"] = "viral"
                         else:
                             prods["messenger"] = "flop"
-                        self.manager.update_products(suid, prods)
+                        await asyncio.to_thread(self.manager.update_products, suid, prods)
                     self.coding_tasks.pop(suid, None)
         except asyncio.CancelledError:
             return

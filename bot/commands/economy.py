@@ -26,13 +26,13 @@ def check_cooldown_decorator(command_name: str):
     def decorator(func):
         @wraps(func)
         async def wrapper(self, ctx, *args, **kwargs):
-            if self.db.get_testing_mode():
+            if await asyncio.to_thread(self.db.get_testing_mode):
                 return await func(self, ctx, *args, **kwargs)
             minutes = config.COOLDOWNS.get(command_name, 0)
             if minutes <= 0:
                 return await func(self, ctx, *args, **kwargs)
             user_id = str(ctx.author.id)
-            last_used = self.db.get_command_cooldown(user_id, command_name)
+            last_used = await asyncio.to_thread(self.db.get_command_cooldown, user_id, command_name)
             if last_used:
                 cooldown_end = last_used + timedelta(minutes=minutes)
                 if datetime.utcnow() < cooldown_end:
@@ -41,7 +41,7 @@ def check_cooldown_decorator(command_name: str):
                     secs = int(remaining.total_seconds() % 60)
                     await ctx.send(f"⏳ Please wait {mins}m {secs}s before using this command again!")
                     return
-            self.db.set_command_cooldown(user_id, command_name, datetime.utcnow())
+            await asyncio.to_thread(self.db.set_command_cooldown, user_id, command_name, datetime.utcnow())
             return await func(self, ctx, *args, **kwargs)
         return wrapper
     return decorator
@@ -71,18 +71,25 @@ class EconomyCommands(commands.Cog):
         while not self.bot.is_closed():
             await asyncio.sleep(3600)
             try:
-                for civ in self.db.get_all_civilizations():
-                    corps = civ.get('corporations', [])
-                    if corps:
-                        total_income = 0
-                        for corp in corps:
-                            level = corp.get('level', 1)
-                            total_income += self._get_corp_income(civ, level)
-                        if total_income > 0:
-                            self.civ_manager.update_resources(civ['user_id'], {"gold": total_income})
-                            logger.info(f"Corporation paid {total_income} gold to {civ['user_id']}")
+                # Whole tick is blocking Firestore work: run it in a thread.
+                await asyncio.to_thread(self._corporation_tick)
             except Exception as e:
                 logger.error(f"Corporation loop error: {e}")
+
+    def _corporation_tick(self):
+        try:
+            for civ in self.db.get_all_civilizations():
+                corps = civ.get('corporations', [])
+                if corps:
+                    total_income = 0
+                    for corp in corps:
+                        level = corp.get('level', 1)
+                        total_income += self._get_corp_income(civ, level)
+                    if total_income > 0:
+                        self.civ_manager.update_resources(civ['user_id'], {"gold": total_income})
+                        logger.info(f"Corporation paid {total_income} gold to {civ['user_id']}")
+        except Exception as e:
+            logger.error(f"Corporation loop error: {e}")
 
     def _get_corp_income(self, civ: dict, level: int) -> int:
         tech = civ['military']['tech_level']
@@ -97,19 +104,25 @@ class EconomyCommands(commands.Cog):
         while not self.bot.is_closed():
             await asyncio.sleep(3600)
             try:
-                for civ in self.db.get_all_civilizations():
-                    bank = civ.get('bank', {})
-                    if bank.get('deposits', 0) > 0:
-                        tech = civ['military']['tech_level']
-                        rate = 0.005 + (tech * 0.001)
-                        interest = int(bank['deposits'] * rate)
-                        if interest > 0:
-                            bank['deposits'] += interest
-                            bank['last_interest'] = datetime.utcnow().isoformat()
-                            self.db.update_civilization(civ['user_id'], {"bank": bank})
-                            logger.info(f"Investment bank paid {interest} interest to {civ['user_id']}")
+                await asyncio.to_thread(self._investment_bank_tick)
             except Exception as e:
                 logger.error(f"Investment bank loop error: {e}")
+
+    def _investment_bank_tick(self):
+        try:
+            for civ in self.db.get_all_civilizations():
+                bank = civ.get('bank', {})
+                if bank.get('deposits', 0) > 0:
+                    tech = civ['military']['tech_level']
+                    rate = 0.005 + (tech * 0.001)
+                    interest = int(bank['deposits'] * rate)
+                    if interest > 0:
+                        bank['deposits'] += interest
+                        bank['last_interest'] = datetime.utcnow().isoformat()
+                        self.db.update_civilization(civ['user_id'], {"bank": bank})
+                        logger.info(f"Investment bank paid {interest} interest to {civ['user_id']}")
+        except Exception as e:
+            logger.error(f"Investment bank loop error: {e}")
 
     # ---------------- AI MEGAPROJECT ----------------
     async def _ai_evaluate_megaproject(self, description: str, civ: dict) -> Optional[Dict[str, Any]]:
@@ -166,7 +179,7 @@ Return ONLY valid JSON."""
     async def check_civil_war_and_proceed(self, ctx, user_id: str) -> bool:
         """Returns True if the command should proceed, False if blocked."""
         try:
-            result = self.civ_manager.check_civil_war_risk(user_id)
+            result = await self.bot.aciv.check_civil_war_risk(user_id)
             if not result:
                 return True
 
@@ -183,7 +196,7 @@ Return ONLY valid JSON."""
 
             # --- Real civil war just started ---
             state = result.get("state", {})
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = await self.bot.aciv.get_civilization(user_id)
             civ_name = civ['name'] if civ else "your nation"
             rebel_list = ", ".join(state.get("rebel_territories", [])[:5])
             embed = create_embed(

@@ -10,6 +10,7 @@ import firebase_admin
 from firebase_admin import credentials, firestore
 
 from bot import config
+from bot.cache import TTLCache
 
 logger = logging.getLogger(__name__)
 
@@ -101,12 +102,52 @@ def _parse_iso_to_utc(iso_string: str) -> Optional[datetime]:
 class Database:
     """Firestore database wrapper – complete implementation."""
 
-    def __init__(self, db_path: str = "warbot.db", database_url: str = None):
+    def __init__(self, db_path: str = "warbot.db", database_url: str = None,
+                 client=None, cache_ttl=None):
         self.db_path = db_path  # kept for compatibility (exportdb etc.)
-        if not _init_firebase():
-            raise RuntimeError("Firebase initialisation failed. Check credentials.")
-        self.client = firestore.client()
-        logger.info("Firestore database ready")
+        if client is not None:
+            # Injected client (tests / fakes): skip Firebase init entirely.
+            self.client = client
+        else:
+            if not _init_firebase():
+                raise RuntimeError("Firebase initialisation failed. Check credentials.")
+            self.client = firestore.client()
+            logger.info("Firestore database ready")
+        if cache_ttl is None:
+            try:
+                cache_ttl = float(os.getenv("BULK_CACHE_TTL", "12"))
+            except ValueError:
+                cache_ttl = 12.0
+        self._bulk_cache = TTLCache(cache_ttl)
+
+    # ---- bulk-read cache ----
+    def invalidate_bulk_cache(self, *keys):
+        """Drop cached get_all_civilizations/get_all_territories results.
+
+        Called by every write path in this class that touches those
+        collections. Direct client writes elsewhere in cogs bypass it,
+        but the short TTL bounds staleness there.
+        """
+        self._bulk_cache.invalidate(*keys)
+
+    def _run_transaction(self, fn):
+        """Run fn(transaction) atomically.
+
+        Real Firestore: @firestore.transactional handles retries.
+        Fake clients in tests may provide run_transaction(fn) instead.
+        Inside fn, reads must use ref.get(transaction=txn) and writes
+        txn.set/update/delete — never ref.set/update directly.
+        """
+        runner = getattr(self.client, "run_transaction", None)
+        if callable(runner):
+            return runner(fn)
+        transaction = self.client.transaction()
+
+        @firestore.transactional
+        def _wrapped(txn):
+            return fn(txn)
+
+        return _wrapped(transaction)
 
     # ---- Backward compatibility stubs ----
     def get_connection(self):
@@ -121,7 +162,8 @@ class Database:
             "civilizations", "territories", "alliances", "wars", "peace_offers",
             "trade_requests", "alliance_invitations", "messages", "events",
             "territory_history", "industrial_revolutions", "unions", "navy",
-            "airforce", "cards", "cooldowns"
+            "airforce", "cards", "cooldowns", "daily_quests",
+            "daily_quest_profiles"
         ]
         try:
             for collection_name in collections:
@@ -135,6 +177,7 @@ class Database:
                     batch.commit()
                     if len(docs) < 450:
                         break
+            self.invalidate_bulk_cache()
             logger.warning("FULL NEW-SEASON RESET completed")
             return True
         except Exception as e:
@@ -190,6 +233,7 @@ class Database:
                 "victory_achieved": False,
             }
             doc_ref.set(data)
+            self.invalidate_bulk_cache("civilizations")
             self.generate_card_selection(user_id, 1)
             logger.info(f"Created civilization '{name}' for {user_id} with starting Anti-Nuke Shield")
             return True
@@ -249,6 +293,7 @@ class Database:
             # Delete the civilization itself
             batch.delete(civ_ref)
             batch.commit()
+            self.invalidate_bulk_cache()
             logger.info(f"Deleted civilization and all related data (including industrial revolution) for {user_id}")
             return True
         except Exception as e:
@@ -279,8 +324,10 @@ class Database:
 
     def update_civilization(self, user_id: str, updates: Dict[str, Any]) -> bool:
         try:
+            updates = dict(updates)
             updates["last_active"] = _utc_now_iso()
             self.client.collection("civilizations").document(user_id).update(updates)
+            self.invalidate_bulk_cache("civilizations")
             return True
         except Exception as e:
             logger.error(f"update_civilization error for {user_id}: {e}")
@@ -288,72 +335,88 @@ class Database:
 
     # -------------------- TERRITORY --------------------
     def conquer_territory(self, victor_id: str, loser_id: str, territory_name: str) -> bool:
+        """Transfer a territory atomically (Firestore transaction).
+
+        Previously this read both civs + the territory, then batch-wrote:
+        two simultaneous conquests of the same province could both read
+        the old owner and the loser list could end up inconsistent with
+        the territories collection. The transaction re-reads inside the
+        atomic section and Firestore retries on contention.
+        """
+        victor_id, loser_id = str(victor_id), (str(loser_id) if loser_id else None)
         try:
-            batch = self.client.batch()
-            now = _utc_now_iso()
+            def _txn(txn):
+                victor_ref = self.client.collection("civilizations").document(victor_id)
+                victor_doc = victor_ref.get(transaction=txn)
+                if not victor_doc.exists:
+                    logger.error(f"Victor {victor_id} not found")
+                    return False
+                victor_territories = list(
+                    (victor_doc.to_dict() or {}).get("owned_territories", []))
 
-            victor_ref = self.client.collection("civilizations").document(victor_id)
-            victor_doc = victor_ref.get()
-            if not victor_doc.exists:
-                logger.error(f"Victor {victor_id} not found")
-                return False
-            victor_data = victor_doc.to_dict()
-            victor_territories = list(victor_data.get("owned_territories", []))
+                loser_ref = None
+                loser_territories = []
+                if loser_id:
+                    loser_ref = self.client.collection("civilizations").document(loser_id)
+                    loser_doc = loser_ref.get(transaction=txn)
+                    if loser_doc.exists:
+                        loser_territories = list(
+                            (loser_doc.to_dict() or {}).get("owned_territories", []))
 
-            loser_territories = []
-            if loser_id:
-                loser_ref = self.client.collection("civilizations").document(loser_id)
-                loser_doc = loser_ref.get()
-                if loser_doc.exists:
-                    loser_data = loser_doc.to_dict()
-                    loser_territories = list(loser_data.get("owned_territories", []))
+                territory_ref = self.client.collection("territories").document(territory_name)
+                terr_doc = territory_ref.get(transaction=txn)
+                prev_owner = (terr_doc.to_dict() or {}).get("owner_id") if terr_doc.exists else None
 
-            if territory_name in loser_territories:
-                loser_territories.remove(territory_name)
-            if territory_name not in victor_territories:
-                victor_territories.append(territory_name)
+                # If the territory changed hands since the caller decided
+                # loser_id, trust the territory doc: strip it from whoever
+                # actually owns it now (when that isn't the victor).
+                actual_loser_id = loser_id
+                if prev_owner and str(prev_owner) != victor_id and str(prev_owner) != loser_id:
+                    actual_loser_id = str(prev_owner)
+                    loser_ref = self.client.collection("civilizations").document(actual_loser_id)
+                    loser_doc = loser_ref.get(transaction=txn)
+                    loser_territories = list(
+                        (loser_doc.to_dict() or {}).get("owned_territories", [])) if loser_doc.exists else []
 
-            territory_ref = self.client.collection("territories").document(territory_name)
-            terr_doc = territory_ref.get()
-            prev_owner = terr_doc.to_dict().get("owner_id") if terr_doc.exists else None
+                now = _utc_now_iso()
+                if territory_name in loser_territories:
+                    loser_territories.remove(territory_name)
+                if territory_name not in victor_territories:
+                    victor_territories.append(territory_name)
 
-            batch.set(territory_ref, {
-                "owner_id": victor_id,
-                "conquered_at": now,
-                "previous_owner": prev_owner,
-            })
-
-            batch.update(victor_ref, {
-                "owned_territories": victor_territories,
-                "last_active": now,
-            })
-
-            victor_history_ref = self.client.collection("territory_history").document()
-            batch.set(victor_history_ref, {
-                "user_id": victor_id,
-                "territory_name": territory_name,
-                "action": "conquered",
-                "claimed_at": now,
-            })
-
-            if loser_id:
-                loser_ref = self.client.collection("civilizations").document(loser_id)
-                batch.update(loser_ref, {
-                    "owned_territories": loser_territories,
+                txn.set(territory_ref, {
+                    "owner_id": victor_id,
+                    "conquered_at": now,
+                    "previous_owner": prev_owner,
+                })
+                txn.update(victor_ref, {
+                    "owned_territories": victor_territories,
                     "last_active": now,
                 })
-                if territory_name not in loser_territories:
-                    loser_history_ref = self.client.collection("territory_history").document()
-                    batch.set(loser_history_ref, {
-                        "user_id": loser_id,
+                txn.set(self.client.collection("territory_history").document(), {
+                    "user_id": victor_id,
+                    "territory_name": territory_name,
+                    "action": "conquered",
+                    "claimed_at": now,
+                })
+                if actual_loser_id and actual_loser_id != victor_id and loser_ref is not None:
+                    txn.update(loser_ref, {
+                        "owned_territories": loser_territories,
+                        "last_active": now,
+                    })
+                    txn.set(self.client.collection("territory_history").document(), {
+                        "user_id": actual_loser_id,
                         "territory_name": territory_name,
                         "action": "lost",
                         "claimed_at": now,
                     })
+                return True
 
-            batch.commit()
-            logger.info(f"Territory '{territory_name}': {loser_id or 'unowned'} → {victor_id}")
-            return True
+            ok = self._run_transaction(_txn)
+            if ok:
+                self.invalidate_bulk_cache()
+                logger.info(f"Territory '{territory_name}': {loser_id or 'unowned'} → {victor_id}")
+            return bool(ok)
         except Exception as e:
             logger.error(f"conquer_territory error: {e}")
             return False
@@ -369,10 +432,13 @@ class Database:
         return None
 
     def get_all_territories(self) -> Dict[str, Any]:
+        cached = self._bulk_cache.get("territories")
+        if cached is not None:
+            return cached
         result = {}
         for doc in self.client.collection("territories").stream():
             result[doc.id] = doc.to_dict()
-        return result
+        return self._bulk_cache.set("territories", result)
 
     # -------------------- NAVY --------------------
     def get_navy(self, user_id: str) -> Dict[str, int]:
@@ -584,6 +650,9 @@ class Database:
 
     # -------------------- BULK READS --------------------
     def get_all_civilizations(self) -> List[Dict[str, Any]]:
+        cached = self._bulk_cache.get("civilizations")
+        if cached is not None:
+            return cached
         try:
             civs = []
             for doc in self.client.collection("civilizations").stream():
@@ -595,7 +664,7 @@ class Database:
                     data.setdefault(key, {})
                 civs.append(data)
             civs.sort(key=lambda x: x.get("last_active", ""), reverse=True)
-            return civs
+            return self._bulk_cache.set("civilizations", civs)
         except Exception as e:
             logger.error(f"get_all_civilizations error: {e}")
             return []
@@ -1333,6 +1402,7 @@ class Database:
         return snapshot
 
     def set_all_resources(self, resources_dict: Dict[str, Dict[str, int]]) -> bool:
+        self.invalidate_bulk_cache("civilizations")
         try:
             batch = self.client.batch()
             for uid, resources in resources_dict.items():
@@ -1488,3 +1558,164 @@ class Database:
             results["united_nations"] = True
 
         return results if results else None
+
+    # -------------------- TRANSACTIONAL TRADE --------------------
+    def execute_trade(self, trade_id, proposer_id, target_id,
+                      offer_resource, offer_amount,
+                      request_resource, request_amount):
+        """Atomically swap resources for an accepted trade proposal.
+
+        Re-reads both civs and the proposal inside one transaction and
+        re-checks balances there, so a double-accept (or spending the
+        offered gold between proposal and accept) cannot dupe resources.
+        Returns (ok, reason) where reason is None on success, else one of
+        'gone', 'proposer_broke', 'target_broke', 'error'. The proposal
+        doc is deleted in the same transaction on success, and also when
+        a side can no longer afford it (matching previous behaviour).
+        """
+        proposer_id, target_id = str(proposer_id), str(target_id)
+        try:
+            def _txn(txn):
+                trade_ref = self.client.collection("trade_proposals").document(str(trade_id))
+                trade_doc = trade_ref.get(transaction=txn)
+                if not trade_doc.exists:
+                    return (False, "gone")
+                proposer_ref = self.client.collection("civilizations").document(proposer_id)
+                target_ref = self.client.collection("civilizations").document(target_id)
+                proposer_doc = proposer_ref.get(transaction=txn)
+                target_doc = target_ref.get(transaction=txn)
+                if not proposer_doc.exists or not target_doc.exists:
+                    txn.delete(trade_ref)
+                    return (False, "gone")
+                proposer_res = dict((proposer_doc.to_dict() or {}).get("resources") or {})
+                target_res = dict((target_doc.to_dict() or {}).get("resources") or {})
+                if proposer_res.get(offer_resource, 0) < offer_amount:
+                    txn.delete(trade_ref)
+                    return (False, "proposer_broke")
+                if target_res.get(request_resource, 0) < request_amount:
+                    txn.delete(trade_ref)
+                    return (False, "target_broke")
+                proposer_res[offer_resource] = proposer_res.get(offer_resource, 0) - offer_amount
+                proposer_res[request_resource] = proposer_res.get(request_resource, 0) + request_amount
+                target_res[request_resource] = target_res.get(request_resource, 0) - request_amount
+                target_res[offer_resource] = target_res.get(offer_resource, 0) + offer_amount
+                now = _utc_now_iso()
+                txn.update(proposer_ref, {"resources": proposer_res, "last_active": now})
+                txn.update(target_ref, {"resources": target_res, "last_active": now})
+                txn.delete(trade_ref)
+                return (True, None)
+
+            result = self._run_transaction(_txn)
+            if result and result[0]:
+                self.invalidate_bulk_cache("civilizations")
+            return result
+        except Exception as e:
+            logger.error(f"execute_trade error: {e}")
+            return (False, "error")
+
+    # -------------------- DAILY QUESTS --------------------
+    @staticmethod
+    def _quest_doc_id(user_id, day):
+        return f"{user_id}_{day}"
+
+    def get_daily_quest_state(self, user_id, day):
+        """{"counters": {...}, "claimed": [...]} for one user/day ({}-safe)."""
+        try:
+            doc = self.client.collection("daily_quests").document(
+                self._quest_doc_id(str(user_id), day)).get()
+            if doc.exists:
+                data = doc.to_dict() or {}
+                return {"counters": data.get("counters") or {},
+                        "claimed": data.get("claimed") or []}
+        except Exception as e:
+            logger.error(f"get_daily_quest_state error: {e}")
+        return {"counters": {}, "claimed": []}
+
+    def get_daily_quest_profile(self, user_id):
+        try:
+            doc = self.client.collection("daily_quest_profiles").document(str(user_id)).get()
+            if doc.exists:
+                return doc.to_dict() or {}
+        except Exception as e:
+            logger.error(f"get_daily_quest_profile error: {e}")
+        return {}
+
+    def increment_daily_quest_counters(self, user_id, day, counters):
+        """Atomically bump today's quest counters (Firestore Increment)."""
+        if not counters:
+            return True
+        try:
+            ref = self.client.collection("daily_quests").document(
+                self._quest_doc_id(str(user_id), day))
+            ref.set({
+                "user_id": str(user_id),
+                "date": str(day),
+                "counters": {c: firestore.Increment(1) for c in counters},
+            }, merge=True)
+            return True
+        except Exception as e:
+            logger.error(f"increment_daily_quest_counters error: {e}")
+            return False
+
+    def claim_daily_quests(self, user_id, day, quests):
+        """Claim all completed, unclaimed quests for today, atomically.
+
+        One transaction re-reads quest state + civ + streak profile,
+        grants rewards (+ streak bonus on first claim of the day), and
+        marks quests claimed — double-clicking the claim button or
+        racing .questclaim cannot pay twice.
+        Returns {"claimed": [ids], "reward": {...}, "streak": int,
+        "streak_bonus": int} or None if the civ doesn't exist.
+        """
+        from bot.quests import evaluate_claims, next_streak
+        user_id, day = str(user_id), str(day)
+        try:
+            def _txn(txn):
+                quest_ref = self.client.collection("daily_quests").document(
+                    self._quest_doc_id(user_id, day))
+                civ_ref = self.client.collection("civilizations").document(user_id)
+                profile_ref = self.client.collection("daily_quest_profiles").document(user_id)
+                quest_doc = quest_ref.get(transaction=txn)
+                civ_doc = civ_ref.get(transaction=txn)
+                profile_doc = profile_ref.get(transaction=txn)
+                if not civ_doc.exists:
+                    return None
+                state = (quest_doc.to_dict() or {}) if quest_doc.exists else {}
+                state = {"counters": state.get("counters") or {},
+                         "claimed": state.get("claimed") or []}
+                claimable, reward = evaluate_claims(state, quests)
+                profile = (profile_doc.to_dict() or {}) if profile_doc.exists else {}
+                if not claimable:
+                    return {"claimed": [], "reward": {},
+                            "streak": int(profile.get("streak", 0)),
+                            "streak_bonus": 0}
+                streak, bonus = next_streak(profile, day)
+                if bonus:
+                    reward["gold"] = reward.get("gold", 0) + bonus
+                civ_data = civ_doc.to_dict() or {}
+                resources = dict(civ_data.get("resources") or {})
+                for resource, amount in reward.items():
+                    resources[resource] = resources.get(resource, 0) + amount
+                now = _utc_now_iso()
+                txn.update(civ_ref, {"resources": resources, "last_active": now})
+                txn.set(quest_ref, {
+                    "user_id": user_id,
+                    "date": day,
+                    "counters": state["counters"],
+                    "claimed": state["claimed"] + claimable,
+                }, merge=True)
+                txn.set(profile_ref, {
+                    "streak": streak,
+                    "last_claim_date": day,
+                    "total_claimed": int(profile.get("total_claimed", 0)) + len(claimable),
+                }, merge=True)
+                return {"claimed": claimable, "reward": reward,
+                        "streak": streak, "streak_bonus": bonus}
+
+            result = self._run_transaction(_txn)
+            if result and result.get("claimed"):
+                self.invalidate_bulk_cache("civilizations")
+            return result
+        except Exception as e:
+            logger.error(f"claim_daily_quests error: {e}")
+            return None

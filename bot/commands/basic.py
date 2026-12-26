@@ -12,6 +12,7 @@ from discord.ext import commands
 from discord import app_commands
 from bot.utils import format_number, get_ascii_art, create_embed
 from bot import config
+from bot.views import AuthorOnlyView, ConfirmView
 
 # Import subregion data from territory.py
 from bot.commands.territory import PROVINCES, SUBREGION_TO_CONTINENT, SUBREGION_DATA, ALL_SUBREGIONS, FORBIDDEN_START_PROVINCES
@@ -20,6 +21,78 @@ logger = logging.getLogger(__name__)
 
 MAX_CONVERSATION_HISTORY = 100
 CONVERSATION_TIMEOUT = 1800
+
+
+# =====================================================================
+# WARHELP EMBEDS + SELECT MENU
+# =====================================================================
+def _chunk_lines(lines, limit=1000):
+    chunks, current = [], ""
+    for line in lines:
+        if current and len(current) + len(line) + 1 > limit:
+            chunks.append(current)
+            current = line
+        else:
+            current = (current + "\n" + line) if current else line
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def help_overview_embed(categories):
+    embed = discord.Embed(
+        title="🤖 NationBot – Command Categories",
+        description="Pick a category from the menu below, or use "
+                    "`.warhelp <category>`.",
+        color=discord.Color.blue(),
+    )
+    lines = [f"**{d['name']}** – *{d['description']}*"
+             for d in categories.values()]
+    for i, chunk in enumerate(_chunk_lines(lines), 1):
+        embed.add_field(name="Categories" if i == 1 else f"Categories (Part {i})",
+                        value=chunk, inline=False)
+    embed.set_footer(text="Example: .warhelp military")
+    return embed
+
+
+def help_category_embeds(cat):
+    lines = [f"`{cmd}` – {desc}" for cmd, desc in cat["commands"].items()]
+    chunks = _chunk_lines(lines)
+    embeds = []
+    for i, chunk in enumerate(chunks, 1):
+        title = cat["name"] if len(chunks) == 1 else f"{cat['name']} (Part {i})"
+        embed = discord.Embed(title=title, description=f"*{cat['description']}*",
+                              color=discord.Color.green())
+        embed.add_field(name="Commands", value=chunk, inline=False)
+        embed.set_footer(text="Use .warhelp for categories")
+        embeds.append(embed)
+    return embeds
+
+
+class HelpView(AuthorOnlyView):
+    """Category select menu for .warhelp."""
+
+    def __init__(self, author_id, categories):
+        super().__init__(author_id, timeout=180)
+        self.categories = categories
+        select = discord.ui.Select(
+            placeholder="Choose a command category…",
+            options=[
+                discord.SelectOption(label=data["name"][:100], value=key,
+                                     description=data["description"][:100])
+                for key, data in categories.items()
+            ],
+        )
+        select.callback = self._on_select
+        self.add_item(select)
+
+    async def _on_select(self, interaction: discord.Interaction):
+        key = interaction.data["values"][0]
+        embeds = help_category_embeds(self.categories[key])
+        await interaction.response.edit_message(embed=embeds[0], view=self)
+        for extra in embeds[1:]:
+            await interaction.followup.send(embed=extra)
+
 
 
 class BasicCommands(commands.Cog):
@@ -88,7 +161,7 @@ class BasicCommands(commands.Cog):
     @commands.command(name='reset')
     async def reset_civilization(self, ctx):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = await self.bot.aciv.get_civilization(user_id)
         if not civ:
             await ctx.send("❌ You don't have a civilization to reset!")
             return
@@ -104,19 +177,18 @@ class BasicCommands(commands.Cog):
         )
         embed.add_field(
             name="Confirmation Required:",
-            value="Type `CONFIRM RESET` exactly as shown to reset your civilization.",
+            value="Press **Reset my civilization** below within 60 seconds.",
             inline=False
         )
         embed.set_footer(text="This action cannot be reversed!")
-        await ctx.send(embed=embed)
-
-        def check(m):
-            return m.author.id == ctx.author.id and m.channel.id == ctx.channel.id
-
+        view = ConfirmView(ctx.author.id, timeout=60,
+                           confirm_label="Reset my civilization",
+                           cancel_label="Keep it")
+        view.message = await ctx.send(embed=embed, view=view)
+        await view.wait()
         try:
-            msg = await self.bot.wait_for('message', timeout=30.0, check=check)
-            if msg.content == "CONFIRM RESET":
-                if self.civ_manager.reset_civilization(user_id):
+            if view.confirmed:
+                if await self.bot.aciv.reset_civilization(user_id):
                     if user_id in self.saved_chats:
                         self.saved_chats.remove(user_id)
                     if user_id in self.conversations:
@@ -138,8 +210,9 @@ class BasicCommands(commands.Cog):
                     await ctx.send("❌ Failed to reset civilization. Please try again later.")
             else:
                 await ctx.send("🛑 Reset cancelled. Your civilization is safe.")
-        except asyncio.TimeoutError:
-            await ctx.send("🕒 Reset confirmation timed out. Your civilization is safe.")
+        except Exception:
+            logger.exception("Reset failed")
+            await ctx.send("❌ Failed to reset civilization. Please try again later.")
 
     # =================================================================
     # SAVED CHAT
@@ -524,7 +597,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                 await ctx.send("🛑 New-season reset cancelled.")
                 return
 
-            if not self.db.full_reset():
+            if not await self.bot.adb.full_reset():
                 await ctx.send("❌ Full reset failed. Check the bot logs for the database error.")
                 return
 
@@ -543,7 +616,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
     async def country_overview(self, ctx):
         """Create/open the public AI country overview page."""
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id, force=True)
+        civ = await self.bot.aciv.get_civilization(user_id, force=True)
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use .start <name>")
             return
@@ -584,6 +657,8 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                     "sv": "Start a saved chat with the AI (no timeout)",
                     "svc": "Close and delete your saved chat",
                     "victory": "Check your progress toward victory conditions",
+                    "quests": "View today's daily quests and progress",
+                    "questclaim": "Claim rewards for completed daily quests",
                     "warhelp": "Show this help menu",
                     "updates": "Show the roadmap and update log"
                 }
@@ -761,32 +836,9 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
         }
 
         if category is None:
-            embed = discord.Embed(
-                title="🤖 NationBot – Command Categories",
-                description="Use `.warhelp <category>` to see commands in that category.\nAvailable categories:",
-                color=discord.Color.blue()
-            )
-            category_text = []
-            for key, data in categories.items():
-                category_text.append(f"**{data['name']}** – *{data['description']}*")
-            full_text = "\n".join(category_text)
-            if len(full_text) > 1024:
-                parts = []
-                current = ""
-                for line in category_text:
-                    if len(current) + len(line) + 1 > 1024:
-                        parts.append(current)
-                        current = line
-                    else:
-                        current = (current + "\n" + line) if current else line
-                if current:
-                    parts.append(current)
-                for i, part in enumerate(parts, 1):
-                    embed.add_field(name=f"Categories (Part {i})", value=part, inline=False)
-            else:
-                embed.add_field(name="Categories", value=full_text, inline=False)
-            embed.set_footer(text="Example: .warhelp military")
-            await ctx.send(embed=embed)
+            view = HelpView(ctx.author.id, categories)
+            view.message = await ctx.send(
+                embed=help_overview_embed(categories), view=view)
             return
 
         category_key = category.lower()
@@ -794,38 +846,11 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             await ctx.send(f"❌ Unknown category `{category}`. Use `.warhelp` to see all categories.")
             return
 
-        cat = categories[category_key]
-        cmd_list = []
-        for cmd, desc in cat["commands"].items():
-            cmd_list.append(f"`{cmd}` – {desc}")
-
-        if len(cmd_list) > 25:
-            chunks = [cmd_list[i:i+25] for i in range(0, len(cmd_list), 25)]
-            for i, chunk in enumerate(chunks, 1):
-                embed = discord.Embed(
-                    title=f"{cat['name']} (Part {i})",
-                    description=f"*{cat['description']}*",
-                    color=discord.Color.green()
-                )
-                value = "\n".join(chunk)
-                if len(value) > 1024:
-                    value = value[:1021] + "..."
-                embed.add_field(name="Commands", value=value, inline=False)
-                embed.set_footer(text=f"Page {i}/{len(chunks)}")
-                await ctx.send(embed=embed)
-            return
-
-        embed = discord.Embed(
-            title=f"{cat['name']}",
-            description=f"*{cat['description']}*",
-            color=discord.Color.green()
-        )
-        value = "\n".join(cmd_list)
-        if len(value) > 1024:
-            value = value[:1021] + "..."
-        embed.add_field(name="Commands", value=value, inline=False)
-        embed.set_footer(text="Use .warhelp for categories")
-        await ctx.send(embed=embed)
+        view = HelpView(ctx.author.id, categories)
+        embeds = help_category_embeds(categories[category_key])
+        view.message = await ctx.send(embed=embeds[0], view=view)
+        for extra in embeds[1:]:
+            await ctx.send(embed=extra)
 
     # =================================================================
     # UPDATES

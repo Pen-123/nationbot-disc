@@ -137,10 +137,10 @@ class DiplomacyCommands(commands.Cog):
         if not target_civ:
             await self._respond(ctx, content="❌ Target user doesn't have a civilization!")
             return
-        if self._check_war(user_id, target_id):
+        if await asyncio.to_thread(self._check_war, user_id, target_id):
             await self._respond(ctx, content="❌ You cannot ally with someone you're at war with!")
             return
-        if self._are_allied(user_id, target_id):
+        if await asyncio.to_thread(self._are_allied, user_id, target_id):
             await self._respond(ctx, content="❌ You're already in an alliance together!")
             return
         alliance_id = str(random.randint(100000, 999999))
@@ -275,7 +275,7 @@ class DiplomacyCommands(commands.Cog):
         if not self.civ_manager.can_afford(user_id, {resource_type: amount}):
             await self._respond(ctx, content=f"❌ You don't have {amount} {resource_type}!")
             return
-        is_allied = self._are_allied(user_id, target_id)
+        is_allied = await asyncio.to_thread(self._are_allied, user_id, target_id)
         efficiency = 0.95 if is_allied else 0.9
         received = int(amount * efficiency)
         self.civ_manager.spend_resources(user_id, {resource_type: amount})
@@ -360,28 +360,34 @@ class DiplomacyCommands(commands.Cog):
             await self._respond(ctx, content="Usage: `.accepttrade <id>`")
             return
         user_id = str(ctx.author.id)
-        trade = self.db.get_trade_proposal(trade_id)
+        trade = await self.bot.adb.get_trade_proposal(trade_id)
         if not trade:
             await self._respond(ctx, content="❌ Invalid or expired trade ID!")
             return
         if user_id != trade["target_id"]:
             await self._respond(ctx, content="❌ Not for you!")
             return
-        if not self.civ_manager.can_afford(trade["proposer_id"], {trade["offer_resource"]: trade["offer_amount"]}):
-            await self._respond(ctx, content="❌ Proposer no longer has the offered resources!")
-            self.db.delete_trade_proposal(trade_id)
+        # One Firestore transaction: re-checks both balances and swaps
+        # atomically, so double-accepts can't dupe resources.
+        ok, reason = await self.bot.adb.execute_trade(
+            trade_id, trade["proposer_id"], user_id,
+            trade["offer_resource"], trade["offer_amount"],
+            trade["request_resource"], trade["request_amount"],
+        )
+        if not ok:
+            messages = {
+                "gone": "❌ Invalid or expired trade ID!",
+                "proposer_broke": "❌ Proposer no longer has the offered resources!",
+                "target_broke": "❌ You no longer have the requested resources!",
+            }
+            await self._respond(
+                ctx, content=messages.get(reason, "❌ Trade failed. Try again."))
             return
-        if not self.civ_manager.can_afford(user_id, {trade["request_resource"]: trade["request_amount"]}):
-            await self._respond(ctx, content="❌ You no longer have the requested resources!")
-            self.db.delete_trade_proposal(trade_id)
-            return
-        self.civ_manager.spend_resources(trade["proposer_id"], {trade["offer_resource"]: trade["offer_amount"]})
-        self.civ_manager.update_resources(trade["proposer_id"], {trade["request_resource"]: trade["request_amount"]})
-        self.civ_manager.spend_resources(user_id, {trade["request_resource"]: trade["request_amount"]})
-        self.civ_manager.update_resources(user_id, {trade["offer_resource"]: trade["offer_amount"]})
+        # Cached civ copies are stale after the transactional swap.
+        self.civ_manager._invalidate_civ(str(trade["proposer_id"]))
+        self.civ_manager._invalidate_civ(user_id)
         await ctx.send(f"<@{trade['proposer_id']}> 💰 **Trade Accepted!**")
         await self._respond(ctx, content="💰 **Trade Accepted!**")
-        self.db.delete_trade_proposal(trade_id)
 
     @commands.hybrid_command(name='rejecttrade')
     @app_commands.describe(trade_id="Pending trade ID")
@@ -548,7 +554,7 @@ class DiplomacyCommands(commands.Cog):
         if not target_civ:
             await self._respond(ctx, content="❌ Target has no civilization!")
             return
-        if not self._check_war(user_id, target_id):
+        if not await asyncio.to_thread(self._check_war, user_id, target_id):
             await self._respond(ctx, content="❌ You're not at war with them!")
             return
         existing = self.db.get_peace_offers(user_id)
@@ -599,7 +605,7 @@ class DiplomacyCommands(commands.Cog):
         if not target_civ:
             await self._respond(ctx, content="❌ Target has no civilization!")
             return
-        if not self._check_war(user_id, target_id):
+        if not await asyncio.to_thread(self._check_war, user_id, target_id):
             await self._respond(ctx, content="❌ You're not at war with them!")
             return
 
@@ -914,7 +920,7 @@ class DiplomacyCommands(commands.Cog):
         if not target_civ:
             await self._respond(ctx, content="❌ Target has no civilization!")
             return
-        if not self._check_war(user_id, target_id):
+        if not await asyncio.to_thread(self._check_war, user_id, target_id):
             await self._respond(ctx, content="❌ You're not at war with them!")
             return
         active = self.db.get_active_ceasefire(user_id, target_id)

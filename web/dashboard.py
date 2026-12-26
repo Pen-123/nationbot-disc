@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import logging
+import copy
 import hashlib
 import re
 import secrets
@@ -60,6 +61,12 @@ def initialize_services():
 # In-memory cache for the rendered map PNG (bytes, keyed by ownership hash)
 _MAP_CACHE = {"key": None, "png": None, "ts": 0.0}
 CACHE_TTL = int(os.getenv("MAP_CACHE_TTL", "15"))  # seconds
+
+# Dashboard stats are expensive (full civ scan + wars + alliances +
+# 1000 events). Cache the computed dict; bulk civ reads are also cached
+# inside Database, but this avoids the other collections entirely.
+_STATS_CACHE = {"value": None, "ts": 0.0}
+STATS_CACHE_TTL = int(os.getenv("STATS_CACHE_TTL", "30"))  # seconds
 
 
 @app.route('/')
@@ -347,7 +354,18 @@ def health_check():
 
 
 def get_dashboard_stats():
-    """Get overall dashboard statistics using Firestore."""
+    """Get overall dashboard statistics using Firestore (30s cache)."""
+    now = time.monotonic()
+    if (_STATS_CACHE["value"] is not None
+            and now - _STATS_CACHE["ts"] < STATS_CACHE_TTL):
+        return copy.deepcopy(_STATS_CACHE["value"])
+    stats = _compute_dashboard_stats()
+    if stats.get("total_civilizations") or _STATS_CACHE["value"] is None:
+        _STATS_CACHE.update(value=copy.deepcopy(stats), ts=now)
+    return stats
+
+
+def _compute_dashboard_stats():
     try:
         if db is None:
             initialize_services()

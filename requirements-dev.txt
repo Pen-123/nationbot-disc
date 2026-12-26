@@ -1,0 +1,3 @@
+# Dev/test only — never install these on the host.
+-r requirements.txt
+pytest

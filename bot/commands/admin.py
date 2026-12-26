@@ -118,7 +118,7 @@ class AdminCommands(commands.Cog):
             await ctx.send("Usage: `.alliancecheck @user1 @user2`")
             return
         try:
-            matches = self.bot.db.find_alliances_containing_both(str(user1.id), str(user2.id))
+            matches = await self.bot.adb.find_alliances_containing_both(str(user1.id), str(user2.id))
         except Exception as e:
             await ctx.send(f"❌ Error: {e}")
             return
