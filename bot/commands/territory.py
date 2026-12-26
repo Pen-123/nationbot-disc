@@ -641,7 +641,7 @@ class TerritoryCog(commands.Cog):
     @commands.command(name='territories')
     async def list_territories(self, ctx):
         user_id = str(ctx.author.id)
-        owned = self._get_owned_provinces(user_id)
+        owned = (await asyncio.to_thread(self._get_owned_provinces, user_id))
         if not owned:
             await ctx.send("🌍 You don't own any provinces yet! Use `.expand` to claim your first.")
             return
@@ -654,7 +654,7 @@ class TerritoryCog(commands.Cog):
         embed.add_field(name="Total Land", value=f"{total_area:,.0f} km²", inline=True)
 
         # Civil war state
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         cw = (civ or {}).get('civil_war') or {}
         if cw.get('active'):
             embed.add_field(
@@ -678,7 +678,7 @@ class TerritoryCog(commands.Cog):
 
     @commands.command(name='states')
     async def list_all_states(self, ctx, country: str = None):
-        territories = self.db.get_all_territories()
+        territories = (await self.bot.adb.get_all_territories())
         if country:
             if country not in ALL_PROVINCES:
                 matches = [p for p in ALL_PROVINCES if country.lower() in p.lower()]
@@ -689,7 +689,7 @@ class TerritoryCog(commands.Cog):
             owner_id = territories.get(country, {}).get("owner_id")
             area = self.province_areas.get(country, 1000)
             if owner_id:
-                civ = self.civ_manager.get_civilization(owner_id)
+                civ = (await self.bot.aciv.get_civilization(owner_id))
                 owner_name = civ['name'] if civ else "Unknown"
                 await ctx.send(f"**{country}** ({area:,.0f} km²) is owned by **{owner_name}**.")
             else:
@@ -701,7 +701,7 @@ class TerritoryCog(commands.Cog):
         for province, data in territories.items():
             owner_id = data.get("owner_id")
             if owner_id:
-                civ = self.civ_manager.get_civilization(owner_id)
+                civ = (await self.bot.aciv.get_civilization(owner_id))
                 owner_name = civ['name'] if civ else "Unknown"
             else:
                 owner_name = "Unowned"
@@ -729,13 +729,13 @@ class TerritoryCog(commands.Cog):
     @app_commands.describe(country="Name of the country to expand into (e.g., 'India', 'Germany')")
     async def expand(self, ctx, *, country: str = None):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first! Use `.start`.")
             return
 
         if not country:
-            available = self._get_countries_available(user_id)
+            available = (await asyncio.to_thread(self._get_countries_available, user_id))
             if not available:
                 await ctx.send("❌ No available countries to expand into.")
                 return
@@ -778,11 +778,11 @@ class TerritoryCog(commands.Cog):
             return
 
         country = country_match
-        available = self._get_countries_available(user_id)
+        available = (await asyncio.to_thread(self._get_countries_available, user_id))
         if country not in available:
             await ctx.send(f"❌ **{country}** is not currently available for expansion.")
             return
-        owned = self._get_owned_provinces(user_id)
+        owned = (await asyncio.to_thread(self._get_owned_provinces, user_id))
         if country in owned:
             await ctx.send(f"❌ You already own **{country}**.")
             return
@@ -793,8 +793,8 @@ class TerritoryCog(commands.Cog):
             await ctx.send("❌ State has no subregion mapping. Contact admin.")
             return
 
-        is_overseas = self._is_overseas(user_id, target_subregion)
-        has_navy, has_air = self._get_navy_and_airforce(user_id)
+        is_overseas = (await asyncio.to_thread(self._is_overseas, user_id, target_subregion))
+        has_navy, has_air = (await asyncio.to_thread(self._get_navy_and_airforce, user_id))
         if is_overseas and not has_navy:
             await ctx.send(f"❌ **{target_state}** is overseas! You need a navy to expand there.")
             return
@@ -810,9 +810,7 @@ class TerritoryCog(commands.Cog):
         }
         resource_cost = {k: int(v * cost_multiplier * config.EXPANSION["resource_cost_multiplier"]) for k, v in base_cost.items()}
         soldier_cost = self._calculate_base_soldier_cost(area)
-        resource_cost, soldier_cost, reduction_reason = self._apply_expansion_reductions(
-            user_id, target_subregion, resource_cost, soldier_cost
-        )
+        resource_cost, soldier_cost, reduction_reason = (await asyncio.to_thread(self._apply_expansion_reductions, user_id, target_subregion, resource_cost, soldier_cost))
         owned_count = len(owned)
         if owned_count > 0:
             scale_factor = 1 + owned_count * 0.05
@@ -823,8 +821,8 @@ class TerritoryCog(commands.Cog):
         if random.random() < repel_chance:
             lost_resources = {k: int(v * 0.3) for k, v in resource_cost.items()}
             lost_soldiers = max(1, int(soldier_cost * 0.3))
-            self.civ_manager.spend_resources(user_id, lost_resources)
-            self.civ_manager.update_military(user_id, {"soldiers": -lost_soldiers})
+            (await self.bot.aciv.spend_resources(user_id, lost_resources))
+            (await self.bot.aciv.update_military(user_id, {"soldiers": -lost_soldiers}))
             embed = discord.Embed(
                 title="🛡️ Expansion Repelled!",
                 description=f"The defenders of **{target_state}** have repelled your invasion!",
@@ -840,10 +838,10 @@ class TerritoryCog(commands.Cog):
             )
             embed.add_field(name="Lost Soldiers", value=f"⚔️ {format_number(lost_soldiers)}", inline=True)
             await ctx.send(embed=embed)
-            self.db.log_event(user_id, "expansion_repelled", "Expansion Repelled", f"Repelled from {target_state}")
+            (await self.bot.adb.log_event(user_id, "expansion_repelled", "Expansion Repelled", f"Repelled from {target_state}"))
             return
 
-        if not self.civ_manager.can_afford(user_id, resource_cost):
+        if not (await self.bot.aciv.can_afford(user_id, resource_cost)):
             cost_str = ", ".join([f"{amt} {res}" for res, amt in resource_cost.items()])
             await ctx.send(f"❌ Cannot afford to claim **{target_state}**. Requires: {cost_str}.")
             return
@@ -851,10 +849,10 @@ class TerritoryCog(commands.Cog):
             await ctx.send(f"❌ You need at least {soldier_cost} soldiers to claim **{target_state}**! You have {civ['military']['soldiers']}.")
             return
 
-        self.civ_manager.spend_resources(user_id, resource_cost)
-        self.civ_manager.update_military(user_id, {"soldiers": -soldier_cost})
+        (await self.bot.aciv.spend_resources(user_id, resource_cost))
+        (await self.bot.aciv.update_military(user_id, {"soldiers": -soldier_cost}))
 
-        if self._add_province(user_id, target_state, ctx):
+        if (await asyncio.to_thread(self._add_province, user_id, target_state, ctx)):
             embed = discord.Embed(
                 title="🏹 Expansion Successful!",
                 description=f"**{civ['name']}** has conquered **{target_state}**!",
@@ -866,7 +864,7 @@ class TerritoryCog(commands.Cog):
             embed.add_field(name="Reduction Applied", value=reduction_reason, inline=False)
             embed.add_field(name="Overseas", value="✅" if is_overseas else "❌", inline=True)
             await ctx.send(embed=embed)
-            self.db.log_event(user_id, "expansion", "State Claimed", f"Claimed {target_state} (overseas: {is_overseas})")
+            (await self.bot.adb.log_event(user_id, "expansion", "State Claimed", f"Claimed {target_state} (overseas: {is_overseas})"))
         else:
             await ctx.send("❌ Failed to claim state. Please try again.")
 
@@ -874,13 +872,13 @@ class TerritoryCog(commands.Cog):
     @app_commands.describe(country="Name of the country to expand into")
     async def rapid_expansion(self, ctx, *, country: str = None):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first! Use `.start`.")
             return
 
         if not country:
-            available = self._get_countries_available(user_id)
+            available = (await asyncio.to_thread(self._get_countries_available, user_id))
             if not available:
                 await ctx.send("❌ No available countries to expand into.")
                 return
@@ -912,11 +910,11 @@ class TerritoryCog(commands.Cog):
             return
 
         country = country_match
-        available = self._get_countries_available(user_id)
+        available = (await asyncio.to_thread(self._get_countries_available, user_id))
         if country not in available:
             await ctx.send(f"❌ **{country}** is not currently available.")
             return
-        owned = self._get_owned_provinces(user_id)
+        owned = (await asyncio.to_thread(self._get_owned_provinces, user_id))
         if country in owned:
             await ctx.send(f"❌ You already own **{country}**.")
             return
@@ -926,8 +924,8 @@ class TerritoryCog(commands.Cog):
         if not target_subregion:
             await ctx.send("❌ State has no subregion mapping.")
             return
-        is_overseas = self._is_overseas(user_id, target_subregion)
-        has_navy, _ = self._get_navy_and_airforce(user_id)
+        is_overseas = (await asyncio.to_thread(self._is_overseas, user_id, target_subregion))
+        has_navy, _ = (await asyncio.to_thread(self._get_navy_and_airforce, user_id))
         if is_overseas and not has_navy:
             await ctx.send(f"❌ **{target_state}** is overseas! You need a navy.")
             return
@@ -942,7 +940,7 @@ class TerritoryCog(commands.Cog):
 
         if random.random() < 0.25:
             lost_soldiers = max(1, int(soldier_cost * 0.3))
-            self.civ_manager.update_military(user_id, {"soldiers": -lost_soldiers})
+            (await self.bot.aciv.update_military(user_id, {"soldiers": -lost_soldiers}))
             embed = discord.Embed(
                 title="🛡️ Expansion Repelled!",
                 description=f"The defenders of **{target_state}** repelled your rapid invasion!",
@@ -956,9 +954,9 @@ class TerritoryCog(commands.Cog):
             await ctx.send(f"❌ You need {soldier_cost} soldiers! You have {civ['military']['soldiers']}.")
             return
 
-        self.civ_manager.update_military(user_id, {"soldiers": -soldier_cost})
+        (await self.bot.aciv.update_military(user_id, {"soldiers": -soldier_cost}))
 
-        if self._add_province(user_id, target_state, ctx):
+        if (await asyncio.to_thread(self._add_province, user_id, target_state, ctx)):
             embed = discord.Embed(
                 title="⚡ Rapid Expansion Successful!",
                 description=f"**{civ['name']}** has rapidly conquered **{target_state}** using {soldier_cost} soldiers!",
@@ -968,7 +966,7 @@ class TerritoryCog(commands.Cog):
             embed.add_field(name="Area Added", value=f"+{area:,.0f} km²", inline=True)
             embed.add_field(name="Overseas", value="✅" if is_overseas else "❌", inline=True)
             await ctx.send(embed=embed)
-            self.db.log_event(user_id, "rapid_expansion", "Rapid Expansion", f"Rapidly claimed {target_state}")
+            (await self.bot.adb.log_event(user_id, "rapid_expansion", "Rapid Expansion", f"Rapidly claimed {target_state}"))
         else:
             await ctx.send("❌ Failed to claim state. Please try again.")
 
@@ -981,7 +979,7 @@ class TerritoryCog(commands.Cog):
     async def reclaim_territory(self, ctx, *, territory: str = None):
         """Fight a rebel-held territory during a civil war. +30% offensive boost applies."""
         user_id = str(ctx.author.id)
-        civ = self.db.get_civilization(user_id)
+        civ = (await self.bot.adb.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
@@ -1018,7 +1016,7 @@ class TerritoryCog(commands.Cog):
                 )
                 return
 
-        result = self.civ_manager.fight_civil_war_battle(user_id, target)
+        result = (await self.bot.aciv.fight_civil_war_battle(user_id, target))
 
         if result.get("error") == "not_enough_soldiers":
             await ctx.send(f"❌ You need at least **{result['min']}** soldiers to fight the rebels!")
@@ -1062,12 +1060,12 @@ class TerritoryCog(commands.Cog):
     async def civil_war_status(self, ctx):
         """Show your current civil war status."""
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
 
-        state = self.civ_manager.get_civil_war_state(user_id)
+        state = (await self.bot.aciv.get_civil_war_state(user_id))
         if not state:
             await ctx.send("✅ Your nation is not currently in a civil war.")
             return

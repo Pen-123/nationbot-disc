@@ -260,10 +260,10 @@ class MilitaryCommands(commands.Cog):
         pass through silently to avoid duplicating the economy embed.
         """
         try:
-            result = self.civ_manager.check_civil_war_risk(user_id)
+            result = (await self.bot.aciv.check_civil_war_risk(user_id))
             if not result:
                 # Already at war? Block military actions.
-                state = self.civ_manager.get_civil_war_state(user_id)
+                state = (await self.bot.aciv.get_civil_war_state(user_id))
                 if state:
                     embed = create_embed(
                         "💥 CIVIL WAR IN PROGRESS",
@@ -327,7 +327,7 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
@@ -348,11 +348,11 @@ class MilitaryCommands(commands.Cog):
                 food_cost = amount * config.MILITARY['train_cost_spy_food']
 
             costs = {"gold": gold_cost, "food": food_cost}
-            if not self.civ_manager.can_afford(user_id, costs):
+            if not (await self.bot.aciv.can_afford(user_id, costs)):
                 await ctx.send(f"❌ Not enough resources! Need {format_number(gold_cost)} gold and {format_number(food_cost)} food.")
                 return
 
-            training_modifier = self.civ_manager.get_ideology_modifier(user_id, "soldier_training_speed")
+            training_modifier = (await self.bot.aciv.get_ideology_modifier(user_id, "soldier_training_speed"))
             bonus_units = 0
             penalty_units = 0
             if training_modifier > 1.0:
@@ -366,8 +366,8 @@ class MilitaryCommands(commands.Cog):
                     penalty_units = max(1, amount // 10)
                     amount = max(1, amount - penalty_units)
 
-            self.civ_manager.spend_resources(user_id, costs)
-            self.civ_manager.update_military(user_id, {unit_type: amount})
+            (await self.bot.aciv.spend_resources(user_id, costs))
+            (await self.bot.aciv.update_military(user_id, {unit_type: amount}))
 
             embed = create_embed(f"⚔️ Training Complete", f"Successfully trained {format_number(amount)} {unit_type}!", guilded.Color.green())
             embed.add_field(name="Cost", value=f"🪙 {format_number(gold_cost)} Gold\n🌾 {format_number(food_cost)} Food", inline=True)
@@ -390,7 +390,7 @@ class MilitaryCommands(commands.Cog):
             user_id = str(ctx.author.id)
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
@@ -399,18 +399,18 @@ class MilitaryCommands(commands.Cog):
             if target_id == user_id:
                 await ctx.send("❌ You cannot declare war on yourself!")
                 return
-            target_civ = self.civ_manager.get_civilization(target_id)
+            target_civ = (await self.bot.aciv.get_civilization(target_id))
             if not target_civ:
                 await ctx.send("❌ Target user doesn't have a civilization!")
                 return
 
-            if self._check_war(user_id, target_id):
+            if (await asyncio.to_thread(self._check_war, user_id, target_id)):
                 await ctx.send("❌ You're already at war with this civilization!")
                 return
 
-            self.db.declare_war(user_id, target_id, "declared")
-            self.db.log_event(user_id, "war_declaration", "War Declared",
-                              f"{civ['name']} has declared war on {target_civ['name']}!")
+            (await self.bot.adb.declare_war(user_id, target_id, "declared"))
+            (await self.bot.adb.log_event(user_id, "war_declaration", "War Declared",
+                              f"{civ['name']} has declared war on {target_civ['name']}!"))
 
             embed = create_embed("⚔️ War Declared!", f"**{civ['name']}** has officially declared war on **{target_civ['name']}**!", guilded.Color.red())
             embed.add_field(name="Next Steps", value="You can now use `.attack <target> <level>` (1-10).", inline=False)
@@ -444,7 +444,7 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
@@ -456,18 +456,18 @@ class MilitaryCommands(commands.Cog):
             if target_id == user_id:
                 await ctx.send("❌ You cannot attack yourself!")
                 return
-            target_civ = self.civ_manager.get_civilization(target_id)
+            target_civ = (await self.bot.aciv.get_civilization(target_id))
             if not target_civ:
                 await ctx.send("❌ Target user doesn't have a civilization!")
                 return
 
-            if not self._check_war(user_id, target_id):
+            if not (await asyncio.to_thread(self._check_war, user_id, target_id)):
                 await ctx.send("❌ You must declare war first! Use `.declare @user`")
                 return
 
             shares_border = self._do_attackers_border_defender(user_id, target_id)
-            attacker_strength = self._calculate_military_strength(civ)
-            defender_strength = self._calculate_military_strength(target_civ)
+            attacker_strength = (await asyncio.to_thread(self._calculate_military_strength, civ))
+            defender_strength = (await asyncio.to_thread(self._calculate_military_strength, target_civ))
 
             level_multiplier = 0.5 + (level - 1) * (1.5 / 9)
             attacker_strength *= level_multiplier
@@ -512,8 +512,8 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send(f"❌ You need at least {gold_cost} gold for a level {level} attack!")
                 return
 
-            self.civ_manager.update_military(user_id, {"soldiers": -soldier_cost})
-            self.civ_manager.update_resources(user_id, {"gold": -gold_cost})
+            (await self.bot.aciv.update_military(user_id, {"soldiers": -soldier_cost}))
+            (await self.bot.aciv.update_resources(user_id, {"gold": -gold_cost}))
 
             if final_attacker > final_defender:
                 victory_margin = final_attacker / max(1, final_defender)
@@ -526,11 +526,11 @@ class MilitaryCommands(commands.Cog):
                         defender_provinces = territory_cog._get_owned_provinces(target_id)
                         if defender_provinces:
                             captured_province = random.choice(defender_provinces)
-                            success = self.db.conquer_territory(user_id, target_id, captured_province)
+                            success = (await self.bot.adb.conquer_territory(user_id, target_id, captured_province))
                             if success:
                                 area = territory_cog.province_areas.get(captured_province, 1000)
-                                self.civ_manager.update_territory(user_id, {"land_size": area})
-                                self.civ_manager.update_territory(target_id, {"land_size": -area})
+                                (await self.bot.aciv.update_territory(user_id, {"land_size": area}))
+                                (await self.bot.aciv.update_territory(target_id, {"land_size": -area}))
                                 capture_embed = create_embed(
                                     "🏴‍☠️ TERRITORY CAPTURED!",
                                     f"Your forces captured **{captured_province}** from **{target_civ['name']}**!",
@@ -557,12 +557,12 @@ class MilitaryCommands(commands.Cog):
             }
             territory_gained = min(int(defender_civ['territory']['land_size'] * 0.05 * damage_multiplier), defender_civ['territory']['land_size'])
 
-            self.civ_manager.update_military(attacker_id, {"soldiers": -attacker_losses})
-            self.civ_manager.update_military(defender_id, {"soldiers": -defender_losses})
-            self.civ_manager.update_resources(attacker_id, spoils)
-            self.civ_manager.update_resources(defender_id, {r: -a for r, a in spoils.items()})
-            self.civ_manager.update_territory(attacker_id, {"land_size": territory_gained})
-            self.civ_manager.update_territory(defender_id, {"land_size": -territory_gained})
+            (await self.bot.aciv.update_military(attacker_id, {"soldiers": -attacker_losses}))
+            (await self.bot.aciv.update_military(defender_id, {"soldiers": -defender_losses}))
+            (await self.bot.aciv.update_resources(attacker_id, spoils))
+            (await self.bot.aciv.update_resources(defender_id, {r: -a for r, a in spoils.items()}))
+            (await self.bot.aciv.update_territory(attacker_id, {"land_size": territory_gained}))
+            (await self.bot.aciv.update_territory(defender_id, {"land_size": -territory_gained}))
 
             embed = create_embed("⚔️ Victory!", f"**{attacker_civ['name']}** defeated **{defender_civ['name']}**! (Level {level})", guilded.Color.green())
             embed.add_field(name="Battle Results", value=f"Your Losses: {attacker_losses} soldiers\nEnemy Losses: {defender_losses} soldiers", inline=True)
@@ -572,12 +572,12 @@ class MilitaryCommands(commands.Cog):
 
             if attacker_civ.get('ideology') == 'destruction':
                 extra = min(int(defender_civ['resources']['gold'] * 0.05 * damage_multiplier), defender_civ['resources']['gold'])
-                self.civ_manager.update_resources(defender_id, {"gold": -extra})
+                (await self.bot.aciv.update_resources(defender_id, {"gold": -extra}))
                 embed.add_field(name="Destruction Bonus", value=f"Extra damage! (-{format_number(extra)} enemy gold)", inline=False)
 
             await ctx.send(embed=embed)
-            self.db.log_event(attacker_id, "victory", "Battle Victory", f"Defeated {defender_civ['name']} (Level {level})!")
-            self.db.log_event(defender_id, "defeat", "Battle Defeat", f"Defeated by {attacker_civ['name']} (Level {level}).")
+            (await self.bot.adb.log_event(attacker_id, "victory", "Battle Victory", f"Defeated {defender_civ['name']} (Level {level})!"))
+            (await self.bot.adb.log_event(defender_id, "defeat", "Battle Defeat", f"Defeated by {attacker_civ['name']} (Level {level})."))
         except Exception as e:
             logger.error(f"Error processing attack victory: {e}", exc_info=True)
 
@@ -587,18 +587,18 @@ class MilitaryCommands(commands.Cog):
             attacker_losses = min(int(random.randint(5, 15) * margin * damage_multiplier), attacker_civ['military']['soldiers'])
             defender_losses = min(random.randint(2, 5), defender_civ['military']['soldiers'])
 
-            self.civ_manager.update_military(attacker_id, {"soldiers": -attacker_losses})
-            self.civ_manager.update_military(defender_id, {"soldiers": -defender_losses})
+            (await self.bot.aciv.update_military(attacker_id, {"soldiers": -attacker_losses}))
+            (await self.bot.aciv.update_military(defender_id, {"soldiers": -defender_losses}))
 
             strength_ratio = defender_civ['military']['soldiers'] / max(1, attacker_civ['military']['soldiers'])
             if strength_ratio < 0.5:
                 bonus_gold = min(int(attacker_civ['resources']['gold'] * 0.1), attacker_civ['resources']['gold'])
                 bonus_morale = 20
-                self.civ_manager.update_resources(defender_id, {"gold": bonus_gold})
-                self.civ_manager.update_population(defender_id, {"happiness": bonus_morale})
+                (await self.bot.aciv.update_resources(defender_id, {"gold": bonus_gold}))
+                (await self.bot.aciv.update_population(defender_id, {"happiness": bonus_morale}))
                 await ctx.send(f"🏆 **UNDERDOG VICTORY!** {defender_civ['name']} gains {format_number(bonus_gold)} gold and +{bonus_morale} happiness!")
 
-            self.civ_manager.update_population(attacker_id, {"happiness": -10})
+            (await self.bot.aciv.update_population(attacker_id, {"happiness": -10}))
 
             embed = create_embed("⚔️ Defeat!", f"**{attacker_civ['name']}** was defeated by **{defender_civ['name']}**! (Level {level})", guilded.Color.red())
             embed.add_field(name="Battle Results", value=f"Your Losses: {attacker_losses} soldiers\nEnemy Losses: {defender_losses} soldiers", inline=True)
@@ -607,8 +607,8 @@ class MilitaryCommands(commands.Cog):
                 if random.random() > 0.7:
                     embed.add_field(name="Pacifist Appeal", value="The defenders offer peace! Use `.peace @user`.", inline=False)
             await ctx.send(embed=embed)
-            self.db.log_event(attacker_id, "defeat", "Battle Defeat", f"Defeated by {defender_civ['name']} (Level {level}).")
-            self.db.log_event(defender_id, "victory", "Battle Victory", f"Defended against {attacker_civ['name']} (Level {level})!")
+            (await self.bot.adb.log_event(attacker_id, "defeat", "Battle Defeat", f"Defeated by {defender_civ['name']} (Level {level})."))
+            (await self.bot.adb.log_event(defender_id, "victory", "Battle Victory", f"Defended against {attacker_civ['name']} (Level {level})!"))
         except Exception as e:
             logger.error(f"Error processing attack defeat: {e}", exc_info=True)
 
@@ -635,7 +635,7 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
@@ -644,13 +644,13 @@ class MilitaryCommands(commands.Cog):
                 return
 
             target_id = str(target.id)
-            target_civ = self.civ_manager.get_civilization(target_id)
+            target_civ = (await self.bot.aciv.get_civilization(target_id))
             if not target_civ:
                 await ctx.send("❌ Target user doesn't have a civilization!")
                 return
 
-            tech = self._get_military_tech(user_id)
-            target_tech = self._get_military_tech(target_id)
+            tech = (await asyncio.to_thread(self._get_military_tech, user_id))
+            target_tech = (await asyncio.to_thread(self._get_military_tech, target_id))
             attacker_spy_power = civ['military']['spies'] * tech.get("ground_tech", 1)
             defender_spy_power = target_civ['military']['spies'] * target_tech.get("ground_tech", 1)
 
@@ -674,25 +674,25 @@ class MilitaryCommands(commands.Cog):
                 result_text = ""
                 if operation_type == 'sabotage':
                     damage = {"stone": -random.randint(50, 200), "wood": -random.randint(30, 150)}
-                    self.civ_manager.update_resources(target_id, damage)
+                    (await self.bot.aciv.update_resources(target_id, damage))
                     result_text = "Your spies sabotaged enemy infrastructure!"
                     if civ.get('ideology') == 'destruction':
                         extra = {"gold": -random.randint(20, 100), "food": -random.randint(30, 120)}
-                        self.civ_manager.update_resources(target_id, extra)
+                        (await self.bot.aciv.update_resources(target_id, extra))
                         result_text += " Extra chaos!"
                 elif operation_type == 'theft':
                     stolen = min(int(target_civ['resources']['gold'] * random.uniform(0.05, 0.15)), target_civ['resources']['gold'])
-                    self.civ_manager.update_resources(target_id, {"gold": -stolen})
-                    self.civ_manager.update_resources(user_id, {"gold": stolen})
+                    (await self.bot.aciv.update_resources(target_id, {"gold": -stolen}))
+                    (await self.bot.aciv.update_resources(user_id, {"gold": stolen}))
                     result_text = f"Your spies stole {format_number(stolen)} gold!"
                 else:
                     tech_gain = 1 if random.random() < 0.3 else 0
                     if tech_gain:
-                        self._update_military_tech(user_id, {"ground_tech": tech_gain})
+                        (await asyncio.to_thread(self._update_military_tech, user_id, {"ground_tech": tech_gain}))
                     result_text = "Your spies gathered intelligence!" + (f" (+{tech_gain} ground tech)" if tech_gain else "")
 
                 if spy_losses > 0:
-                    self.civ_manager.update_military(user_id, {"spies": -spy_losses})
+                    (await self.bot.aciv.update_military(user_id, {"spies": -spy_losses}))
 
                 embed = create_embed("🕵️ Stealth Operation Success!", result_text, guilded.Color.purple())
                 if spy_losses > 0:
@@ -704,7 +704,7 @@ class MilitaryCommands(commands.Cog):
                     await ctx.send(f"🕵️ **{target_civ['name']}** was hit by a stealth operation from **{civ['name']}**!")
             else:
                 spy_losses = random.randint(1, 4)
-                self.civ_manager.update_military(user_id, {"spies": -spy_losses})
+                (await self.bot.aciv.update_military(user_id, {"spies": -spy_losses}))
                 embed = create_embed("🕵️ Stealth Operation Failed!", f"Detected! Lost {spy_losses} spies.", guilded.Color.red())
                 await ctx.send(embed=embed)
                 try:
@@ -733,7 +733,7 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
@@ -742,16 +742,16 @@ class MilitaryCommands(commands.Cog):
                 return
 
             target_id = str(target.id)
-            target_civ = self.civ_manager.get_civilization(target_id)
+            target_civ = (await self.bot.aciv.get_civilization(target_id))
             if not target_civ:
                 await ctx.send("❌ Target user doesn't have a civilization!")
                 return
 
-            if not self._check_war(user_id, target_id):
+            if not (await asyncio.to_thread(self._check_war, user_id, target_id)):
                 await ctx.send("❌ You must declare war first! Use `.declare @user`")
                 return
 
-            tech = self._get_military_tech(user_id)
+            tech = (await asyncio.to_thread(self._get_military_tech, user_id))
             siege_power = civ['military']['soldiers'] + tech.get("ground_tech", 1) * 10
             defender_resistance = target_civ['military']['soldiers'] + target_civ['territory']['land_size'] / 100
             siege_effectiveness = siege_power / (siege_power + defender_resistance)
@@ -770,14 +770,14 @@ class MilitaryCommands(commands.Cog):
             }
 
             maintenance_cost = {"gold": civ['military']['soldiers'] * 2, "food": civ['military']['soldiers'] * 3}
-            if not self.civ_manager.can_afford(user_id, maintenance_cost):
+            if not (await self.bot.aciv.can_afford(user_id, maintenance_cost)):
                 await ctx.send("❌ You cannot afford to maintain the siege! Need more gold and food.")
                 return
 
-            self.civ_manager.spend_resources(user_id, maintenance_cost)
-            self.civ_manager.update_resources(target_id, {r: -a for r, a in resource_drain.items()})
-            self.civ_manager.update_population(target_id, {"happiness": -15})
-            self.civ_manager.update_population(user_id, {"happiness": -5})
+            (await self.bot.aciv.spend_resources(user_id, maintenance_cost))
+            (await self.bot.aciv.update_resources(target_id, {r: -a for r, a in resource_drain.items()}))
+            (await self.bot.aciv.update_population(target_id, {"happiness": -15}))
+            (await self.bot.aciv.update_population(user_id, {"happiness": -5}))
 
             embed = create_embed("🏰 Siege in Progress", f"**{civ['name']}** has laid siege to **{target_civ['name']}**!", guilded.Color.orange())
             drain_text = "\n".join([f"{'🪙' if r == 'gold' else '🌾' if r == 'food' else '🪨' if r == 'stone' else '🪵'} {format_number(a)} {r.capitalize()}" for r, a in resource_drain.items() if a > 0])
@@ -789,12 +789,12 @@ class MilitaryCommands(commands.Cog):
                     "gold": min(int(target_civ['resources']['gold'] * 0.05), target_civ['resources']['gold']),
                     "food": min(int(target_civ['resources']['food'] * 0.05), target_civ['resources']['food'])
                 }
-                self.civ_manager.update_resources(target_id, {k: -v for k, v in extra.items()})
+                (await self.bot.aciv.update_resources(target_id, {k: -v for k, v in extra.items()}))
                 embed.add_field(name="Destruction Bonus", value=f"Extra damage!\n🪙 {format_number(extra['gold'])} Gold\n🌾 {format_number(extra['food'])} Food", inline=False)
 
             await ctx.send(embed=embed)
-            self.db.log_event(user_id, "siege", "Siege Initiated", f"Laying siege to {target_civ['name']}")
-            self.db.log_event(target_id, "besieged", "Under Siege", f"Being sieged by {civ['name']}")
+            (await self.bot.adb.log_event(user_id, "siege", "Siege Initiated", f"Laying siege to {target_civ['name']}"))
+            (await self.bot.adb.log_event(target_id, "besieged", "Under Siege", f"Being sieged by {civ['name']}"))
             try:
                 await ctx.send(f"{target.mention} 🏰 Your civilization is under siege by **{civ['name']}**!")
             except Exception:
@@ -816,7 +816,7 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
@@ -841,7 +841,7 @@ class MilitaryCommands(commands.Cog):
                 if civ.get('ideology') == 'destruction' and random.random() < 0.2:
                     bonus = soldiers_found // 2
                     soldiers_found += bonus
-                self.civ_manager.update_military(user_id, {"soldiers": soldiers_found})
+                (await self.bot.aciv.update_military(user_id, {"soldiers": soldiers_found}))
                 embed = create_embed("🔍 Soldiers Found!", f"You've discovered {soldiers_found} wandering soldiers who joined your army!" +
                                      (f" (including {bonus} coerced)" if bonus else ""), guilded.Color.green())
                 if civ.get('ideology') == 'pacifist':
@@ -865,7 +865,7 @@ class MilitaryCommands(commands.Cog):
             user_id = str(ctx.author.id)
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
@@ -875,22 +875,22 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ You're already at peace with yourself!")
                 return
 
-            target_civ = self.civ_manager.get_civilization(target_id)
+            target_civ = (await self.bot.aciv.get_civilization(target_id))
             if not target_civ:
                 await ctx.send("❌ Target user doesn't have a civilization!")
                 return
 
-            if not self._check_war(user_id, target_id):
+            if not (await asyncio.to_thread(self._check_war, user_id, target_id)):
                 await ctx.send("❌ You're not at war with this civilization!")
                 return
 
-            offers = self.db.get_peace_offers()
+            offers = (await self.bot.adb.get_peace_offers())
             for offer in offers:
                 if offer.get("offerer_id") == user_id and offer.get("receiver_id") == target_id:
                     await ctx.send("❌ You already have a pending peace offer!")
                     return
 
-            self.db.create_peace_offer(user_id, target_id)
+            (await self.bot.adb.create_peace_offer(user_id, target_id))
             embed = create_embed("🕊️ Peace Offer Sent!", f"**{civ['name']}** has offered peace to **{target_civ['name']}**!", guilded.Color.green())
             await ctx.send(embed=embed)
             try:
@@ -911,7 +911,7 @@ class MilitaryCommands(commands.Cog):
             user_id = str(ctx.author.id)
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
@@ -921,16 +921,16 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ You can't accept your own peace offer!")
                 return
 
-            offerer_civ = self.civ_manager.get_civilization(offerer_id)
+            offerer_civ = (await self.bot.aciv.get_civilization(offerer_id))
             if not offerer_civ:
                 await ctx.send("❌ That user doesn't have a civilization!")
                 return
 
-            if not self._check_war(user_id, offerer_id):
+            if not (await asyncio.to_thread(self._check_war, user_id, offerer_id)):
                 await ctx.send("❌ You're not at war with this civilization!")
                 return
 
-            offers = self.db.get_peace_offers()
+            offers = (await self.bot.adb.get_peace_offers())
             offer_id = None
             for offer in offers:
                 if offer.get("offerer_id") == offerer_id and offer.get("receiver_id") == user_id:
@@ -941,11 +941,11 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ No pending peace offer from this civilization!")
                 return
 
-            self.db.end_war(user_id, offerer_id, "peace")
-            self.db.update_peace_offer(offer_id, "accepted")
+            (await self.bot.adb.end_war(user_id, offerer_id, "peace"))
+            (await self.bot.adb.update_peace_offer(offer_id, "accepted"))
 
-            self.civ_manager.update_population(user_id, {"happiness": 15})
-            self.civ_manager.update_population(offerer_id, {"happiness": 15})
+            (await self.bot.aciv.update_population(user_id, {"happiness": 15}))
+            (await self.bot.aciv.update_population(offerer_id, {"happiness": 15}))
 
             embed = create_embed("🕊️ Peace Achieved!", f"**{civ['name']}** accepted peace from **{offerer_civ['name']}**!", guilded.Color.green())
             if civ.get('ideology') == 'pacifist' or offerer_civ.get('ideology') == 'pacifist':
@@ -955,8 +955,8 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send(f"{target.mention} 🕊️ **Peace Accepted!** The war is over.")
             except Exception:
                 pass
-            self.db.log_event(user_id, "peace_accepted", "Peace Accepted", f"Accepted peace with {offerer_civ['name']}")
-            self.db.log_event(offerer_id, "peace_accepted", "Peace Accepted", f"Peace accepted by {civ['name']}")
+            (await self.bot.adb.log_event(user_id, "peace_accepted", "Peace Accepted", f"Accepted peace with {offerer_civ['name']}"))
+            (await self.bot.adb.log_event(offerer_id, "peace_accepted", "Peace Accepted", f"Peace accepted by {civ['name']}"))
         except Exception as e:
             logger.error(f"Error in accept_peace: {e}", exc_info=True)
 
@@ -966,7 +966,7 @@ class MilitaryCommands(commands.Cog):
     @commands.command(name='cards')
     async def manage_cards(self, ctx, action: str = None, *, card_name: str = None):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
@@ -996,19 +996,19 @@ class MilitaryCommands(commands.Cog):
                 bonuses = civ.get('bonuses', {})
                 for key, value in effect.items():
                     bonuses[key] = bonuses.get(key, 0) + value
-                self.db.update_civilization(user_id, {"bonuses": bonuses})
+                (await self.bot.adb.update_civilization(user_id, {"bonuses": bonuses}))
             else:
                 for res in ["gold", "food", "stone", "wood"]:
                     if res in effect:
-                        self.civ_manager.update_resources(user_id, {res: effect[res]})
+                        (await self.bot.aciv.update_resources(user_id, {res: effect[res]}))
                 for mil in ["soldiers", "spies", "tech_level"]:
                     if mil in effect:
-                        self.civ_manager.update_military(user_id, {mil: effect[mil]})
+                        (await self.bot.aciv.update_military(user_id, {mil: effect[mil]}))
                 for pop in ["citizens", "happiness"]:
                     if pop in effect:
-                        self.civ_manager.update_population(user_id, {pop: effect[pop]})
+                        (await self.bot.aciv.update_population(user_id, {pop: effect[pop]}))
             purchased.remove(card)
-            self.db.update_civilization(user_id, {"purchased_cards": purchased})
+            (await self.bot.adb.update_civilization(user_id, {"purchased_cards": purchased}))
             await ctx.send(f"✅ Used **{card['name']}**! Effect applied.")
         else:
             await ctx.send("❌ Invalid action. Use `.cards view` or `.cards use \"Card Name\"`.")
@@ -1031,23 +1031,23 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
 
             border_cost = config.MILITARY["border_cost"]
-            if not self.civ_manager.can_afford(user_id, border_cost):
+            if not (await self.bot.aciv.can_afford(user_id, border_cost)):
                 await ctx.send(f"❌ Not enough resources! Need {format_number(border_cost['gold'])} gold, {format_number(border_cost['stone'])} stone, and {format_number(border_cost['wood'])} wood.")
                 return
 
-            border_info = self._get_border_info(user_id)
+            border_info = (await asyncio.to_thread(self._get_border_info, user_id))
             if border_info.get("has_border", False):
                 await ctx.send("❌ You already have a border! Use `.removeborder` first.")
                 return
 
-            self.civ_manager.spend_resources(user_id, border_cost)
-            self._update_border(user_id, {"has_border": True, "border_strength": 100, "border_soldiers": 0})
+            (await self.bot.aciv.spend_resources(user_id, border_cost))
+            (await asyncio.to_thread(self._update_border, user_id, {"has_border": True, "border_strength": 100, "border_soldiers": 0}))
 
             embed = create_embed("🛡️ Border Established!", f"**{civ['name']}** built a defensive border!", guilded.Color.green())
             embed.add_field(name="Border Strength", value="100/100", inline=True)
@@ -1071,21 +1071,21 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
 
-            border_info = self._get_border_info(user_id)
+            border_info = (await asyncio.to_thread(self._get_border_info, user_id))
             if not border_info.get("has_border", False):
                 await ctx.send("❌ You don't have a border to remove!")
                 return
 
             soldiers_to_return = border_info.get("border_soldiers", 0)
             if soldiers_to_return > 0:
-                self.civ_manager.update_military(user_id, {"soldiers": soldiers_to_return})
+                (await self.bot.aciv.update_military(user_id, {"soldiers": soldiers_to_return}))
 
-            self._update_border(user_id, {"has_border": False, "border_strength": 0, "border_soldiers": 0})
+            (await asyncio.to_thread(self._update_border, user_id, {"has_border": False, "border_strength": 0, "border_soldiers": 0}))
             embed = create_embed("🛡️ Border Removed!", f"**{civ['name']}** dismantled their defensive border.", guilded.Color.blue())
             if soldiers_to_return > 0:
                 embed.add_field(name="Soldiers Returned", value=f"⚔️ {format_number(soldiers_to_return)} soldiers", inline=False)
@@ -1111,12 +1111,12 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
 
-            border_info = self._get_border_info(user_id)
+            border_info = (await asyncio.to_thread(self._get_border_info, user_id))
             if not border_info.get("has_border", False):
                 await ctx.send("❌ You need to build a border first! Use `.addborder`")
                 return
@@ -1137,11 +1137,11 @@ class MilitaryCommands(commands.Cog):
             new_border_soldiers = current_border_soldiers + soldiers_to_assign
             border_strength_increase = soldiers_to_assign * 2
 
-            self._update_border(user_id, {
+            (await asyncio.to_thread(self._update_border, user_id, {
                 "border_soldiers": new_border_soldiers,
                 "border_strength": current_border_strength + border_strength_increase
-            })
-            self.civ_manager.update_military(user_id, {"soldiers": -soldiers_to_assign})
+            }))
+            (await self.bot.aciv.update_military(user_id, {"soldiers": -soldiers_to_assign}))
 
             embed = create_embed("🛡️ Soldiers Assigned!", f"**{civ['name']}** assigned {format_number(soldiers_to_assign)} soldiers to the border.", guilded.Color.green())
             embed.add_field(name="Border Soldiers", value=f"⚔️ {format_number(new_border_soldiers)}", inline=True)
@@ -1169,12 +1169,12 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
 
-            border_info = self._get_border_info(user_id)
+            border_info = (await asyncio.to_thread(self._get_border_info, user_id))
             if not border_info.get("has_border", False):
                 await ctx.send("❌ You need to build a border first! Use `.addborder`")
                 return
@@ -1191,11 +1191,11 @@ class MilitaryCommands(commands.Cog):
             new_border_strength = max(1, current_border_strength - strength_loss)
             new_border_soldiers = current_border_soldiers - soldiers_to_retrieve
 
-            self._update_border(user_id, {
+            (await asyncio.to_thread(self._update_border, user_id, {
                 "border_soldiers": new_border_soldiers,
                 "border_strength": new_border_strength
-            })
-            self.civ_manager.update_military(user_id, {"soldiers": soldiers_to_retrieve})
+            }))
+            (await self.bot.aciv.update_military(user_id, {"soldiers": soldiers_to_retrieve}))
 
             embed = create_embed("🛡️ Soldiers Retrieved!", f"**{civ['name']}** retrieved {format_number(soldiers_to_retrieve)} soldiers.", guilded.Color.blue())
             embed.add_field(name="Border Soldiers", value=f"⚔️ {format_number(new_border_soldiers)}", inline=True)
@@ -1221,12 +1221,12 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
 
-            border_info = self._get_border_info(user_id)
+            border_info = (await asyncio.to_thread(self._get_border_info, user_id))
             if not border_info.get("has_border", False):
                 embed = create_embed("🛡️ Border Status", "You don't have a defensive border yet!", guilded.Color.blue())
                 embed.add_field(name="How to Build", value="Use `.addborder` to build a defensive border.", inline=False)
@@ -1272,7 +1272,7 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
@@ -1291,12 +1291,12 @@ class MilitaryCommands(commands.Cog):
                 "wood": ship_data["cost_wood"] * amount,
                 "stone": ship_data["cost_stone"] * amount
             }
-            if not self.civ_manager.can_afford(user_id, total_cost):
+            if not (await self.bot.aciv.can_afford(user_id, total_cost)):
                 await ctx.send(f"❌ Not enough resources! Need {format_number(total_cost['gold'])} gold, {format_number(total_cost['wood'])} wood, and {format_number(total_cost['stone'])} stone.")
                 return
 
-            self.civ_manager.spend_resources(user_id, total_cost)
-            self._update_navy(user_id, {ship_type: amount})
+            (await self.bot.aciv.spend_resources(user_id, total_cost))
+            (await asyncio.to_thread(self._update_navy, user_id, {ship_type: amount}))
 
             embed = create_embed("🚢 Ship Build Complete!", f"Built **{amount} {ship_data['name']}(s)** for **{civ['name']}**!", guilded.Color.green())
             embed.add_field(name="Cost", value=f"🪙 {format_number(total_cost['gold'])} Gold\n🪵 {format_number(total_cost['wood'])} Wood\n🪨 {format_number(total_cost['stone'])} Stone", inline=True)
@@ -1330,7 +1330,7 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
@@ -1341,10 +1341,10 @@ class MilitaryCommands(commands.Cog):
                 return
 
             if plane_type in ["attacker", "bomber"]:
-                if not self._has_completed_industrial(user_id):
+                if not (await asyncio.to_thread(self._has_completed_industrial, user_id)):
                     await ctx.send("❌ You must complete the Industrial Revolution before building attackers or bombers!")
                     return
-                tech = self._get_military_tech(user_id)
+                tech = (await asyncio.to_thread(self._get_military_tech, user_id))
                 if tech.get("air_tech", 1) < 3:
                     await ctx.send("❌ You need Air Tech level 3 or higher to build attackers or bombers!")
                     return
@@ -1359,12 +1359,12 @@ class MilitaryCommands(commands.Cog):
                 "wood": plane_data["cost_wood"] * amount,
                 "stone": plane_data["cost_stone"] * amount
             }
-            if not self.civ_manager.can_afford(user_id, total_cost):
+            if not (await self.bot.aciv.can_afford(user_id, total_cost)):
                 await ctx.send(f"❌ Not enough resources! Need {format_number(total_cost['gold'])} gold, {format_number(total_cost['wood'])} wood, and {format_number(total_cost['stone'])} stone.")
                 return
 
-            self.civ_manager.spend_resources(user_id, total_cost)
-            self._update_airforce(user_id, {plane_type: amount})
+            (await self.bot.aciv.spend_resources(user_id, total_cost))
+            (await asyncio.to_thread(self._update_airforce, user_id, {plane_type: amount}))
 
             embed = create_embed("✈️ Plane Build Complete!", f"Built **{amount} {plane_data['name']}(s)** for **{civ['name']}**!", guilded.Color.green())
             embed.add_field(name="Cost", value=f"🪙 {format_number(total_cost['gold'])} Gold\n🪵 {format_number(total_cost['wood'])} Wood\n🪨 {format_number(total_cost['stone'])} Stone", inline=True)
@@ -1384,7 +1384,7 @@ class MilitaryCommands(commands.Cog):
     async def upgrade_tech(self, ctx, branch: Optional[Literal["ground", "naval", "air", "status"]] = None, amount: int = 1):
         try:
             user_id = str(ctx.author.id)
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
@@ -1397,7 +1397,7 @@ class MilitaryCommands(commands.Cog):
                 return
 
             if branch == "status":
-                tech = self._get_military_tech(user_id)
+                tech = (await asyncio.to_thread(self._get_military_tech, user_id))
                 embed = create_embed("🔬 Current Military Tech", f"**{civ['name']}**'s technology levels:", guilded.Color.blue())
                 embed.add_field(name="Ground Tech", value=f"Level {tech.get('ground_tech', 1)}", inline=True)
                 embed.add_field(name="Naval Tech", value=f"Level {tech.get('naval_tech', 1)}", inline=True)
@@ -1412,19 +1412,19 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ Amount must be at least 1!")
                 return
 
-            tech = self._get_military_tech(user_id)
+            tech = (await asyncio.to_thread(self._get_military_tech, user_id))
             current_level = tech.get(f"{branch}_tech", 1)
             if current_level + amount > 10:
                 await ctx.send(f"❌ Tech level cannot exceed 10! Current level: {current_level}")
                 return
 
             cost = config.MILITARY['tech_upgrade_cost'] * amount
-            if not self.civ_manager.can_afford(user_id, {"gold": cost}):
+            if not (await self.bot.aciv.can_afford(user_id, {"gold": cost})):
                 await ctx.send(f"❌ Not enough gold! Need {format_number(cost)} gold.")
                 return
 
-            self.civ_manager.spend_resources(user_id, {"gold": cost})
-            self._update_military_tech(user_id, {f"{branch}_tech": amount})
+            (await self.bot.aciv.spend_resources(user_id, {"gold": cost}))
+            (await asyncio.to_thread(self._update_military_tech, user_id, {f"{branch}_tech": amount}))
 
             new_level = current_level + amount
             embed = create_embed("🔬 Tech Upgrade Complete!", f"**{branch.capitalize()} Tech** increased from **{current_level}** to **{new_level}**!", guilded.Color.green())
@@ -1438,12 +1438,12 @@ class MilitaryCommands(commands.Cog):
     async def train_boost(self, ctx, amount: int = 1):
         try:
             user_id = str(ctx.author.id)
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
 
-            training = self._get_training(user_id)
+            training = (await asyncio.to_thread(self._get_training, user_id))
             current_level = training.get("level", 0)
             if current_level >= 3:
                 await ctx.send("❌ Training level is already at maximum (level 3)!")
@@ -1459,12 +1459,12 @@ class MilitaryCommands(commands.Cog):
                 return
 
             cost = config.MILITARY['tech_upgrade_cost'] * actual_increase
-            if not self.civ_manager.can_afford(user_id, {"gold": cost}):
+            if not (await self.bot.aciv.can_afford(user_id, {"gold": cost})):
                 await ctx.send(f"❌ Not enough gold! Need {format_number(cost)} gold.")
                 return
 
-            self.civ_manager.spend_resources(user_id, {"gold": cost})
-            self._update_training(user_id, {"level": actual_increase})
+            (await self.bot.aciv.spend_resources(user_id, {"gold": cost}))
+            (await asyncio.to_thread(self._update_training, user_id, {"level": actual_increase}))
 
             embed = create_embed("⚔️ Training Level Up!",
                                  f"Training level increased from **{current_level}** to **{new_level}**!\n"
@@ -1478,13 +1478,13 @@ class MilitaryCommands(commands.Cog):
     @commands.command(name='navy')
     async def show_navy(self, ctx):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start`")
             return
 
-        navy = self._get_navy(user_id)
-        tech = self._get_military_tech(user_id)
+        navy = (await asyncio.to_thread(self._get_navy, user_id))
+        tech = (await asyncio.to_thread(self._get_military_tech, user_id))
         naval_tech = tech.get("naval_tech", 1)
 
         embed = create_embed("🚢 Navy Fleet", f"**{civ['name']}**'s naval forces (Naval Tech: {naval_tech})", guilded.Color.blue())
@@ -1507,13 +1507,13 @@ class MilitaryCommands(commands.Cog):
     @commands.command(name='airforce')
     async def show_airforce(self, ctx):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start`")
             return
 
-        air = self._get_airforce(user_id)
-        tech = self._get_military_tech(user_id)
+        air = (await asyncio.to_thread(self._get_airforce, user_id))
+        tech = (await asyncio.to_thread(self._get_military_tech, user_id))
         air_tech = tech.get("air_tech", 1)
 
         embed = create_embed("✈️ Airforce Fleet", f"**{civ['name']}**'s air forces (Air Tech: {air_tech})", guilded.Color.blue())
@@ -1558,7 +1558,7 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first!")
                 return
@@ -1567,23 +1567,23 @@ class MilitaryCommands(commands.Cog):
             if target_id == user_id:
                 await ctx.send("❌ You cannot attack yourself!")
                 return
-            target_civ = self.civ_manager.get_civilization(target_id)
+            target_civ = (await self.bot.aciv.get_civilization(target_id))
             if not target_civ:
                 await ctx.send("❌ Target user doesn't have a civilization!")
                 return
 
-            if not self._check_war(user_id, target_id):
+            if not (await asyncio.to_thread(self._check_war, user_id, target_id)):
                 await ctx.send("❌ You must declare war first! Use `.declare @user`")
                 return
 
-            my_navy = self._get_navy(user_id)
+            my_navy = (await asyncio.to_thread(self._get_navy, user_id))
             total_ships = sum(my_navy.values())
             if total_ships < 1:
                 await ctx.send("❌ You need at least 1 ship!")
                 return
 
-            attacker_strength = self._get_naval_strength(user_id)
-            defender_strength = self._get_naval_strength(target_id)
+            attacker_strength = (await asyncio.to_thread(self._get_naval_strength, user_id))
+            defender_strength = (await asyncio.to_thread(self._get_naval_strength, target_id))
 
             att_roll = random.uniform(0.8, 1.2)
             def_roll = random.uniform(0.8, 1.2)
@@ -1596,10 +1596,10 @@ class MilitaryCommands(commands.Cog):
                 attacker_losses = min(int(total_ships * 0.1), total_ships)
                 gold_stolen = min(int(target_civ['resources']['gold'] * 0.1 * margin), target_civ['resources']['gold'])
                 food_stolen = min(int(target_civ['resources']['food'] * 0.05 * margin), target_civ['resources']['food'])
-                self.civ_manager.update_resources(user_id, {"gold": gold_stolen, "food": food_stolen})
-                self.civ_manager.update_resources(target_id, {"gold": -gold_stolen, "food": -food_stolen})
-                self._reduce_navy(user_id, attacker_losses)
-                self._reduce_navy(target_id, defender_losses)
+                (await self.bot.aciv.update_resources(user_id, {"gold": gold_stolen, "food": food_stolen}))
+                (await self.bot.aciv.update_resources(target_id, {"gold": -gold_stolen, "food": -food_stolen}))
+                (await asyncio.to_thread(self._reduce_navy, user_id, attacker_losses))
+                (await asyncio.to_thread(self._reduce_navy, target_id, defender_losses))
                 embed = create_embed("🚢 Naval Victory!", f"Your fleet defeated **{target_civ['name']}**'s navy!", guilded.Color.green())
                 embed.add_field(name="Spoils", value=f"🪙 {format_number(gold_stolen)} gold\n🌾 {format_number(food_stolen)} food", inline=True)
                 embed.add_field(name="Your Losses", value=f"{attacker_losses} ships", inline=True)
@@ -1609,13 +1609,13 @@ class MilitaryCommands(commands.Cog):
                 margin = def_final / max(1, att_final)
                 attacker_losses = min(int(total_ships * 0.4 * margin), total_ships)
                 defender_losses = min(int(total_ships * 0.1), total_ships)
-                self._reduce_navy(user_id, attacker_losses)
-                self._reduce_navy(target_id, defender_losses)
+                (await asyncio.to_thread(self._reduce_navy, user_id, attacker_losses))
+                (await asyncio.to_thread(self._reduce_navy, target_id, defender_losses))
                 embed = create_embed("🚢 Naval Defeat!", f"Your fleet was defeated by **{target_civ['name']}**!", guilded.Color.red())
                 embed.add_field(name="Your Losses", value=f"{attacker_losses} ships", inline=True)
                 embed.add_field(name="Enemy Losses", value=f"{defender_losses} ships", inline=True)
                 await ctx.send(embed=embed)
-            self.db.log_event(user_id, "naval_attack", "Naval Attack", f"Attacked {target_civ['name']} with navy")
+            (await self.bot.adb.log_event(user_id, "naval_attack", "Naval Attack", f"Attacked {target_civ['name']} with navy"))
         except Exception as e:
             logger.error(f"Error in navalattack: {e}", exc_info=True)
 
@@ -1676,7 +1676,7 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first!")
                 return
@@ -1685,23 +1685,23 @@ class MilitaryCommands(commands.Cog):
             if target_id == user_id:
                 await ctx.send("❌ You cannot attack yourself!")
                 return
-            target_civ = self.civ_manager.get_civilization(target_id)
+            target_civ = (await self.bot.aciv.get_civilization(target_id))
             if not target_civ:
                 await ctx.send("❌ Target user doesn't have a civilization!")
                 return
 
-            if not self._check_war(user_id, target_id):
+            if not (await asyncio.to_thread(self._check_war, user_id, target_id)):
                 await ctx.send("❌ You must declare war first! Use `.declare @user`")
                 return
 
-            my_air = self._get_airforce(user_id)
+            my_air = (await asyncio.to_thread(self._get_airforce, user_id))
             total_planes = sum(my_air.values())
             if total_planes < 1:
                 await ctx.send("❌ You need at least 1 plane!")
                 return
 
-            attacker_strength = self._get_air_strength(user_id)
-            defender_air_strength = self._get_air_strength(target_id)
+            attacker_strength = (await asyncio.to_thread(self._get_air_strength, user_id))
+            defender_air_strength = (await asyncio.to_thread(self._get_air_strength, target_id))
             ground_defense = target_civ['military']['soldiers'] * 0.1
             defender_strength = defender_air_strength + ground_defense
 
@@ -1716,11 +1716,11 @@ class MilitaryCommands(commands.Cog):
                 stone_stolen = min(int(target_civ['resources']['stone'] * 0.1 * margin), target_civ['resources']['stone'])
                 attacker_losses = min(int(total_planes * 0.15), total_planes)
                 defender_losses = min(int(total_planes * 0.1), total_planes)
-                self._reduce_airforce(user_id, attacker_losses)
-                self._reduce_airforce(target_id, defender_losses)
-                self.civ_manager.update_military(target_id, {"soldiers": -soldier_loss})
-                self.civ_manager.update_resources(user_id, {"gold": gold_stolen, "wood": wood_stolen, "stone": stone_stolen})
-                self.civ_manager.update_resources(target_id, {"gold": -gold_stolen, "wood": -wood_stolen, "stone": -stone_stolen})
+                (await asyncio.to_thread(self._reduce_airforce, user_id, attacker_losses))
+                (await asyncio.to_thread(self._reduce_airforce, target_id, defender_losses))
+                (await self.bot.aciv.update_military(target_id, {"soldiers": -soldier_loss}))
+                (await self.bot.aciv.update_resources(user_id, {"gold": gold_stolen, "wood": wood_stolen, "stone": stone_stolen}))
+                (await self.bot.aciv.update_resources(target_id, {"gold": -gold_stolen, "wood": -wood_stolen, "stone": -stone_stolen}))
                 embed = create_embed("✈️ Air Strike Victory!", f"Your airforce devastated **{target_civ['name']}**!", guilded.Color.green())
                 embed.add_field(name="Spoils", value=f"🪙 {format_number(gold_stolen)} gold\n🪵 {format_number(wood_stolen)} wood\n🪨 {format_number(stone_stolen)} stone", inline=True)
                 embed.add_field(name="Soldiers Killed", value=f"{format_number(soldier_loss)}", inline=True)
@@ -1729,11 +1729,11 @@ class MilitaryCommands(commands.Cog):
             else:
                 margin = def_final / max(1, att_final)
                 attacker_losses = min(int(total_planes * 0.3 * margin), total_planes)
-                self._reduce_airforce(user_id, attacker_losses)
+                (await asyncio.to_thread(self._reduce_airforce, user_id, attacker_losses))
                 embed = create_embed("✈️ Air Strike Defeat!", f"Your airforce was repelled by **{target_civ['name']}**!", guilded.Color.red())
                 embed.add_field(name="Plane Losses", value=f"{attacker_losses}", inline=True)
                 await ctx.send(embed=embed)
-            self.db.log_event(user_id, "air_attack", "Air Attack", f"Attacked {target_civ['name']} with airforce")
+            (await self.bot.adb.log_event(user_id, "air_attack", "Air Attack", f"Attacked {target_civ['name']} with airforce"))
         except Exception as e:
             logger.error(f"Error in airattack: {e}", exc_info=True)
 
@@ -1756,7 +1756,7 @@ class MilitaryCommands(commands.Cog):
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
                 await ctx.send("❌ You need to start a civilization first!")
                 return
@@ -1765,12 +1765,12 @@ class MilitaryCommands(commands.Cog):
             if target_id == user_id:
                 await ctx.send("❌ You cannot blockade yourself!")
                 return
-            target_civ = self.civ_manager.get_civilization(target_id)
+            target_civ = (await self.bot.aciv.get_civilization(target_id))
             if not target_civ:
                 await ctx.send("❌ Target user doesn't have a civilization!")
                 return
 
-            if not self._check_war(user_id, target_id):
+            if not (await asyncio.to_thread(self._check_war, user_id, target_id)):
                 await ctx.send("❌ You must declare war first! Use `.declare @user`")
                 return
 
@@ -1778,7 +1778,7 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ That civilization is already under blockade!")
                 return
 
-            my_navy = self._get_navy(user_id)
+            my_navy = (await asyncio.to_thread(self._get_navy, user_id))
             total_ships = sum(my_navy.values())
             if total_ships < 5:
                 await ctx.send("❌ You need at least 5 ships to impose a blockade!")
@@ -1789,7 +1789,7 @@ class MilitaryCommands(commands.Cog):
             self.blockades[target_id] = {"attacker": user_id, "expires": expires}
 
             blockade_loss = max(1, int(total_ships * 0.2))
-            self._reduce_navy(user_id, blockade_loss)
+            (await asyncio.to_thread(self._reduce_navy, user_id, blockade_loss))
 
             embed = create_embed("🚢 Blockade Imposed!",
                                  f"**{civ['name']}** has blockaded **{target_civ['name']}**!",
@@ -1798,7 +1798,7 @@ class MilitaryCommands(commands.Cog):
             embed.add_field(name="Effect", value="Blockaded civilization's resource income reduced by 30%!", inline=False)
             embed.add_field(name="Ships Committed", value=f"{blockade_loss} ships lost to maintain the blockade", inline=True)
             await ctx.send(embed=embed)
-            self.db.log_event(user_id, "naval_blockade", "Naval Blockade", f"Blockaded {target_civ['name']}")
+            (await self.bot.adb.log_event(user_id, "naval_blockade", "Naval Blockade", f"Blockaded {target_civ['name']}"))
         except Exception as e:
             logger.error(f"Error in navalblockade: {e}", exc_info=True)
 

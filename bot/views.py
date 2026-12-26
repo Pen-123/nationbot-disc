@@ -12,17 +12,17 @@ logger = logging.getLogger(__name__)
 
 
 class AuthorOnlyView(discord.ui.View):
-    def __init__(self, author_id, timeout=120):
+    def __init__(self, author_id, timeout=120, deny_message=None):
         super().__init__(timeout=timeout)
         self.author_id = int(author_id)
         self.message = None  # set by caller after sending
+        self.deny_message = deny_message or (
+            "This isn't your menu — run the command yourself to get one.")
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
             await interaction.response.send_message(
-                "This isn't your menu — run the command yourself to get one.",
-                ephemeral=True,
-            )
+                self.deny_message, ephemeral=True)
             return False
         return True
 
@@ -72,3 +72,132 @@ class ConfirmView(AuthorOnlyView):
         self.disable_all()
         await interaction.response.edit_message(view=self)
         self.stop()
+
+
+class ProposalView(AuthorOnlyView):
+    """Accept/Decline buttons for a proposal sent to one recipient.
+
+    on_accept/on_decline: async callables(interaction) -> str result
+    message. Buttons disable after either decision (or timeout), so a
+    proposal can't be accepted twice from the buttons; the underlying
+    accept logic is transactional/idempotent anyway.
+    """
+
+    def __init__(self, recipient_id, on_accept, on_decline, timeout=1800):
+        super().__init__(
+            recipient_id, timeout=timeout,
+            deny_message="This proposal isn't addressed to you.")
+        self.on_accept = on_accept
+        self.on_decline = on_decline
+        self.decided = False
+
+    async def _decide(self, interaction, handler):
+        if self.decided:
+            await interaction.response.send_message(
+                "Already decided.", ephemeral=True)
+            return
+        self.decided = True
+        self.disable_all()
+        await interaction.response.defer()
+        try:
+            result = await handler(interaction)
+        except Exception:
+            logger.exception("Proposal handler failed")
+            result = "❌ Something went wrong handling that proposal."
+        try:
+            await interaction.edit_original_response(
+                content=result, view=self)
+        except discord.HTTPException:
+            pass
+        self.stop()
+
+    @discord.ui.button(label="Accept", style=discord.ButtonStyle.success,
+                       emoji="✅")
+    async def accept_button(self, interaction: discord.Interaction,
+                            button: discord.ui.Button):
+        await self._decide(interaction, self.on_accept)
+
+    @discord.ui.button(label="Decline", style=discord.ButtonStyle.danger,
+                       emoji="❌")
+    async def decline_button(self, interaction: discord.Interaction,
+                             button: discord.ui.Button):
+        await self._decide(interaction, self.on_decline)
+
+
+class PaginatorView(AuthorOnlyView):
+    """Prev/Next buttons over a list of embeds."""
+
+    def __init__(self, author_id, pages, timeout=180):
+        super().__init__(author_id, timeout=timeout)
+        self.pages = list(pages) or [discord.Embed(description="Nothing here.")]
+        self.index = 0
+        self._sync_buttons()
+
+    def _sync_buttons(self):
+        self.prev_button.disabled = self.index <= 0
+        self.next_button.disabled = self.index >= len(self.pages) - 1
+
+    @property
+    def current(self):
+        return self.pages[self.index]
+
+    async def _show(self, interaction):
+        self._sync_buttons()
+        await interaction.response.edit_message(
+            embed=self.current, view=self)
+
+    @discord.ui.button(label="◀ Prev", style=discord.ButtonStyle.secondary)
+    async def prev_button(self, interaction: discord.Interaction,
+                          button: discord.ui.Button):
+        self.index = max(0, self.index - 1)
+        await self._show(interaction)
+
+    @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
+    async def next_button(self, interaction: discord.Interaction,
+                          button: discord.ui.Button):
+        self.index = min(len(self.pages) - 1, self.index + 1)
+        await self._show(interaction)
+
+
+class ProfileView(AuthorOnlyView):
+    """Button row under .status: Map / Quests / Achievements / Leaderboard.
+
+    handlers: {key: async callable(interaction)} supplied by the cog
+    that owns the profile embed, so views.py stays logic-free.
+    """
+
+    def __init__(self, author_id, handlers, timeout=180):
+        super().__init__(author_id, timeout=timeout)
+        self.handlers = handlers
+
+    async def _run(self, key, interaction):
+        handler = self.handlers.get(key)
+        if handler is None:
+            await interaction.response.send_message(
+                "That panel isn't available right now.", ephemeral=True)
+            return
+        await handler(interaction)
+
+    @discord.ui.button(label="Map", style=discord.ButtonStyle.primary,
+                       emoji="🗺️")
+    async def map_button(self, interaction: discord.Interaction,
+                         button: discord.ui.Button):
+        await self._run("map", interaction)
+
+    @discord.ui.button(label="Quests", style=discord.ButtonStyle.success,
+                       emoji="📜")
+    async def quests_button(self, interaction: discord.Interaction,
+                            button: discord.ui.Button):
+        await self._run("quests", interaction)
+
+    @discord.ui.button(label="Achievements",
+                       style=discord.ButtonStyle.secondary, emoji="🏆")
+    async def achievements_button(self, interaction: discord.Interaction,
+                                  button: discord.ui.Button):
+        await self._run("achievements", interaction)
+
+    @discord.ui.button(label="Leaderboard",
+                       style=discord.ButtonStyle.secondary, emoji="👑")
+    async def leaderboard_button(self, interaction: discord.Interaction,
+                                 button: discord.ui.Button):
+        await self._run("leaderboard", interaction)

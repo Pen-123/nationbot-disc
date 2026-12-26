@@ -23,25 +23,45 @@ logger = logging.getLogger(__name__)
 
 # ---- Cooldown decorator (kept for backward compat, but prefs daily_limit) ----
 def check_cooldown_decorator(command_name: str):
+    """Cooldown + per-user lock.
+
+    The lock serializes economy commands per user: without it, two
+    simultaneous invokes both pass the cooldown check before either
+    sets it, and both pay out. Transactions cover balances; this
+    covers the check-then-set cooldown and multi-step flows.
+    """
     def decorator(func):
         @wraps(func)
         async def wrapper(self, ctx, *args, **kwargs):
+            user_id = str(ctx.author.id)
+            locks = getattr(getattr(self, "bot", None), "user_locks", None)
+            if locks is None:
+                return await _run(self, ctx, args, kwargs)
+            async with locks.lock(user_id):
+                return await _run(self, ctx, args, kwargs)
+
+        async def _run(self, ctx, args, kwargs):
             if await asyncio.to_thread(self.db.get_testing_mode):
                 return await func(self, ctx, *args, **kwargs)
             minutes = config.COOLDOWNS.get(command_name, 0)
             if minutes <= 0:
                 return await func(self, ctx, *args, **kwargs)
             user_id = str(ctx.author.id)
-            last_used = await asyncio.to_thread(self.db.get_command_cooldown, user_id, command_name)
+            last_used = await asyncio.to_thread(
+                self.db.get_command_cooldown, user_id, command_name)
             if last_used:
                 cooldown_end = last_used + timedelta(minutes=minutes)
                 if datetime.utcnow() < cooldown_end:
                     remaining = cooldown_end - datetime.utcnow()
                     mins = int(remaining.total_seconds() // 60)
                     secs = int(remaining.total_seconds() % 60)
-                    await ctx.send(f"⏳ Please wait {mins}m {secs}s before using this command again!")
+                    await ctx.send(
+                        f"⏳ Please wait {mins}m {secs}s before using "
+                        f"this command again!")
                     return
-            await asyncio.to_thread(self.db.set_command_cooldown, user_id, command_name, datetime.utcnow())
+            await asyncio.to_thread(
+                self.db.set_command_cooldown, user_id, command_name,
+                datetime.utcnow())
             return await func(self, ctx, *args, **kwargs)
         return wrapper
     return decorator
@@ -166,7 +186,7 @@ Return ONLY valid JSON."""
     # ---------------- AUTOCOMPLETE ----------------
     async def _sell_item_autocomplete(self, interaction: guilded.Interaction, current: str) -> List[app_commands.Choice[str]]:
         user_id = str(interaction.user.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             return []
         choices = []
@@ -231,7 +251,7 @@ Return ONLY valid JSON."""
                     chunk = article[i:i+1800]
                     await channel.send(f"📰 **BREAKING NEWS**\n\n{chunk}")
                     await asyncio.sleep(1)
-            image_url = self.civ_manager.generate_civil_war_image_url(civ_name, state)
+            image_url = (await self.bot.aciv.generate_civil_war_image_url(civ_name, state))
             await channel.send(image_url)
         except Exception as e:
             logger.error(f"_post_civil_war_news error: {e}")
@@ -247,20 +267,20 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
 
-        if self.db.get_testing_mode():
+        if (await self.bot.adb.get_testing_mode()):
             gathered = {r: config.TESTING_GAIN for r in ["gold", "wood", "stone", "food"]}
-            self.civ_manager.update_resources(user_id, gathered)
+            (await self.bot.aciv.update_resources(user_id, gathered))
             await ctx.send(embed=create_embed("🧪 TESTING MODE", f"Gained {config.TESTING_GAIN} of each resource!", guilded.Color.gold()))
             return
 
         possible_resources = ['gold', 'wood', 'stone', 'food']
         gathered = {}
-        employment_rate = self.civ_manager.get_employment_rate(user_id) / 100
+        employment_rate = (await self.bot.aciv.get_employment_rate(user_id)) / 100
         employment_factor = 1 + employment_rate * config.ECONOMY["gather_employment_coeff"]
         territory_factor = get_territory_modifier(civ['territory']['land_size'])
         tech_multiplier = 1 + (civ['military']['tech_level'] * 0.04)   # was 0.1
@@ -276,12 +296,12 @@ Return ONLY valid JSON."""
             await ctx.send("🔍 Your scouts searched but found nothing of value this time.")
             return
 
-        luck_modifier = self.civ_manager.calculate_total_modifier(user_id, "luck")
+        luck_modifier = (await self.bot.aciv.calculate_total_modifier(user_id, "luck"))
         if luck_modifier > 1.0:
             for resource in gathered:
                 gathered[resource] = int(gathered[resource] * luck_modifier)
 
-        self.civ_manager.update_resources(user_id, gathered)
+        (await self.bot.aciv.update_resources(user_id, gathered))
         embed = create_embed("🔍 Resource Gathering", "Your scouts return with valuable resources!", guilded.Color.green())
         icons = {"gold": "🪙", "wood": "🪵", "stone": "🪨", "food": "🌾"}
         embed.add_field(name="Resources Gathered",
@@ -299,7 +319,7 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
@@ -311,13 +331,13 @@ Return ONLY valid JSON."""
             await ctx.send(f"❌ Only {unemployed} unemployed citizens available!")
             return
 
-        self.civ_manager.update_employment(user_id, amount)
+        (await self.bot.aciv.update_employment(user_id, amount))
         tech_multiplier = 1 + (civ['military']['tech_level'] * 0.04)   # was 0.1
         gold_gain = amount * random.randint(config.ECONOMY["work_gold_per_citizen_min"], config.ECONOMY["work_gold_per_citizen_max"])
         gold_gain = int(gold_gain * tech_multiplier)
         gold_gain = min(gold_gain, config.CAPS["work"] * tech_multiplier)
-        self.civ_manager.update_resources(user_id, {"gold": gold_gain})
-        new_rate = self.civ_manager.get_employment_rate(user_id)
+        (await self.bot.aciv.update_resources(user_id, {"gold": gold_gain}))
+        new_rate = (await self.bot.aciv.get_employment_rate(user_id))
         embed = create_embed("💼 Citizens Employed", f"Employed {format_number(amount)} citizens for {format_number(gold_gain)} gold!", guilded.Color.green())
         embed.add_field(name="Employment Rate", value=f"{new_rate:.1f}%", inline=True)
         await ctx.send(embed=embed)
@@ -329,14 +349,14 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
 
         base_food = random.randint(config.ECONOMY["farm_base_min"], config.ECONOMY["farm_base_max"])
         citizen_bonus = civ['population']['citizens'] // config.ECONOMY["farm_citizen_divisor"]
-        employment_rate = self.civ_manager.get_employment_rate(user_id) / 100
+        employment_rate = (await self.bot.aciv.get_employment_rate(user_id)) / 100
         employment_factor = 1 + employment_rate * config.ECONOMY["farm_employment_coeff"]
         territory_factor = get_territory_modifier(civ['territory']['land_size'])
         tech_multiplier = 1 + (civ['military']['tech_level'] * 0.04)   # was 0.1
@@ -352,7 +372,7 @@ Return ONLY valid JSON."""
             total_food = int(total_food * mult)
             event_text = "🦗 Locust swarm damaged crops!" if mult < 1 else "🌈 Perfect weather blessed your harvest!"
 
-        self.civ_manager.update_resources(user_id, {"food": total_food})
+        (await self.bot.aciv.update_resources(user_id, {"food": total_food}))
         embed = create_embed("🌾 Farming", f"Farmers produced {format_number(total_food)} food!", guilded.Color.green())
         if event_text:
             embed.add_field(name="Special Event", value=event_text, inline=False)
@@ -365,7 +385,7 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
@@ -373,7 +393,7 @@ Return ONLY valid JSON."""
         stone_yield = random.randint(config.ECONOMY["mine_stone_base_min"], config.ECONOMY["mine_stone_base_max"])
         wood_yield = random.randint(config.ECONOMY["mine_wood_base_min"], config.ECONOMY["mine_wood_base_max"])
 
-        employment_rate = self.civ_manager.get_employment_rate(user_id) / 100
+        employment_rate = (await self.bot.aciv.get_employment_rate(user_id)) / 100
         employment_factor = 1 + employment_rate * config.ECONOMY["mine_employment_coeff"]
         territory_factor = get_territory_modifier(civ['territory']['land_size'])
         tech_multiplier = 1 + (civ['military']['tech_level'] * 0.04)   # was 0.1
@@ -392,7 +412,7 @@ Return ONLY valid JSON."""
         updates = {"stone": stone_yield, "wood": wood_yield}
         if bonus_gold > 0:
             updates["gold"] = bonus_gold
-        self.civ_manager.update_resources(user_id, updates)
+        (await self.bot.aciv.update_resources(user_id, updates))
 
         embed = create_embed("⛏️ Mining Operation", "Miners extracted resources!", guilded.Color.blue())
         result_text = f"🪨 {format_number(stone_yield)} Stone\n🪵 {format_number(wood_yield)} Wood"
@@ -408,7 +428,7 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
@@ -421,8 +441,8 @@ Return ONLY valid JSON."""
         total_harvest = int((pop * 2 + happiness * 5) * territory_factor * 0.5 * tech_multiplier)
         total_harvest = min(total_harvest, config.CAPS["harvest"] * tech_multiplier)
 
-        self.civ_manager.update_resources(user_id, {"food": total_harvest})
-        self.civ_manager.update_population(user_id, {"happiness": 3})
+        (await self.bot.aciv.update_resources(user_id, {"food": total_harvest}))
+        (await self.bot.aciv.update_population(user_id, {"happiness": 3}))
         embed = create_embed("🌽 Great Harvest", f"Bountiful harvest: {format_number(total_harvest)} food!", guilded.Color.gold())
         embed.add_field(name="Morale Boost", value="+3 happiness", inline=False)
         await ctx.send(embed=embed)
@@ -434,7 +454,7 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
@@ -453,7 +473,7 @@ Return ONLY valid JSON."""
         gold_gain = min(gold_gain, config.CAPS["drill_gold"] * (1 + tech * 0.04))
         stone_gain = min(stone_gain, config.CAPS["drill_stone"] * (1 + tech * 0.04))
 
-        self.civ_manager.update_resources(user_id, {"gold": gold_gain, "stone": stone_gain})
+        (await self.bot.aciv.update_resources(user_id, {"gold": gold_gain, "stone": stone_gain}))
         await ctx.send(embed=create_embed("⛏️ Deep Drilling",
                                           f"Extracted {format_number(gold_gain)} gold and {format_number(stone_gain)} stone!",
                                           guilded.Color.purple()))
@@ -465,7 +485,7 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
@@ -486,8 +506,8 @@ Return ONLY valid JSON."""
         for key in loot:
             loot[key] = min(loot[key], config.CAPS["labor"] * (1 + tech * 0.04))
 
-        self.civ_manager.update_resources(user_id, loot)
-        self.civ_manager.update_population(user_id, {"happiness": config.ECONOMY["labor_happiness_cost"]})
+        (await self.bot.aciv.update_resources(user_id, loot))
+        (await self.bot.aciv.update_population(user_id, {"happiness": config.ECONOMY["labor_happiness_cost"]}))
         embed = create_embed("⛏️ Forced Labor", "Citizens worked tirelessly!", guilded.Color.orange())
         icons = {"gold": "🪙", "food": "🌾", "wood": "🪵", "stone": "🪨"}
         embed.add_field(name="Resources",
@@ -502,7 +522,7 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
@@ -536,7 +556,7 @@ Return ONLY valid JSON."""
             for key in loot:
                 loot[key] = min(loot[key], config.CAPS["raidcaravan"] * tech_multiplier)
 
-            self.civ_manager.update_resources(user_id, loot)
+            (await self.bot.aciv.update_resources(user_id, loot))
             embed = create_embed("🏴‍☠️ Caravan Raid - Success!", "Raiders ambushed a wealthy caravan!", guilded.Color.green())
             icons = {"gold": "🪙", "food": "🌾", "wood": "🪵", "stone": "🪨"}
             embed.add_field(name="Loot",
@@ -544,7 +564,7 @@ Return ONLY valid JSON."""
                             inline=False)
         else:
             loss = random.randint(1, 3)
-            self.civ_manager.update_military(user_id, {"soldiers": -loss})
+            (await self.bot.aciv.update_military(user_id, {"soldiers": -loss}))
             embed = create_embed("🏴‍☠️ Caravan Raid - Failed!", f"Guards were too strong. Lost {loss} soldiers.", guilded.Color.red())
         await ctx.send(embed=embed)
 
@@ -566,7 +586,7 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
@@ -585,12 +605,12 @@ Return ONLY valid JSON."""
         receive = random.choice(resources)
         receive_amount = int(amount * margin)
 
-        if not self.civ_manager.can_afford(user_id, {resource: amount}):
+        if not (await self.bot.aciv.can_afford(user_id, {resource: amount})):
             await ctx.send(f"❌ You don't have {format_number(amount)} {resource}.")
             return
 
-        self.civ_manager.spend_resources(user_id, {resource: amount})
-        self.civ_manager.update_resources(user_id, {receive: receive_amount})
+        (await self.bot.aciv.spend_resources(user_id, {resource: amount}))
+        (await self.bot.aciv.update_resources(user_id, {receive: receive_amount}))
         embed = create_embed("🌍 Global Trade",
                              f"Traded {format_number(amount)} {resource} for {format_number(receive_amount)} {receive} (profit: {int((margin-1)*100)}%)",
                              guilded.Color.blue())
@@ -601,7 +621,7 @@ Return ONLY valid JSON."""
     @daily_limit_decorator("investmentbank")
     async def investment_bank(self, ctx, action: Literal["deposit", "withdraw", "balance"], amount: int = None):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
@@ -621,13 +641,13 @@ Return ONLY valid JSON."""
             if amount is None or amount <= 0:
                 await ctx.send("❌ Please specify a positive amount.")
                 return
-            if not self.civ_manager.can_afford(user_id, {"gold": amount}):
+            if not (await self.bot.aciv.can_afford(user_id, {"gold": amount})):
                 await ctx.send(f"❌ You don't have {format_number(amount)} gold.")
                 return
-            self.civ_manager.spend_resources(user_id, {"gold": amount})
+            (await self.bot.aciv.spend_resources(user_id, {"gold": amount}))
             bank['deposits'] = bank.get('deposits', 0) + amount
             bank['last_interest'] = datetime.utcnow().isoformat()
-            self.db.update_civilization(user_id, {"bank": bank})
+            (await self.bot.adb.update_civilization(user_id, {"bank": bank}))
             await ctx.send(f"🏦 Deposited {format_number(amount)} gold. Balance: {format_number(bank['deposits'])}.")
             return
 
@@ -639,8 +659,8 @@ Return ONLY valid JSON."""
                 await ctx.send(f"❌ You only have {format_number(bank.get('deposits', 0))} in the bank.")
                 return
             bank['deposits'] -= amount
-            self.db.update_civilization(user_id, {"bank": bank})
-            self.civ_manager.update_resources(user_id, {"gold": amount})
+            (await self.bot.adb.update_civilization(user_id, {"bank": bank}))
+            (await self.bot.aciv.update_resources(user_id, {"gold": amount}))
             await ctx.send(f"🏦 Withdrew {format_number(amount)} gold. Balance: {format_number(bank['deposits'])}.")
             return
 
@@ -651,7 +671,7 @@ Return ONLY valid JSON."""
     @daily_limit_decorator("revolution")
     async def revolution(self, ctx):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
@@ -682,11 +702,11 @@ Return ONLY valid JSON."""
             await ctx.send("❌ Revolution cancelled.")
             return
 
-        self.civ_manager.spend_resources(user_id, {"gold": cost})
-        self.civ_manager.update_military(user_id, {"tech_level": -9})
+        (await self.bot.aciv.spend_resources(user_id, {"gold": cost}))
+        (await self.bot.aciv.update_military(user_id, {"tech_level": -9}))
         bonuses = civ.get('bonuses', {})
         bonuses['revolution_bonus'] = 100
-        self.db.update_civilization(user_id, {"revolution_done": True, "bonuses": bonuses})
+        (await self.bot.adb.update_civilization(user_id, {"revolution_done": True, "bonuses": bonuses}))
         await ctx.send(embed=create_embed("💥 REVOLUTION COMPLETE!",
                                           "Tech reset to 1. Permanent **+100% resource production** bonus unlocked.",
                                           guilded.Color.gold()))
@@ -698,17 +718,17 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
         if civ['resources']['gold'] < 2000:
             await ctx.send("❌ You need 2000 gold!")
             return
-        self.civ_manager.spend_resources(user_id, {"gold": 2000})
+        (await self.bot.aciv.spend_resources(user_id, {"gold": 2000}))
         current = civ['population']['happiness']
         boost = int((100 - current) * 0.5)
-        self.civ_manager.update_population(user_id, {"happiness": boost})
+        (await self.bot.aciv.update_population(user_id, {"happiness": boost}))
         await ctx.send(embed=create_embed("😊 Cheer Up!", f"Citizens are much happier! (+{boost} happiness)", guilded.Color.green()))
 
     @commands.command(name='buytech', aliases=['buylevel'])
@@ -718,7 +738,7 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
@@ -729,8 +749,8 @@ Return ONLY valid JSON."""
         if civ['resources']['gold'] < 2000:
             await ctx.send("❌ You need 2000 gold!")
             return
-        self.civ_manager.spend_resources(user_id, {"gold": 2000})
-        self.civ_manager.update_military(user_id, {"tech_level": 1})
+        (await self.bot.aciv.spend_resources(user_id, {"gold": 2000}))
+        (await self.bot.aciv.update_military(user_id, {"tech_level": 1}))
         new_level = current_level + 1
         await ctx.send(embed=create_embed("🔬 Technology Purchased!",
                                           f"Tech level: **{current_level}** → **{new_level}**",
@@ -743,7 +763,7 @@ Return ONLY valid JSON."""
     @commands.group(name='corporation', invoke_without_command=True)
     async def corporation(self, ctx):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
@@ -764,7 +784,7 @@ Return ONLY valid JSON."""
     @corporation.command(name='build')
     async def corp_build(self, ctx):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
@@ -775,15 +795,15 @@ Return ONLY valid JSON."""
         if civ['resources']['gold'] < 100000:
             await ctx.send("❌ You need 100,000 gold!")
             return
-        self.civ_manager.spend_resources(user_id, {"gold": 100000})
+        (await self.bot.aciv.spend_resources(user_id, {"gold": 100000}))
         corps.append({"level": 1})
-        self.db.update_civilization(user_id, {"corporations": corps})
+        (await self.bot.adb.update_civilization(user_id, {"corporations": corps}))
         await ctx.send("🏢 Corporation built!")
 
     @corporation.command(name='upgrade')
     async def corp_upgrade(self, ctx, corp_number: int = 1):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
@@ -797,9 +817,9 @@ Return ONLY valid JSON."""
         if civ['resources']['gold'] < 200000:
             await ctx.send("❌ You need 200,000 gold!")
             return
-        self.civ_manager.spend_resources(user_id, {"gold": 200000})
+        (await self.bot.aciv.spend_resources(user_id, {"gold": 200000}))
         corps[corp_number - 1]['level'] += 1
-        self.db.update_civilization(user_id, {"corporations": corps})
+        (await self.bot.adb.update_civilization(user_id, {"corporations": corps}))
         await ctx.send(f"⬆️ Corporation #{corp_number} → level {corps[corp_number - 1]['level']}!")
 
     @corporation.command(name='list', aliases=['view'])
@@ -831,7 +851,7 @@ Return ONLY valid JSON."""
     @megaproject.command(name='preset')
     async def megaproject_preset_build(self, ctx, preset_name: str):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
@@ -853,22 +873,22 @@ Return ONLY valid JSON."""
         if key in built:
             await ctx.send(f"❌ Already built {data['name']}!")
             return
-        if not self.civ_manager.can_afford(user_id, data['cost']):
+        if not (await self.bot.aciv.can_afford(user_id, data['cost'])):
             cost_str = ", ".join([f"{amt} {res}" for res, amt in data['cost'].items()])
             await ctx.send(f"❌ Cannot afford! Requires: {cost_str}")
             return
-        self.civ_manager.spend_resources(user_id, data['cost'])
+        (await self.bot.aciv.spend_resources(user_id, data['cost']))
         built.append(key)
         bonuses = civ.get('bonuses', {})
         for ek, ev in data['effect'].items():
             bonuses[ek] = bonuses.get(ek, 0) + ev
-        self.db.update_civilization(user_id, {"megaprojects": built, "bonuses": bonuses})
+        (await self.bot.adb.update_civilization(user_id, {"megaprojects": built, "bonuses": bonuses}))
         await ctx.send(embed=create_embed(f"🏗️ {data['name']} Complete!", data['description'], guilded.Color.gold()))
 
     @megaproject.command(name='build')
     async def megaproject_build_custom(self, ctx, *, description: str):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
@@ -892,20 +912,20 @@ Return ONLY valid JSON."""
             if res not in cost or cost[res] < 100000:
                 cost[res] = 100000
 
-        if not self.civ_manager.can_afford(user_id, cost):
+        if not (await self.bot.aciv.can_afford(user_id, cost)):
             cost_str = ", ".join([f"{amt} {res}" for res, amt in cost.items()])
             await ctx.send(f"❌ Cannot afford! Requires: {cost_str}")
             return
 
-        self.civ_manager.spend_resources(user_id, cost)
+        (await self.bot.aciv.spend_resources(user_id, cost))
         bonuses = civ.get('bonuses', {})
         for ek, ev in effect.items():
             bonuses[ek] = bonuses.get(ek, 0) + ev
-        self.db.update_civilization(user_id, {
+        (await self.bot.adb.update_civilization(user_id, {
             "megaprojects": civ.get('megaprojects', []) + ["custom_megaproject"],
             "bonuses": bonuses,
             "custom_megaproject_built": True
-        })
+        }))
         embed = create_embed("🏗️ Custom Megaproject Built!",
                              f"**Project:** {proj_desc}\n\n**Cost:**\n" +
                              "\n".join([f"{'🪙' if res=='gold' else '🌾' if res=='food' else '🪵' if res=='wood' else '🪨'} {format_number(amt)} {res.capitalize()}" for res, amt in cost.items()]),
@@ -919,7 +939,7 @@ Return ONLY valid JSON."""
     @commands.group(name='policy', invoke_without_command=True)
     async def policy(self, ctx):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
@@ -939,7 +959,7 @@ Return ONLY valid JSON."""
     @policy.command(name='enable')
     async def policy_enable(self, ctx, policy_name: str):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
@@ -958,20 +978,20 @@ Return ONLY valid JSON."""
         pdata = config.POLICIES[pk]
         ld = pdata['levels'][1]
         cost = {res.replace('_cost', ''): amt for res, amt in ld.items() if res.endswith('_cost')}
-        if not self.civ_manager.can_afford(user_id, cost):
+        if not (await self.bot.aciv.can_afford(user_id, cost)):
             cost_str = ", ".join([f"{amt} {res}" for res, amt in cost.items()])
             await ctx.send(f"❌ Cannot afford! Requires: {cost_str}")
             return
-        self.civ_manager.spend_resources(user_id, cost)
+        (await self.bot.aciv.spend_resources(user_id, cost))
         active[pk] = 1
-        self.db.update_civilization(user_id, {"policies": active})
-        self._apply_policy_effects(user_id, pk, 1, active)
+        (await self.bot.adb.update_civilization(user_id, {"policies": active}))
+        (await asyncio.to_thread(self._apply_policy_effects, user_id, pk, 1, active))
         await ctx.send(f"✅ Enabled **{pdata['name']}** Level 1!")
 
     @policy.command(name='upgrade')
     async def policy_upgrade(self, ctx, policy_name: str):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
@@ -995,20 +1015,20 @@ Return ONLY valid JSON."""
         nl = cl + 1
         ld = pdata['levels'][nl]
         cost = {res.replace('_cost', ''): amt for res, amt in ld.items() if res.endswith('_cost')}
-        if not self.civ_manager.can_afford(user_id, cost):
+        if not (await self.bot.aciv.can_afford(user_id, cost)):
             cost_str = ", ".join([f"{amt} {res}" for res, amt in cost.items()])
             await ctx.send(f"❌ Cannot afford! Requires: {cost_str}")
             return
-        self.civ_manager.spend_resources(user_id, cost)
+        (await self.bot.aciv.spend_resources(user_id, cost))
         active[pk] = nl
-        self.db.update_civilization(user_id, {"policies": active})
-        self._apply_policy_effects(user_id, pk, nl, active)
+        (await self.bot.adb.update_civilization(user_id, {"policies": active}))
+        (await asyncio.to_thread(self._apply_policy_effects, user_id, pk, nl, active))
         await ctx.send(f"⬆️ Upgraded **{pdata['name']}** to Level {nl}!")
 
     @policy.command(name='disable')
     async def policy_disable(self, ctx, policy_name: str):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
@@ -1025,8 +1045,8 @@ Return ONLY valid JSON."""
             await ctx.send("❌ Not active.")
             return
         del active[pk]
-        self.db.update_civilization(user_id, {"policies": active})
-        self._apply_all_policies(user_id)
+        (await self.bot.adb.update_civilization(user_id, {"policies": active}))
+        (await asyncio.to_thread(self._apply_all_policies, user_id))
         await ctx.send(f"❌ Disabled **{config.POLICIES[pk]['name']}**.")
 
     @policy.command(name='list')
@@ -1096,7 +1116,7 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
@@ -1107,7 +1127,7 @@ Return ONLY valid JSON."""
 
         base_tax = population['citizens'] * (1 + tech * 0.25)
         happiness_modifier = max(0.0, happiness / 100)
-        employment_rate = self.civ_manager.get_employment_rate(user_id) / 100
+        employment_rate = (await self.bot.aciv.get_employment_rate(user_id)) / 100
         employment_factor = 1 + employment_rate * 0.2
 
         land = civ['territory']['land_size']
@@ -1144,7 +1164,7 @@ Return ONLY valid JSON."""
         if ideology == 'fascism':
             happiness_cost -= 5
 
-        self.civ_manager.update_resources(user_id, {"gold": total_tax})
+        (await self.bot.aciv.update_resources(user_id, {"gold": total_tax}))
 
         population_loss = 0
         soldier_loss = 0
@@ -1165,12 +1185,12 @@ Return ONLY valid JSON."""
             if random.random() < 0.5:
                 soldier_loss = max(1, int(civ['military']['soldiers'] * random.uniform(0.05, 0.12)))
 
-        self.civ_manager.update_population(user_id, {
+        (await self.bot.aciv.update_population(user_id, {
             "happiness": happiness_cost,
             "citizens": -population_loss,
-        })
+        }))
         if soldier_loss > 0:
-            self.civ_manager.update_military(user_id, {"soldiers": -soldier_loss})
+            (await self.bot.aciv.update_military(user_id, {"soldiers": -soldier_loss}))
 
         embed = create_embed("💰 Tax Collection",
                              f"Collected {format_number(total_tax)} gold in taxes.",
@@ -1204,15 +1224,15 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
-        if not self.civ_manager.can_afford(user_id, {"gold": bet}):
+        if not (await self.bot.aciv.can_afford(user_id, {"gold": bet})):
             await ctx.send(f"❌ You don't have {format_number(bet)} gold!")
             return
 
-        self.civ_manager.spend_resources(user_id, {"gold": bet})
+        (await self.bot.aciv.spend_resources(user_id, {"gold": bet}))
         roll = random.random()
         if roll < 0.01:
             winnings = bet * 50
@@ -1237,7 +1257,7 @@ Return ONLY valid JSON."""
 
         if winnings > 0:
             winnings = min(winnings, 10000000)
-            self.civ_manager.update_resources(user_id, {"gold": winnings})
+            (await self.bot.aciv.update_resources(user_id, {"gold": winnings}))
 
         embed = create_embed("🎰 Lottery Results", result, color)
         embed.add_field(name="Bet", value=f"{format_number(bet)} gold", inline=True)
@@ -1258,15 +1278,15 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
-        if not self.civ_manager.can_afford(user_id, {"gold": amount}):
+        if not (await self.bot.aciv.can_afford(user_id, {"gold": amount})):
             await ctx.send(f"❌ You don't have {format_number(amount)} gold!")
             return
 
-        self.civ_manager.spend_resources(user_id, {"gold": amount})
+        (await self.bot.aciv.spend_resources(user_id, {"gold": amount}))
         await ctx.send(embed=create_embed("💼 Investment Made", f"Invested {format_number(amount)} gold. Returns in 2h.", guilded.Color.blue()))
 
         async def investment_return():
@@ -1274,7 +1294,7 @@ Return ONLY valid JSON."""
             if random.random() < 0.8:
                 mult = random.uniform(1.2, 1.8)
                 returns = min(int(amount * mult), 10000000)
-                self.civ_manager.update_resources(user_id, {"gold": returns})
+                (await self.bot.aciv.update_resources(user_id, {"gold": returns}))
                 try:
                     u = await self.bot.fetch_user(int(user_id))
                     await u.send(f"💰 **Investment Return**: {format_number(returns)} gold!")
@@ -1283,7 +1303,7 @@ Return ONLY valid JSON."""
             else:
                 mult = random.uniform(0.3, 0.7)
                 returns = int(amount * mult)
-                self.civ_manager.update_resources(user_id, {"gold": returns})
+                (await self.bot.aciv.update_resources(user_id, {"gold": returns}))
                 try:
                     u = await self.bot.fetch_user(int(user_id))
                     await u.send(f"📉 **Investment Loss**: only {format_number(returns)} gold returned.")
@@ -1300,7 +1320,7 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
@@ -1308,9 +1328,9 @@ Return ONLY valid JSON."""
         if amount > current_employed:
             await ctx.send(f"❌ Only {current_employed} employed citizens!")
             return
-        self.civ_manager.update_employment(user_id, -amount)
-        self.civ_manager.update_population(user_id, {"happiness": -2})
-        new_rate = self.civ_manager.get_employment_rate(user_id)
+        (await self.bot.aciv.update_employment(user_id, -amount))
+        (await self.bot.aciv.update_population(user_id, {"happiness": -2}))
+        new_rate = (await self.bot.aciv.get_employment_rate(user_id))
         embed = create_embed("🚗 Citizens Unemployed", f"Unemployed {format_number(amount)} citizens.", guilded.Color.red())
         embed.add_field(name="Employment Rate", value=f"{new_rate:.1f}%", inline=True)
         await ctx.send(embed=embed)
@@ -1322,19 +1342,19 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
         cost = {"gold": 200, "food": 100}
-        if not self.civ_manager.can_afford(user_id, cost):
+        if not (await self.bot.aciv.can_afford(user_id, cost)):
             await ctx.send("❌ Need 200 gold and 100 food!")
             return
-        self.civ_manager.spend_resources(user_id, cost)
+        (await self.bot.aciv.spend_resources(user_id, cost))
         boost = 10
         if civ.get('ideology') == 'theocracy':
             boost = int(boost * 1.2)
-        self.civ_manager.update_population(user_id, {"happiness": boost})
+        (await self.bot.aciv.update_population(user_id, {"happiness": boost}))
         await ctx.send(embed=create_embed("🎉 Grand Festival", f"+{boost} happiness!", guilded.Color.gold()))
 
     @commands.command(name='cheer')
@@ -1344,18 +1364,18 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
-        if not self.civ_manager.can_afford(user_id, {"gold": 50}):
+        if not (await self.bot.aciv.can_afford(user_id, {"gold": 50})):
             await ctx.send("❌ Need 50 gold!")
             return
-        self.civ_manager.spend_resources(user_id, {"gold": 50})
+        (await self.bot.aciv.spend_resources(user_id, {"gold": 50}))
         boost = 5
         if civ.get('ideology') == 'democracy':
             boost = int(boost * 1.1)
-        self.civ_manager.update_population(user_id, {"happiness": boost})
+        (await self.bot.aciv.update_population(user_id, {"happiness": boost}))
         await ctx.send(embed=create_embed("😊 Spreading Cheer", f"+{boost} happiness!", guilded.Color.green()))
 
     @commands.command(name='sell')
@@ -1368,7 +1388,7 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
@@ -1385,8 +1405,8 @@ Return ONLY valid JSON."""
             "Phoenix-Feather": random.randint(config.ECONOMY["sell_legendary_min"], config.ECONOMY["sell_legendary_max"])
         }
         gold_value = min(prices.get(item_name, random.randint(50, 150)), config.CAPS["sell"])
-        self.civ_manager.use_hyper_item(user_id, item_name)
-        self.civ_manager.update_resources(user_id, {"gold": gold_value})
+        (await self.bot.aciv.use_hyper_item(user_id, item_name))
+        (await self.bot.aciv.update_resources(user_id, {"gold": gold_value}))
         await ctx.send(embed=create_embed("💰 Item Sold!", f"Sold '{item_name}' for {format_number(gold_value)} gold!", guilded.Color.gold()))
 
     @commands.command(name='advertise')
@@ -1396,19 +1416,19 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
         ad_cost = config.ECONOMY["advertise_cost"]
-        if not self.civ_manager.can_afford(user_id, {"gold": ad_cost}):
+        if not (await self.bot.aciv.can_afford(user_id, {"gold": ad_cost})):
             await ctx.send(f"❌ Need {ad_cost} gold!")
             return
-        self.civ_manager.spend_resources(user_id, {"gold": ad_cost})
+        (await self.bot.aciv.spend_resources(user_id, {"gold": ad_cost}))
         tech_multiplier = 1 + (civ['military']['tech_level'] * 0.05)
         base = random.randint(config.ECONOMY["advertise_citizen_min"], config.ECONOMY["advertise_citizen_max"])
         happiness_bonus = civ['population']['happiness'] // 10
-        employment_rate = self.civ_manager.get_employment_rate(user_id) / 100
+        employment_rate = (await self.bot.aciv.get_employment_rate(user_id)) / 100
         employment_factor = 1 + employment_rate * config.ECONOMY["advertise_employment_coeff"]
         territory_factor = get_territory_modifier(civ['territory']['land_size'])
         total = int((base + happiness_bonus) * employment_factor * territory_factor * tech_multiplier)
@@ -1417,19 +1437,19 @@ Return ONLY valid JSON."""
             total = int(total * 1.2)
         elif civ.get('ideology') == 'fascism':
             total = int(total * 0.8)
-        self.civ_manager.update_population(user_id, {"citizens": total})
+        (await self.bot.aciv.update_population(user_id, {"citizens": total}))
         await ctx.send(embed=create_embed("📢 Advertising Campaign", f"{format_number(total)} people became citizens!", guilded.Color.green()))
 
     @commands.command(name='census')
     async def show_census(self, ctx):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
         resources = civ['resources']
         population = civ['population']
-        employment_rate = self.civ_manager.get_employment_rate(user_id)
+        employment_rate = (await self.bot.aciv.get_employment_rate(user_id))
         embed = create_embed("📊 National Census Report", f"Status of {civ['name']}", guilded.Color.blue())
         embed.add_field(name="💰 Resources",
                         value=(f"🪙 Gold: {format_number(resources['gold'])}\n"
@@ -1454,7 +1474,7 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
@@ -1471,13 +1491,13 @@ Return ONLY valid JSON."""
         success_chance = max(0.1, min(0.9, base_success * happiness_modifier - ratio_penalty))
 
         if random.random() < success_chance:
-            self.civ_manager.update_population(user_id, {"citizens": -number})
-            self.civ_manager.update_military(user_id, {"soldiers": number})
+            (await self.bot.aciv.update_population(user_id, {"citizens": -number}))
+            (await self.bot.aciv.update_military(user_id, {"soldiers": number}))
             embed = create_embed("🎖️ Recruitment Success!", f"{format_number(number)} citizens enlisted!", guilded.Color.green())
             embed.add_field(name="New Military", value=f"🛡️ {format_number(civ['military']['soldiers'] + number)} Soldiers", inline=True)
         else:
             lost = min(number * 2, current // 2)
-            self.civ_manager.update_population(user_id, {"citizens": -lost, "happiness": -5})
+            (await self.bot.aciv.update_population(user_id, {"citizens": -lost, "happiness": -5}))
             embed = create_embed("🎖️ Recruitment Failed!", f"{format_number(lost)} citizens fled.", guilded.Color.red())
         await ctx.send(embed=embed)
 
@@ -1487,22 +1507,22 @@ Return ONLY valid JSON."""
             await ctx.send(f"⚔️ **Buy Soldiers**\nUsage: `.buysoldiers <amount>`\nCost: {config.MILITARY['soldier_buy_cost']} gold each.")
             return
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
         cost = amount * config.MILITARY['soldier_buy_cost']
-        if not self.civ_manager.can_afford(user_id, {"gold": cost}):
+        if not (await self.bot.aciv.can_afford(user_id, {"gold": cost})):
             await ctx.send(f"❌ Need {format_number(cost)} gold!")
             return
-        self.civ_manager.spend_resources(user_id, {"gold": cost})
-        self.civ_manager.update_military(user_id, {"soldiers": amount})
+        (await self.bot.aciv.spend_resources(user_id, {"gold": cost}))
+        (await self.bot.aciv.update_military(user_id, {"soldiers": amount}))
         await ctx.send(embed=create_embed("⚔️ Soldiers Bought!", f"Bought {format_number(amount)} soldiers for {format_number(cost)} gold!", guilded.Color.green()))
 
     @commands.command(name='burn')
     async def burn_resources(self, ctx):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
@@ -1511,7 +1531,7 @@ Return ONLY valid JSON."""
         if not changes:
             await ctx.send("✅ All resources already ≤1000.")
             return
-        self.civ_manager.update_resources(user_id, changes)
+        (await self.bot.aciv.update_resources(user_id, changes))
         embed = create_embed("🔥 Resources Burned!", "Excess reduced to 1000 each.", guilded.Color.orange())
         for res, change in changes.items():
             embed.add_field(name=res.capitalize(), value=f"{format_number(resources[res])} → 1000", inline=True)
@@ -1524,35 +1544,35 @@ Return ONLY valid JSON."""
         user_id = str(ctx.author.id)
         if not await self.check_civil_war_and_proceed(ctx, user_id):
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
 
         tech_multiplier = 1 + (civ['military']['tech_level'] * 0.05)
-        employment_rate = self.civ_manager.get_employment_rate(user_id) / 100
+        employment_rate = (await self.bot.aciv.get_employment_rate(user_id)) / 100
         employment_factor = 1 + employment_rate * config.ECONOMY["immigration_employment_coeff"]
         territory_factor = get_territory_modifier(civ['territory']['land_size'])
         base = random.randint(config.ECONOMY["immigration_citizen_min"], config.ECONOMY["immigration_citizen_max"])
         gained = int(base * employment_factor * territory_factor * tech_multiplier)
         gained = min(gained, config.CAPS["immigration"] * tech_multiplier)
-        self.civ_manager.update_population(user_id, {"citizens": gained})
+        (await self.bot.aciv.update_population(user_id, {"citizens": gained}))
 
         happiness_loss = random.randint(config.ECONOMY["immigration_happiness_loss_min"], config.ECONOMY["immigration_happiness_loss_max"])
-        self.civ_manager.update_population(user_id, {"happiness": -happiness_loss})
+        (await self.bot.aciv.update_population(user_id, {"happiness": -happiness_loss}))
 
         riot_triggered = False
         if random.random() < config.ECONOMY["immigration_riot_chance"]:
             riot_triggered = True
             extra_h = random.randint(config.ECONOMY["immigration_riot_happiness_loss_min"], config.ECONOMY["immigration_riot_happiness_loss_max"])
             s_loss = random.randint(config.ECONOMY["immigration_riot_soldier_loss_min"], config.ECONOMY["immigration_riot_soldier_loss_max"])
-            self.civ_manager.update_population(user_id, {"happiness": -extra_h})
-            self.civ_manager.update_military(user_id, {"soldiers": -s_loss})
-            self.db.log_event(user_id, "immigration_riot", "Immigration Riot!",
-                              f"Anti-immigration protests turned violent! Lost {s_loss} soldiers and {extra_h} happiness.")
+            (await self.bot.aciv.update_population(user_id, {"happiness": -extra_h}))
+            (await self.bot.aciv.update_military(user_id, {"soldiers": -s_loss}))
+            (await self.bot.adb.log_event(user_id, "immigration_riot", "Immigration Riot!",
+                              f"Anti-immigration protests turned violent! Lost {s_loss} soldiers and {extra_h} happiness."))
 
-        self.db.log_event(user_id, "immigration", "Immigration Opened",
-                          f"Gained {gained} citizens, lost {happiness_loss} happiness. Riot: {riot_triggered}")
+        (await self.bot.adb.log_event(user_id, "immigration", "Immigration Opened",
+                          f"Gained {gained} citizens, lost {happiness_loss} happiness. Riot: {riot_triggered}"))
 
         embed = create_embed("🛂 Immigration Open!", f"{gained} new citizens arrived!", guilded.Color.blue())
         embed.add_field(name="👥 Citizens Gained", value=f"+{format_number(gained)}", inline=True)
@@ -1565,18 +1585,18 @@ Return ONLY valid JSON."""
     @commands.command(name='buycard')
     async def buy_card(self, ctx):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first!")
             return
-        if not self.civ_manager.can_afford(user_id, {"gold": 500}):
+        if not (await self.bot.aciv.can_afford(user_id, {"gold": 500})):
             await ctx.send("❌ Need 500 gold!")
             return
-        self.civ_manager.spend_resources(user_id, {"gold": 500})
+        (await self.bot.aciv.spend_resources(user_id, {"gold": 500}))
         card = random.choice(config.CARD_POOL)
         purchased = civ.get('purchased_cards', [])
         purchased.append(card)
-        self.db.update_civilization(user_id, {"purchased_cards": purchased})
+        (await self.bot.adb.update_civilization(user_id, {"purchased_cards": purchased}))
         embed = create_embed("🎴 Card Purchased!",
                              f"You received:\n**{card['name']}** – {card['description']}",
                              guilded.Color.gold())

@@ -43,7 +43,7 @@ class HyperItemCommands(commands.Cog):
         return 1 + (civ['population']['citizens'] / 5000)
 
     async def _block_with_shield(self, ctx, target_id: str, target_civ, attacker_civ, attack_type: str):
-        self.civ_manager.use_hyper_item(target_id, "Anti-Nuke Shield")
+        (await self.bot.aciv.use_hyper_item(target_id, "Anti-Nuke Shield"))
         embed = create_embed(
             "🛡️ Attack Completely Blocked!",
             f"**{target_civ['name']}**'s Anti-Nuke Shield nullified the {attack_type} from **{attacker_civ['name']}**!",
@@ -58,7 +58,7 @@ class HyperItemCommands(commands.Cog):
             pass
 
     async def _reflect_with_mirror(self, ctx, target_id: str, target_civ, attacker_civ, attack_type: str):
-        self.civ_manager.use_hyper_item(target_id, "Mirror")
+        (await self.bot.aciv.use_hyper_item(target_id, "Mirror"))
         embed = create_embed(
             "🪞 ATTACK REFLECTED!",
             f"**{target_civ['name']}**'s Mirror reflected the {attack_type} back at **{attacker_civ['name']}**!",
@@ -99,28 +99,28 @@ class HyperItemCommands(commands.Cog):
     @commands.command(name='laststand')
     async def last_stand(self, ctx):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
-        if not self._has_hyperitem(user_id, "Last Stand"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Last Stand")):
             await ctx.send("❌ You need a **Last Stand** HyperItem to use this command!")
             return
         if civ['resources']['gold'] >= 500:
             await ctx.send("❌ **Last Stand** can only be used when you have less than 500 gold!")
             return
-        self.civ_manager.use_hyper_item(user_id, "Last Stand")
+        (await self.bot.aciv.use_hyper_item(user_id, "Last Stand"))
         poverty_factor = max(0.1, (500 - civ['resources']['gold']) / 500)
         military_boost_multiplier = 3.0 + (poverty_factor * 7.0)
         soldiers_boost = int(civ['military']['soldiers'] * military_boost_multiplier)
         spies_boost = int(civ['military']['spies'] * military_boost_multiplier)
         tech_boost = random.randint(3, 8)
-        self.civ_manager.update_military(user_id, {
+        (await self.bot.aciv.update_military(user_id, {
             "soldiers": soldiers_boost,
             "spies": spies_boost,
             "tech_level": tech_boost
-        })
-        self.civ_manager.update_population(user_id, {"happiness": 40})
+        }))
+        (await self.bot.aciv.update_population(user_id, {"happiness": 40}))
         embed = create_embed(
             "💥 LAST STAND ACTIVATED!",
             f"**{civ['name']}** makes a desperate final stand with nothing left to lose!",
@@ -145,10 +145,10 @@ class HyperItemCommands(commands.Cog):
             await ctx.send("💀 **MUTUAL DESTRUCTION**\nUsage: `.sacrifice <user>`\nRequires: Sacrifice HyperItem\n⚠️ DESTROYS BOTH CIVILIZATIONS!")
             return
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Sacrifice"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Sacrifice")):
             await ctx.send("❌ You need a **Sacrifice** HyperItem to use this command!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
@@ -156,16 +156,16 @@ class HyperItemCommands(commands.Cog):
         if target_id == user_id:
             await ctx.send("❌ You cannot sacrifice with yourself!")
             return
-        target_civ = self.civ_manager.get_civilization(target_id)
+        target_civ = (await self.bot.aciv.get_civilization(target_id))
         if not target_civ:
             await ctx.send("❌ Target user doesn't have a civilization!")
             return
 
-        defense = self._check_defenses(target_id, "sacrifice")
+        defense = (await asyncio.to_thread(self._check_defenses, target_id, "sacrifice"))
         if defense == "mirror":
             await self._reflect_with_mirror(ctx, target_id, target_civ, civ, "mutual destruction sacrifice")
             try:
-                if self.db.delete_civilization(user_id):
+                if (await self.bot.adb.delete_civilization(user_id)):
                     await ctx.send("💀 **SACRIFICE REFLECTED!** You were destroyed by your own reflected sacrifice!")
                     try:
                         attacker_user = await self.bot.fetch_user(int(user_id))
@@ -194,10 +194,10 @@ class HyperItemCommands(commands.Cog):
         except asyncio.TimeoutError:
             await ctx.send("❌ Mutual destruction cancelled.")
             return
-        self.civ_manager.use_hyper_item(user_id, "Sacrifice")
+        (await self.bot.aciv.use_hyper_item(user_id, "Sacrifice"))
         try:
-            success1 = self.db.delete_civilization(user_id)
-            success2 = self.db.delete_civilization(target_id)
+            success1 = (await self.bot.adb.delete_civilization(user_id))
+            success2 = (await self.bot.adb.delete_civilization(target_id))
             if not success1 or not success2:
                 await ctx.send("❌ Failed to delete one or both civilizations.")
                 return
@@ -218,7 +218,7 @@ class HyperItemCommands(commands.Cog):
                 await user.send(f"💀 **SACRIFICE COMPLETE!** You destroyed both yourself and {target_civ['name']}.")
             except Exception:
                 pass
-            self.db.log_event(user_id, "mutual_destruction", "Mutual Destruction", f"Destroyed both {civ['name']} and {target_civ['name']}")
+            (await self.bot.adb.log_event(user_id, "mutual_destruction", "Mutual Destruction", f"Destroyed both {civ['name']} and {target_civ['name']}"))
         except Exception as e:
             logger.error(f"Error in mutual destruction: {e}")
             await ctx.send("❌ Failed to execute mutual destruction.")
@@ -229,10 +229,10 @@ class HyperItemCommands(commands.Cog):
     @commands.command(name='mirror')
     async def mirror_status(self, ctx):
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Mirror"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Mirror")):
             await ctx.send("❌ You don't have a **Mirror** HyperItem!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         embed = create_embed(
             "🪞 Ultimate Mirror of Reflection",
             f"**{civ['name']}** is protected by the all-reflecting Mirror!",
@@ -256,10 +256,10 @@ class HyperItemCommands(commands.Cog):
             await ctx.send("☢️ **Nuclear Strike**\nUsage: `.nuke <user>`\nRequires: Nuclear Warhead HyperItem")
             return
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Nuclear Warhead"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Nuclear Warhead")):
             await ctx.send("❌ You need a **Nuclear Warhead** HyperItem!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
@@ -267,12 +267,12 @@ class HyperItemCommands(commands.Cog):
         if target_id == user_id:
             await ctx.send("❌ You cannot nuke yourself!")
             return
-        target_civ = self.civ_manager.get_civilization(target_id)
+        target_civ = (await self.bot.aciv.get_civilization(target_id))
         if not target_civ:
             await ctx.send("❌ Target user doesn't have a civilization!")
             return
 
-        defense = self._check_defenses(target_id, "nuclear strike")
+        defense = (await asyncio.to_thread(self._check_defenses, target_id, "nuclear strike"))
         if defense == "mirror":
             await self._reflect_with_mirror(ctx, target_id, target_civ, civ, "nuclear strike")
             population_loss = int(civ['population']['citizens'] * random.uniform(0.4, 0.7))
@@ -284,17 +284,17 @@ class HyperItemCommands(commands.Cog):
                 "stone": int(civ['resources']['stone'] * random.uniform(0.4, 0.7))
             }
             territory_loss = int(civ['territory']['land_size'] * random.uniform(0.2, 0.4))
-            self.civ_manager.update_population(user_id, {"citizens": -population_loss, "happiness": -50, "hunger": 30})
-            self.civ_manager.update_military(user_id, {"soldiers": -military_loss, "spies": -int(civ['military']['spies'] * 0.5)})
-            self.civ_manager.update_resources(user_id, {r: -a for r, a in resource_destruction.items()})
-            self.civ_manager.update_territory(user_id, {"land_size": -territory_loss})
+            (await self.bot.aciv.update_population(user_id, {"citizens": -population_loss, "happiness": -50, "hunger": 30}))
+            (await self.bot.aciv.update_military(user_id, {"soldiers": -military_loss, "spies": -int(civ['military']['spies'] * 0.5)}))
+            (await self.bot.aciv.update_resources(user_id, {r: -a for r, a in resource_destruction.items()}))
+            (await self.bot.aciv.update_territory(user_id, {"land_size": -territory_loss}))
             await ctx.send("💥 **NUCLEAR STRIKE REFLECTED!** Your own nuke was reflected back at you!")
             return
         elif defense == "shield":
             await self._block_with_shield(ctx, target_id, target_civ, civ, "nuclear strike")
             return
 
-        self.civ_manager.use_hyper_item(user_id, "Nuclear Warhead")
+        (await self.bot.aciv.use_hyper_item(user_id, "Nuclear Warhead"))
         population_loss = int(target_civ['population']['citizens'] * random.uniform(0.4, 0.7))
         military_loss = int(target_civ['military']['soldiers'] * random.uniform(0.6, 0.9))
         resource_destruction = {
@@ -304,10 +304,10 @@ class HyperItemCommands(commands.Cog):
             "stone": int(target_civ['resources']['stone'] * random.uniform(0.4, 0.7))
         }
         territory_loss = int(target_civ['territory']['land_size'] * random.uniform(0.2, 0.4))
-        self.civ_manager.update_population(target_id, {"citizens": -population_loss, "happiness": -50, "hunger": 30})
-        self.civ_manager.update_military(target_id, {"soldiers": -military_loss, "spies": -int(target_civ['military']['spies'] * 0.5)})
-        self.civ_manager.update_resources(target_id, {r: -a for r, a in resource_destruction.items()})
-        self.civ_manager.update_territory(target_id, {"land_size": -territory_loss})
+        (await self.bot.aciv.update_population(target_id, {"citizens": -population_loss, "happiness": -50, "hunger": 30}))
+        (await self.bot.aciv.update_military(target_id, {"soldiers": -military_loss, "spies": -int(target_civ['military']['spies'] * 0.5)}))
+        (await self.bot.aciv.update_resources(target_id, {r: -a for r, a in resource_destruction.items()}))
+        (await self.bot.aciv.update_territory(target_id, {"land_size": -territory_loss}))
         await self._announce_global_attack(ctx, civ['name'], target_civ['name'], "Nuclear Strike")
         embed = create_embed("☢️ NUCLEAR DEVASTATION",
                              f"**{civ['name']}** has nuked **{target_civ['name']}**!",
@@ -318,8 +318,8 @@ class HyperItemCommands(commands.Cog):
         embed.add_field(name="Resources Destroyed", value=destruction_text, inline=True)
         embed.add_field(name="☢️ Fallout", value="Massive happiness loss, increased hunger", inline=False)
         await ctx.send(embed=embed)
-        self.db.log_event(user_id, "nuclear_attack", "Nuclear Strike", f"Nuked {target_civ['name']}")
-        self.db.log_event(target_id, "nuclear_victim", "Nuclear Attack Victim", f"Devastated by {civ['name']}")
+        (await self.bot.adb.log_event(user_id, "nuclear_attack", "Nuclear Strike", f"Nuked {target_civ['name']}"))
+        (await self.bot.adb.log_event(target_id, "nuclear_victim", "Nuclear Attack Victim", f"Devastated by {civ['name']}"))
 
     # =================================================================
     # OBLITERATE — REWORKED
@@ -339,28 +339,28 @@ class HyperItemCommands(commands.Cog):
             await ctx.send("💥 **Total Obliteration**\nUsage: `.obliterate <user>`\nRequires: HyperLaser\n⚠️ 30% backfire chance!")
             return
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "HyperLaser"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "HyperLaser")):
             await ctx.send("❌ You need a **HyperLaser** HyperItem!")
             return
         target_id = str(target.id)
         if target_id == user_id:
             await ctx.send("❌ You cannot obliterate yourself!")
             return
-        target_civ = self.civ_manager.get_civilization(target_id)
+        target_civ = (await self.bot.aciv.get_civilization(target_id))
         if not target_civ:
             await ctx.send("❌ Target user doesn't have a civilization!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
 
         # ---- Defense checks ----
-        defense = self._check_defenses(target_id, "HyperLaser obliteration")
+        defense = (await asyncio.to_thread(self._check_defenses, target_id, "HyperLaser obliteration"))
         if defense == "mirror":
             await self._reflect_with_mirror(ctx, target_id, target_civ, civ, "HyperLaser obliteration")
             try:
-                if self.db.delete_civilization(user_id):
+                if (await self.bot.adb.delete_civilization(user_id)):
                     await ctx.send("💥 **OBLITERATION REFLECTED!** You were destroyed by your own reflected HyperLaser!")
                     try:
                         u = await self.bot.fetch_user(int(user_id))
@@ -385,13 +385,13 @@ class HyperItemCommands(commands.Cog):
         }
         has_zero = any(v <= 0 for v in target_stats.values())
 
-        self.civ_manager.use_hyper_item(user_id, "HyperLaser")
+        (await self.bot.aciv.use_hyper_item(user_id, "HyperLaser"))
 
         # ---- 30% backfire (only for the "forced" version) ----
         if not has_zero and random.random() < 0.30:
             # BACKFIRE! The HyperLaser overloads and destroys the wielder.
             try:
-                if self.db.delete_civilization(user_id):
+                if (await self.bot.adb.delete_civilization(user_id)):
                     await self._announce_global_attack(ctx, civ['name'], civ['name'], "HyperLaser Backfire")
                     embed = create_embed(
                         "💥 HYPERLASER BACKFIRE!",
@@ -412,7 +412,7 @@ class HyperItemCommands(commands.Cog):
                         await t.send(f"🏳️ **You survived!** {civ['name']}'s HyperLaser backfired and destroyed them instead.")
                     except Exception:
                         pass
-                    self.db.log_event(user_id, "obliteration_backfire", "HyperLaser Backfire", f"Backfired against {target_civ['name']} — wielder destroyed")
+                    (await self.bot.adb.log_event(user_id, "obliteration_backfire", "HyperLaser Backfire", f"Backfired against {target_civ['name']} — wielder destroyed"))
                 else:
                     await ctx.send("❌ Backfire occurred but failed to delete your civilization. Contact admin.")
             except Exception as e:
@@ -423,7 +423,7 @@ class HyperItemCommands(commands.Cog):
         # ---- EASY KILL PATH ----
         if has_zero:
             try:
-                if not self.db.delete_civilization(target_id):
+                if not (await self.bot.adb.delete_civilization(target_id)):
                     await ctx.send("❌ Failed to obliterate civilization.")
                     return
                 await self._announce_global_attack(ctx, civ['name'], target_civ['name'], "HyperLaser Obliteration")
@@ -441,7 +441,7 @@ class HyperItemCommands(commands.Cog):
                     await t.send(f"💥 **CIVILIZATION OBLITERATED!** Your civilization was destroyed by {civ['name']}'s HyperLaser! Use `.start <name>` to begin anew.")
                 except Exception:
                     pass
-                self.db.log_event(user_id, "obliteration", "Civilization Obliterated", f"Destroyed {target_civ['name']} (weakness kill)")
+                (await self.bot.adb.log_event(user_id, "obliteration", "Civilization Obliterated", f"Destroyed {target_civ['name']} (weakness kill)"))
             except Exception as e:
                 logger.error(f"Error obliterating: {e}")
                 await ctx.send("❌ Failed to obliterate civilization.")
@@ -453,10 +453,10 @@ class HyperItemCommands(commands.Cog):
         if reset_choice == "happiness":
             # Force happiness to -100 → instant civil war on next check
             current_h = target_civ['population']['happiness']
-            self.civ_manager.update_population(target_id, {"happiness": -100 - current_h})
+            (await self.bot.aciv.update_population(target_id, {"happiness": -100 - current_h}))
             # Immediately trigger the civil war
             try:
-                self.civ_manager.trigger_civil_war(target_id)
+                (await self.bot.aciv.trigger_civil_war(target_id))
             except Exception as e:
                 logger.error(f"Failed to auto-trigger civil war after obliterate: {e}")
 
@@ -471,15 +471,15 @@ class HyperItemCommands(commands.Cog):
             # Zero out the chosen resource/unit stat
             if reset_choice in ("gold", "food", "wood", "stone"):
                 current = target_civ['resources'][reset_choice]
-                self.civ_manager.update_resources(target_id, {reset_choice: -current})
+                (await self.bot.aciv.update_resources(target_id, {reset_choice: -current}))
                 display = f"{'🪙' if reset_choice == 'gold' else '🌾' if reset_choice == 'food' else '🪨' if reset_choice == 'stone' else '🪵'} {reset_choice.capitalize()}"
             elif reset_choice == "soldiers":
                 current = target_civ['military']['soldiers']
-                self.civ_manager.update_military(target_id, {"soldiers": -current})
+                (await self.bot.aciv.update_military(target_id, {"soldiers": -current}))
                 display = f"⚔️ Soldiers"
             else:  # citizens
                 current = target_civ['population']['citizens']
-                self.civ_manager.update_population(target_id, {"citizens": -current})
+                (await self.bot.aciv.update_population(target_id, {"citizens": -current}))
                 display = f"👥 Citizens"
 
             embed = create_embed(
@@ -496,7 +496,7 @@ class HyperItemCommands(commands.Cog):
             await t.send(f"💥 **HYPERLASER STRIKE!** {civ['name']} fired a HyperLaser at you! Check `.status` immediately.")
         except Exception:
             pass
-        self.db.log_event(user_id, "obliteration_forced", "HyperLaser Forced Reset", f"Reset {reset_choice} on {target_civ['name']}")
+        (await self.bot.adb.log_event(user_id, "obliteration_forced", "HyperLaser Forced Reset", f"Reset {reset_choice} on {target_civ['name']}"))
 
     # =================================================================
     # SHIELD
@@ -504,10 +504,10 @@ class HyperItemCommands(commands.Cog):
     @commands.command(name='shield')
     async def activate_shield(self, ctx):
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Anti-Nuke Shield"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Anti-Nuke Shield")):
             await ctx.send("❌ You don't have an **Anti-Nuke Shield** HyperItem!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         embed = create_embed("🛡️ Ultimate Anti-Nuke Shield",
                              f"**{civ['name']}** is locked down with the Anti-Nuke Shield!",
                              guilded.Color.blue())
@@ -523,14 +523,14 @@ class HyperItemCommands(commands.Cog):
     @commands.command(name='luckystrike')
     async def lucky_strike(self, ctx):
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Lucky Charm"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Lucky Charm")):
             await ctx.send("❌ You need a **Lucky Charm** HyperItem!")
             return
-        self.civ_manager.use_hyper_item(user_id, "Lucky Charm")
-        civ = self.civ_manager.get_civilization(user_id)
+        (await self.bot.aciv.use_hyper_item(user_id, "Lucky Charm"))
+        civ = (await self.bot.aciv.get_civilization(user_id))
         bonuses = civ.get('bonuses', {})
         bonuses['next_action_critical'] = True
-        self.civ_manager.db.update_civilization(user_id, {"bonuses": bonuses})
+        (await self.bot.adb.update_civilization(user_id, {"bonuses": bonuses}))
         embed = create_embed("🍀 Lucky Charm Activated!",
                              f"**{civ['name']}** radiates with mystical fortune!",
                              guilded.Color.gold())
@@ -547,35 +547,35 @@ class HyperItemCommands(commands.Cog):
             await ctx.send("📢 **Propaganda Campaign**\nUsage: `.propaganda <user>`")
             return
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Propaganda Kit"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Propaganda Kit")):
             await ctx.send("❌ You need a **Propaganda Kit** HyperItem!")
             return
         target_id = str(target.id)
-        target_civ = self.civ_manager.get_civilization(target_id)
+        target_civ = (await self.bot.aciv.get_civilization(target_id))
         if not target_civ:
             await ctx.send("❌ Target user doesn't have a civilization!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
 
-        defense = self._check_defenses(target_id, "propaganda campaign")
+        defense = (await asyncio.to_thread(self._check_defenses, target_id, "propaganda campaign"))
         if defense == "mirror":
             await self._reflect_with_mirror(ctx, target_id, target_civ, civ, "propaganda campaign")
             soldiers_stolen = max(1, int(civ['military']['soldiers'] * random.uniform(0.15, 0.35)))
-            self.civ_manager.update_military(user_id, {"soldiers": -soldiers_stolen})
+            (await self.bot.aciv.update_military(user_id, {"soldiers": -soldiers_stolen}))
             await ctx.send(f"📢 **PROPAGANDA REFLECTED!** Your own propaganda turned {soldiers_stolen} of your soldiers against you!")
             return
         elif defense == "shield":
             await self._block_with_shield(ctx, target_id, target_civ, civ, "propaganda campaign")
             return
 
-        self.civ_manager.use_hyper_item(user_id, "Propaganda Kit")
+        (await self.bot.aciv.use_hyper_item(user_id, "Propaganda Kit"))
         target_soldiers = target_civ['military']['soldiers']
         soldiers_stolen = max(1, int(target_soldiers * random.uniform(0.15, 0.35)))
-        propaganda_modifier = self.civ_manager.get_ideology_modifier(user_id, "propaganda_success")
+        propaganda_modifier = (await self.bot.aciv.get_ideology_modifier(user_id, "propaganda_success"))
         soldiers_stolen = int(soldiers_stolen * propaganda_modifier)
 
-        self.civ_manager.update_military(target_id, {"soldiers": -soldiers_stolen})
-        self.civ_manager.update_military(user_id, {"soldiers": soldiers_stolen})
+        (await self.bot.aciv.update_military(target_id, {"soldiers": -soldiers_stolen}))
+        (await self.bot.aciv.update_military(user_id, {"soldiers": soldiers_stolen}))
 
         embed = create_embed("📢 Propaganda Campaign Success!",
                              f"**{civ['name']}** swayed enemy soldiers to defect!",
@@ -595,11 +595,11 @@ class HyperItemCommands(commands.Cog):
     @commands.command(name='hiremercs')
     async def hire_mercenaries(self, ctx):
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Mercenary Contract"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Mercenary Contract")):
             await ctx.send("❌ You need a **Mercenary Contract** HyperItem!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
-        self.civ_manager.use_hyper_item(user_id, "Mercenary Contract")
+        civ = (await self.bot.aciv.get_civilization(user_id))
+        (await self.bot.aciv.use_hyper_item(user_id, "Mercenary Contract"))
 
         # Power-curve scaling: base + tech mult + pop mult
         base_soldiers = 50 + (civ['military']['soldiers'] // 4)
@@ -608,10 +608,10 @@ class HyperItemCommands(commands.Cog):
         mercenaries_hired = int(base_soldiers * tech_mult * pop_mult)
         spies_hired = max(5, int((10 + civ['military']['spies'] // 3) * tech_mult))
 
-        self.civ_manager.update_military(user_id, {
+        (await self.bot.aciv.update_military(user_id, {
             "soldiers": mercenaries_hired,
             "spies": spies_hired
-        })
+        }))
         embed = create_embed("⚔️ Mercenaries Hired!",
                              f"**{civ['name']}** recruited professional military units!",
                              guilded.Color.orange())
@@ -627,14 +627,14 @@ class HyperItemCommands(commands.Cog):
     @commands.command(name='boosttech')
     async def boost_technology(self, ctx):
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Ancient Scroll"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Ancient Scroll")):
             await ctx.send("❌ You need an **Ancient Scroll** HyperItem!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
-        self.civ_manager.use_hyper_item(user_id, "Ancient Scroll")
+        civ = (await self.bot.aciv.get_civilization(user_id))
+        (await self.bot.aciv.use_hyper_item(user_id, "Ancient Scroll"))
 
         tech_advance = random.randint(2, 4)
-        self.civ_manager.update_military(user_id, {"tech_level": tech_advance})
+        (await self.bot.aciv.update_military(user_id, {"tech_level": tech_advance}))
         embed = create_embed("📜 Ancient Knowledge Unlocked!",
                              f"**{civ['name']}** unlocked the secrets of an Ancient Scroll!",
                              guilded.Color.gold())
@@ -647,11 +647,11 @@ class HyperItemCommands(commands.Cog):
     @commands.command(name='mintgold')
     async def mint_gold(self, ctx):
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Gold Mint"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Gold Mint")):
             await ctx.send("❌ You need a **Gold Mint** HyperItem!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
-        self.civ_manager.use_hyper_item(user_id, "Gold Mint")
+        civ = (await self.bot.aciv.get_civilization(user_id))
+        (await self.bot.aciv.use_hyper_item(user_id, "Gold Mint"))
 
         tech_mult = self._tech_mult(civ)
         pop_mult = self._pop_mult(civ)
@@ -661,7 +661,7 @@ class HyperItemCommands(commands.Cog):
         total_gold = int(base_gold * tech_mult * pop_mult)
         total_gold = min(total_gold, 100_000_000)
 
-        self.civ_manager.update_resources(user_id, {"gold": total_gold})
+        (await self.bot.aciv.update_resources(user_id, {"gold": total_gold}))
         embed = create_embed("🪙 Gold Mint Activated!",
                              f"**{civ['name']}** has struck it rich with their Gold Mint!",
                              guilded.Color.gold())
@@ -675,11 +675,11 @@ class HyperItemCommands(commands.Cog):
     @commands.command(name='superharvest')
     async def super_harvest(self, ctx):
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Harvest Engine"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Harvest Engine")):
             await ctx.send("❌ You need a **Harvest Engine** HyperItem!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
-        self.civ_manager.use_hyper_item(user_id, "Harvest Engine")
+        civ = (await self.bot.aciv.get_civilization(user_id))
+        (await self.bot.aciv.use_hyper_item(user_id, "Harvest Engine"))
 
         tech_mult = self._tech_mult(civ)
         pop_mult = self._pop_mult(civ)
@@ -688,8 +688,8 @@ class HyperItemCommands(commands.Cog):
         total_food = int(base_food * tech_mult * pop_mult)
         total_food = min(total_food, 100_000_000)
 
-        self.civ_manager.update_resources(user_id, {"food": total_food})
-        self.civ_manager.update_population(user_id, {"happiness": 15, "hunger": -50})
+        (await self.bot.aciv.update_resources(user_id, {"food": total_food}))
+        (await self.bot.aciv.update_population(user_id, {"happiness": 15, "hunger": -50}))
         embed = create_embed("🌾 Super Harvest Complete!",
                              f"**{civ['name']}**'s Harvest Engine produced a massive bounty!",
                              guilded.Color.green())
@@ -707,43 +707,43 @@ class HyperItemCommands(commands.Cog):
             await ctx.send("🕵️ **Elite Spy Mission**\nUsage: `.superspy <user>`")
             return
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Spy Network"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Spy Network")):
             await ctx.send("❌ You need a **Spy Network** HyperItem!")
             return
         target_id = str(target.id)
-        target_civ = self.civ_manager.get_civilization(target_id)
+        target_civ = (await self.bot.aciv.get_civilization(target_id))
         if not target_civ:
             await ctx.send("❌ Target user doesn't have a civilization!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
 
-        defense = self._check_defenses(target_id, "super spy mission")
+        defense = (await asyncio.to_thread(self._check_defenses, target_id, "super spy mission"))
         if defense == "mirror":
             await self._reflect_with_mirror(ctx, target_id, target_civ, civ, "super spy mission")
-            self.civ_manager.update_military(user_id, {"tech_level": -1})
-            self.civ_manager.update_resources(user_id, {"gold": -int(civ['resources']['gold'] * 0.15)})
+            (await self.bot.aciv.update_military(user_id, {"tech_level": -1}))
+            (await self.bot.aciv.update_resources(user_id, {"gold": -int(civ['resources']['gold'] * 0.15)}))
             await ctx.send("🕵️ **SPY MISSION REFLECTED!** Your spies were turned against you!")
             return
         elif defense == "shield":
             await self._block_with_shield(ctx, target_id, target_civ, civ, "super spy mission")
             return
 
-        self.civ_manager.use_hyper_item(user_id, "Spy Network")
+        (await self.bot.aciv.use_hyper_item(user_id, "Spy Network"))
         if random.random() < 0.9:
             effects = []
             if random.random() < 0.7:
                 tech_stolen = 1
-                self.civ_manager.update_military(user_id, {"tech_level": tech_stolen})
-                self.civ_manager.update_military(target_id, {"tech_level": -tech_stolen})
+                (await self.bot.aciv.update_military(user_id, {"tech_level": tech_stolen}))
+                (await self.bot.aciv.update_military(target_id, {"tech_level": -tech_stolen}))
                 effects.append(f"🔬 Stole {tech_stolen} tech level")
             stolen_gold = int(target_civ['resources']['gold'] * random.uniform(0.15, 0.30))
             if stolen_gold > 0:
-                self.civ_manager.update_resources(user_id, {"gold": stolen_gold})
-                self.civ_manager.update_resources(target_id, {"gold": -stolen_gold})
+                (await self.bot.aciv.update_resources(user_id, {"gold": stolen_gold}))
+                (await self.bot.aciv.update_resources(target_id, {"gold": -stolen_gold}))
                 effects.append(f"🪙 Stole {format_number(stolen_gold)} gold")
             if random.random() < 0.5:
                 sabotaged = int(target_civ['military']['soldiers'] * random.uniform(0.10, 0.20))
-                self.civ_manager.update_military(target_id, {"soldiers": -sabotaged})
+                (await self.bot.aciv.update_military(target_id, {"soldiers": -sabotaged}))
                 effects.append(f"⚔️ Sabotaged {format_number(sabotaged)} enemy soldiers")
             embed = create_embed("🕵️ Elite Spy Mission Success!",
                                  f"**{civ['name']}**'s operatives infiltrated **{target_civ['name']}**!",
@@ -762,13 +762,13 @@ class HyperItemCommands(commands.Cog):
     @commands.command(name='megainvent')
     async def mega_invention(self, ctx):
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Tech Core"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Tech Core")):
             await ctx.send("❌ You need a **Tech Core** HyperItem!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
-        self.civ_manager.use_hyper_item(user_id, "Tech Core")
+        civ = (await self.bot.aciv.get_civilization(user_id))
+        (await self.bot.aciv.use_hyper_item(user_id, "Tech Core"))
         tech_levels = random.randint(5, 10)
-        self.civ_manager.update_military(user_id, {"tech_level": tech_levels})
+        (await self.bot.aciv.update_military(user_id, {"tech_level": tech_levels}))
         embed = create_embed("🔬 TECHNOLOGICAL BREAKTHROUGH!",
                              f"**{civ['name']}** achieved a revolutionary advancement!",
                              guilded.Color.purple())
@@ -790,43 +790,43 @@ class HyperItemCommands(commands.Cog):
             await ctx.send("🗡️ **Assassination**\nUsage: `.backstab <user>`\nRequires: Dagger\n💀 **Doubles as an ally-killer — much stronger on allies.**")
             return
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Dagger"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Dagger")):
             await ctx.send("❌ You need a **Dagger** HyperItem!")
             return
         target_id = str(target.id)
         if target_id == user_id:
             await ctx.send("❌ You cannot stab yourself!")
             return
-        target_civ = self.civ_manager.get_civilization(target_id)
+        target_civ = (await self.bot.aciv.get_civilization(target_id))
         if not target_civ:
             await ctx.send("❌ Target user doesn't have a civilization!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
 
-        defense = self._check_defenses(target_id, "assassination attempt")
+        defense = (await asyncio.to_thread(self._check_defenses, target_id, "assassination attempt"))
         if defense == "mirror":
             await self._reflect_with_mirror(ctx, target_id, target_civ, civ, "assassination attempt")
-            self.civ_manager.update_population(user_id, {
+            (await self.bot.aciv.update_population(user_id, {
                 "happiness": -30,
                 "citizens": -int(civ['population']['citizens'] * 0.1)
-            })
-            self.civ_manager.update_military(user_id, {
+            }))
+            (await self.bot.aciv.update_military(user_id, {
                 "soldiers": -int(civ['military']['soldiers'] * 0.2),
                 "spies": -int(civ['military']['spies'] * 0.3)
-            })
+            }))
             await ctx.send("🗡️ **ASSASSINATION REFLECTED!** Your own attempt backfired!")
             return
         elif defense == "shield":
             await self._block_with_shield(ctx, target_id, target_civ, civ, "assassination attempt")
             return
 
-        self.civ_manager.use_hyper_item(user_id, "Dagger")
+        (await self.bot.aciv.use_hyper_item(user_id, "Dagger"))
 
         if random.random() < 0.6:
-            is_allied = self._is_allied(user_id, target_id)
+            is_allied = (await asyncio.to_thread(self._is_allied, user_id, target_id))
 
             if is_allied:
                 # ---- BETRAYAL: STRONG ----
@@ -850,15 +850,15 @@ class HyperItemCommands(commands.Cog):
                 betrayal_text = "\n*Tip: this weapon is far deadlier against allies.*"
                 header = "🗡️ Assassination Successful"
 
-            self.civ_manager.update_population(target_id, {
+            (await self.bot.aciv.update_population(target_id, {
                 "happiness": happiness_delta,
                 "citizens": -citizen_loss,
-            })
-            self.civ_manager.update_military(target_id, {
+            }))
+            (await self.bot.aciv.update_military(target_id, {
                 "soldiers": -soldier_loss,
                 "spies": -spy_loss,
-            })
-            self.civ_manager.update_resources(target_id, {"gold": -gold_lost})
+            }))
+            (await self.bot.aciv.update_resources(target_id, {"gold": -gold_lost}))
 
             happiness_display = "**set to 0**" if is_allied else f"{happiness_delta}"
 
@@ -891,7 +891,7 @@ class HyperItemCommands(commands.Cog):
             except Exception:
                 pass
         else:
-            self.civ_manager.update_population(user_id, {"happiness": -15})
+            (await self.bot.aciv.update_population(user_id, {"happiness": -15}))
             embed = create_embed("🗡️ Assassination Failed!",
                                  f"The attempt against **{target_civ['name']}** was thwarted!",
                                  guilded.Color.red())
@@ -913,17 +913,17 @@ class HyperItemCommands(commands.Cog):
             await ctx.send("🚀 **Missile Strike**\nUsage: `.bomb <user>`\nRequires: Missiles")
             return
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Missiles"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Missiles")):
             await ctx.send("❌ You need **Missiles** HyperItem!")
             return
         target_id = str(target.id)
-        target_civ = self.civ_manager.get_civilization(target_id)
+        target_civ = (await self.bot.aciv.get_civilization(target_id))
         if not target_civ:
             await ctx.send("❌ Target user doesn't have a civilization!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
 
-        defense = self._check_defenses(target_id, "missile strike")
+        defense = (await asyncio.to_thread(self._check_defenses, target_id, "missile strike"))
         if defense == "mirror":
             await self._reflect_with_mirror(ctx, target_id, target_civ, civ, "missile strike")
             population_loss = int(civ['population']['citizens'] * random.uniform(0.1, 0.25))
@@ -933,16 +933,16 @@ class HyperItemCommands(commands.Cog):
                 "wood": int(civ['resources']['wood'] * random.uniform(0.15, 0.3)),
                 "stone": int(civ['resources']['stone'] * random.uniform(0.15, 0.3))
             }
-            self.civ_manager.update_population(user_id, {"citizens": -population_loss, "happiness": -20})
-            self.civ_manager.update_military(user_id, {"soldiers": -military_loss})
-            self.civ_manager.update_resources(user_id, {r: -a for r, a in resource_damage.items()})
+            (await self.bot.aciv.update_population(user_id, {"citizens": -population_loss, "happiness": -20}))
+            (await self.bot.aciv.update_military(user_id, {"soldiers": -military_loss}))
+            (await self.bot.aciv.update_resources(user_id, {r: -a for r, a in resource_damage.items()}))
             await ctx.send("🚀 **MISSILE STRIKE REFLECTED!**")
             return
         elif defense == "shield":
             await self._block_with_shield(ctx, target_id, target_civ, civ, "missile strike")
             return
 
-        self.civ_manager.use_hyper_item(user_id, "Missiles")
+        (await self.bot.aciv.use_hyper_item(user_id, "Missiles"))
         population_loss = int(target_civ['population']['citizens'] * random.uniform(0.1, 0.25))
         military_loss = int(target_civ['military']['soldiers'] * random.uniform(0.2, 0.4))
         resource_damage = {
@@ -950,9 +950,9 @@ class HyperItemCommands(commands.Cog):
             "wood": int(target_civ['resources']['wood'] * random.uniform(0.15, 0.3)),
             "stone": int(target_civ['resources']['stone'] * random.uniform(0.15, 0.3))
         }
-        self.civ_manager.update_population(target_id, {"citizens": -population_loss, "happiness": -20})
-        self.civ_manager.update_military(target_id, {"soldiers": -military_loss})
-        self.civ_manager.update_resources(target_id, {r: -a for r, a in resource_damage.items()})
+        (await self.bot.aciv.update_population(target_id, {"citizens": -population_loss, "happiness": -20}))
+        (await self.bot.aciv.update_military(target_id, {"soldiers": -military_loss}))
+        (await self.bot.aciv.update_resources(target_id, {r: -a for r, a in resource_damage.items()}))
 
         embed = create_embed("🚀 Missile Strike Successful!",
                              f"**{civ['name']}** launched a devastating missile attack on **{target_civ['name']}**!",
@@ -979,26 +979,26 @@ class HyperItemCommands(commands.Cog):
         and 40% of your spies. The shadow troops are unstable — costs happiness.
         """
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Bio-Replicator"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Bio-Replicator")):
             await ctx.send("❌ You need a **Bio-Replicator** HyperItem!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
 
-        self.civ_manager.use_hyper_item(user_id, "Bio-Replicator")
+        (await self.bot.aciv.use_hyper_item(user_id, "Bio-Replicator"))
 
         tech_mult = self._tech_mult(civ)
         mirror_soldiers = int(civ['military']['soldiers'] * 0.50 * tech_mult)
         mirror_spies = int(civ['military']['spies'] * 0.40 * tech_mult)
 
-        self.civ_manager.update_military(user_id, {
+        (await self.bot.aciv.update_military(user_id, {
             "soldiers": mirror_soldiers,
             "spies": mirror_spies,
-        })
+        }))
         # Shadow army is unstable — costs morale
-        self.civ_manager.update_population(user_id, {"happiness": -15})
+        (await self.bot.aciv.update_population(user_id, {"happiness": -15}))
 
         embed = create_embed(
             "🧬 Bio-Replicator Activated!",
@@ -1027,7 +1027,7 @@ class HyperItemCommands(commands.Cog):
         to come from the chosen country instead of you.
         """
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Decoy Banner"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Decoy Banner")):
             await ctx.send("❌ You need a **Decoy Banner** HyperItem!")
             return
 
@@ -1040,23 +1040,23 @@ class HyperItemCommands(commands.Cog):
             await ctx.send("❌ You cannot frame yourself!")
             return
 
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
 
-        target_civ = self.civ_manager.get_civilization(target_id)
+        target_civ = (await self.bot.aciv.get_civilization(target_id))
         if not target_civ:
             await ctx.send("❌ That user doesn't have a civilization!")
             return
 
-        self.civ_manager.use_hyper_item(user_id, "Decoy Banner")
+        (await self.bot.aciv.use_hyper_item(user_id, "Decoy Banner"))
 
         # Persist the flag on the civ
         flags = civ.get('hyperitem_flags', {})
         flags['decoy_banner_attacker'] = target_id
         flags['decoy_banner_attacker_name'] = target_civ['name']
-        self.db.update_civilization(user_id, {"hyperitem_flags": flags})
+        (await self.bot.adb.update_civilization(user_id, {"hyperitem_flags": flags}))
 
         embed = create_embed(
             "🎭 Decoy Banner Set!",
@@ -1079,19 +1079,19 @@ class HyperItemCommands(commands.Cog):
         no calculation, no stats, just chaos. Pure 💀📈 terror.
         """
         user_id = str(ctx.author.id)
-        if not self._has_hyperitem(user_id, "Corrupted"):
+        if not (await asyncio.to_thread(self._has_hyperitem, user_id, "Corrupted")):
             await ctx.send("❌ You need a **Corrupted** HyperItem!")
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first!")
             return
 
-        self.civ_manager.use_hyper_item(user_id, "Corrupted")
+        (await self.bot.aciv.use_hyper_item(user_id, "Corrupted"))
 
         flags = civ.get('hyperitem_flags', {})
         flags['glitch_protocol_active'] = True
-        self.db.update_civilization(user_id, {"hyperitem_flags": flags})
+        (await self.bot.adb.update_civilization(user_id, {"hyperitem_flags": flags}))
 
         embed = create_embed(
             "💀 GLITCH PROTOCOL ACTIVE",

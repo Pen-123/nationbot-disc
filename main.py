@@ -12,7 +12,7 @@ from discord.ext import commands
 
 from web.dashboard import app as flask_app
 from bot.database import Database
-from bot.async_db import AsyncDatabase, AsyncFacade
+from bot.async_db import AsyncDatabase, AsyncFacade, UserLockRegistry
 from bot.civilization import CivilizationManager
 from bot.commands.basic import BasicCommands
 from bot.commands.economy import EconomyCommands
@@ -28,6 +28,7 @@ from bot.commands.map_cog import MapCog
 from bot.commands.countryballs import CountryballCog
 from bot.commands.unions import UnionCommands
 from bot.commands.quests import QuestsCog
+from bot.commands.achievements import AchievementsCog
 from bot.events import EventManager
 from bot import config
 
@@ -66,6 +67,7 @@ class WarBot(commands.Bot):
         self.adb = AsyncDatabase(self.db)
         self.civ_manager = CivilizationManager(self.db)
         self.aciv = AsyncFacade(self.civ_manager)
+        self.user_locks = UserLockRegistry()
         self.event_manager = EventManager(self.db)
         self.events_task = None
         self.happiness_task = None
@@ -172,6 +174,8 @@ class WarBot(commands.Bot):
             logger.info("UnionCommands loaded successfully")
             await self.add_cog(QuestsCog(self))
             logger.info("QuestsCog loaded successfully")
+            await self.add_cog(AchievementsCog(self))
+            logger.info("AchievementsCog loaded successfully")
 
             logger.info("All command cogs loaded successfully")
             await self._auto_sync_commands()

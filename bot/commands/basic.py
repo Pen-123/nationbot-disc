@@ -12,7 +12,7 @@ from discord.ext import commands
 from discord import app_commands
 from bot.utils import format_number, get_ascii_art, create_embed
 from bot import config
-from bot.views import AuthorOnlyView, ConfirmView
+from bot.views import AuthorOnlyView, ConfirmView, PaginatorView
 
 # Import subregion data from territory.py
 from bot.commands.territory import PROVINCES, SUBREGION_TO_CONTINENT, SUBREGION_DATA, ALL_SUBREGIONS, FORBIDDEN_START_PROVINCES
@@ -329,7 +329,7 @@ class BasicCommands(commands.Cog):
 
         civ = None
         try:
-            civ = self.civ_manager.get_civilization(user_id)
+            civ = (await self.bot.aciv.get_civilization(user_id))
         except Exception:
             logger.exception("Failed to fetch civ for context")
             civ = None
@@ -539,7 +539,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
     async def rename_civilization(self, ctx, *, new_name: str = None):
         """Rename your civilization without changing any other game progress."""
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use .start <name>")
             return
@@ -557,19 +557,18 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             await ctx.send("❌ Your civilization already has that name.")
             return
         old_name = civ.get("name", "Unknown")
-        if self.db.update_civilization(user_id, {"name": new_name}):
+        if (await self.bot.adb.update_civilization(user_id, {"name": new_name})):
             # If this nation is in a union, status/map use the shared union name.
             union = civ.get("union") or {}
             members = union.get("members") or []
             if len(members) >= 2:
                 union_id = union.get("id")
                 if union_id:
-                    try:
-                        self.db.client.collection("unions").document(str(union_id)).update({"name": new_name})
-                    except Exception:
-                        pass
+                    await self.bot.adb.update_document(
+                        "unions", union_id, {"name": new_name})
                 for member_id in members:
-                    self.db.client.collection("civilizations").document(str(member_id)).update({"union.name": new_name})
+                    await self.bot.adb.update_document(
+                        "civilizations", member_id, {"union.name": new_name})
                     self.civ_manager._invalidate_civ(str(member_id))
             else:
                 self.civ_manager._invalidate_civ(user_id)
@@ -611,7 +610,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             await ctx.send("🕒 Confirmation timed out. Nothing was reset.")
 
     # OVERVIEW
-    @commands.command(name='overview')
+    @commands.hybrid_command(name='overview')
     @commands.cooldown(1, 15, commands.BucketType.user)
     async def country_overview(self, ctx):
         """Create/open the public AI country overview page."""
@@ -640,7 +639,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
 
     # WARHELP
     # =================================================================
-    @commands.command(name='warhelp')
+    @commands.hybrid_command(name='warhelp')
     async def warhelp(self, ctx, category: str = None):
         categories = {
             "basic": {
@@ -658,6 +657,8 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                     "svc": "Close and delete your saved chat",
                     "victory": "Check your progress toward victory conditions",
                     "quests": "View today's daily quests and progress",
+                    "achievements": "View achievements, progress and your title",
+                    "leaderboard": "Top civilizations by power (paginated)",
                     "questclaim": "Claim rewards for completed daily quests",
                     "warhelp": "Show this help menu",
                     "updates": "Show the roadmap and update log"
@@ -904,12 +905,12 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
     @commands.command(name='victory')
     async def show_victory_progress(self, ctx):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`.")
             return
 
-        progress = self.db.get_victory_progress(user_id)
+        progress = (await self.bot.adb.get_victory_progress(user_id))
         if not progress:
             await ctx.send("❌ Victory conditions not available. Please try again later.")
             return
@@ -978,7 +979,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
     @app_commands.describe(region_name="Subregion to select (e.g., 'western europe')")
     async def regions_command(self, ctx, *, region_name: str = None):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
@@ -995,7 +996,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             for sub in ALL_SUBREGIONS:
                 continent = SUBREGION_TO_CONTINENT.get(sub, "Unknown")
                 grouped.setdefault(continent, []).append(sub)
-            all_owned = self._get_all_owned_provinces()
+            all_owned = (await asyncio.to_thread(self._get_all_owned_provinces))
             for continent, sublist in grouped.items():
                 available_subregions = []
                 for sub in sorted(sublist):
@@ -1035,7 +1036,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             await ctx.send(f"❌ Subregion **{matched_subregion}** has no provinces.")
             return
 
-        all_owned = self._get_all_owned_provinces()
+        all_owned = (await asyncio.to_thread(self._get_all_owned_provinces))
         available_provinces = [p for p in provinces_in_subregion if p not in all_owned and p not in FORBIDDEN_START_PROVINCES]
 
         if not available_provinces:
@@ -1068,7 +1069,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             elif resource == "research":
                 current_bonuses = civ.get('bonuses', {})
                 current_bonuses['research_speed'] = current_bonuses.get('research_speed', 0) + amount
-                self.db.update_civilization(user_id, {'bonuses': current_bonuses})
+                (await self.bot.adb.update_civilization(user_id, {'bonuses': current_bonuses}))
 
         update_data = {
             'region': matched_subregion,
@@ -1076,7 +1077,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             'population': updated_population,
         }
 
-        if self.db.update_civilization(user_id, update_data):
+        if (await self.bot.adb.update_civilization(user_id, update_data)):
             territory_cog = self.bot.get_cog("TerritoryCog")
             if territory_cog:
                 success = territory_cog._add_province(user_id, chosen_province)
@@ -1111,7 +1112,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             await ctx.send("❌ Please provide a civilization name: `.start <civilization_name>`")
             return
         user_id = str(ctx.author.id)
-        if self.civ_manager.get_civilization(user_id):
+        if (await self.bot.aciv.get_civilization(user_id)):
             await ctx.send("❌ You already have a civilization! Use `.status` to view it.")
             return
         intro_art = get_ascii_art("civilization_start")
@@ -1135,7 +1136,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
         if random.random() < 0.05:
             common_items = ["Lucky Charm", "Propaganda Kit", "Mercenary Contract"]
             hyper_item = random.choice(common_items)
-        self.civ_manager.create_civilization(user_id, civ_name, bonus_resources, name_bonuses, hyper_item)
+        (await self.bot.aciv.create_civilization(user_id, civ_name, bonus_resources, name_bonuses, hyper_item))
         embed = discord.Embed(title=f"🏛️ The Founding of {civ_name}", description=f"{intro_art}\n\n{event_text}\n{special_message}", color=0x00ff00)
         if hyper_item:
             embed.add_field(name="🎁 Rare Discovery!", value=f"Your scouts found a **{hyper_item}**! This powerful item unlocks special abilities.", inline=False)
@@ -1184,7 +1185,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             await ctx.send(embed=embed)
             return
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
@@ -1196,7 +1197,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
         if ideology_type not in valid_ideologies:
             await ctx.send(f"❌ Invalid ideology! Choose from: {', '.join(valid_ideologies)}")
             return
-        self.civ_manager.set_ideology(user_id, ideology_type)
+        (await self.bot.aciv.set_ideology(user_id, ideology_type))
         ideology_descriptions = {
             "fascism": "⚔️ **Fascism**: Your military grows strong, but diplomacy suffers.",
             "democracy": "🗳️ **Democracy**: Your people are happy and trade flourishes.",
@@ -1216,12 +1217,67 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
         await ctx.send(embed=embed)
 
     # =================================================================
+    # LEADERBOARD
+    # =================================================================
+    def _leaderboard_rows_sync(self, civs):
+        rows = []
+        for civ in civs:
+            uid = civ.get("user_id")
+            if not uid:
+                continue
+            try:
+                power = self.civ_manager.get_civilization_power(uid)
+            except Exception:
+                power = 0
+            rows.append((power, civ.get("name", "Unknown"),
+                         len(civ.get("owned_territories") or []),
+                         (civ.get("resources") or {}).get("gold", 0)))
+        rows.sort(reverse=True)
+        return rows[:50]
+
+    async def leaderboard_pages(self):
+        civs = await self.bot.adb.get_all_civilizations()
+        rows = await asyncio.to_thread(self._leaderboard_rows_sync, civs)
+        if not rows:
+            return [discord.Embed(
+                title="👑 Leaderboard",
+                description="No civilizations yet — be the first with `.start`!",
+                color=discord.Color.gold())]
+        medals = {0: "🥇", 1: "🥈", 2: "🥉"}
+        pages = []
+        for start in range(0, len(rows), 10):
+            embed = discord.Embed(
+                title="👑 Leaderboard — Top Civilizations",
+                color=discord.Color.gold())
+            lines = []
+            for i, (power, name, territories, gold) in enumerate(
+                    rows[start:start + 10], start=start):
+                lines.append(
+                    f"{medals.get(i, f'#{i + 1}')} **{name}** — "
+                    f"{format_number(power)} power · "
+                    f"{territories} territories · "
+                    f"🪙 {format_number(gold)}")
+            embed.description = "\n".join(lines)
+            embed.set_footer(
+                text=f"Page {start // 10 + 1}/{(len(rows) + 9) // 10}")
+            pages.append(embed)
+        return pages
+
+    @commands.hybrid_command(name='leaderboard')
+    async def leaderboard(self, ctx):
+        pages = await self.leaderboard_pages()
+        view = PaginatorView(ctx.author.id, pages) if len(pages) > 1 else None
+        msg = await ctx.send(embed=pages[0], view=view)
+        if view is not None:
+            view.message = msg
+
+    # =================================================================
     # STATUS
     # =================================================================
     @commands.command(name='status')
     async def civilization_status(self, ctx):
         user_id = str(ctx.author.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You don't have a civilization yet! Use `.start <name>` to begin.")
             return

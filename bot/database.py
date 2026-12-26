@@ -163,7 +163,7 @@ class Database:
             "trade_requests", "alliance_invitations", "messages", "events",
             "territory_history", "industrial_revolutions", "unions", "navy",
             "airforce", "cards", "cooldowns", "daily_quests",
-            "daily_quest_profiles"
+            "daily_quest_profiles", "achievements"
         ]
         try:
             for collection_name in collections:
@@ -332,6 +332,152 @@ class Database:
         except Exception as e:
             logger.error(f"update_civilization error for {user_id}: {e}")
             return False
+
+    # -------------------- TRANSACTIONAL MUTATIONS --------------------
+    def mutate_civilization(self, user_id, mutator):
+        """Atomically read-modify-write one civilization doc.
+
+        mutator(civ_dict) -> updates dict, or None to abort with no write.
+        Returns (ok, before_dict_or_None, updates_or_None). This replaces
+        the old pattern of get_civilization() (5s cache!) -> mutate ->
+        update_civilization(), which lost concurrent writes and could
+        spend the same gold twice.
+        """
+        user_id = str(user_id)
+        try:
+            def _txn(txn):
+                ref = self.client.collection("civilizations").document(user_id)
+                doc = ref.get(transaction=txn)
+                if not doc.exists:
+                    return (False, None, None)
+                before = doc.to_dict() or {}
+                before["user_id"] = user_id
+                updates = mutator(before)
+                if updates is None:
+                    return (False, before, None)
+                updates = dict(updates)
+                updates["last_active"] = _utc_now_iso()
+                txn.update(ref, updates)
+                return (True, before, updates)
+            result = self._run_transaction(_txn)
+            if result and result[0]:
+                self.invalidate_bulk_cache("civilizations")
+            return result
+        except Exception as e:
+            logger.error(f"mutate_civilization error for {user_id}: {e}")
+            return (False, None, None)
+
+    def adjust_resources_transactional(self, user_id, deltas,
+                                       extra_updates=None, guard=None,
+                                       require_nonnegative=True,
+                                       clamp_zero=False):
+        """Atomically apply resource deltas to a civilization.
+
+        deltas: {resource: change} (negative = spend). With
+        require_nonnegative, the whole adjustment aborts if any resource
+        would go below zero (insufficient funds race-safe). guard(civ)
+        may return False to abort (e.g. already owns the upgrade).
+        extra_updates: dict, or callable(civ) -> dict, merged into the
+        same atomic write (e.g. store bonus + payment together).
+        Returns (ok, new_resources_dict_or_reason_str).
+        """
+        user_id = str(user_id)
+        outcome = {}
+
+        def _mutate(civ):
+            if guard is not None and not guard(civ):
+                outcome["reason"] = "guard"
+                return None
+            resources = dict(civ.get("resources") or {})
+            for resource, change in (deltas or {}).items():
+                new_value = resources.get(resource, 0) + change
+                if require_nonnegative and new_value < 0:
+                    outcome["reason"] = "insufficient"
+                    return None
+                resources[resource] = max(0, new_value) if clamp_zero else new_value
+            updates = {"resources": resources}
+            if extra_updates:
+                extra = extra_updates(civ) if callable(extra_updates) else extra_updates
+                if extra:
+                    updates.update(extra)
+            outcome["resources"] = resources
+            return updates
+
+        ok, before, _updates = self.mutate_civilization(user_id, _mutate)
+        if ok:
+            return (True, outcome.get("resources") or {})
+        if before is None:
+            return (False, "no_civilization")
+        return (False, outcome.get("reason", "failed"))
+
+    def spend_resources_transactional(self, user_id, costs,
+                                      extra_updates=None, guard=None):
+        """Spend `costs` atomically; fails if balance is insufficient."""
+        deltas = {r: -abs(c) for r, c in (costs or {}).items()}
+        return self.adjust_resources_transactional(
+            user_id, deltas, extra_updates=extra_updates, guard=guard,
+            require_nonnegative=True)
+
+    # -------------------- GENERIC DOCUMENT HELPERS --------------------
+    def create_document(self, collection, data):
+        """Create a doc with auto id; returns the id (or None)."""
+        try:
+            ref = self.client.collection(collection).document()
+            ref.set(data)
+            return ref.id
+        except Exception as e:
+            logger.error(f"create_document {collection} error: {e}")
+            return None
+
+    def update_document(self, collection, doc_id, updates):
+        try:
+            self.client.collection(collection).document(str(doc_id)).update(updates)
+            return True
+        except Exception as e:
+            logger.error(f"update_document {collection}/{doc_id} error: {e}")
+            return False
+
+    def delete_document(self, collection, doc_id):
+        try:
+            self.client.collection(collection).document(str(doc_id)).delete()
+            return True
+        except Exception as e:
+            logger.error(f"delete_document {collection}/{doc_id} error: {e}")
+            return False
+
+    def find_alliance_for_user(self, user_id):
+        """First alliance containing user_id, as dict with id, or None."""
+        try:
+            for doc in (self.client.collection("alliances")
+                        .where("members", "array_contains", str(user_id))
+                        .stream()):
+                data = doc.to_dict() or {}
+                data["id"] = doc.id
+                return data
+        except Exception as e:
+            logger.error(f"find_alliance_for_user error: {e}")
+        return None
+
+    def leave_alliance(self, alliance_id, user_id):
+        """Remove user from alliance; deletes it if <=2 members remain.
+        Returns the alliance dict as it was before leaving, or None."""
+        try:
+            ref = self.client.collection("alliances").document(str(alliance_id))
+            doc = ref.get()
+            if not doc.exists:
+                return None
+            data = doc.to_dict() or {}
+            members = list(data.get("members", []))
+            if len(members) <= 2:
+                ref.delete()
+            else:
+                members = [m for m in members if str(m) != str(user_id)]
+                ref.update({"members": members})
+                data = dict(data, members=members)
+            return data
+        except Exception as e:
+            logger.error(f"leave_alliance error: {e}")
+            return None
 
     # -------------------- TERRITORY --------------------
     def conquer_territory(self, victor_id: str, loser_id: str, territory_name: str) -> bool:
@@ -1719,3 +1865,62 @@ class Database:
         except Exception as e:
             logger.error(f"claim_daily_quests error: {e}")
             return None
+
+    # -------------------- ACHIEVEMENTS --------------------
+    def get_achievements(self, user_id):
+        """{achievement_id: unlocked_at_iso} for one user ({}-safe)."""
+        try:
+            doc = self.client.collection("achievements").document(
+                str(user_id)).get()
+            if doc.exists:
+                return dict((doc.to_dict() or {}).get("unlocked") or {})
+        except Exception as e:
+            logger.error(f"get_achievements error: {e}")
+        return {}
+
+    def unlock_achievements(self, user_id, candidates):
+        """Unlock candidate achievements idempotently, granting gold once.
+
+        candidates: iterable of achievement dicts (id + reward_gold).
+        One transaction re-reads the unlocked set + civ, so racing
+        checks (command hook + .achievements) can't pay twice.
+        Returns list of newly unlocked achievement dicts.
+        """
+        user_id = str(user_id)
+        candidates = [c for c in (candidates or []) if c.get("id")]
+        if not candidates:
+            return []
+        try:
+            def _txn(txn):
+                ach_ref = self.client.collection("achievements").document(user_id)
+                civ_ref = self.client.collection("civilizations").document(user_id)
+                ach_doc = ach_ref.get(transaction=txn)
+                civ_doc = civ_ref.get(transaction=txn)
+                if not civ_doc.exists:
+                    return []
+                unlocked = dict(
+                    ((ach_doc.to_dict() or {}).get("unlocked") or {})
+                    if ach_doc.exists else {})
+                newly = [c for c in candidates if c["id"] not in unlocked]
+                if not newly:
+                    return []
+                now = _utc_now_iso()
+                for ach in newly:
+                    unlocked[ach["id"]] = now
+                reward = sum(int(a.get("reward_gold", 0)) for a in newly)
+                civ_data = civ_doc.to_dict() or {}
+                resources = dict(civ_data.get("resources") or {})
+                resources["gold"] = resources.get("gold", 0) + reward
+                txn.set(ach_ref, {"user_id": user_id, "unlocked": unlocked},
+                        merge=True)
+                txn.update(civ_ref, {"resources": resources,
+                                     "last_active": now})
+                return newly
+
+            newly = self._run_transaction(_txn) or []
+            if newly:
+                self.invalidate_bulk_cache("civilizations")
+            return newly
+        except Exception as e:
+            logger.error(f"unlock_achievements error: {e}")
+            return []

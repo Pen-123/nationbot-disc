@@ -99,7 +99,7 @@ class MapCog(commands.Cog):
                         self._map_cache.pop(next(iter(self._map_cache)), None)
         return png_bytes
 
-    @commands.command(name="map")
+    @commands.hybrid_command(name="map")
     async def show_map(self, ctx):
         if not map_data_available():
             await ctx.send(

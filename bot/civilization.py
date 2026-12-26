@@ -1,6 +1,8 @@
 # Civilization.py
+import copy
 import random
 import logging
+import threading
 import requests
 from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime, timedelta
@@ -16,6 +18,7 @@ class CivilizationManager:
     def __init__(self, db: Database):
         self.db = db
         self._civ_cache = {}   # user_id -> (timestamp, civ_dict)
+        self._civ_cache_lock = threading.RLock()
         self.ideology_modifiers = {
             "fascism": {"soldier_training_speed": 1.25, "diplomacy_success": 0.85, "luck_modifier": 0.90},
             "democracy": {"happiness_boost": 1.20, "trade_profit": 1.10, "soldier_training_speed": 0.85},
@@ -43,7 +46,8 @@ class CivilizationManager:
 
     # ---------- CACHE ----------
     def _invalidate_civ(self, user_id: str):
-        self._civ_cache.pop(str(user_id), None)
+        with self._civ_cache_lock:
+            self._civ_cache.pop(str(user_id), None)
 
     # ---------- EASTER EGGS ----------
     def _get_easter_egg_bonuses(self, civ_name: str) -> Dict[str, Any]:
@@ -84,18 +88,22 @@ class CivilizationManager:
         import time
         user_id = str(user_id)
         now = time.time()
-        entry = self._civ_cache.get(user_id)
+        with self._civ_cache_lock:
+            entry = self._civ_cache.get(user_id)
         if entry:
             ts, civ = entry
             if not force and now - ts < self.CIV_CACHE_TTL:
-                return civ
+                # Copy: callers mutate the dict they get; the cached
+                # copy must not change under other threads.
+                return copy.deepcopy(civ)
         try:
             civ = self.db.get_civilization(user_id)
             if civ and 'employed' not in civ['population']:
                 civ['population']['employed'] = civ['population']['citizens'] // 2
                 self._update_employment_only(user_id, civ['population']['employed'])
             if civ:
-                self._civ_cache[user_id] = (now, civ)
+                with self._civ_cache_lock:
+                    self._civ_cache[user_id] = (now, copy.deepcopy(civ))
             return civ
         except Exception as e:
             logger.error(f"Error getting civilization for {user_id}: {e}")
@@ -472,25 +480,21 @@ class CivilizationManager:
             return False
 
     def update_resources(self, user_id: str, resource_changes: Dict[str, int]) -> bool:
+        """Transactional delta apply (clamped at zero, as before)."""
         try:
-            civ = self.get_civilization(user_id)
-            if not civ:
-                return False
-            resources = civ['resources']
-            for resource, change in resource_changes.items():
-                if resource in resources:
-                    resources[resource] = max(0, resources[resource] + change)
-            return self.db.update_civilization(user_id, {"resources": resources})
+            ok, _ = self.db.adjust_resources_transactional(
+                user_id, resource_changes,
+                require_nonnegative=False, clamp_zero=True)
+            if ok:
+                self._invalidate_civ(user_id)
+            return ok
         except Exception as e:
             logger.error(f"Error updating resources for {user_id}: {e}")
             return False
 
     def update_population(self, user_id: str, population_changes: Dict[str, int]) -> bool:
-        try:
-            civ = self.get_civilization(user_id)
-            if not civ:
-                return False
-            population = civ['population']
+        def _mutate(civ):
+            population = dict(civ.get('population') or {})
             for stat, change in population_changes.items():
                 if stat in population:
                     if stat == 'happiness':
@@ -502,59 +506,71 @@ class CivilizationManager:
                         population['employed'] = min(population.get('employed', 0), population['citizens'])
                     else:
                         population[stat] = max(0, population[stat] + change)
-            return self.db.update_civilization(user_id, {"population": population})
+            return {"population": population}
+        try:
+            ok, _before, _u = self.db.mutate_civilization(user_id, _mutate)
+            if ok:
+                self._invalidate_civ(user_id)
+            return ok
         except Exception as e:
             logger.error(f"Error updating population for {user_id}: {e}")
             return False
 
     def update_military(self, user_id: str, military_changes: Dict[str, int]) -> bool:
-        try:
-            civ = self.get_civilization(user_id)
-            if not civ:
-                return False
-            military = civ['military']
-            old_tech_level = military['tech_level']
+        seen = {}
+        def _mutate(civ):
+            military = dict(civ.get('military') or {})
+            seen['old_tech'] = military.get('tech_level', 1)
             for stat, change in military_changes.items():
                 if stat in military:
                     if stat == 'tech_level':
                         military[stat] = min(10, max(1, military[stat] + change))
                     else:
                         military[stat] = max(0, military[stat] + change)
-            new_tech_level = military['tech_level']
-            result = self.db.update_civilization(user_id, {"military": military})
-            if result and new_tech_level > old_tech_level and new_tech_level <= 10:
-                self.db.generate_card_selection(user_id, new_tech_level)
-                self.db.log_event(user_id, "tech_advance", "Tech Level Increased",
-                                  f"Reached tech level {new_tech_level}. New card selection available!")
-            return result
+            seen['new_tech'] = military.get('tech_level', 1)
+            seen['military'] = military
+            return {"military": military}
+        try:
+            ok, _before, _u = self.db.mutate_civilization(user_id, _mutate)
+            if ok:
+                self._invalidate_civ(user_id)
+                new_tech = seen.get('new_tech', 1)
+                if new_tech > seen.get('old_tech', 1) and new_tech <= 10:
+                    self.db.generate_card_selection(user_id, new_tech)
+                    self.db.log_event(user_id, "tech_advance", "Tech Level Increased",
+                                      f"Reached tech level {new_tech}. New card selection available!")
+            return ok
         except Exception as e:
             logger.error(f"Error updating military for {user_id}: {e}")
             return False
 
     def update_employment(self, user_id: str, change: int) -> bool:
-        try:
-            civ = self.get_civilization(user_id)
-            if not civ:
-                return False
-            population = civ['population']
+        def _mutate(civ):
+            population = dict(civ.get('population') or {})
             employed = population.get('employed', 0) + change
-            employed = max(0, min(population['citizens'], employed))
-            population['employed'] = employed
-            return self.db.update_civilization(user_id, {"population": population})
+            population['employed'] = max(0, min(population.get('citizens', 0), employed))
+            return {"population": population}
+        try:
+            ok, _b, _u = self.db.mutate_civilization(user_id, _mutate)
+            if ok:
+                self._invalidate_civ(user_id)
+            return ok
         except Exception as e:
             logger.error(f"Error updating employment for {user_id}: {e}")
             return False
 
     def update_territory(self, user_id: str, territory_changes: Dict[str, int]) -> bool:
-        try:
-            civ = self.get_civilization(user_id)
-            if not civ:
-                return False
-            territory = civ['territory']
+        def _mutate(civ):
+            territory = dict(civ.get('territory') or {})
             for stat, change in territory_changes.items():
                 if stat in territory:
                     territory[stat] = max(0, territory[stat] + change)
-            return self.db.update_civilization(user_id, {"territory": territory})
+            return {"territory": territory}
+        try:
+            ok, _b, _u = self.db.mutate_civilization(user_id, _mutate)
+            if ok:
+                self._invalidate_civ(user_id)
+            return ok
         except Exception as e:
             logger.error(f"Error updating territory for {user_id}: {e}")
             return False
@@ -573,27 +589,31 @@ class CivilizationManager:
             return 0.0
 
     def add_hyper_item(self, user_id: str, item: str) -> bool:
+        def _mutate(civ):
+            items = list(civ.get('hyper_items') or [])
+            items.append(item)
+            return {"hyper_items": items}
         try:
-            civ = self.get_civilization(user_id)
-            if not civ:
-                return False
-            hyper_items = civ['hyper_items']
-            hyper_items.append(item)
-            return self.db.update_civilization(user_id, {"hyper_items": hyper_items})
+            ok, _b, _u = self.db.mutate_civilization(user_id, _mutate)
+            if ok:
+                self._invalidate_civ(user_id)
+            return ok
         except Exception as e:
             logger.error(f"Error adding hyper item for {user_id}: {e}")
             return False
 
     def use_hyper_item(self, user_id: str, item: str) -> bool:
+        def _mutate(civ):
+            items = list(civ.get('hyper_items') or [])
+            if item not in items:
+                return None  # abort: don't consume what you don't have
+            items.remove(item)
+            return {"hyper_items": items}
         try:
-            civ = self.get_civilization(user_id)
-            if not civ:
-                return False
-            hyper_items = civ['hyper_items']
-            if item not in hyper_items:
-                return False
-            hyper_items.remove(item)
-            return self.db.update_civilization(user_id, {"hyper_items": hyper_items})
+            ok, _b, _u = self.db.mutate_civilization(user_id, _mutate)
+            if ok:
+                self._invalidate_civ(user_id)
+            return ok
         except Exception as e:
             logger.error(f"Error using hyper item for {user_id}: {e}")
             return False
@@ -874,10 +894,24 @@ class CivilizationManager:
             return False
 
     def spend_resources(self, user_id: str, costs: Dict[str, int]) -> bool:
+        """Atomic spend: re-checks balance inside the transaction, so
+        two simultaneous commands can't spend the same gold twice."""
         try:
-            if not self.can_afford(user_id, costs):
-                return False
-            return self.update_resources(user_id, {r: -c for r, c in costs.items()})
+            # Union shared-state hook wraps update_resources; a direct
+            # transactional spend on one member doc would break the
+            # shared-total bookkeeping, so unions keep the hooked path
+            # (race window remains for unions only — see report).
+            civ = self.get_civilization(user_id)
+            members = ((civ or {}).get("union") or {}).get("members") or []
+            if len(members) >= 2:
+                if not self.can_afford(user_id, costs):
+                    return False
+                return self.update_resources(
+                    user_id, {r: -c for r, c in costs.items()})
+            ok, _reason = self.db.spend_resources_transactional(user_id, costs)
+            if ok:
+                self._invalidate_civ(user_id)
+            return ok
         except Exception as e:
             logger.error(f"Error spending resources for {user_id}: {e}")
             return False

@@ -54,7 +54,7 @@ def industrial_cooldown(command_name: str):
             minutes = config.COOLDOWNS.get(command_name, 0)
             if minutes <= 0:
                 return await func(self, ctx, *args, **kwargs)
-            last_used = self.db.get_command_cooldown(user_id, command_name)
+            last_used = (await self.bot.adb.get_command_cooldown(user_id, command_name))
             if last_used:
                 cooldown_end = last_used + timedelta(minutes=minutes)
                 if datetime.utcnow() < cooldown_end:
@@ -63,7 +63,7 @@ def industrial_cooldown(command_name: str):
                     secs = int(remaining.total_seconds() % 60)
                     await ctx.send(f"⏳ Please wait {mins}m {secs}s before using this command again!")
                     return
-            self.db.set_command_cooldown(user_id, command_name, datetime.utcnow())
+            (await self.bot.adb.set_command_cooldown(user_id, command_name, datetime.utcnow()))
             return await func(self, ctx, *args, **kwargs)
         return wrapper
     return decorator
@@ -223,7 +223,7 @@ class IndustrialCog(commands.Cog):
                     stats[stat] = max(0, new_val)
                 else:
                     stats[stat] = new_val
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         embed = discord.Embed(title="💥 INDUSTRIAL DISASTER!", description=description, color=discord.Color.red())
         embed.set_footer(text="Your revolution is getting messy!")
         await ctx.send(embed=embed)
@@ -233,7 +233,7 @@ class IndustrialCog(commands.Cog):
         power = stats["industrial_power"]
         data["active"] = False
         data["completed"] = True
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         if power >= 1000:
             gold_reward = random.randint(5000, 12000)
             food_reward = random.randint(3000, 7000)
@@ -241,14 +241,14 @@ class IndustrialCog(commands.Cog):
             wood_reward = random.randint(2000, 5000)
             citizens_reward = random.randint(200, 600)
             tech_reward = random.randint(3, 7)
-            self._update_civ_resources(user_id, {
+            (await asyncio.to_thread(self._update_civ_resources, user_id, {
                 "gold": gold_reward,
                 "food": food_reward,
                 "stone": stone_reward,
                 "wood": wood_reward
-            })
-            self.civ_manager.update_population(user_id, {"citizens": citizens_reward})
-            self.civ_manager.update_military(user_id, {"tech_level": tech_reward})
+            }))
+            (await self.bot.aciv.update_population(user_id, {"citizens": citizens_reward}))
+            (await self.bot.aciv.update_military(user_id, {"tech_level": tech_reward}))
             embed = discord.Embed(
                 title="🏭 INDUSTRIAL REVOLUTION COMPLETE!",
                 description="You successfully transformed your nation!",
@@ -274,22 +274,22 @@ class IndustrialCog(commands.Cog):
                 color=discord.Color.red()
             )
             await ctx.send(embed=embed)
-        self.db.log_event(user_id, "industrial_revolution", "Industrial Revolution Ended",
-                          f"Power: {power}/1000 - {'Success' if power>=1000 else 'Failure'}")
+        (await self.bot.adb.log_event(user_id, "industrial_revolution", "Industrial Revolution Ended",
+                          f"Power: {power}/1000 - {'Success' if power>=1000 else 'Failure'}"))
 
     # ---------- COMMANDS (with cooldowns via decorator) ----------
     @commands.command(name='industrial_start')
     @industrial_cooldown("industrial_start")
     async def industrial_start(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if data and data.get("completed", False):
             await ctx.send("❌ You have already completed the Industrial Revolution! It cannot be started again.")
             return
         if data and data["active"]:
             await ctx.send("❌ You already have an active revolution! Use `.industrial_status` to check.")
             return
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need a civilization first! Use `.start`.")
             return
@@ -326,7 +326,7 @@ class IndustrialCog(commands.Cog):
             "started_at": now,
             "stats": stats
         }
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
 
         embed = discord.Embed(
             title="🔥 Industrial Revolution has begun!",
@@ -339,13 +339,13 @@ class IndustrialCog(commands.Cog):
             color=discord.Color.green()
         )
         await ctx.send(embed=embed)
-        self.db.log_event(user_id, "industrial_revolution", "Industrial Revolution Started", "Began the revolution.")
+        (await self.bot.adb.log_event(user_id, "industrial_revolution", "Industrial Revolution Started", "Began the revolution."))
 
     @commands.command(name='industrial_status')
     @industrial_cooldown("industrial_status")
     async def industrial_status(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             if data and data.get("completed", False):
                 await ctx.send("✅ You already completed the Industrial Revolution! Use `.industrial_status` to view final stats? (Not implemented yet)")
@@ -396,7 +396,7 @@ class IndustrialCog(commands.Cog):
     @industrial_cooldown("industrial_build")
     async def industrial_build(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -411,14 +411,14 @@ class IndustrialCog(commands.Cog):
         stats["industrial_power"] += gain
         stats["factory_output"] += 5
         stats["pollution"] = min(100, stats["pollution"] + 3)
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send(f"🏗️ Factory built! Power +{gain} (now {stats['industrial_power']}/1000).")
 
     @commands.command(name='industrial_tech')
     @industrial_cooldown("industrial_tech")
     async def industrial_tech(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -430,14 +430,14 @@ class IndustrialCog(commands.Cog):
         stats["tech_level"] = min(10, stats["tech_level"] + 1)
         stats["production_efficiency"] = min(100, stats["production_efficiency"] + 5)
         stats["industrial_power"] += 30
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send(f"🔬 Tech advanced! Level: {stats['tech_level']}.")
 
     @commands.command(name='industrial_workers')
     @industrial_cooldown("industrial_workers")
     async def industrial_workers(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -449,14 +449,14 @@ class IndustrialCog(commands.Cog):
         stats["worker_morale"] = min(100, stats["worker_morale"] + 10)
         stats["labor_unrest"] = max(0, stats["labor_unrest"] - 5)
         stats["industrial_power"] += 15
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("👷 Workers trained! Morale +10, Unrest -5, Power +15.")
 
     @commands.command(name='industrial_cleanup')
     @industrial_cooldown("industrial_cleanup")
     async def industrial_cleanup(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -468,14 +468,14 @@ class IndustrialCog(commands.Cog):
         stats["pollution"] = max(0, stats["pollution"] - 15)
         stats["environmental_damage"] = max(0, stats["environmental_damage"] - 10)
         stats["health"] = min(100, stats["health"] + 5)
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🌿 Cleanup success! Pollution -15, Env Damage -10, Health +5.")
 
     @commands.command(name='industrial_railway')
     @industrial_cooldown("industrial_railway")
     async def industrial_railway(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -488,14 +488,14 @@ class IndustrialCog(commands.Cog):
         stats["infrastructure"] = min(100, stats["infrastructure"] + 20)
         stats["railway_coverage"] = min(100, stats["railway_coverage"] + 15)
         stats["industrial_power"] += 10
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🚂 Railways built! Infra +20, Coverage +15, Power +10.")
 
     @commands.command(name='industrial_transport')
     @industrial_cooldown("industrial_transport")
     async def industrial_transport(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -507,14 +507,14 @@ class IndustrialCog(commands.Cog):
         stats["resource_stockpile"] -= 40
         stats["transport_network"] = min(100, stats["transport_network"] + 15)
         stats["industrial_power"] += 15
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🚚 Transport improved! +15 Network, +15 Power.")
 
     @commands.command(name='industrial_army')
     @industrial_cooldown("industrial_army")
     async def industrial_army(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -526,14 +526,14 @@ class IndustrialCog(commands.Cog):
         stats["resource_stockpile"] -= 60
         stats["military_protection"] = min(100, stats["military_protection"] + 20)
         stats["industrial_power"] += 10
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🛡️ Military raised! Protection +20, Power +10.")
 
     @commands.command(name='industrial_policy')
     @industrial_cooldown("industrial_policy")
     async def industrial_policy(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -545,14 +545,14 @@ class IndustrialCog(commands.Cog):
         stats["government_support"] = min(100, stats["government_support"] + 15)
         stats["public_trust"] = min(100, stats["public_trust"] + 10)
         stats["industrial_power"] += 10
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("📜 Policy enacted! Gov Support +15, Trust +10, Power +10.")
 
     @commands.command(name='industrial_import')
     @industrial_cooldown("industrial_import")
     async def industrial_import(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -563,14 +563,14 @@ class IndustrialCog(commands.Cog):
         stats["financial_reserves"] -= 200
         stats["raw_materials"] += 50
         stats["industrial_power"] += 20
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("📦 Imports secured! +50 Raw Materials, +20 Power.")
 
     @commands.command(name='industrial_export')
     @industrial_cooldown("industrial_export")
     async def industrial_export(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -582,14 +582,14 @@ class IndustrialCog(commands.Cog):
         stats["financial_reserves"] += 100
         stats["trade_influence"] = min(100, stats["trade_influence"] + 15)
         stats["industrial_power"] += 15
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("📤 Exported goods! +100 Gold, +15 Trade, +15 Power.")
 
     @commands.command(name='industrial_steam')
     @industrial_cooldown("industrial_steam")
     async def industrial_steam(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -600,14 +600,14 @@ class IndustrialCog(commands.Cog):
         stats["financial_reserves"] -= 300
         stats["steam_pressure"] = min(100, stats["steam_pressure"] + 20)
         stats["industrial_power"] += 25
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("💨 Steam research done! Pressure +20, Power +25.")
 
     @commands.command(name='industrial_mine')
     @industrial_cooldown("industrial_mine")
     async def industrial_mine(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -619,14 +619,14 @@ class IndustrialCog(commands.Cog):
         stats["raw_materials"] -= 30
         stats["resource_stockpile"] += 30
         stats["industrial_power"] += 15
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("⛏️ Mine built! +30 Stockpile, +15 Power.")
 
     @commands.command(name='industrial_hospital')
     @industrial_cooldown("industrial_hospital")
     async def industrial_hospital(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -638,14 +638,14 @@ class IndustrialCog(commands.Cog):
         stats["resource_stockpile"] -= 40
         stats["health"] = min(100, stats["health"] + 25)
         stats["industrial_power"] += 10
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🏥 Hospital built! Health +25, Power +10.")
 
     @commands.command(name='industrial_school')
     @industrial_cooldown("industrial_school")
     async def industrial_school(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -657,14 +657,14 @@ class IndustrialCog(commands.Cog):
         stats["raw_materials"] -= 20
         stats["education"] = min(100, stats["education"] + 20)
         stats["industrial_power"] += 10
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("📚 School built! Education +20, Power +10.")
 
     @commands.command(name='industrial_law')
     @industrial_cooldown("industrial_law")
     async def industrial_law(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -675,14 +675,14 @@ class IndustrialCog(commands.Cog):
         stats["labor_unrest"] = max(0, stats["labor_unrest"] - 20)
         stats["public_trust"] = max(0, stats["public_trust"] - 5)
         stats["industrial_power"] = max(0, stats["industrial_power"] - 10)
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("⚖️ Law enforced! Unrest -20, Trust -5, Power -10.")
 
     @commands.command(name='industrial_trade')
     @industrial_cooldown("industrial_trade")
     async def industrial_trade(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -693,14 +693,14 @@ class IndustrialCog(commands.Cog):
         stats["financial_reserves"] -= 250
         stats["trade_influence"] = min(100, stats["trade_influence"] + 25)
         stats["industrial_power"] += 30
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🤝 Diplomatic trade! +25 Influence, +30 Power.")
 
     @commands.command(name='industrial_aid')
     @industrial_cooldown("industrial_aid")
     async def industrial_aid(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -711,14 +711,14 @@ class IndustrialCog(commands.Cog):
         stats["trade_influence"] = max(0, stats["trade_influence"] - 10)
         stats["financial_reserves"] += 200
         stats["industrial_power"] += 5
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🤲 Aid received! +200 Gold, Power +5.")
 
     @commands.command(name='industrial_suppress')
     @industrial_cooldown("industrial_suppress")
     async def industrial_suppress(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -728,14 +728,14 @@ class IndustrialCog(commands.Cog):
             return
         stats["labor_unrest"] = max(0, stats["labor_unrest"] - 30)
         stats["public_trust"] = max(0, stats["public_trust"] - 15)
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🔫 Revolt suppressed! Unrest -30, Trust -15.")
 
     @commands.command(name='industrial_bribe')
     @industrial_cooldown("industrial_bribe")
     async def industrial_bribe(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -746,14 +746,14 @@ class IndustrialCog(commands.Cog):
         stats["financial_reserves"] -= 30
         stats["worker_morale"] = min(100, stats["worker_morale"] + 20)
         stats["labor_unrest"] = max(0, stats["labor_unrest"] - 10)
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("💵 Bribes paid! Morale +20, Unrest -10.")
 
     @commands.command(name='industrial_automate')
     @industrial_cooldown("industrial_automate")
     async def industrial_automate(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -763,14 +763,14 @@ class IndustrialCog(commands.Cog):
             return
         stats["production_efficiency"] = min(100, stats["production_efficiency"] + 15)
         stats["industrial_power"] += 10
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🤖 Automation complete! Efficiency +15, Power +10.")
 
     @commands.command(name='industrial_upgrade')
     @industrial_cooldown("industrial_upgrade")
     async def industrial_upgrade(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -782,14 +782,14 @@ class IndustrialCog(commands.Cog):
         stats["resource_stockpile"] -= 50
         stats["industrial_power"] += 30
         stats["pollution"] = min(100, stats["pollution"] + 10)
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("⬆️ Factory upgraded! Power +30, Pollution +10.")
 
     @commands.command(name='industrial_relief')
     @industrial_cooldown("industrial_relief")
     async def industrial_relief(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -801,14 +801,14 @@ class IndustrialCog(commands.Cog):
         stats["health"] = min(100, stats["health"] + 20)
         stats["public_trust"] = min(100, stats["public_trust"] + 15)
         stats["industrial_power"] = max(0, stats["industrial_power"] - 20)
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🆘 Disaster relief! Health +20, Trust +15, Power -20.")
 
     @commands.command(name='industrial_expand')
     @industrial_cooldown("industrial_expand")
     async def industrial_expand(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -820,7 +820,7 @@ class IndustrialCog(commands.Cog):
         stats["raw_materials"] -= 40
         stats["urbanization"] = min(100, stats["urbanization"] + 30)
         stats["industrial_power"] += 15
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🏙️ City expanded! Urbanization +30, Power +15.")
 
     # ---- FIXED BANKING COMMAND (no infinite spam) ----
@@ -828,7 +828,7 @@ class IndustrialCog(commands.Cog):
     @industrial_cooldown("industrial_banking")
     async def industrial_banking(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -855,14 +855,14 @@ class IndustrialCog(commands.Cog):
         # Increment use counter
         stats["banking_uses"] = banking_uses + 1
         
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send(f"🏦 Banking invest! +{gain} Gold, +20 Power. (Uses: {banking_uses+1}/{max_uses})")
 
     @commands.command(name='industrial_nationalize')
     @industrial_cooldown("industrial_nationalize")
     async def industrial_nationalize(self, ctx):
         user_id = str(ctx.author.id)
-        data = self._get_revolution(user_id)
+        data = (await asyncio.to_thread(self._get_revolution, user_id))
         if not data or not data["active"]:
             await ctx.send("❌ No active revolution.")
             return
@@ -872,7 +872,7 @@ class IndustrialCog(commands.Cog):
             return
         stats["government_support"] = max(0, stats["government_support"] - 30)
         stats["industrial_power"] += 50
-        self._save_revolution(user_id, data)
+        (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🏭 Nationalized! Power +50, Gov Support -30.")
 
     @commands.command(name='indushelp')
@@ -919,32 +919,36 @@ class IndustrialCog(commands.Cog):
         await ctx.send(embed=embed)
 
     # ---------- ON READY: LOAD ACTIVE REVOLUTIONS ----------
+    def _load_revolutions_sync(self):
+        """Blocking Firestore read; run via to_thread from on_ready."""
+        loaded = {}
+        for doc in self.db.client.collection("industrial_revolutions").stream():
+            data = doc.to_dict() or {}
+            if data.get("active") or data.get("completed"):
+                stats = data.get("stats", {})
+                if not isinstance(stats, dict):
+                    stats = DEFAULT_STATS.copy()
+                started_at = data.get("started_at")
+                if started_at and isinstance(started_at, str):
+                    try:
+                        started_at = datetime.fromisoformat(started_at)
+                    except ValueError:
+                        started_at = None
+                loaded[doc.id] = {
+                    "active": data.get("active", False),
+                    "completed": data.get("completed", False),
+                    "started_at": started_at,
+                    "stats": stats,
+                }
+        return loaded
+
     @commands.Cog.listener()
     async def on_ready(self):
         try:
-            docs = self.db.client.collection("industrial_revolutions").stream()
-            count = 0
-            for doc in docs:
-                data = doc.to_dict()
-                user_id = doc.id
-                if data.get("active") or data.get("completed"):
-                    stats = data.get("stats", {})
-                    if not isinstance(stats, dict):
-                        stats = DEFAULT_STATS.copy()
-                    started_at = data.get("started_at")
-                    if started_at and isinstance(started_at, str):
-                        try:
-                            started_at = datetime.fromisoformat(started_at)
-                        except ValueError:
-                            started_at = None
-                    self._active_revolutions[user_id] = {
-                        "active": data.get("active", False),
-                        "completed": data.get("completed", False),
-                        "started_at": started_at,
-                        "stats": stats
-                    }
-                    count += 1
-            logger.info(f"Restored {count} industrial revolutions from Firestore.")
+            loaded = await asyncio.to_thread(self._load_revolutions_sync)
+            self._active_revolutions.update(loaded)
+            logger.info(
+                f"Restored {len(loaded)} industrial revolutions from Firestore.")
         except Exception as e:
             logger.error(f"Error loading industrial revolutions on_ready: {e}")
 

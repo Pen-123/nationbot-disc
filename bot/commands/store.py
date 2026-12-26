@@ -1,3 +1,4 @@
+import asyncio
 import random
 import discord
 from discord.ext import commands
@@ -6,6 +7,7 @@ import logging
 from typing import Literal, Optional
 from bot.utils import format_number, create_embed
 from bot import config
+from bot.views import AuthorOnlyView
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +123,117 @@ class StoreCommands(commands.Cog):
     # STORE
     # =================================================================
 
+    def _store_embed(self):
+        embed = create_embed(
+            "🏪 Civilization Store",
+            "Purchase permanent upgrades for your civilization! "
+            "Pick an item below, then hit Buy.",
+            discord.Color.blue())
+        categories = {
+            "🌾 Economic": ["farm_upgrade", "marketplace", "granary"],
+            "⛏️ Industrial": ["mine_upgrade", "library"],
+            "⚔️ Military": ["barracks", "walls", "spy_network"],
+        }
+        for category, items in categories.items():
+            lines = []
+            for key in items:
+                data = self.store_items[key]
+                cost = ", ".join(f"{amt} {res}" for res, amt in data["cost"].items())
+                lines.append(f"**{data['name']}** - {cost}")
+            embed.add_field(name=category, value="\n".join(lines), inline=False)
+        embed.add_field(
+            name="Usage",
+            value="Select + Buy below, or `.store <item_name>`.",
+            inline=False)
+        return embed
+
+    async def purchase_upgrade(self, user_id, item):
+        """Single purchase path for .store and the Buy button.
+
+        Payment + bonus grant happen in ONE Firestore transaction with
+        an already-owned guard, so double-clicking Buy can't charge
+        twice. Returns (ok, embed_or_error_text).
+        """
+        item_data = self.store_items.get(item)
+        if not item_data:
+            return False, f"❌ Item '{item}' not found in store!"
+        locks = getattr(self.bot, "user_locks", None)
+        if locks is not None:
+            async with locks.lock(user_id):
+                return await self._purchase_upgrade_locked(user_id, item, item_data)
+        return await self._purchase_upgrade_locked(user_id, item, item_data)
+
+    async def _purchase_upgrade_locked(self, user_id, item, item_data):
+        civ = await self.bot.aciv.get_civilization(user_id)
+        members = ((civ or {}).get("union") or {}).get("members") or []
+        if len(members) >= 2:
+            # Union shared bookkeeping goes through civ_manager hooks;
+            # single-doc transaction would corrupt shared totals.
+            bonuses = (civ or {}).get("bonuses") or {}
+            if any(k in bonuses for k in item_data["effect"]):
+                return False, (f"❌ You already own {item_data['name']} "
+                               f"or a similar upgrade!")
+            if not await self.bot.aciv.spend_resources(user_id, item_data["cost"]):
+                cost_str = ", ".join(
+                    f"{format_number(amt)} {res}"
+                    for res, amt in item_data["cost"].items())
+                return False, f"❌ Cannot afford {item_data['name']}! Requires: {cost_str}"
+            new_bonuses = dict(bonuses); new_bonuses.update(item_data["effect"])
+            await self.bot.adb.update_civilization(
+                user_id, {"bonuses": new_bonuses})
+            embed = create_embed(
+                "🏪 Purchase Successful!",
+                f"You have purchased **{item_data['name']}**!",
+                discord.Color.green())
+            embed.add_field(name="Description",
+                            value=item_data["description"], inline=False)
+            await self.bot.adb.log_event(
+                user_id, "store_purchase", "Store Purchase",
+                f"Purchased {item_data['name']}")
+            return True, embed
+
+        def _guard(civ):
+            bonuses = civ.get("bonuses") or {}
+            return not any(k in bonuses for k in item_data["effect"])
+
+        def _extra(civ):
+            bonuses = dict(civ.get("bonuses") or {})
+            bonuses.update(item_data["effect"])
+            return {"bonuses": bonuses}
+
+        ok, reason = await self.bot.adb.spend_resources_transactional(
+            user_id, item_data["cost"], extra_updates=_extra, guard=_guard)
+        if not ok:
+            if reason == "guard":
+                return False, (f"❌ You already own {item_data['name']} "
+                               f"or a similar upgrade!")
+            if reason == "no_civilization":
+                return False, "❌ You need to start a civilization first! Use `.start <name>`"
+            cost_str = ", ".join(
+                f"{format_number(amt)} {res}"
+                for res, amt in item_data["cost"].items())
+            return False, f"❌ Cannot afford {item_data['name']}! Requires: {cost_str}"
+        self.civ_manager._invalidate_civ(user_id)
+        embed = create_embed(
+            "🏪 Purchase Successful!",
+            f"You have purchased **{item_data['name']}**!",
+            discord.Color.green())
+        embed.add_field(name="Description",
+                        value=item_data["description"], inline=False)
+        icons = {"gold": "🪙", "food": "🌾", "stone": "🪨", "wood": "🪵"}
+        embed.add_field(
+            name="Cost",
+            value="\n".join(
+                f"{icons.get(res, '📦')} {format_number(amt)} {res.capitalize()}"
+                for res, amt in item_data["cost"].items()),
+            inline=True)
+        embed.add_field(name="Status", value="✅ Upgrade Active", inline=True)
+        await self.bot.adb.log_event(
+            user_id, "store_purchase", "Store Purchase",
+            f"Purchased {item_data['name']}")
+        return True, embed
+
+
     @commands.hybrid_command(name='store')
     @app_commands.describe(item="Upgrade to purchase (optional)")
     @app_commands.choices(item=[
@@ -144,69 +257,21 @@ class StoreCommands(commands.Cog):
         ] = None
     ):
         user_id = str(ctx.author.id if not isinstance(ctx, discord.Interaction) else ctx.user.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
 
         if not item:
-            embed = create_embed(
-                "🏪 Civilization Store",
-                "Purchase permanent upgrades for your civilization!",
-                discord.Color.blue()
-            )
-            categories = {
-                "🌾 Economic": ["farm_upgrade", "marketplace", "granary"],
-                "⛏️ Industrial": ["mine_upgrade", "library"],
-                "⚔️ Military": ["barracks", "walls", "spy_network"]
-            }
-            for category, items in categories.items():
-                item_list = []
-                for item_key in items:
-                    item_data = self.store_items[item_key]
-                    cost_str = ", ".join([f"{amt} {res}" for res, amt in item_data["cost"].items()])
-                    item_list.append(f"**{item_data['name']}** - {cost_str}")
-                embed.add_field(name=category, value="\n".join(item_list), inline=False)
-            embed.add_field(
-                name="Usage",
-                value="`.store <item_name>` to view details and purchase\nAvailable items: " + ", ".join(self.store_items.keys()),
-                inline=False
-            )
-            await ctx.send(embed=embed)
+            view = StoreView(self, ctx.author.id)
+            view.message = await ctx.send(embed=self._store_embed(), view=view)
             return
 
-        if item not in self.store_items:
-            await ctx.send(f"❌ Item '{item}' not found in store! Use `.store` to see available items.")
-            return
-
-        item_data = self.store_items[item]
-        bonuses = civ.get('bonuses', {})
-        if any(effect_key in bonuses for effect_key in item_data['effect'].keys()):
-            await ctx.send(f"❌ You already own {item_data['name']} or a similar upgrade!")
-            return
-
-        if not self.civ_manager.can_afford(user_id, item_data['cost']):
-            cost_str = ", ".join([f"{format_number(amt)} {res}" for res, amt in item_data['cost'].items()])
-            await ctx.send(f"❌ Cannot afford {item_data['name']}! Requires: {cost_str}")
-            return
-
-        self.civ_manager.spend_resources(user_id, item_data['cost'])
-        new_bonuses = bonuses.copy()
-        new_bonuses.update(item_data['effect'])
-        self.civ_manager.db.update_civilization(user_id, {"bonuses": new_bonuses})
-
-        embed = create_embed(
-            "🏪 Purchase Successful!",
-            f"You have purchased **{item_data['name']}**!",
-            discord.Color.green()
-        )
-        embed.add_field(name="Description", value=item_data['description'], inline=False)
-        cost_text = "\n".join([f"{'🪙' if res == 'gold' else '🌾' if res == 'food' else '🪨' if res == 'stone' else '🪵'} {format_number(amt)} {res.capitalize()}"
-                              for res, amt in item_data['cost'].items()])
-        embed.add_field(name="Cost", value=cost_text, inline=True)
-        embed.add_field(name="Status", value="✅ Upgrade Active", inline=True)
-        await ctx.send(embed=embed)
-        self.db.log_event(user_id, "store_purchase", "Store Purchase", f"Purchased {item_data['name']}")
+        ok, result = await self.purchase_upgrade(user_id, item)
+        if ok:
+            await ctx.send(embed=result)
+        else:
+            await ctx.send(result)
 
     # =================================================================
     # BLACK MARKET (no pity, non-compounding 20% fee)
@@ -215,7 +280,7 @@ class StoreCommands(commands.Cog):
     @commands.hybrid_command(name='blackmarket')
     async def black_market(self, ctx):
         user_id = str(ctx.author.id if not isinstance(ctx, discord.Interaction) else ctx.user.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
@@ -226,19 +291,38 @@ class StoreCommands(commands.Cog):
             return
 
         # ---- Fee based on PEAK gold (20%), non-compounding ----
-        fee = self._calculate_entry_fee(civ)
-
-        if not self.civ_manager.can_afford(user_id, {"gold": fee}):
-            await ctx.send(f"❌ Black Market entry fee: {format_number(fee)} gold! You cannot afford it.")
-            return
-
-        self.civ_manager.spend_resources(user_id, {"gold": fee})
-
-        # ---- Roll (pure weighted RNG, NO PITY) ----
+        fee = await asyncio.to_thread(self._calculate_entry_fee, civ)
         hyper_item = self._roll_hyperitem()
         item_data = self.hyperitem_pool[hyper_item]
 
-        self.civ_manager.add_hyper_item(user_id, hyper_item)
+        # Fee + item grant in one transaction (under the per-user lock):
+        # double-invoking can't pay once and roll twice, or vice versa.
+        async def _buy():
+            members = ((civ or {}).get("union") or {}).get("members") or []
+            if len(members) >= 2:
+                if not await self.bot.aciv.spend_resources(
+                        user_id, {"gold": fee}):
+                    return False, "insufficient"
+                await self.bot.aciv.add_hyper_item(user_id, hyper_item)
+                return True, {}
+            return await self.bot.adb.adjust_resources_transactional(
+                user_id, {"gold": -fee},
+                extra_updates=lambda c: {
+                    "hyper_items": list(c.get("hyper_items") or []) + [hyper_item]},
+                require_nonnegative=True)
+
+        locks = getattr(self.bot, "user_locks", None)
+        if locks is not None:
+            async with locks.lock(user_id):
+                ok, reason = await _buy()
+        else:
+            ok, reason = await _buy()
+        if not ok:
+            await ctx.send(
+                f"❌ Black Market entry fee: {format_number(fee)} gold! "
+                f"You cannot afford it.")
+            return
+        self.civ_manager._invalidate_civ(user_id)
 
         rarity_colors = {
             "common": discord.Color.green(),
@@ -291,8 +375,8 @@ class StoreCommands(commands.Cog):
             except Exception:
                 pass
 
-        self.db.log_event(user_id, "black_market", "Black Market Purchase",
-                         f"Obtained {hyper_item} ({item_data['rarity']}) for {fee} gold")
+        (await self.bot.adb.log_event(user_id, "black_market", "Black Market Purchase",
+                         f"Obtained {hyper_item} ({item_data['rarity']}) for {fee} gold"))
 
     # =================================================================
     # INVENTORY
@@ -301,7 +385,7 @@ class StoreCommands(commands.Cog):
     @commands.hybrid_command(name='inventory')
     async def view_inventory(self, ctx):
         user_id = str(ctx.author.id if not isinstance(ctx, discord.Interaction) else ctx.user.id)
-        civ = self.civ_manager.get_civilization(user_id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
@@ -405,6 +489,57 @@ class StoreCommands(commands.Cog):
             inline=False
         )
         await ctx.send(embed=embed)
+
+
+
+class StoreView(AuthorOnlyView):
+    """Item select + Buy button for .store (no argument)."""
+
+    def __init__(self, cog, author_id):
+        super().__init__(author_id, timeout=180)
+        self.cog = cog
+        self.selected = None
+        options = []
+        for key, data in cog.store_items.items():
+            cost = ", ".join(f"{amt} {res}" for res, amt in data["cost"].items())
+            options.append(discord.SelectOption(
+                label=data["name"], value=key,
+                description=f"{cost} — {data['description']}"[:100]))
+        self.item_select.options = options
+        self.buy_button.disabled = True
+
+    @discord.ui.select(placeholder="Choose an upgrade…", min_values=1,
+                       max_values=1)
+    async def item_select(self, interaction: discord.Interaction,
+                          select: discord.ui.Select):
+        self.selected = select.values[0]
+        self.buy_button.disabled = False
+        data = self.cog.store_items[self.selected]
+        embed = self.cog._store_embed()
+        embed.add_field(
+            name=f"Selected: {data['name']}",
+            value=data["description"], inline=False)
+        await interaction.response.edit_message(embed=embed, view=self)
+
+    @discord.ui.button(label="Buy", style=discord.ButtonStyle.success,
+                       emoji="🛒")
+    async def buy_button(self, interaction: discord.Interaction,
+                         button: discord.ui.Button):
+        if not self.selected:
+            await interaction.response.send_message(
+                "Pick an item first.", ephemeral=True)
+            return
+        await interaction.response.defer()
+        ok, result = await self.cog.purchase_upgrade(
+            str(interaction.user.id), self.selected)
+        self.disable_all()
+        if ok:
+            await interaction.edit_original_response(
+                content=None, embed=result, view=self)
+        else:
+            await interaction.edit_original_response(
+                content=result, embed=None, view=self)
+        self.stop()
 
 
 async def setup(bot):

@@ -1,9 +1,12 @@
+import asyncio
 import logging
 from copy import deepcopy
 from datetime import datetime, timezone
 import discord
 from discord.ext import commands
 from bot.commands.territory import PROVINCE_TO_SUBREGION, PROVINCE_AREAS
+from bot.achievements import title_for
+from bot.views import PaginatorView, ProfileView
 
 logger = logging.getLogger(__name__)
 UNION_FINE = 500
@@ -140,45 +143,166 @@ class UnionCommands(commands.Cog):
             return result
         manager.get_civilization=merged;manager.update_resources=rh;manager.update_population=ph;manager.update_military=mh;manager.update_employment=eh;manager.update_territory=th;manager._union_hooks_installed=True
 
-    @commands.command(name="status")
-    async def status(self,ctx):
-        uid=str(ctx.author.id);civ=self.civ_manager.get_civilization(uid)
-        if not civ:return await ctx.send("❌ You need to start a civilization first! Use `.start <name>`.")
-        members=self._members(uid) or [uid];names=[]
+    def _profile_handlers(self, uid):
+        """Button handlers for .status, reusing other cogs' renderers."""
+        bot = self.bot
+
+        async def _map(interaction):
+            cog = bot.get_cog("MapCog")
+            if cog is None:
+                await interaction.response.send_message(
+                    "Map isn't available right now.", ephemeral=True)
+                return
+            await interaction.response.defer()
+            from io import BytesIO
+            png = await cog.render_current_map(force=True)
+            await interaction.followup.send(
+                "🗺️ Here's the current world map:",
+                file=discord.File(BytesIO(png), filename="world_map.png"))
+
+        async def _quests(interaction):
+            cog = bot.get_cog("QuestsCog")
+            if cog is None:
+                await interaction.response.send_message(
+                    "Quests aren't available right now.", ephemeral=True)
+                return
+            await interaction.response.defer(ephemeral=True)
+            day, quests, state, profile = await cog._state_and_quests(uid)
+            await interaction.followup.send(
+                embed=cog._quests_embed(day, quests, state, profile),
+                ephemeral=True)
+
+        async def _achievements(interaction):
+            cog = bot.get_cog("AchievementsCog")
+            if cog is None:
+                await interaction.response.send_message(
+                    "Achievements aren't available right now.",
+                    ephemeral=True)
+                return
+            await interaction.response.defer(ephemeral=True)
+            from bot.commands.achievements import achievements_embed
+            granted, rows, civ = await cog.check_unlocks(uid)
+            if civ is None:
+                await interaction.followup.send(
+                    "❌ You need a civilization first!", ephemeral=True)
+                return
+            count = sum(1 for r in rows if r["unlocked"])
+            await interaction.followup.send(
+                embed=achievements_embed(civ.get("name", "Unknown"),
+                                         rows, count),
+                ephemeral=True)
+            await cog._announce(interaction.channel, uid, granted)
+
+        async def _leaderboard(interaction):
+            cog = bot.get_cog("BasicCommands")
+            if cog is None:
+                await interaction.response.send_message(
+                    "Leaderboard isn't available right now.", ephemeral=True)
+                return
+            await interaction.response.defer(ephemeral=True)
+            pages = await cog.leaderboard_pages()
+            view = (PaginatorView(interaction.user.id, pages)
+                    if len(pages) > 1 else None)
+            msg = await interaction.followup.send(
+                embed=pages[0], view=view, ephemeral=True)
+            if view is not None:
+                view.message = msg
+
+        return {"map": _map, "quests": _quests,
+                "achievements": _achievements,
+                "leaderboard": _leaderboard}
+
+    @commands.hybrid_command(name="status")
+    async def status(self, ctx):
+        uid = str(ctx.author.id)
+        civ = await self.bot.aciv.get_civilization(uid)
+        if not civ:
+            return await ctx.send(
+                "❌ You need to start a civilization first! Use `.start <name>`.")
+        members = await asyncio.to_thread(self._members, uid) or [uid]
+        names = []
         for m in members:
-            try:names.append((await self.bot.fetch_user(int(m))).name)
-            except Exception:names.append(m)
-        r,p,mi=civ.get("resources",{}),civ.get("population",{}),civ.get("military",{});land=civ.get("territory",{}).get("land_size",self._own_land(uid))
-        e=discord.Embed(title=f"🏛️ {civ.get('name','Unknown')}",description=f"**Leaders**: {' & '.join(names)}\n**Ideology**: {str(civ.get('ideology') or 'None').capitalize()}\n**Region**: {civ.get('region','Not selected')}",color=0x0099ff)
-        e.add_field(name="💰 Resources",value=f"🪙 Gold: {r.get('gold',0):,}\n🌾 Food: {r.get('food',0):,}\n🪨 Stone: {r.get('stone',0):,}\n🪵 Wood: {r.get('wood',0):,}",inline=True);e.add_field(name="👥 Population",value=f"Citizens: {p.get('citizens',0):,}\nEmployed: {p.get('employed',0):,}\nHappiness: {p.get('happiness',0)}%\nHunger: {p.get('hunger',0)}%",inline=True);e.add_field(name="⚔️ Military",value=f"Soldiers: {mi.get('soldiers',0):,}\nSpies: {mi.get('spies',0):,}\nTech: {mi.get('tech_level',1)}",inline=True);e.add_field(name="🗺️ Territory",value=f"Land: {land:,} km²\nMembers: {len(members)}",inline=True);await ctx.send(embed=e)
+            try:
+                names.append((await self.bot.fetch_user(int(m))).name)
+            except Exception:
+                names.append(m)
+        unlocked = await self.bot.adb.get_achievements(uid)
+        title = title_for(len(unlocked))
+        r = civ.get("resources", {})
+        pop = civ.get("population", {})
+        mil = civ.get("military", {})
+        land = civ.get("territory", {}).get("land_size")
+        if land is None:
+            land = await asyncio.to_thread(self._own_land, uid)
+        NL = chr(10)
+        description = NL.join([
+            f"**Leaders**: {' & '.join(names)}",
+            f"**Ideology**: {str(civ.get('ideology') or 'None').capitalize()}",
+            f"**Region**: {civ.get('region', 'Not selected')}",
+        ])
+        if title:
+            description += NL + f"**Title**: {title} ({len(unlocked)} achievements)"
+        embed = discord.Embed(
+            title=f"🏛️ {civ.get('name', 'Unknown')}",
+            description=description, color=0x0099ff)
+        embed.add_field(
+            name="💰 Resources",
+            value=NL.join([
+                f"🪙 Gold: {r.get('gold', 0):,}",
+                f"🌾 Food: {r.get('food', 0):,}",
+                f"🪨 Stone: {r.get('stone', 0):,}",
+                f"🪵 Wood: {r.get('wood', 0):,}",
+            ]), inline=True)
+        embed.add_field(
+            name="👥 Population",
+            value=NL.join([
+                f"Citizens: {pop.get('citizens', 0):,}",
+                f"Employed: {pop.get('employed', 0):,}",
+                f"Happiness: {pop.get('happiness', 0)}%",
+                f"Hunger: {pop.get('hunger', 0)}%",
+            ]), inline=True)
+        embed.add_field(
+            name="⚔️ Military",
+            value=NL.join([
+                f"Soldiers: {mil.get('soldiers', 0):,}",
+                f"Spies: {mil.get('spies', 0):,}",
+                f"Tech: {mil.get('tech_level', 1)}",
+            ]), inline=True)
+        embed.add_field(
+            name="🗺️ Territory",
+            value=NL.join([f"Land: {land:,} km²",
+                           f"Members: {len(members)}"]),
+            inline=True)
+        view = ProfileView(ctx.author.id, self._profile_handlers(uid))
+        view.message = await ctx.send(embed=embed, view=view)
 
     @commands.command(name="unite")
     async def unite(self,ctx,member:discord.Member=None,*,new_country:str=None):
         if not member or not new_country:return await ctx.send("❌ Usage: `.unite @player <new country name>`")
         uid,target=str(ctx.author.id),str(member.id)
         if uid==target:return await ctx.send("❌ You can't unite with yourself.")
-        if not self._civ(uid) or not self._civ(target):return await ctx.send("❌ Both players need an active civilization.")
-        if target in self._members(uid):return await ctx.send("❌ That player is already in your union.")
+        if not (await asyncio.to_thread(self._civ, uid)) or not (await asyncio.to_thread(self._civ, target)):return await ctx.send("❌ Both players need an active civilization.")
+        if target in (await asyncio.to_thread(self._members, uid)):return await ctx.send("❌ That player is already in your union.")
         new_country=new_country.strip()
         if not 2<=len(new_country)<=50:return await ctx.send("❌ The new country name must be 2-50 characters.")
-        ref=self.db.client.collection("union_requests").document();ref.set({"requester_id":uid,"target_id":target,"new_country":new_country,"status":"pending","created_at":now_iso()});await ctx.send(f"🤝 {member.mention}, **{ctx.author.display_name}** wants to unite with you as **{new_country}**.\nAccept with `.acceptunite {ref.id}` or decline with `.declineunite {ref.id}`.")
+        req_id=await self.bot.adb.create_document("union_requests",{"requester_id":uid,"target_id":target,"new_country":new_country,"status":"pending","created_at":now_iso()});await ctx.send(f"🤝 {member.mention}, **{ctx.author.display_name}** wants to unite with you as **{new_country}**.\nAccept with `.acceptunite {req_id}` or decline with `.declineunite {req_id}`.")
 
     @commands.command(name="acceptunite")
     async def accept_unite(self,ctx,request_id:str=None):
         if not request_id:return await ctx.send("❌ Usage: `.acceptunite <request id>`")
-        uid=str(ctx.author.id);ref=self._proposal("union_requests",request_id);snap=ref.get()
+        uid=str(ctx.author.id);ref=(await asyncio.to_thread(self._proposal, "union_requests", request_id));snap=ref.get()
         if not snap.exists:return await ctx.send("❌ Union request not found.")
         req=snap.to_dict();requester=str(req.get("requester_id"));target=str(req.get("target_id"))
         if req.get("status")!="pending" or target!=uid:return await ctx.send("❌ This union request is not waiting for you.")
-        a=self._members(requester) or [requester];b=self._members(uid) or [uid];members=list(dict.fromkeys(a+b))
-        a_agg=self._aggregate(a);b_agg=self._aggregate(b) if b!=a else {};agg=self._combine_aggregates(a_agg,b_agg,members) if a_agg and b_agg else (a_agg or b_agg)
-        old_union=self._union(requester) or self._union(uid) or {};union_id=old_union.get("id") or ref.id;union={"id":union_id,"name":req["new_country"],"members":members,"created_at":old_union.get("created_at",now_iso())}
-        self._write_union(members,union,agg);ref.update({"status":"accepted","accepted_at":now_iso()});await ctx.send(f"🤝 **{req['new_country']}** has expanded into a **{len(members)}-member union**! All members now share one country, economy, military, population and territory.")
+        a=(await asyncio.to_thread(self._members, requester)) or [requester];b=(await asyncio.to_thread(self._members, uid)) or [uid];members=list(dict.fromkeys(a+b))
+        a_agg=(await asyncio.to_thread(self._aggregate, a));b_agg=(await asyncio.to_thread(self._aggregate, b)) if b!=a else {};agg=(await asyncio.to_thread(self._combine_aggregates, a_agg, b_agg, members)) if a_agg and b_agg else (a_agg or b_agg)
+        old_union=(await asyncio.to_thread(self._union, requester)) or (await asyncio.to_thread(self._union, uid)) or {};union_id=old_union.get("id") or ref.id;union={"id":union_id,"name":req["new_country"],"members":members,"created_at":old_union.get("created_at",now_iso())}
+        (await asyncio.to_thread(self._write_union, members, union, agg));ref.update({"status":"accepted","accepted_at":now_iso()});await ctx.send(f"🤝 **{req['new_country']}** has expanded into a **{len(members)}-member union**! All members now share one country, economy, military, population and territory.")
 
     @commands.command(name="declineunite")
     async def decline_unite(self,ctx,request_id:str=None):
         if not request_id:return await ctx.send("❌ Usage: `.declineunite <request id>`")
-        ref=self._proposal("union_requests",request_id);snap=ref.get()
+        ref=(await asyncio.to_thread(self._proposal, "union_requests", request_id));snap=ref.get()
         if not snap.exists:return await ctx.send("❌ Union request not found.")
         req=snap.to_dict()
         if req.get("status")!="pending" or req.get("target_id")!=str(ctx.author.id):return await ctx.send("❌ Union request not found or not addressed to you.")
@@ -186,47 +310,47 @@ class UnionCommands(commands.Cog):
 
     @commands.command(name="leave")
     async def leave_union(self,ctx):
-        uid=str(ctx.author.id);union=self._union(uid)
+        uid=str(ctx.author.id);union=(await asyncio.to_thread(self._union, uid))
         if not union:return await ctx.send("❌ You aren't in a union.")
-        if not self._remove_gold(uid,UNION_FINE):return await ctx.send(f"❌ Leaving costs **{UNION_FINE} gold**. You don't have enough gold.")
-        members=[m for m in union.get("members",[]) if str(m)!=uid];old=(self._civ(uid) or {}).get("original_union_name") or "Independent Nation";shared=self._aggregate(union.get("members",[]));count=max(1,len(union.get("members",[])))
+        if not (await asyncio.to_thread(self._remove_gold, uid, UNION_FINE)):return await ctx.send(f"❌ Leaving costs **{UNION_FINE} gold**. You don't have enough gold.")
+        members=[m for m in union.get("members",[]) if str(m)!=uid];old=((await asyncio.to_thread(self._civ, uid)) or {}).get("original_union_name") or "Independent Nation";shared=(await asyncio.to_thread(self._aggregate, union.get("members",[])));count=max(1,len(union.get("members",[])))
         if members:
             dr={k:v//count for k,v in shared.get("resources",{}).items()};rr={k:max(0,v-dr.get(k,0)) for k,v in shared.get("resources",{}).items()};dp=dict(shared.get("population",{}));dp["citizens"]//=count;dp["employed"]=min(dp.get("employed",0),dp["citizens"]);rp=dict(shared.get("population",{}));rp["citizens"]=max(0,rp.get("citizens",0)-dp["citizens"]);rp["employed"]=min(rp.get("employed",0),rp["citizens"])
-            self._ref(uid).update({"union":None,"name":old,"original_union_name":None,"resources":dr,"population":dp,"territory.land_size":int(self._own_land(uid)),"last_active":now_iso()});self.civ_manager._invalidate_civ(uid)
+            (await asyncio.to_thread(self._ref, uid)).update({"union":None,"name":old,"original_union_name":None,"resources":dr,"population":dp,"territory.land_size":int((await asyncio.to_thread(self._own_land, uid))),"last_active":now_iso()});(await self.bot.aciv._invalidate_civ(uid))
             newu={**union,"members":members}
-            for m in members:self._ref(m).update({"resources":rr,"population":rp,"union":newu,"leaders":members,"territory.land_size":int(sum(self._own_land(x) for x in members)),"last_active":now_iso()});self.civ_manager._invalidate_civ(m)
-        else:self._ref(uid).update({"union":None,"name":old,"original_union_name":None,"last_active":now_iso()});self.civ_manager._invalidate_civ(uid)
+            for m in members:(await asyncio.to_thread(self._ref, m)).update({"resources":rr,"population":rp,"union":newu,"leaders":members,"territory.land_size":int(sum((await asyncio.to_thread(self._own_land, x)) for x in members)),"last_active":now_iso()});(await self.bot.aciv._invalidate_civ(m))
+        else:(await asyncio.to_thread(self._ref, uid)).update({"union":None,"name":old,"original_union_name":None,"last_active":now_iso()});(await self.bot.aciv._invalidate_civ(uid))
         await ctx.send(f"🚪 You left **{union['name']}** and paid the **{UNION_FINE} gold** separation fine.")
 
     @commands.command(name="annex")
     async def annex(self,ctx,*,country:str=None):
         if not country:return await ctx.send("❌ Usage: `.annex <country>`")
         uid=str(ctx.author.id)
-        if not self._civ(uid):return await ctx.send("❌ You need an active civilization.")
+        if not (await asyncio.to_thread(self._civ, uid)):return await ctx.send("❌ You need an active civilization.")
         q=country.strip().lower();province=next((p for p in PROVINCE_TO_SUBREGION if p.lower()==q),None) or next((p for p in PROVINCE_TO_SUBREGION if q in p.lower()),None)
         if not province:return await ctx.send("❌ That country/province doesn't exist.")
-        owner=self.db.get_territory_owner(province);members=self._members(uid)
+        owner=(await self.bot.adb.get_territory_owner(province));members=(await asyncio.to_thread(self._members, uid))
         if not owner:return await ctx.send("❌ Nobody currently owns that territory.")
         if str(owner)==uid or str(owner) in members:return await ctx.send("❌ You already own that territory.")
-        ref=self.db.client.collection("annex_requests").document();ref.set({"requester_id":uid,"target_id":str(owner),"territory":province,"status":"pending","created_at":now_iso()});target=self._civ(owner) or {};await ctx.send(f"📜 **Annexation request:** {ctx.author.mention} wants **{province}** from **{target.get('name','Unknown')}**.\n<@{owner}>, accept with `.acceptannex {ref.id}` or decline with `.declineannex {ref.id}`.")
+        req_id=await self.bot.adb.create_document("annex_requests",{"requester_id":uid,"target_id":str(owner),"territory":province,"status":"pending","created_at":now_iso()});target=await asyncio.to_thread(self._civ,owner) or {};await ctx.send(f"📜 **Annexation request:** {ctx.author.mention} wants **{province}** from **{target.get('name','Unknown')}**.\n<@{owner}>, accept with `.acceptannex {req_id}` or decline with `.declineannex {req_id}`.")
 
     @commands.command(name="acceptannex")
     async def accept_annex(self,ctx,request_id:str=None):
         if not request_id:return await ctx.send("❌ Usage: `.acceptannex <request id>`")
-        uid=str(ctx.author.id);ref=self._proposal("annex_requests",request_id);snap=ref.get()
+        uid=str(ctx.author.id);ref=(await asyncio.to_thread(self._proposal, "annex_requests", request_id));snap=ref.get()
         if not snap.exists:return await ctx.send("❌ Annex request not found.")
         req=snap.to_dict()
         if req.get("status")!="pending" or req.get("target_id")!=uid:return await ctx.send("❌ This annex request is not waiting for you.")
         territory=req.get("territory")
-        if self.db.get_territory_owner(territory)!=uid:ref.update({"status":"expired","resolved_at":now_iso()});return await ctx.send("❌ You no longer own that territory, so the request expired.")
+        if (await self.bot.adb.get_territory_owner(territory))!=uid:ref.update({"status":"expired","resolved_at":now_iso()});return await ctx.send("❌ You no longer own that territory, so the request expired.")
         requester=req["requester_id"]
-        if not self._civ(requester) or not self.db.conquer_territory(requester,uid,territory):return await ctx.send("❌ The territory transfer failed. Nothing was changed.")
+        if not (await asyncio.to_thread(self._civ, requester)) or not (await self.bot.adb.conquer_territory(requester,uid,territory)):return await ctx.send("❌ The territory transfer failed. Nothing was changed.")
         ref.update({"status":"accepted","resolved_at":now_iso()});await ctx.send(f"🗺️ **{territory}** has been peacefully annexed by <@{requester}>.")
 
     @commands.command(name="declineannex")
     async def decline_annex(self,ctx,request_id:str=None):
         if not request_id:return await ctx.send("❌ Usage: `.declineannex <request id>`")
-        ref=self._proposal("annex_requests",request_id);snap=ref.get()
+        ref=(await asyncio.to_thread(self._proposal, "annex_requests", request_id));snap=ref.get()
         if not snap.exists:return await ctx.send("❌ Annex request not found.")
         req=snap.to_dict()
         if req.get("status")!="pending" or req.get("target_id")!=str(ctx.author.id):return await ctx.send("❌ This annex request is not waiting for you.")

@@ -39,3 +39,44 @@ class AsyncFacade:
 
 class AsyncDatabase(AsyncFacade):
     """Async facade specifically for bot.database.Database."""
+
+
+class UserLockRegistry:
+    """One asyncio.Lock per user, for economy-mutating commands.
+
+    Firestore transactions cover balance races, but cooldown
+    check-then-set and multi-step flows (spend -> grant -> announce)
+    can still double-fire when a player double-invokes a command.
+    Serializing per user (not globally) closes that without slowing
+    anyone else down.
+
+        async with bot.user_locks.lock(user_id):
+            ...
+    """
+
+    def __init__(self):
+        self._locks = {}
+        self._guard = asyncio.Lock()
+
+    async def _get(self, user_id):
+        key = str(user_id)
+        async with self._guard:
+            lock = self._locks.get(key)
+            if lock is None:
+                lock = self._locks[key] = asyncio.Lock()
+            return lock
+
+    def lock(self, user_id):
+        registry = self
+
+        class _Ctx:
+            async def __aenter__(self):
+                self._lock = await registry._get(user_id)
+                await self._lock.acquire()
+                return self._lock
+
+            async def __aexit__(self, *exc):
+                self._lock.release()
+                return False
+
+        return _Ctx()

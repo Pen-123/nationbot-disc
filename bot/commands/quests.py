@@ -138,7 +138,7 @@ class QuestsCog(commands.Cog):
         return "\n".join(lines)
 
     # ---------- commands ----------
-    @commands.command(name="quests")
+    @commands.hybrid_command(name="quests")
     async def quests(self, ctx):
         user_id = str(ctx.author.id)
         civ = await self.bot.aciv.get_civilization(user_id)
@@ -153,7 +153,7 @@ class QuestsCog(commands.Cog):
         if view is not None:
             view.message = msg
 
-    @commands.command(name="questclaim")
+    @commands.hybrid_command(name="questclaim")
     async def questclaim(self, ctx):
         await ctx.send(await self.claim_text(str(ctx.author.id)))
 

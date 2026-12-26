@@ -18,6 +18,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bot.database import Database
 from bot.civilization import CivilizationManager
 from bot.map_render import render_map_png
+from bot.achievements import civ_stats, evaluate, title_for
 from bot.utils import format_number, get_civilization_rank, get_happiness_status
 
 load_dotenv()
@@ -197,6 +198,30 @@ def _generate_overview(civ):
     return "\n\n".join(lines)
 
 
+def _achievements_summary(civ):
+    """Achievements + quest info for the overview page (cheap:
+    two single-doc reads). Returns None when unavailable."""
+    user_id = civ.get("user_id")
+    if not user_id or db is None:
+        return None
+    try:
+        unlocked = db.get_achievements(user_id)
+        profile = db.get_daily_quest_profile(user_id)
+        _newly, rows = evaluate(civ_stats(civ, profile), unlocked.keys())
+        unlocked_rows = [r for r in rows if r["unlocked"]]
+        return {
+            "unlocked_count": len(unlocked_rows),
+            "total": len(rows),
+            "title": title_for(len(unlocked_rows)),
+            "unlocked": [r["achievement"]["title"] for r in unlocked_rows],
+            "quest_streak": int(profile.get("streak", 0) or 0),
+            "quests_claimed": int(profile.get("total_claimed", 0) or 0),
+        }
+    except Exception:
+        logger.exception("Achievements summary failed")
+        return None
+
+
 def _render_country_overview(slug):
     civ = _find_civilization_by_slug(slug)
     if not civ:
@@ -204,7 +229,9 @@ def _render_country_overview(slug):
         return not_found(None)
 
     overview = _generate_overview(civ)
-    return render_template("overview.html", civ=_civilization_stats(civ), overview=overview)
+    return render_template(
+        "overview.html", civ=_civilization_stats(civ), overview=overview,
+        achievements=_achievements_summary(civ))
 
 
 @app.route('/<slug>')

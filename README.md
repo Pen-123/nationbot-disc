@@ -79,9 +79,22 @@ shading for rebel-held provinces.
   first claim each day pays a streak bonus (50 gold × streak, cap 350)
 - `.warhelp` — category select menu; `.map` — Refresh button;
   `.reset` — confirm/cancel buttons instead of typing
+- `.store` — item select + Buy button (or `.store <item>`)
+- Trade/alliance proposals carry **Accept/Decline buttons** for the
+  recipient (`.accepttrade` etc. still work)
+- `.status` — profile with title + Map/Quests/Achievements/
+  Leaderboard buttons; `.leaderboard` — top civs by power, paginated
+- `.achievements` — 20 achievements across territory/economy/military/
+  diplomacy/quests, one-time gold rewards, titles (Founder → Emperor)
+  shown on `.status` and the dashboard country page. Unlocks are
+  checked automatically (throttled) and announced in-channel
+- Slash versions: `/map`, `/quests`, `/questclaim`, `/warhelp`,
+  `/status`, `/overview`, `/leaderboard`, `/achievements`
+  (sync behaviour unchanged — see `AUTO_SYNC_COMMANDS`)
 
 Quest state lives in the `daily_quests` / `daily_quest_profiles`
 Firestore collections (new docs only — no migration for existing civs).
+Achievements live in the `achievements` collection, same deal.
 
 ## Performance notes
 
@@ -90,7 +103,14 @@ The Firestore client is blocking, so async code goes through
 calling `bot.db` on the event loop. Bulk reads
 (`get_all_civilizations` / `get_all_territories`) are TTL-cached in
 `Database` and invalidated by its write paths. Territory conquest,
-trade acceptance, and quest claims run as Firestore transactions.
+trade acceptance, quest claims, resource spends
+(`spend_resources_transactional`), store/black-market purchases, and
+achievement unlocks run as Firestore transactions, so double-invokes
+can't double-spend. Economy cooldown commands are also serialized
+per user (`bot.user_locks`) so cooldown check-then-set can't race.
+Remaining sync code is deliberate: the Flask dashboard thread, sync
+helpers that already run inside worker threads, and the union
+shared-state hooks in `bot/commands/unions.py`.
 
 ## Tests
 
