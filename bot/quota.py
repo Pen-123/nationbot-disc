@@ -73,7 +73,11 @@ def is_quota_error(exc) -> bool:
 class QuotaCircuitBreaker:
     """Thread-safe breaker with injectable clock (tests use fake time)."""
 
-    def __init__(self, clock=time.monotonic, backoffs=BACKOFF_SECONDS):
+    def __init__(self, clock=time.monotonic, backoffs=BACKOFF_SECONDS,
+                 enabled=True):
+        # enabled=False: inert breaker for non-Firestore backends
+        # (Turso/SQLite have no daily read quota to protect).
+        self.enabled = enabled
         self._clock = clock
         self._backoffs = tuple(backoffs) or BACKOFF_SECONDS
         self._lock = threading.Lock()
@@ -82,6 +86,8 @@ class QuotaCircuitBreaker:
         self._failures = 0
 
     def is_open(self) -> bool:
+        if not self.enabled:
+            return False
         with self._lock:
             return self._clock() < self._open_until
 
@@ -122,6 +128,8 @@ class QuotaCircuitBreaker:
     def note_error(self, exc, context="Firestore") -> bool:
         """If exc is a quota error, trip the breaker (logging once per
         window) and return True; otherwise return False."""
+        if not self.enabled:
+            return False
         if not is_quota_error(exc):
             return False
         if self.record_failure(exc):

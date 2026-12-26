@@ -51,6 +51,25 @@ Environment variables (see `.env.example`):
 Note: the bot needs the **message content** and **server members** privileged
 intents enabled in the Discord Developer Portal.
 
+## Database backend: Firestore (default) or Turso
+
+> **Merging/deploying the Turso support changes nothing by itself.** With
+> no new environment variables set, the bot uses Firestore exactly as
+> before. It only switches when you set `DATABASE_BACKEND=turso` (plus
+> `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`); `DATABASE_BACKEND=sqlite`
+> with a file path runs the same shim locally. Removing
+> `DATABASE_BACKEND` (or setting it to `firestore`) and redeploying rolls
+> back — the migration never writes to Firestore.
+
+Firestore's free tier (50k reads/day) is easy for this bot to blow through;
+Turso's free tier (500M rows read/month, 10M writes, 5 GB) is not.
+`tools/migrate_firestore_to_turso.py` exports every collection to a
+timestamped JSON backup, imports it into Turso/SQLite, and verifies
+counts (exporting costs 1 Firestore read per document, so it requires
+`--yes` and a paused Render service). Full step-by-step guide, including
+quota-reset timing, verification checklist and rollback:
+[docs/TURSO_MIGRATION.md](docs/TURSO_MIGRATION.md).
+
 ## Regenerating geo data (dev machine only)
 
 `province_areas.json` and `data/map_polygons.json` are generated once and
