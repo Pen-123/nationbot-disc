@@ -41,6 +41,8 @@ from bot.commands.auction import AuctionCog
 from bot.commands.war_depth import WarDepthCog
 from bot.commands.tech import TechCog
 from bot.commands.prestige import PrestigeCog
+from bot.commands.engine import EngineCog
+from bot.engine import EngineRouter
 from bot.events import EventManager
 from bot.identity import UsernameRefresher, author_names
 from bot.utils import describe_app_command_error, describe_command_error
@@ -89,6 +91,8 @@ class WarBot(commands.Bot):
         # Backfills discord_username on civ docs (throttled 1/day/user,
         # quota-breaker aware) so the dashboard can show @username.
         self.username_refresher = UsernameRefresher(self.db)
+        # Per-server Rust/Python engine toggle (/rust, /py; admins).
+        self.engine_router = EngineRouter(self)
 
     async def _auto_sync_commands(self):
         do_sync = os.getenv("AUTO_SYNC_COMMANDS", "false").lower() in {"1", "true", "yes", "on"}
@@ -219,6 +223,7 @@ class WarBot(commands.Bot):
             await self.add_cog(WarDepthCog(self))
             await self.add_cog(TechCog(self))
             await self.add_cog(PrestigeCog(self))
+            await self.add_cog(EngineCog(self))
             logger.info("Round 3 cogs loaded (wonders/espionage/events/seasons)")
 
             logger.info("All command cogs loaded successfully")
@@ -338,6 +343,17 @@ class WarBot(commands.Bot):
     async def on_message(self, message: discord.Message):
         if message.author == self.user:
             return
+        # Rust mode (experimental, per-guild /rust toggle): supported
+        # prefix commands route to the Rust binary before Python.
+        # Routing first also lets Rust-mode guilds keep playing those
+        # commands during a Firestore quota outage (shared SQLite DB),
+        # since the guild setting is cached. Unsupported commands and
+        # Python-mode guilds fall through untouched.
+        try:
+            if await self.engine_router.maybe_route(message):
+                return
+        except Exception:
+            logger.exception("engine routing failed; falling back to Python")
         # Quota gate: while the breaker is open, DB commands would only
         # 429 — reply friendly instead of running them. No-DB commands
         # (warhelp/help/updates) still work.

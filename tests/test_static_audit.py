@@ -11,7 +11,7 @@ AST-based, no pyflakes dependency:
 * getattr(db/civ, "name") string literals resolve too.
 * collection("...") literals and *_COLLECTION constants are in the
   known set (typo guard), and full_reset wipes every known collection
-  except config.
+  except config/guild_settings (server config, not game data).
 * no bare excepts, no mutable default args, no never-bound names,
   no unused module-level imports in bot/ + main.py.
 * no datetime.utcnow() anywhere (deprecated; see bot.utils helpers),
@@ -35,7 +35,7 @@ KNOWN_COLLECTIONS = {
     "navy", "peace_offers", "player_countryballs", "prestige",
     "season_results", "seasons", "territories", "territory_history",
     "trade_proposals", "trade_requests", "training", "tutorial_progress",
-    "unions", "wars", "civilizations",
+    "unions", "wars", "civilizations", "guild_settings",
 }
 
 
@@ -136,7 +136,8 @@ def test_collection_names_known_and_full_reset_covers_them():
     assert not unknown, f"unknown collection names (typo?): {unknown}"
 
     # full_reset must wipe every known collection except config
-    # (testing-mode flags, not game data).
+    # (testing-mode flags) and guild_settings (per-server engine
+    # preference) — server config, not game data.
     tree = _parse(ROOT / "bot/database.py")
     reset_list = None
     for node in ast.walk(tree):
@@ -147,9 +148,9 @@ def test_collection_names_known_and_full_reset_covers_them():
                     reset_list = {elt.value for elt in sub.value.elts
                                   if isinstance(elt, ast.Constant)}
     assert reset_list is not None
-    assert KNOWN_COLLECTIONS - {"config"} <= reset_list, (
+    assert KNOWN_COLLECTIONS - {"config", "guild_settings"} <= reset_list, (
         "full_reset misses: "
-        f"{sorted(KNOWN_COLLECTIONS - {'config'} - reset_list)}")
+        f"{sorted(KNOWN_COLLECTIONS - {'config', 'guild_settings'} - reset_list)}")
 
 
 def test_no_bare_excepts_or_mutable_defaults():

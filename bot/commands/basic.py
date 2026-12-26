@@ -95,7 +95,7 @@ class HelpView(AuthorOnlyView):
 
 
 
-# Every registered command (194 top-level + 20 group subcommands) in
+# Every registered command (196 top-level + 20 group subcommands) in
 # exactly one category. tests/test_polish_phase3.py asserts coverage
 # against the real bot assembly, so adding a command without a
 # warhelp entry fails CI. Aliases shown in parentheses.
@@ -339,6 +339,8 @@ HELP_CATEGORIES = {
         "alliancecheck": "Check if two users share an alliance (owner only)",
         "fullreset": "New-season wipe of all game data (admin only)",
         "setbalance": "Set your civ gold (ADMIN_ALLOWED_IDS only)",
+        "rust": "Toggle experimental Rust mode for this server (admin only)",
+        "py": "Switch this server back to Python engine (admin only)",
     }},
 }
 

@@ -254,6 +254,8 @@ class Database:
             "training", "borders", "player_countryballs",
             "active_managers",
             # "config" deliberately kept: testing-mode flags, not game data.
+            # "guild_settings" deliberately kept: per-server engine
+            # preference (/rust vs /py) is server config, not game data.
         ]
         try:
             for collection_name in collections:
@@ -273,6 +275,42 @@ class Database:
             return True
         except Exception as e:
             logger.error(f"full_reset error: {e}")
+            return False
+
+
+    # -------------------- GUILD SETTINGS (engine toggle) --------------------
+    def get_guild_engine(self, guild_id):
+        """Stored per-guild engine ("rust"/"python") or None if unset.
+        Breaker-aware: raises QuotaExceededError while quota is blown so
+        callers can fall back to the default without a doomed query."""
+        if self.breaker.is_open():
+            raise QuotaExceededError()
+        try:
+            doc = self.client.collection("guild_settings") \
+                .document(str(guild_id)).get()
+        except Exception as e:
+            if self.breaker.note_error(e, "get_guild_engine"):
+                raise QuotaExceededError() from e
+            raise
+        if not doc.exists:
+            return None
+        engine = (doc.to_dict() or {}).get("engine")
+        return engine if engine in ("rust", "python") else None
+
+    def set_guild_engine(self, guild_id, engine, updated_by=None) -> bool:
+        if engine not in ("rust", "python"):
+            raise ValueError(f"unknown engine: {engine!r}")
+        try:
+            self.client.collection("guild_settings") \
+                .document(str(guild_id)).set({
+                    "engine": engine,
+                    "updated_by": str(updated_by) if updated_by else None,
+                    "updated_at": _utc_now_iso(),
+                }, merge=True)
+            return True
+        except Exception as e:
+            self.breaker.note_error(e, "set_guild_engine")
+            logger.error(f"set_guild_engine error: {e}")
             return False
 
     # -------------------- CIVILISATION CRUD --------------------
