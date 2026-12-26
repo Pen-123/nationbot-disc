@@ -84,7 +84,9 @@ class CivilizationManager:
 
     # ---------- CRUD ----------
     def create_civilization(self, user_id: str, name: str, bonus_resources: Dict = None,
-                            bonuses: Dict = None, hyper_item: str = None) -> bool:
+                            bonuses: Dict = None, hyper_item: str = None,
+                            discord_username: str = None,
+                            discord_display_name: str = None) -> bool:
         try:
             egg = self._get_easter_egg_bonuses(name)
             if egg:
@@ -95,7 +97,9 @@ class CivilizationManager:
                 if egg.get("hyper_item") and hyper_item is None:
                     hyper_item = egg["hyper_item"]
                 logger.info(f"Easter egg activated for {user_id}: {egg.get('message', '')}")
-            return self.db.create_civilization(user_id, name, bonus_resources, bonuses, hyper_item)
+            return self.db.create_civilization(user_id, name, bonus_resources, bonuses, hyper_item,
+                                               discord_username=discord_username,
+                                               discord_display_name=discord_display_name)
         except Exception as e:
             logger.error(f"Error creating civilization for {user_id}: {e}")
             return False

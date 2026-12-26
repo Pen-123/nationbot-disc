@@ -46,7 +46,73 @@ civ_manager = None
 
 # Set by main.py when the Discord bot connects/disconnects (same
 # process); /health reports it honestly instead of guessing.
-BOT_STATE = {"connected": None}
+# "guilds"/"usernames" are a live in-memory snapshot published by
+# main.py from the Discord gateway cache (zero DB reads): guilds =
+# [{name, member_count, icon_url}], usernames = {user_id:
+# {"username", "display_name"}}. Empty when the bot is offline or has
+# not connected yet; pages render an honest empty state then.
+BOT_STATE = {"connected": None, "guilds": [], "usernames": {}}
+_BOT_STATE_LOCK = threading.Lock()
+
+
+def publish_bot_snapshot(guilds=None, usernames=None):
+    """Thread-safe snapshot swap from main.py (bot thread) while Flask
+    threads read. Passing None leaves that half untouched."""
+    with _BOT_STATE_LOCK:
+        if guilds is not None:
+            BOT_STATE["guilds"] = copy.deepcopy(list(guilds))
+        if usernames is not None:
+            BOT_STATE["usernames"] = copy.deepcopy(dict(usernames))
+        BOT_STATE["connected"] = True
+
+
+def note_username(user_id, username, display_name=None):
+    """Record one live username (command author / member update)."""
+    if not user_id or not username:
+        return
+    with _BOT_STATE_LOCK:
+        BOT_STATE.setdefault("usernames", {})[str(user_id)] = {
+            "username": str(username),
+            "display_name": str(display_name or username),
+        }
+
+
+def clear_bot_snapshot():
+    """Bot disconnected: servers/usernames unknown again (honest
+    empty state instead of a stale server list)."""
+    with _BOT_STATE_LOCK:
+        BOT_STATE.update(connected=False, guilds=[], usernames={})
+
+
+def _snapshot_usernames():
+    with _BOT_STATE_LOCK:
+        return copy.deepcopy(BOT_STATE.get("usernames") or {})
+
+
+def _servers():
+    """Guild list for display; [] unless the bot is connected."""
+    with _BOT_STATE_LOCK:
+        if BOT_STATE.get("connected") is not True:
+            return []
+        return copy.deepcopy(BOT_STATE.get("guilds") or [])
+
+
+def resolve_username(civ):
+    """(username, display_name) for a civ dict: stored
+    discord_username first, then the live snapshot, else (None, None).
+    Never falls back to the raw user_id."""
+    if not civ:
+        return None, None
+    username = civ.get("discord_username") or None
+    display = civ.get("discord_display_name") or None
+    if not username:
+        live = _snapshot_usernames().get(str(civ.get("user_id") or ""))
+        if isinstance(live, dict):
+            username = live.get("username") or None
+            display = display or live.get("display_name") or None
+        elif live:
+            username = str(live)
+    return username, display or username
 
 QUOTA_NOTICE = ("Data temporarily unavailable (Firestore daily quota "
                 "exceeded) — showing the last cached data if available. "
@@ -207,9 +273,18 @@ def dashboard():
                                    top_civs=[],
                                    recent_events=[],
                                    alliances=[],
+                                   servers=_servers(),
                                    error="Database connection failed")
         bundle, notice = _home_bundle()
-        return render_template('index.html', error=notice, **bundle)
+        # Username overlay at render time: the bundle is cached 120s,
+        # but the live snapshot may have arrived since it was built.
+        for civ in bundle.get("top_civs") or []:
+            if not civ.get("username"):
+                username, display = resolve_username(civ)
+                civ["username"] = civ["discord_username"] = username
+                civ["discord_display_name"] = display
+        return render_template('index.html', error=notice,
+                               servers=_servers(), **bundle)
     except Exception as e:
         _log_db_error("dashboard homepage", e)
         return render_template('index.html',
@@ -217,6 +292,7 @@ def dashboard():
                                top_civs=[],
                                recent_events=[],
                                alliances=[],
+                               servers=_servers(),
                                error="Dashboard temporarily unavailable")
 
 
@@ -253,8 +329,12 @@ def _find_civilization_by_slug(slug):
 
 
 def _civilization_stats(civ):
+    username, display = resolve_username(civ)
     return {
         "name": civ.get("name", "Unknown"),
+        "username": username,
+        "discord_username": username,
+        "discord_display_name": display,
         "ideology": civ.get("ideology") or "None",
         "region": civ.get("region") or "Unknown",
         "population": civ.get("population", {}).get("citizens", 0),
@@ -440,9 +520,25 @@ def _ownership():
         else:
             map_id = owner_id
             name = (civ or {}).get("name") or owner_id[:6]
+        if union and union.get("members"):
+            member_usernames = []
+            for member_id in members:
+                member_civ = civ_by_id.get(member_id)
+                member_name, _ = resolve_username(
+                    member_civ or {"user_id": member_id})
+                if member_name:
+                    member_usernames.append(member_name)
+            owner_username, owner_display = None, None
+        else:
+            member_usernames = []
+            owner_username, owner_display = resolve_username(
+                civ or {"user_id": owner_id})
         info = ownership.setdefault(map_id, {
             "name": name,
             "slug": _slugify_name((civ or {}).get("name")) or None,
+            "owner_username": owner_username,
+            "owner_display_name": owner_display,
+            "owner_usernames": member_usernames,
             "provinces": [], "rebel_provinces": [],
         })
         info["provinces"].append(province_name)
@@ -485,6 +581,9 @@ def _ownership_payload():
         rebels = {str(p).casefold() for p in info["rebel_provinces"]}
         owners.append({
             "id": map_id, "name": info["name"], "slug": info["slug"],
+            "owner_username": info.get("owner_username"),
+            "owner_display_name": info.get("owner_display_name"),
+            "owner_usernames": info.get("owner_usernames") or [],
             "color": colors[map_id],
             "province_count": len(info["provinces"]),
             "provinces": sorted(info["provinces"]),
@@ -492,6 +591,8 @@ def _ownership_payload():
         for province in info["provinces"]:
             provinces[province] = {
                 "owner_id": map_id, "owner_name": info["name"],
+                "owner_username": info.get("owner_username"),
+                "owner_usernames": info.get("owner_usernames") or [],
                 "slug": info["slug"], "color": colors[map_id],
                 "rebel": str(province).casefold() in rebels,
             }
@@ -731,6 +832,7 @@ def health_check():
         "civilization_manager": "initialized" if civ_manager is not None
                                 else "uninitialized",
         "bot": bot_status,
+        "guilds": len(_servers()),
         "quota_breaker_open": quota,
         "quota_retry_after_seconds": round(_breaker().remaining_seconds())
                                      if quota and _breaker() else 0,
@@ -844,9 +946,13 @@ def get_top_civilizations(limit=10, civilizations=None):
             if ideology is None:
                 ideology = "None"
 
+            username, display = resolve_username(civ)
             civ_scores.append({
                 "name": civ['name'],
                 "user_id": civ['user_id'],
+                "username": username,
+                "discord_username": username,
+                "discord_display_name": display,
                 "power_score": power_score,
                 "rank": rank,
                 "rank_emoji": rank_emoji,

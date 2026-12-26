@@ -19,7 +19,7 @@ section{margin-top:18px;padding:24px;border:1px solid #20334d;border-radius:18px
 </head>
 <body><main>
 {% include "_nav.html" %}
-<header><h1>{{ civ.name }}</h1><span class="badge">{{ civ.ideology }}</span><span class="badge">{{ civ.region }}</span><p class="muted">Public NationBot country overview</p></header>
+<header><h1>{{ civ.name }}</h1><span class="badge">{{ civ.ideology }}</span><span class="badge">{{ civ.region }}</span>{% if civ.username %}<p class="muted">Led by @{{ civ.username }}{% if civ.discord_display_name and civ.discord_display_name != civ.username %} ({{ civ.discord_display_name }}){% endif %}</p>{% endif %}<p class="muted">Public NationBot country overview</p></header>
 <div class="grid">
 <div class="card">Population<div class="value">{{ "{:,}".format(civ.population) }}</div></div>
 <div class="card">Happiness<div class="value">{{ civ.happiness }}%</div></div>
