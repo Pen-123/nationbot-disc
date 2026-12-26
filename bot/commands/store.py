@@ -6,7 +6,6 @@ from discord import app_commands
 import logging
 from typing import Literal, Optional
 from bot.utils import format_number, create_embed
-from bot import config
 from bot.views import AuthorOnlyView
 
 logger = logging.getLogger(__name__)
@@ -382,7 +381,7 @@ class StoreCommands(commands.Cog):
     # INVENTORY
     # =================================================================
 
-    @commands.hybrid_command(name='inventory')
+    @commands.hybrid_command(name='inventory', aliases=['inv'])
     async def view_inventory(self, ctx):
         user_id = str(ctx.author.id if not isinstance(ctx, discord.Interaction) else ctx.user.id)
         civ = (await self.bot.aciv.get_civilization(user_id))

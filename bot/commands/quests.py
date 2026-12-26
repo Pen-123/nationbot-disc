@@ -6,7 +6,7 @@ land in Firestore via an atomic Increment, off the event loop.
 """
 import asyncio
 import logging
-from datetime import date, timezone, datetime
+from datetime import timezone, datetime
 
 import discord
 from discord.ext import commands

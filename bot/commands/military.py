@@ -1,16 +1,15 @@
 import random
 import re
 import logging
-import math
 import asyncio
-from datetime import datetime, timedelta
-from typing import Literal, Optional, List, Dict, Any, Tuple
+from datetime import timedelta
+from typing import Literal, Optional, Dict, Any
 
 import discord as guilded
 from discord import app_commands
 from discord.ext import commands
 
-from bot.utils import format_number, create_embed
+from bot.utils import format_number, create_embed, utcnow
 from bot import config
 
 logger = logging.getLogger(__name__)
@@ -54,7 +53,7 @@ class MilitaryCommands(commands.Cog):
         await self.bot.wait_until_ready()
         while not self.bot.is_closed():
             await asyncio.sleep(60)
-            now = datetime.utcnow()
+            now = utcnow()
             expired = [uid for uid, data in self.blockades.items() if data["expires"] <= now]
             for uid in expired:
                 del self.blockades[uid]
@@ -113,7 +112,7 @@ class MilitaryCommands(commands.Cog):
             return False
 
     def _check_war(self, attacker_id: str, defender_id: str) -> bool:
-        wars = self.db.get_wars(status="ongoing")
+        wars = self.db.get_wars(status="ongoing", resolve_names=False)
         for war in wars:
             a = war.get("attacker_id")
             d = war.get("defender_id")
@@ -238,7 +237,7 @@ class MilitaryCommands(commands.Cog):
 
     def _check_cooldown(self, user_id: str, command: str, seconds: int) -> bool:
         key = f"{user_id}_{command}"
-        now = datetime.utcnow()
+        now = utcnow()
         if key in self.cooldowns and now < self.cooldowns[key]:
             return False
         self.cooldowns[key] = now + timedelta(seconds=seconds)
@@ -246,7 +245,7 @@ class MilitaryCommands(commands.Cog):
 
     def _get_cooldown_remaining(self, user_id: str, command: str) -> int:
         key = f"{user_id}_{command}"
-        now = datetime.utcnow()
+        now = utcnow()
         if key in self.cooldowns and now < self.cooldowns[key]:
             return int((self.cooldowns[key] - now).total_seconds())
         return 0
@@ -1863,7 +1862,7 @@ class MilitaryCommands(commands.Cog):
                 return
 
             duration_minutes = 120
-            expires = datetime.utcnow() + timedelta(minutes=duration_minutes)
+            expires = utcnow() + timedelta(minutes=duration_minutes)
             self.blockades[target_id] = {"attacker": user_id, "expires": expires}
 
             blockade_loss = max(1, int(total_ships * 0.2))

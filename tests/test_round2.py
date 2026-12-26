@@ -138,7 +138,8 @@ def test_proposal_and_paginator_and_profile_views():
 
     profile = ProfileView(42, {"map": _accept})
     labels = {c.label for c in profile.children}
-    assert labels == {"Map", "Quests", "Achievements", "Leaderboard"}
+    assert labels == {"Map", "Quests", "Achievements", "Leaderboard",
+                      "Wonders", "Market", "Auction"}
 
 
 def test_store_view_construction(db):
@@ -234,12 +235,16 @@ def test_no_sync_db_calls_inside_async_functions():
             def visit_Call(self, node):
                 if stack and stack[-1] == "async":
                     func = ast.unparse(node.func)
-                    # _invalidate_civ/_civ_cache are in-memory only.
+                    # _invalidate_civ/_civ_cache/invalidate_bulk_cache
+                    # and .breaker.* (quota circuit breaker) are
+                    # in-memory only (no Firestore I/O).
                     if func.startswith(("self.db.", "self.civ_manager.",
                                         "self.bot.db.",
                                         "self.bot.civ_manager.")) and \
                             "_invalidate_civ" not in func and \
-                            "_civ_cache" not in func:
+                            "invalidate_bulk_cache" not in func and \
+                            "_civ_cache" not in func and \
+                            ".breaker." not in func:
                         offenders.append(f"{rel}:{node.lineno} {func}")
                 self.generic_visit(node)
 

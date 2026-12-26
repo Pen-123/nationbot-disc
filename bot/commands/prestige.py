@@ -78,7 +78,7 @@ class PrestigeCog(commands.Cog):
                     name="🚫 Blocked: union",
                     value="You are in a union — prestige would tear "
                           "the shared country apart. Leave first "
-                          "with `.leaveunion`, then prestige.",
+                          "with `.leave`, then prestige.",
                     inline=False)
             elif preview["reason"] == "pending":
                 embed.add_field(
@@ -95,6 +95,8 @@ class PrestigeCog(commands.Cog):
                           "first (points = ⌊√(power/1000)⌋ + "
                           "territories/10 + wonders).",
                     inline=False)
+        embed.set_footer(text="Nothing changes until you confirm "
+                              "twice · points show on .status")
         return embed
 
     async def execute(self, user_id, expected_token):
@@ -119,7 +121,7 @@ class PrestigeCog(commands.Cog):
                                "`.start <name>` to begin again.")
             if reason == "union":
                 return False, ("🚫 You are in a union. Leave with "
-                               "`.leaveunion` first, then prestige.")
+                               "`.leave` first, then prestige.")
             if reason == "ineligible":
                 return False, ("🔒 This civilization would earn 0 "
                                "prestige points — grow it first.")

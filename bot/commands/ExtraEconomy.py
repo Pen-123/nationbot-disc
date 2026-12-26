@@ -87,15 +87,6 @@ class EconomyManager:
             logger.exception("Error calling Database.get_civilization")
         return None
 
-    def _update_civ_via_bot(self, user_id: str, civ: Dict[str, Any]) -> bool:
-        try:
-            if self.bot and hasattr(self.bot, "civ_manager") and self.bot.civ_manager:
-                if hasattr(self.bot.civ_manager, "update_civilization"):
-                    return self.bot.civ_manager.update_civilization(str(user_id), civ)
-        except Exception:
-            logger.exception("Error calling bot.civ_manager.update_civilization")
-        return False
-
     def _update_civ_via_db(self, user_id: str, civ: Dict[str, Any]) -> bool:
         try:
             if self.db and hasattr(self.db, "update_civilization"):
@@ -114,13 +105,27 @@ class EconomyManager:
         return None
 
     def _persist_civ(self, user_id: str, civ: Dict[str, Any]) -> bool:
-        if self._update_civ_via_bot(user_id, civ):
-            return True
-        if self._update_civ_via_db(user_id, civ):
-            return True
+        # CivilizationManager has no update_civilization; Database does.
+        return self._update_civ_via_db(user_id, civ)
+
+    def _persist_fields(self, user_id: str, fields: Dict[str, Any]) -> bool:
+        """Write only the given civ fields (never a whole stale civ dict,
+        which clobbers concurrent updates to unrelated fields)."""
+        try:
+            if self.db and hasattr(self.db, "update_civilization"):
+                return bool(self.db.update_civilization(str(user_id), fields))
+        except Exception:
+            logger.exception("Error persisting civ fields")
         return False
 
     # gold operations
+    # Gold moves go through Database.adjust_resources_transactional when
+    # available: the old read-whole-civ -> mutate -> write-whole-civ path
+    # both lost concurrent writes (clobbering unrelated fields with a
+    # stale copy) and could double-spend under double-invoke.
+    def _has_civ_doc(self, user_id: str) -> bool:
+        return self._get_civ(user_id) is not None
+
     def get_gold(self, user_id: str) -> int:
         try:
             civ = self._get_civ(user_id)
@@ -134,12 +139,21 @@ class EconomyManager:
     def set_gold(self, user_id: str, amount: int) -> bool:
         user_id = str(user_id)
         try:
-            civ = self._get_civ(user_id)
-            if civ is not None:
-                resources = civ.get("resources", {})
+            if self.db is not None and hasattr(self.db, "mutate_civilization"):
+                def _set(civ):
+                    resources = dict(civ.get("resources") or {})
+                    resources["gold"] = int(amount)
+                    return {"resources": resources}
+                ok, before, _ = self.db.mutate_civilization(user_id, _set)
+                if ok:
+                    return True
+                if before is not None:
+                    return False
+            elif self._has_civ_doc(user_id):
+                civ = self._get_civ(user_id)
+                resources = dict(civ.get("resources", {}))
                 resources["gold"] = int(amount)
-                civ["resources"] = resources
-                if self._persist_civ(user_id, civ):
+                if self._persist_fields(user_id, {"resources": resources}):
                     return True
             self.fallback_gold[user_id] = int(amount)
             self._save_fallback()
@@ -151,13 +165,21 @@ class EconomyManager:
     def add_gold(self, user_id: str, amount: int) -> bool:
         user_id = str(user_id)
         try:
-            civ = self._get_civ(user_id)
-            if civ is not None:
-                resources = civ.get("resources", {})
-                resources["gold"] = int(resources.get("gold", 0)) + int(amount)
-                civ["resources"] = resources
-                if self._persist_civ(user_id, civ):
+            if self.db is not None and hasattr(
+                    self.db, "adjust_resources_transactional"):
+                ok, result = self.db.adjust_resources_transactional(
+                    user_id, {"gold": int(amount)},
+                    require_nonnegative=False)
+                if ok:
                     return True
+                if result != "no_civilization":
+                    return False
+            elif self._has_civ_doc(user_id):
+                civ = self._get_civ(user_id)
+                resources = dict(civ.get("resources", {}))
+                resources["gold"] = int(resources.get("gold", 0)) + int(amount)
+                return self._persist_fields(
+                    user_id, {"resources": resources})
             curr = int(self.fallback_gold.get(user_id, 0))
             self.fallback_gold[user_id] = curr + int(amount)
             self._save_fallback()
@@ -169,17 +191,24 @@ class EconomyManager:
     def try_withdraw_gold(self, user_id: str, amount: int) -> bool:
         user_id = str(user_id)
         try:
-            civ = self._get_civ(user_id)
-            if civ is not None:
-                resources = civ.get("resources", {})
+            if self.db is not None and hasattr(
+                    self.db, "adjust_resources_transactional"):
+                ok, result = self.db.adjust_resources_transactional(
+                    user_id, {"gold": -int(amount)},
+                    require_nonnegative=True)
+                if ok:
+                    return True
+                if result != "no_civilization":
+                    return False  # insufficient funds (race-safe check)
+            elif self._has_civ_doc(user_id):
+                civ = self._get_civ(user_id)
+                resources = dict(civ.get("resources", {}))
                 curr = int(resources.get("gold", 0))
-                if curr >= int(amount):
-                    resources["gold"] = curr - int(amount)
-                    civ["resources"] = resources
-                    if self._persist_civ(user_id, civ):
-                        return True
+                if curr < int(amount):
                     return False
-                return False
+                resources["gold"] = curr - int(amount)
+                return self._persist_fields(
+                    user_id, {"resources": resources})
             curr = int(self.fallback_gold.get(user_id, 0))
             if curr >= int(amount):
                 self.fallback_gold[user_id] = curr - int(amount)
@@ -232,8 +261,11 @@ class EconomyCog(commands.Cog):
         self._tasks: List[asyncio.Task] = []
 
     async def cog_load(self):
-        self._tasks.append(asyncio.create_task(self._crypto_miner_loop()))
-        self._tasks.append(asyncio.create_task(self._product_income_loop()))
+        # Crypto + product merged into one hourly loop sharing ONE
+        # extra_economy stream (was two hourly full streams = 48N
+        # reads/day; merged = 24N, same payout timing/amounts).
+        # Coding loop is in-memory only (0 reads when idle).
+        self._tasks.append(asyncio.create_task(self._extra_income_loop()))
         self._tasks.append(asyncio.create_task(self._coding_loop()))
         logger.info("EconomyCog: background tasks started")
 
@@ -303,16 +335,23 @@ class EconomyCog(commands.Cog):
         return True
 
     # background loops (simplified)
-    async def _crypto_miner_loop(self):
+    async def _extra_income_loop(self):
         try:
             while True:
                 await asyncio.sleep(config.EXTRACONOMY["crypto_miner_interval"])
-                inv_map = {}
+                db = self.manager.db
+                if db is not None and getattr(db, "breaker", None) is not None \
+                        and db.breaker.is_open():
+                    continue  # quota: skip hour
+                inv_map, prod_map = {}, {}
                 try:
-                    if self.manager.db and hasattr(self.manager.db, "get_all_inventories"):
-                        inv_map = self.manager.db.get_all_inventories()
-                except Exception:
-                    inv_map = {}
+                    if db is not None and hasattr(db, "get_all_extra_economy"):
+                        inv_map, prod_map = await asyncio.to_thread(
+                            db.get_all_extra_economy)
+                except Exception as e:
+                    if db is not None and getattr(db, "breaker", None) is not None:
+                        db.breaker.note_error(e, "extra economy loop")
+                    inv_map, prod_map = {}, {}
                 try:
                     for suid, items in list(inv_map.items()):
                         if not isinstance(items, list):
@@ -322,20 +361,17 @@ class EconomyCog(commands.Cog):
                             await asyncio.to_thread(self.manager.add_gold, suid, config.EXTRACONOMY["crypto_miner_income"] * miner_count)
                 except Exception:
                     logger.exception("crypto miner loop error")
+                await self._product_income_tick(prod_map)
         except asyncio.CancelledError:
             return
 
-    async def _product_income_loop(self):
-        try:
-            while True:
-                await asyncio.sleep(3600)
+    # Back-compat alias (old loop name).
+    _crypto_miner_loop = _extra_income_loop
+
+    async def _product_income_tick(self, prod_map):
+        if True:
+            if True:
                 now = time.time()
-                prod_map = {}
-                try:
-                    if self.manager.db and hasattr(self.manager.db, "get_all_products"):
-                        prod_map = self.manager.db.get_all_products()
-                except Exception:
-                    prod_map = {}
                 try:
                     for suid, prods in list(prod_map.items()):
                         if not isinstance(prods, dict):
@@ -357,8 +393,6 @@ class EconomyCog(commands.Cog):
                                     self.product_last_pay.setdefault(suid, {})["messenger"] = now
                 except Exception:
                     logger.exception("product income loop error")
-        except asyncio.CancelledError:
-            return
 
     async def _coding_loop(self):
         try:
@@ -716,7 +750,7 @@ class EconomyCog(commands.Cog):
             if civ is not None:
                 try:
                     civ['job'] = outcome
-                    self.manager._persist_civ(uid, civ)
+                    self.manager._persist_fields(uid, {"job": outcome})
                 except Exception:
                     logger.debug("Could not persist job on civ")
             self._set_last(cmd, uid)

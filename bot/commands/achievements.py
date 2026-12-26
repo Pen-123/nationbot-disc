@@ -43,6 +43,8 @@ def achievements_embed(civ_name, rows, unlocked_count):
                     f"({row['value']:,}/{ach['target']:,}) "
                     f"· +{ach['reward_gold']:,} gold")
         embed.add_field(name=category, value="\n".join(lines), inline=False)
+    embed.set_footer(text="Unlocks are checked automatically · "
+                          "title shows on .status")
     return embed
 
 
@@ -105,7 +107,7 @@ class AchievementsCog(commands.Cog):
 
         asyncio.create_task(_check())
 
-    @commands.hybrid_command(name="achievements")
+    @commands.hybrid_command(name="achievements", aliases=["ach"])
     async def achievements(self, ctx):
         user_id = str(ctx.author.id)
         self._last_check[user_id] = time.monotonic()

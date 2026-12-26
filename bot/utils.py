@@ -2,7 +2,7 @@ import functools
 import logging
 import asyncio
 import math
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Any, Optional
 import discord
 from discord import app_commands
@@ -10,8 +10,57 @@ from discord.ext import commands
 
 logger = logging.getLogger(__name__)
 
+from bot.quota import QUOTA_MESSAGE, is_quota_error
+
+# ---------- UTC time helpers ----------
+# Stored timestamps in Firestore are ISO strings. Historically most were
+# naive UTC; newer systems wrote aware
+# "+00:00" strings. Canonical stored format stays NAIVE UTC ISO: every
+# existing parser (old code included, e.g. during a rollback or mixed
+# deploy) can read it, whereas an aware string crashes old naive
+# comparisons. All parsers here accept BOTH forms (and "Z"), treating
+# naive values as UTC.
+
+def utcnow() -> datetime:
+    """Timezone-aware current UTC time."""
+    return datetime.now(timezone.utc)
+
+
+def utcnow_naive() -> datetime:
+    """Naive UTC now, for comparing against legacy naive values."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def parse_iso_utc(value) -> Optional[datetime]:
+    """Parse a stored ISO timestamp (naive=UTC, aware, or 'Z') or pass
+    through a datetime; always returns aware UTC, or None if unparsable."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        try:
+            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def iso_utc(dt: Optional[datetime] = None) -> str:
+    """Canonical stored format: naive UTC ISO string (see note above)."""
+    aware = parse_iso_utc(dt) if dt is not None else utcnow()
+    return aware.replace(tzinfo=None).isoformat()
+
+
 def format_number(number: int) -> str:
-    """Format large numbers with appropriate suffixes"""
+    """Compact display (5.0K, 1.2M) for large stockpiles/power.
+
+    Policy: compact format_number for big display amounts; exact
+    ``f"{amount:,}"`` where precision matters to a decision — prices,
+    bids, costs the user is about to pay, and reward amounts claimed.
+    """
     if number < 1000:
         return str(number)
     elif number < 1000000:
@@ -31,7 +80,7 @@ def create_embed(title: str, description: str, color: discord.Color = None) -> d
         title=title,
         description=description,
         color=color,
-        timestamp=datetime.now()
+        timestamp=utcnow()
     )
     
     return embed
@@ -72,7 +121,7 @@ def check_cooldown_decorator(minutes: int = 5):
 
             if last_used:
                 cooldown_expiry = last_used + timedelta(minutes=minutes)
-                time_left = cooldown_expiry - datetime.utcnow()
+                time_left = parse_iso_utc(cooldown_expiry) - utcnow()
                 if time_left.total_seconds() > 0:
                     # Format time remaining
                     time_str = format_time_duration(time_left)
@@ -109,7 +158,7 @@ def check_cooldown_decorator(minutes: int = 5):
 
                 # Set cooldown only if command succeeded
                 try:
-                    await run_in_executor(self.db.set_command_cooldown, user_id, command_name, datetime.utcnow())
+                    await run_in_executor(self.db.set_command_cooldown, user_id, command_name, utcnow())
                 except Exception:
                     logger.exception("Failed to set cooldown in DB")
 
@@ -484,16 +533,22 @@ class CooldownManager:
             if tech_level >= 5:
                 final_minutes = int(final_minutes * 0.9)  # Advanced tech reduces cooldowns
                 
-        self.db.set_cooldown(user_id, command, final_minutes)
+        # Database records use-times, not durations; stash the duration
+        # so get_cooldown_with_context can compute the expiry.
+        self._durations = getattr(self, "_durations", {})
+        self._durations[(str(user_id), command)] = final_minutes
+        self.db.set_command_cooldown(user_id, command, utcnow())
         
     def get_cooldown_with_context(self, user_id: str, command: str) -> dict:
         """Get cooldown information with additional context"""
-        expiry = self.db.check_cooldown(user_id, command)
-        
-        if not expiry:
+        last_used = self.db.get_command_cooldown(user_id, command)
+        if not last_used:
             return {"on_cooldown": False}
-            
-        time_left = expiry - datetime.now()
+        minutes = getattr(self, "_durations", {}).get(
+            (str(user_id), command), 0)
+        expiry = parse_iso_utc(last_used) + timedelta(minutes=minutes)
+
+        time_left = expiry - utcnow()
         
         if time_left.total_seconds() <= 0:
             return {"on_cooldown": False}
@@ -616,6 +671,8 @@ def describe_command_error(error, *, usage=None, suggestions=(),
         error = error.original
     if isinstance(error, commands.CommandInvokeError):
         original = error.original
+        if is_quota_error(original):
+            return QUOTA_MESSAGE, False
         if isinstance(original, NoCivilizationError):
             return _no_civ_message(original), False
         if isinstance(original, commands.CommandError):
@@ -624,6 +681,8 @@ def describe_command_error(error, *, usage=None, suggestions=(),
                 invoked_with=invoked_with)
         return ("❌ Something went wrong while running that command. "
                 "Please try again.", True)
+    if is_quota_error(error):
+        return QUOTA_MESSAGE, False
     if isinstance(error, NoCivilizationError):
         return _no_civ_message(error), False
     if isinstance(error, commands.CommandNotFound):
@@ -701,12 +760,16 @@ def describe_app_command_error(error, *, usage=None):
     """(message, unexpected) for a slash-command error."""
     if isinstance(error, app_commands.CommandInvokeError):
         original = error.original
+        if is_quota_error(original):
+            return QUOTA_MESSAGE, False
         if isinstance(original, NoCivilizationError):
             return _no_civ_message(original), False
         if isinstance(original, app_commands.AppCommandError):
             return describe_app_command_error(original, usage=usage)
         return ("❌ That command failed while executing. "
                 "Please try again.", True)
+    if is_quota_error(error):
+        return QUOTA_MESSAGE, False
     if isinstance(error, NoCivilizationError):
         return _no_civ_message(error), False
     if isinstance(error, app_commands.CommandOnCooldown):

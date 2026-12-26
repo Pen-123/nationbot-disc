@@ -209,6 +209,22 @@ def _frozen_results(db, week_id):
     return (doc.to_dict() or None) if doc.exists else None
 
 
+def status_line(db, user_id, civ, now=None):
+    """Cheap .status line: ONE snapshot doc read, no standings stream.
+    None when the player has no snapshot yet this week (they join the
+    season on first .season)."""
+    week_id = current_week_id(now)
+    doc = db.client.collection(SEASONS_COLLECTION).document(
+        _doc_id(week_id, str(user_id))).get()
+    if not doc.exists:
+        return None
+    snap = doc.to_dict() or {}
+    delta = civilization_power(civ) - int(snap.get("snapshot_power", 0))
+    sign = "+" if delta >= 0 else ""
+    return (f"🏁 Season {week_id}: {sign}{delta:,} power gained "
+            f"(standings: `.season`)")
+
+
 def season_standings(db, now=None, week_id=None, limit=None):
     """Standings for a week (default: current, live).
 

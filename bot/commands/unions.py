@@ -27,10 +27,19 @@ class UnionCommands(commands.Cog):
     def _own_land(self, uid): return sum(PROVINCE_AREAS.get(p, 1000) for p in self.db.get_player_territories(uid))
     def _proposal(self, collection, rid): return self.db.client.collection(collection).document(rid)
 
+    def _invalidate(self, members):
+        """Direct civ-doc writes must drop BOTH caches: the manager's
+        per-civ cache (done before) and Database's bulk cache, which
+        union writes used to leave serving pre-write balances/names
+        to leaderboard/map/dashboard for its 12s TTL."""
+        for m in members:
+            self.civ_manager._invalidate_civ(m)
+        self.db.invalidate_bulk_cache("civilizations")
+
     def _remove_gold(self, uid, amount):
         civ=self._civ(uid) or {}; r=dict(civ.get("resources", {}))
         if r.get("gold",0) < amount: return False
-        r["gold"]-=amount; self._ref(uid).update({"resources":r,"last_active":now_iso()}); return True
+        r["gold"]-=amount; self._ref(uid).update({"resources":r,"last_active":now_iso()}); self._invalidate([uid]); return True
 
     def _reps(self, members):
         reps=[]; seen=set()
@@ -40,7 +49,12 @@ class UnionCommands(commands.Cog):
         return reps
 
     def _aggregate(self, members):
-        reps=self._reps(members); civs=[self._civ(m) or {} for m in reps]
+        fetched={m:(self._civ(m) or {}) for m in dict.fromkeys(str(x) for x in members)}
+        reps=[]; seen=set()
+        for m, civ in fetched.items():
+            u=civ.get("union") or {}; key=str(u.get("id")) if u.get("id") else m
+            if key not in seen: seen.add(key); reps.append(m)
+        civs=[fetched[m] for m in reps]
         if not civs: return {}
         out=deepcopy(civs[0])
         for field in ("resources","military"):
@@ -67,7 +81,10 @@ class UnionCommands(commands.Cog):
                     marker=repr(x)
                     if marker not in seen: seen.add(marker); vals.append(deepcopy(x))
             if vals: out[field]=vals
-        out.setdefault("territory",{})["land_size"]=sum(self._own_land(m) for m in members)
+        out.setdefault("territory",{})["land_size"]=sum(
+            PROVINCE_AREAS.get(prov, 1000)
+            for civ in fetched.values()
+            for prov in (civ.get("owned_territories") or []))
         return out
 
     def _combine_aggregates(self, a, b, members):
@@ -93,7 +110,8 @@ class UnionCommands(commands.Cog):
 
     def _write_union(self, members, union, agg):
         for m in members:
-            self._ref(m).update({"resources":deepcopy(agg.get("resources",{})),"military":deepcopy(agg.get("military",{})),"population":deepcopy(agg.get("population",{})),"territory.land_size":int(agg.get("territory",{}).get("land_size",0)),"name":union.get("name",agg.get("name","Union")),"union":union,"leaders":members,"last_active":now_iso()}); self.civ_manager._invalidate_civ(m)
+            self._ref(m).update({"resources":deepcopy(agg.get("resources",{})),"military":deepcopy(agg.get("military",{})),"population":deepcopy(agg.get("population",{})),"territory.land_size":int(agg.get("territory",{}).get("land_size",0)),"name":union.get("name",agg.get("name","Union")),"union":union,"leaders":members,"last_active":now_iso()})
+        self._invalidate(members)
 
     def _sync_union(self,members,agg=None):
         members=list(dict.fromkeys(str(x) for x in members))
@@ -104,42 +122,60 @@ class UnionCommands(commands.Cog):
         manager=self.civ_manager
         if getattr(manager,"_union_hooks_installed",False):return
         original_get=manager.get_civilization; original_resources=manager.update_resources; original_population=manager.update_population; original_military=manager.update_military; original_employment=manager.update_employment; original_territory=manager.update_territory
-        def merged(uid, force=False):
+        def merged(uid, force=False, members=None):
             # Accept force so cache-refreshing commands keep working after the
             # union cog wraps CivilizationManager.get_civilization.
-            base=original_get(str(uid), force=force); members=self._members(uid)
-            if not base or len(members)<2:return base
-            out=self._aggregate(members); u=self._union(members[0]) or {}; out["name"]=u.get("name",out.get("name")); out["union"]=u; out["leaders"]=members; return out
+            base=original_get(str(uid), force=force)
+            if not base:return base
+            if members is None:
+                # Fast path: the base civ's own union field says
+                # whether merging is needed at all. This hook wraps
+                # EVERY get_civilization, and it used to pay a fresh
+                # doc read (_members) even for non-union players.
+                # Union join/leave writes invalidate member civ
+                # caches, so base's union field is coherent within
+                # the manager cache's existing 5s semantics; the
+                # fresh _members check below still guards the
+                # merge itself.
+                base_members=((base.get("union") or {}).get("members")) or []
+                if len(base_members)<2:return base
+                members=self._members(uid)
+            if len(members)<2:return base
+            out=self._aggregate(members); u=out.get("union") or {}; out["name"]=u.get("name",out.get("name")); out["union"]=u; out["leaders"]=members; return out
         def shared_update(uid,field,changes,original):
             members=self._members(uid)
             if len(members)<2:return original(uid,changes)
-            current=merged(uid).get(field,{})
+            current=merged(uid,members=members).get(field,{})
             for k,v in changes.items():
                 if k in current and isinstance(v,(int,float)):current[k]=max(0,current[k]+v)
-            for m in members:self._ref(m).update({field:dict(current),"last_active":now_iso()});manager._invalidate_civ(m)
+            for m in members:self._ref(m).update({field:dict(current),"last_active":now_iso()})
+            self._invalidate(members)
             return True
         def rh(uid,c):return shared_update(uid,"resources",c,original_resources)
         def ph(uid,c):
             members=self._members(uid)
             if len(members)<2:return original_population(uid,c)
-            cur=merged(uid).get("population",{})
+            cur=merged(uid,members=members).get("population",{})
             for k,v in c.items():
                 if k in cur and isinstance(v,(int,float)):cur[k]=max(-100,min(100,cur[k]+v)) if k=="happiness" else max(0,cur[k]+v)
             cur["employed"]=min(cur.get("employed",0),cur.get("citizens",0))
-            for m in members:self._ref(m).update({"population":dict(cur),"last_active":now_iso()});manager._invalidate_civ(m)
+            for m in members:self._ref(m).update({"population":dict(cur),"last_active":now_iso()})
+            self._invalidate(members)
             return True
         def mh(uid,c):return shared_update(uid,"military",c,original_military)
         def eh(uid,c):
             members=self._members(uid)
             if len(members)<2:return original_employment(uid,c)
-            cur=merged(uid).get("population",{});cur["employed"]=max(0,min(cur.get("citizens",0),cur.get("employed",0)+c))
-            for m in members:self._ref(m).update({"population":dict(cur),"last_active":now_iso()});manager._invalidate_civ(m)
+            cur=merged(uid,members=members).get("population",{});cur["employed"]=max(0,min(cur.get("citizens",0),cur.get("employed",0)+c))
+            for m in members:self._ref(m).update({"population":dict(cur),"last_active":now_iso()})
+            self._invalidate(members)
             return True
         def th(uid,c):
             members=self._members(uid)
             if len(members)<2:return original_territory(uid,c)
             result=original_territory(uid,c);total=sum(self._own_land(m) for m in members)
-            for m in members:self._ref(m).update({"territory.land_size":int(total),"last_active":now_iso()});manager._invalidate_civ(m)
+            for m in members:self._ref(m).update({"territory.land_size":int(total),"last_active":now_iso()})
+            self._invalidate(members)
             return result
         manager.get_civilization=merged;manager.update_resources=rh;manager.update_population=ph;manager.update_military=mh;manager.update_employment=eh;manager.update_territory=th;manager._union_hooks_installed=True
 
@@ -208,22 +244,74 @@ class UnionCommands(commands.Cog):
             if view is not None:
                 view.message = msg
 
+        async def _wonders(interaction):
+            cog = bot.get_cog("WondersCog")
+            if cog is None:
+                await interaction.response.send_message(
+                    "Wonders aren't available right now.", ephemeral=True)
+                return
+            await interaction.response.defer(ephemeral=True)
+            civ = await bot.aciv.get_civilization(uid)
+            if civ is None:
+                await interaction.followup.send(
+                    "❌ You need a civilization first!", ephemeral=True)
+                return
+            await interaction.followup.send(
+                embed=cog._wonders_embed(civ), ephemeral=True)
+
+        async def _market(interaction):
+            cog = bot.get_cog("MarketCog")
+            if cog is None:
+                await interaction.response.send_message(
+                    "Market isn't available right now.", ephemeral=True)
+                return
+            await interaction.response.defer(ephemeral=True)
+            from bot.commands.market import BrowseView as MarketView
+            listings = await cog.fetch_listings()
+            view = MarketView(cog, interaction.user.id, listings)
+            msg = await interaction.followup.send(
+                embed=view.embed(), view=view, ephemeral=True)
+            view.message = msg
+
+        async def _auction(interaction):
+            cog = bot.get_cog("AuctionCog")
+            if cog is None:
+                await interaction.response.send_message(
+                    "Auctions aren't available right now.", ephemeral=True)
+                return
+            await interaction.response.defer(ephemeral=True)
+            from bot.commands.auction import BrowseView as AuctionView
+            auctions = await cog.fetch_active()
+            view = AuctionView(cog, interaction.user.id, auctions)
+            msg = await interaction.followup.send(
+                embed=view.embed(), view=view, ephemeral=True)
+            view.message = msg
+
         return {"map": _map, "quests": _quests,
                 "achievements": _achievements,
-                "leaderboard": _leaderboard}
+                "leaderboard": _leaderboard, "wonders": _wonders,
+                "market": _market, "auction": _auction}
 
-    @commands.hybrid_command(name="status")
+    # Replaces BasicCommands' .status (removed in __init__ above) with
+    # the union-aware profile.
+    @commands.hybrid_command(name="status", aliases=["profile"])
     async def status(self, ctx):
         uid = str(ctx.author.id)
         civ = await self.bot.aciv.get_civilization(uid)
         if not civ:
             return await ctx.send(
                 "❌ You need to start a civilization first! Use `.start <name>`.")
-        members = await asyncio.to_thread(self._members, uid) or [uid]
+        # Members from the civ already fetched (merged view carries
+        # the union); _members would re-read the same doc.
+        members = [str(m) for m in
+                   ((civ.get("union") or {}).get("members") or [])] or [uid]
         names = []
         for m in members:
             try:
-                names.append((await self.bot.fetch_user(int(m))).name)
+                # Cached user first; fetch_user is a Discord API call.
+                user = self.bot.get_user(int(m)) or \
+                    await self.bot.fetch_user(int(m))
+                names.append(user.name)
             except Exception:
                 names.append(m)
         unlocked = await self.bot.adb.get_achievements(uid)
@@ -273,19 +361,23 @@ class UnionCommands(commands.Cog):
             value=NL.join([f"Land: {land:,} km²",
                            f"Members: {len(members)}"]),
             inline=True)
-        from bot.wonders import status_lines
-        wonder_lines = status_lines(civ)
-        if wonder_lines:
-            embed.add_field(name="🏛️ Wonders",
-                            value=NL.join(wonder_lines), inline=False)
+        from bot.wonders import WONDERS, owned_ids, status_lines
+        wonder_lines = status_lines(civ) or [
+            f"🏛️ **Wonders (0/{len(WONDERS)}):** none yet — "
+            "build one with `.wonders`"]
+        embed.add_field(name="🏛️ Wonders",
+                        value=NL.join(wonder_lines), inline=False)
         try:
             from bot.daily import get_profile as _daily_profile, status_line as _daily_line
             from bot.tutorial import get_progress as _tut_progress, progress_summary as _tut_line
+            from bot.seasons import status_line as _season_line
             _lines = [l for l in (
                 _daily_line(await asyncio.to_thread(_daily_profile, self.db, uid)),
-                _tut_line(await asyncio.to_thread(_tut_progress, self.db, uid))) if l]
+                _tut_line(await asyncio.to_thread(_tut_progress, self.db, uid)),
+                await asyncio.to_thread(_season_line, self.db, uid, civ)) if l]
             if _lines:
-                embed.add_field(name="📅 Daily", value=NL.join(_lines), inline=False)
+                embed.add_field(name="📅 Daily & Season",
+                                value=NL.join(_lines), inline=False)
         except Exception:
             pass
         try:
@@ -296,6 +388,9 @@ class UnionCommands(commands.Cog):
                 embed.add_field(name="🌟 Prestige", value=_pline, inline=False)
         except Exception:
             pass
+        embed.set_footer(text="Buttons below: map, quests, achievements, "
+                              "leaderboard, wonders, market, auction · "
+                              ".warhelp for all commands")
         view = ProfileView(ctx.author.id, self._profile_handlers(uid))
         view.message = await ctx.send(embed=embed, view=view)
 
@@ -343,6 +438,7 @@ class UnionCommands(commands.Cog):
             newu={**union,"members":members}
             for m in members:(await asyncio.to_thread(self._ref, m)).update({"resources":rr,"population":rp,"union":newu,"leaders":members,"territory.land_size":int(sum((await asyncio.to_thread(self._own_land, x)) for x in members)),"last_active":now_iso()});(await self.bot.aciv._invalidate_civ(m))
         else:(await asyncio.to_thread(self._ref, uid)).update({"union":None,"name":old,"original_union_name":None,"last_active":now_iso()});(await self.bot.aciv._invalidate_civ(uid))
+        self.db.invalidate_bulk_cache("civilizations")
         await ctx.send(f"🚪 You left **{union['name']}** and paid the **{UNION_FINE} gold** separation fine.")
 
     @commands.command(name="annex")

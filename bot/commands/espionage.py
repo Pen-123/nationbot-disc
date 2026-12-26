@@ -107,7 +107,7 @@ class EspionageCog(commands.Cog):
         for op, spec in OPS.items():
             embed.add_field(
                 name=f"{spec['emoji']} {spec['label']} — "
-                     f"{spec['cost_gold']} gold, {spec['min_spies']}+ spies",
+                     f"{spec['cost_gold']:,} gold, {spec['min_spies']}+ spies",
                 value=f"{spec['blurb']}\nCooldown vs same target: "
                       f"{spec['cooldown_minutes']}m. Daily caps apply.",
                 inline=False)
@@ -173,8 +173,10 @@ class EspionageCog(commands.Cog):
         reason = result.get("reason")
         if reason == "cooldown":
             secs = result.get("cooldown_remaining", 0)
+            ready_ts = int(self.now_fn().timestamp() + secs)
             return (f"⏳ Your spies need to lie low — "
-                    f"{secs // 60}m {secs % 60}s before you can spy on "
+                    f"{secs // 60}m {secs % 60}s (<t:{ready_ts}:R>) "
+                    f"before you can spy on "
                     f"**{result.get('target_name') or 'them'}** again. "
                     f"No gold charged.")
         if reason == "not_enough_spies":
@@ -182,7 +184,7 @@ class EspionageCog(commands.Cog):
                     f"for that (you have {result['spies']}). "
                     f"Train more with `.train spies <amount>`.")
         if reason == "insufficient_gold":
-            return (f"💰 That operation costs {result['cost']} gold — "
+            return (f"💰 That operation costs {result['cost']:,} gold — "
                     f"you only have {format_number(result['gold'])}.")
         return ERROR_TEXT.get(reason, "❌ Espionage failed to launch.")
 

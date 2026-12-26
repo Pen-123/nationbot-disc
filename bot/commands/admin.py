@@ -68,8 +68,9 @@ class AdminCommands(commands.Cog):
 
             synced = await self.bot.tree.sync(guild=target_guild)
             await _send(f"✅ Synced {len(synced)} slash commands to guild `{target_guild.id}` (scope: `{scope}`).")
-        except Exception as e:
-            await _send(f"❌ Sync failed: {e}")
+        except Exception:
+            logger.exception("Slash command sync failed")
+            await _send("❌ Sync failed. Check the bot logs for details.")
 
     @commands.hybrid_command(name='exportdb')
     async def export_database(self, ctx):
@@ -106,9 +107,9 @@ class AdminCommands(commands.Cog):
             embed.add_field(name="Created", value=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"), inline=True)
             await ctx.send(embed=embed, file=file)
 
-        except Exception as e:
-            logger.error(f"Error exporting database: {e}")
-            await ctx.send(f"❌ Error exporting database: {e}")
+        except Exception:
+            logger.exception("Error exporting database")
+            await ctx.send("❌ Error exporting database. Check the bot logs.")
 
     @commands.command(name='alliancecheck')
     @commands.is_owner()
@@ -119,8 +120,9 @@ class AdminCommands(commands.Cog):
             return
         try:
             matches = await self.bot.adb.find_alliances_containing_both(str(user1.id), str(user2.id))
-        except Exception as e:
-            await ctx.send(f"❌ Error: {e}")
+        except Exception:
+            logger.exception("alliancecheck failed")
+            await ctx.send("❌ Something went wrong. Check the bot logs.")
             return
         if not matches:
             await ctx.send(f"❌ No shared alliance between {user1.mention} and {user2.mention}.")

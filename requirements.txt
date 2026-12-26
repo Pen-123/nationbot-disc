@@ -1,9 +1,15 @@
-# Host/runtime deps only — everything the bot + dashboard import.
-# Heavy geo deps live in requirements-heavy.txt (dev machine only).
-discord.py
-Flask
-aiohttp
-python-dotenv
-firebase-admin
-pillow
-requests
+# Host/runtime deps only — every third-party import in main.py, bot/
+# and web/ (verified by AST scan). Heavy geo deps live in
+# requirements-heavy.txt (dev machine only).
+# Upper bounds pin the next MAJOR version only: discord.py/Flask/
+# firebase-admin majors have historically broken APIs this code uses
+# (cogs/hybrid commands, Flask routing, Firestore client), and an
+# unattended Render rebuild must not silently jump a major. Minor/
+# patch updates flow freely.
+discord.py>=2.3,<3
+Flask>=3,<4
+aiohttp>=3.9,<4
+python-dotenv>=1,<2
+firebase-admin>=6,<8
+pillow>=10,<14
+requests>=2.31,<3

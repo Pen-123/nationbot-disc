@@ -15,7 +15,7 @@ from bot import config
 from bot.views import AuthorOnlyView, ConfirmView, PaginatorView
 
 # Import subregion data from territory.py
-from bot.commands.territory import PROVINCES, SUBREGION_TO_CONTINENT, SUBREGION_DATA, ALL_SUBREGIONS, FORBIDDEN_START_PROVINCES
+from bot.commands.territory import PROVINCES, SUBREGION_TO_CONTINENT, ALL_SUBREGIONS, FORBIDDEN_START_PROVINCES
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +94,253 @@ class HelpView(AuthorOnlyView):
             await interaction.followup.send(embed=extra)
 
 
+
+# Every registered command (194 top-level + 20 group subcommands) in
+# exactly one category. tests/test_polish_phase3.py asserts coverage
+# against the real bot assembly, so adding a command without a
+# warhelp entry fails CI. Aliases shown in parentheses.
+HELP_CATEGORIES = {
+    "basic": {"name": "🏛️ Basic", "description": "Start and manage your civilization", "commands": {
+        "start": "Found a new civilization (cinematic intro)",
+        "status": "Your profile hub: resources, streak, wonders, prestige (alias: .profile)",
+        "rename": "Rename your civilization",
+        "ideology": "Choose your government ideology",
+        "regions": "View or select your region",
+        "reset": "Reset your civilization (confirm buttons; irreversible)",
+        "overview": "Public AI country overview page link",
+        "victory": "Progress toward victory conditions",
+        "warhelp": "This help menu (alias: .commands)",
+        "help": "Default discord.py help",
+        "updates": "Roadmap and update log",
+        "sv": "Start a saved AI chat (no timeout)",
+        "svc": "Close and delete your saved AI chat",
+    }},
+    "progression": {"name": "📈 Progression", "description": "Quests, streaks, seasons, wonders, prestige", "commands": {
+        "tutorial": "Guided 8-step tutorial with rewards",
+        "daily": "Daily login streak calendar and reward",
+        "quests": "Today's 3 daily quests and progress",
+        "questclaim": "Claim completed daily quest rewards (+streak bonus)",
+        "achievements": "Achievements, progress and title (alias: .ach)",
+        "leaderboard": "Top civilizations by power, paginated (alias: .lb)",
+        "wonders": "Browse/build 8 wonders for permanent buffs (.wonders <id>)",
+        "event": "Choice event: pick 1 of 3 button outcomes (6h cooldown)",
+        "season": "Weekly season standings (power gained this week)",
+        "seasonclaim": "Claim last week's top-3 season reward",
+        "techtree": "Tech tiers: view/research general, ground, naval, air",
+        "prestige": "Reset civ for permanent prestige points (+1%/pt, cap +25%)",
+    }},
+    "economy": {"name": "💰 Economy", "description": "Gather, tax, trade goods, grow", "commands": {
+        "advertise": "Campaigns to attract citizens",
+        "burn": "Burn excess resources down to 1000 each",
+        "census": "Gold and population snapshot",
+        "cheer": "Boost happiness (50 gold)",
+        "cheerup": "Boost happiness toward 100 (2000 gold)",
+        "drill": "Extract rare minerals (Tech 2+)",
+        "drive": "Unemploy citizens, freeing them from work",
+        "farm": "Farm food for your civilization",
+        "festival": "Grand festival to boost happiness",
+        "gather": "Gather random resources from your territory",
+        "globaltrade": "Trade on the global market",
+        "harvest": "Large harvest",
+        "immigration": "Open borders for citizens (protest/riot risk)",
+        "invest": "Invest gold for delayed profit",
+        "investmentbank": "Bank deposits earning hourly interest",
+        "labor": "Forced labor for wood/stone (Tech 3+; alias: .labour)",
+        "lottery": "Gamble gold for the jackpot",
+        "mine": "Mine stone and wood",
+        "raidcaravan": "Raid NPC merchant caravans",
+        "sell": "Sell hyper items to wandering merchants",
+        "tax": "Collect taxes (happiness risk; capped)",
+        "work": "Employ citizens for immediate gold",
+    }},
+    "empire": {"name": "🏗️ Empire Building", "description": "Corporations, megaprojects, policies", "commands": {
+        "corporation": "Corporations hub (build/upgrade/list)",
+        "corporation build": "Build a corporation (hourly income)",
+        "corporation upgrade": "Upgrade a corporation",
+        "corporation list": "List your corporations",
+        "megaproject": "Megaprojects hub (presets/build/preset)",
+        "megaproject presets": "List megaproject presets",
+        "megaproject build": "Build a custom megaproject",
+        "megaproject preset": "Build a preset megaproject",
+        "policieshelp": "Show all available policies",
+        "policy": "Policies hub (enable/upgrade/disable/list)",
+        "policy enable": "Enable a policy",
+        "policy upgrade": "Upgrade a policy",
+        "policy disable": "Disable a policy",
+        "policy list": "List your policies",
+        "revolution": "Start a revolution for bonuses (risky)",
+    }},
+    "jobs": {"name": "🎲 Jobs & Gambling", "description": "Side jobs, crime and games of chance", "commands": {
+        "jobs": "List job categories",
+        "job": "Apply for a job (bank/police/security/government/military)",
+        "extrawork": "Work your job for salary",
+        "code": "Coding projects for gold (virus/website/messenger)",
+        "extrastore": "Extra store: weapons and crypto miners",
+        "darkweb": "Dark web items (scam risk)",
+        "extrainventory": "Your extra-economy inventory",
+        "slots": "Slot machine",
+        "blackjack": "Blackjack vs the house",
+        "extracards": "Card gambling",
+        "extragamble": "Coin-flip style gamble",
+        "rob": "Rob another player (arrest risk)",
+        "arrest": "Arrest a player and seize gold",
+    }},
+    "military": {"name": "⚔️ Military & War", "description": "Armies, navy, airforce, wars and peace", "commands": {
+        "recruit": "Convert citizens into soldiers",
+        "buysoldiers": "Buy soldiers (20 gold each)",
+        "buytech": "Buy a general tech level, 2000 gold, max 10 (alias: .buylevel)",
+        "tech": "Upgrade branch tech: ground/naval/air (500 gold/level)",
+        "train": "Train military units (2min cooldown)",
+        "trainboost": "Soldier training level up (max 3)",
+        "find": "Search for wandering soldiers (1min cooldown)",
+        "declare": "Declare war on a civilization",
+        "attack": "Direct attack (3min cooldown; battle report image)",
+        "siege": "Lay siege to an enemy (10min cooldown)",
+        "stealthbattle": "Spy-based stealth attack (4min cooldown)",
+        "wars": "Your wars, war score, peace/tribute buttons",
+        "lastbattle": "Battle report image of your last battle",
+        "peace": "Offer peace to an enemy (military channel)",
+        "accept_peace": "Accept a peace offer",
+        "addborder": "Build a defensive border (5min cooldown)",
+        "borderinfo": "Border status (1min cooldown)",
+        "rectract": "Assign soldiers to the border (alias: .retract)",
+        "retrieve": "Retrieve soldiers from the border",
+        "removeborder": "Remove border, retrieve soldiers (2min cooldown)",
+        "navy": "Your navy fleet",
+        "buildship": "Build navy ships",
+        "navalattack": "Naval attack on an enemy",
+        "navalblockade": "Blockade an enemy's coast",
+        "airforce": "Your airforce fleet",
+        "buildplane": "Build airforce planes",
+        "airattack": "Air strike on an enemy",
+        "cards": "View or use your purchased cards",
+    }},
+    "diplomacy": {"name": "🤝 Diplomacy", "description": "Alliances, trade, peace deals, mail", "commands": {
+        "ally": "Propose an alliance",
+        "acceptally": "Accept an alliance proposal",
+        "rejectally": "Reject an alliance proposal",
+        "break": "Break your alliance",
+        "coalition": "Form a coalition against an alliance",
+        "trade": "Propose a resource trade",
+        "accepttrade": "Accept a trade proposal",
+        "rejecttrade": "Reject a trade proposal",
+        "myoffers": "Your pending outgoing offers",
+        "send": "Send resources to an ally",
+        "mail": "Send a diplomatic message",
+        "inbox": "Pending proposals and diplomatic messages",
+        "peacedraft": "Draft a peace deal (territory/resources/ceasefire)",
+        "peaceinfo": "Details of a peace offer",
+        "acceptpeace": "Accept a peace offer (diplomacy)",
+        "rejectpeace": "Reject a peace offer",
+        "simplepeace": "Simple permanent peace, no terms (alias: .sp)",
+        "ceasefire": "Propose a ceasefire",
+        "breakceasefire": "Break a ceasefire",
+        "ceasefires": "List active ceasefires",
+    }},
+    "unions": {"name": "🔗 Unions & Espionage", "description": "Merge nations; spy on rivals", "commands": {
+        "unite": "Propose uniting with a player as one country",
+        "acceptunite": "Accept a union request",
+        "declineunite": "Decline a union request",
+        "leave": "Leave your union (500 gold fine)",
+        "annex": "Request peaceful annexation of a territory",
+        "acceptannex": "Accept an annexation request",
+        "declineannex": "Decline an annexation request",
+        "spy": "Espionage vs a player: scout/sabotage/steal (buttons or direct)",
+        "spyname": "Espionage by civilization name",
+    }},
+    "store": {"name": "🏪 Store & Market", "description": "Upgrades, black market, player trading", "commands": {
+        "store": "Civilization store: select + Buy upgrades",
+        "inventory": "HyperItems and store upgrades (alias: .inv)",
+        "blackmarket": "Buy random HyperItems",
+        "marketinfo": "Black market information",
+        "buycard": "Buy a random card (500 gold)",
+        "market": "Player marketplace: browse listings (select + Buy)",
+        "market list": "List food/wood/stone for gold (escrowed)",
+        "market buy": "Buy a listing by ID (5% tax burned)",
+        "market cancel": "Cancel your listing (escrow refunded)",
+        "market mine": "Your active listings",
+        "market help": "Marketplace rules and usage",
+        "auction": "Resource auctions: browse, ending soonest first",
+        "auction create": "Create an auction (escrowed, 1-48h, optional buyout)",
+        "auction bid": "Bid on an auction (outbid = instant refund)",
+        "auction cancel": "Cancel your auction (seller, before any bid)",
+        "auction mine": "Auctions you're selling or winning",
+        "auction help": "Auction rules and usage",
+    }},
+    "hyperitems": {"name": "💎 HyperItems", "description": "Powerful one-time items (see .inventory)", "commands": {
+        "backstab": "Dagger: zero target happiness, steal 30% gold (60% if allied)",
+        "bomb": "Missiles: mid-tier military strike",
+        "boosttech": "Ancient Scroll: instantly advance technology",
+        "clone": "Bio-Replicator: shadow army mirroring your military",
+        "fakeflag": "Decoy Banner: next attack blamed on another country",
+        "glitch_protocol": "Corrupted: randomize next attack's outcome",
+        "hiremercs": "Mercenary Contract: hire professional soldiers",
+        "laststand": "Last Stand: emergency aid under 500 gold",
+        "luckystrike": "Lucky Charm: guaranteed critical success",
+        "megainvent": "Tech Core: advance multiple tech levels",
+        "mintgold": "Gold Mint: generate large gold",
+        "mirror": "Mirror status: reflects ANY attack",
+        "nuke": "Nuclear attack (Warhead required)",
+        "obliterate": "HyperLaser: obliterate a civilization",
+        "propaganda": "Propaganda Kit: steal enemy soldiers",
+        "sacrifice": "Destroy your civ and another (mutual destruction)",
+        "shield": "Anti-Nuke Shield status",
+        "superharvest": "Harvest Engine: massive food",
+        "superspy": "Spy Network: elite espionage",
+    }},
+    "territory": {"name": "🗺️ Territory & Countryballs", "description": "Expansion, maps, collection", "commands": {
+        "expand": "Claim a province (overseas needs navy)",
+        "rapidexpansion": "Claim a province with soldiers only (2x cost)",
+        "reclaim": "Fight rebel-held territory in a civil war (+30%)",
+        "civilwar": "Your civil war status",
+        "territories": "Your owned provinces",
+        "states": "Global state ownership",
+        "map": "World map (Refresh button)",
+        "packs": "Countryball collection and progress",
+        "openpacks": "Unlock countryballs for completed subregions",
+        "activate": "Activate a countryball manager",
+        "deactivate": "Deactivate a countryball manager",
+        "evolve": "Check countryball evolution",
+        "synergies": "Active countryball synergy bonuses",
+    }},
+    "industrial": {"name": "🏭 Industrial Revolution", "description": "Micromanagement challenge (once per player)", "commands": {
+        "industrial_start": "Begin the revolution (confirmation required)",
+        "industrial_status": "View all 25+ stats",
+        "industrial_build": "Build a factory",
+        "industrial_tech": "Research technology",
+        "industrial_workers": "Train workers",
+        "industrial_cleanup": "Reduce pollution",
+        "industrial_railway": "Build railways",
+        "industrial_transport": "Improve transport",
+        "industrial_army": "Raise military protection",
+        "industrial_policy": "Enact a new policy",
+        "industrial_import": "Import raw materials",
+        "industrial_export": "Export goods",
+        "industrial_steam": "Research steam power",
+        "industrial_mine": "Build a mine",
+        "industrial_hospital": "Build a hospital",
+        "industrial_school": "Build a school",
+        "industrial_law": "Enforce law and order",
+        "industrial_trade": "Diplomatic trade",
+        "industrial_aid": "Request foreign aid",
+        "industrial_suppress": "Suppress revolts",
+        "industrial_bribe": "Bribe workers",
+        "industrial_automate": "Automate factories",
+        "industrial_upgrade": "Upgrade factories",
+        "industrial_relief": "Disaster relief",
+        "industrial_expand": "Expand cities",
+        "industrial_banking": "Invest in banking (max 5 uses)",
+        "industrial_nationalize": "Nationalize industry",
+        "indushelp": "All Industrial Revolution commands",
+    }},
+    "admin": {"name": "🛡️ Admin", "description": "Owner/admin only", "commands": {
+        "sync": "Sync slash commands (owner only)",
+        "exportdb": "Export the legacy database file",
+        "alliancecheck": "Check if two users share an alliance (owner only)",
+        "fullreset": "New-season wipe of all game data (admin only)",
+        "setbalance": "Set your civ gold (ADMIN_ALLOWED_IDS only)",
+    }},
+}
 
 class BasicCommands(commands.Cog):
     def __init__(self, bot):
@@ -366,7 +613,7 @@ Your role is to help players understand game mechanics and strategies.
 
 **FULL COMMAND LIST:**
 - Basic: .start, .status, .rename, .ideology, .regions, .reset, .sv, .svc, .warhelp, .updates, .victory
-- Economy: .gather, .work, .farm, .mine, .harvest, .drill, .fish, .labor, .raidcaravan, .tax, .lottery, .invest, .advertise, .census, .recruit, .buysoldiers, .buytech, .cheerup, .cheer, .festival, .burn, .immigration, .buycard, .corporation, .megaproject, .policy, .policieshelp
+- Economy: .gather, .work, .farm, .mine, .harvest, .drill, .labor, .raidcaravan, .tax, .lottery, .invest, .advertise, .census, .recruit, .buysoldiers, .buytech, .cheerup, .cheer, .festival, .burn, .immigration, .buycard, .corporation, .megaproject, .policy, .policieshelp
 - Military: .train, .find, .declare, .attack, .siege, .stealthbattle, .peace, .accept_peace, .addborder, .removeborder, .rectract, .retrieve, .borderinfo, .buildship, .buildplane, .tech, .trainboost, .navy, .airforce, .cards
 - Diplomacy: .ally, .acceptally, .rejectally, .break, .send, .trade, .accepttrade, .rejecttrade, .mail, .inbox, .coalition
 - Store: .store, .blackmarket, .inventory, .market, .auction
@@ -604,6 +851,11 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             # a nonexistent _cache_timestamps attribute, which crashed AFTER
             # Firestore had already been wiped.
             self.civ_manager._civ_cache.clear()
+            # Tutorial progress was wiped too; drop the listener's
+            # recorded-tags memory or it would skip re-recording.
+            tutorial_cog = self.bot.get_cog("TutorialCog")
+            if tutorial_cog is not None:
+                tutorial_cog.clear_recorded_cache()
 
             await ctx.send("🆕 **NEW SEASON STARTED.** All persistent NationBot game data has been wiped.")
         except asyncio.TimeoutError:
@@ -639,215 +891,9 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
 
     # WARHELP
     # =================================================================
-    @commands.hybrid_command(name='warhelp')
+    @commands.hybrid_command(name='warhelp', aliases=['commands'])
     async def warhelp(self, ctx, category: str = None):
-        categories = {
-            "basic": {
-                "name": "🏛️ Basic Commands",
-                "description": "Essential civilization management",
-                "commands": {
-                    "ideology": "Choose your civilization's government ideology",
-                    "regions": "View or select your civilization's region",
-                    "reset": "Reset your civilization (irreversible!)",
-                    "start": "Start a new civilization with a cinematic intro",
-                    "status": "View your civilization status",
-                    "rename": "Rename your civilization",
-                    "overview": "Create a public AI country overview page",
-                    "sv": "Start a saved chat with the AI (no timeout)",
-                    "svc": "Close and delete your saved chat",
-                    "victory": "Check your progress toward victory conditions",
-                    "quests": "View today's daily quests and progress",
-                    "achievements": "View achievements, progress and your title",
-                    "leaderboard": "Top civilizations by power (paginated)",
-                    "questclaim": "Claim rewards for completed daily quests",
-                    "wonders": "Build wonders for permanent buffs",
-                    "spy": "Espionage: scout / sabotage / steal from a rival",
-                    "event": "Face a choice event (buttons, risk vs reward)",
-                    "season": "Weekly season standings (power gained)",
-                    "seasonclaim": "Claim last week's top-3 season reward",
-                    "tutorial": "Guided new-player tutorial with step rewards",
-                    "daily": "Daily login streak calendar and reward",
-                    "techtree": "View tech tiers and research the next level",
-                    "prestige": "Reset your civ for permanent prestige points (+1%/pt gather & power)",
-                    "warhelp": "Show this help menu",
-                    "updates": "Show the roadmap and update log"
-                }
-            },
-            "diplomacy": {
-                "name": "🤝 Diplomacy Commands",
-                "description": "Alliances, trade, and messages",
-                "commands": {
-                    "acceptally": "Accept a pending alliance proposal",
-                    "accepttrade": "Accept a pending trade proposal",
-                    "ally": "Propose an alliance with another civilization",
-                    "break": "Break your current alliance",
-                    "coalition": "Form a coalition against another alliance",
-                    "inbox": "Check your pending alliance, trade proposals, and diplomatic messages",
-                    "mail": "Send a diplomatic message to another civilization",
-                    "rejectally": "Reject a pending alliance proposal",
-                    "rejecttrade": "Reject a pending trade proposal",
-                    "send": "Send resources to an ally",
-                    "trade": "Propose a resource trade with another civilization"
-                }
-            },
-            "economy": {
-                "name": "💰 Economy",
-                "description": "Resource gathering, taxes, immigration, corporations, megaprojects, policies",
-                "commands": {
-                    "advertise": "Run promotional campaigns to attract new citizens",
-                    "burn": "Burn excess resources down to 1000 each",
-                    "buysoldiers": "Buy soldiers with gold at 20 gold each",
-                    "buytech": "Purchase a tech level for 2000 gold (max 10)",
-                    "census": "Display current gold and population status",
-                    "cheer": "Spread cheer to boost citizen happiness (costs 50 gold)",
-                    "cheerup": "Boost happiness by 50% towards 100 for 2000 gold",
-                    "corporation": "Manage corporations (build/upgrade/list)",
-                    "drill": "Extract rare minerals – requires Tech 2",
-                    "drive": "Unemploy citizens, freeing them from work",
-                    "farm": "Farm food for your civilization",
-                    "festival": "Hold a grand festival to boost happiness",
-                    "fish": "Fish for food or occasionally find treasure",
-                    "gather": "Gather random resources from your territory",
-                    "harvest": "Large harvest",
-                    "immigration": "Open borders to gain citizens (risk of protests/riots)",
-                    "invest": "Invest gold for delayed profit",
-                    "labor": "Forced labor for wood/stone – requires Tech 3",
-                    "lottery": "Gamble gold for a chance at the jackpot",
-                    "megaproject": "Build world-changing megaprojects",
-                    "mine": "Mine stone and wood from your territory",
-                    "policieshelp": "Show all available policies",
-                    "policy": "Enable/upgrade/disable policies",
-                    "raidcaravan": "Raid NPC merchant caravans",
-                    "recruit": "Convert citizens into soldiers",
-                    "sell": "Sell hyper items to wandering merchants",
-                    "tax": "Collect taxes from your citizens (capped at 150K)",
-                    "work": "Employ citizens to work and gain immediate gold"
-                }
-            },
-            "hyperitems": {
-                "name": "💎 HyperItem Commands",
-                "description": "Powerful one-time items",
-                "commands": {
-                    "backstab": "Use Dagger – zeroes target happiness and steals 30% (60% if allied) of their gold",
-                    "bomb": "Use Missiles for mid-tier military strike",
-                    "boosttech": "Use Ancient Scroll to instantly advance technology",
-                    "hiremercs": "Use Mercenary Contract to hire professional soldiers",
-                    "laststand": "Use Last Stand when under 500 gold",
-                    "luckystrike": "Use Lucky Charm for guaranteed critical success",
-                    "megainvent": "Use Tech Core to advance multiple technology levels",
-                    "mintgold": "Use Gold Mint to generate large amounts of gold",
-                    "mirror": "Display Mirror status – reflects ANY attack",
-                    "nuke": "Launch a devastating nuclear attack (Warhead required)",
-                    "obliterate": "Completely obliterate a civilization (HyperLaser)",
-                    "propaganda": "Use Propaganda Kit to steal enemy soldiers",
-                    "sacrifice": "Destroy both your civilization and another (mutual destruction)",
-                    "shield": "Display Anti-Nuke Shield status",
-                    "superharvest": "Use Harvest Engine for massive food",
-                    "superspy": "Use Spy Network for elite espionage"
-                }
-            },
-            "military": {
-                "name": "⚔️ Military Commands",
-                "description": "War, borders, navy, airforce, and cards",
-                "commands": {
-                    "accept_peace": "Accept a peace offer from another civilization",
-                    "addborder": "Build a defensive border (5min cooldown)",
-                    "airforce": "View your airforce fleet",
-                    "attack": "Launch a direct attack (3min cooldown)",
-                    "borderinfo": "Check your border status (1min cooldown)",
-                    "buildplane": "Build airforce planes",
-                    "buildship": "Build navy ships",
-                    "cards": "View or use your purchased cards",
-                    "declare": "Declare war on another civilization",
-                    "find": "Search for wandering soldiers (1min cooldown)",
-                    "navy": "View your navy fleet",
-                    "peace": "Offer peace to an enemy civilization",
-                    "wars": "Your wars, war score, and peace-offer buttons",
-                    "lastbattle": "Battle report image of your last battle",
-                    "rectract": "Assign soldiers to the border (1min cooldown)",
-                    "removeborder": "Remove your border and retrieve soldiers (2min)",
-                    "retrieve": "Retrieve soldiers from the border (1min cooldown)",
-                    "siege": "Lay siege to an enemy (10min cooldown)",
-                    "stealthbattle": "Conduct a spy-based stealth attack (4min)",
-                    "tech": "Upgrade military tech (500 gold per level)",
-                    "train": "Train military units (2min cooldown)",
-                    "trainboost": "Increase soldier training level (max 3)"
-                }
-            },
-            "store": {
-                "name": "🏪 Store Commands",
-                "description": "Upgrades and black market",
-                "commands": {
-                    "blackmarket": "Purchase random HyperItems",
-                    "buycard": "Purchase a random card for 500 gold",
-                    "inventory": "View your HyperItems and store upgrades",
-                    "market": "Player marketplace: .market / list / buy / cancel / mine",
-                    "auction": "Resource auctions: .auction / create / bid / cancel / mine",
-                    "marketinfo": "Display information about the Black Market",
-                    "store": "View the civilization store and purchase upgrades"
-                }
-            },
-            "industrial": {
-                "name": "🏭 Industrial Revolution",
-                "description": "Micromanagement challenge (once per player)",
-                "commands": {
-                    "industrial_start": "Begin the revolution (confirmation required)",
-                    "industrial_status": "View all 25+ stats",
-                    "industrial_build": "Build a factory",
-                    "industrial_tech": "Research technology",
-                    "industrial_workers": "Train workers",
-                    "industrial_cleanup": "Reduce pollution",
-                    "industrial_railway": "Build railways",
-                    "industrial_transport": "Improve transport",
-                    "industrial_army": "Raise military protection",
-                    "industrial_policy": "Enact a new policy",
-                    "industrial_import": "Import raw materials",
-                    "industrial_export": "Export goods",
-                    "industrial_steam": "Research steam power",
-                    "industrial_mine": "Build a mine",
-                    "industrial_hospital": "Build a hospital",
-                    "industrial_school": "Build a school",
-                    "industrial_law": "Enforce law and order",
-                    "industrial_trade": "Diplomatic trade",
-                    "industrial_aid": "Request foreign aid",
-                    "industrial_suppress": "Suppress revolts",
-                    "industrial_bribe": "Bribe workers",
-                    "industrial_automate": "Automate factories",
-                    "industrial_upgrade": "Upgrade factories",
-                    "industrial_relief": "Disaster relief",
-                    "industrial_expand": "Expand cities",
-                    "industrial_banking": "Invest in banking (max 5 uses)",
-                    "industrial_nationalize": "Nationalize industry",
-                    "indushelp": "Show all Industrial Revolution commands"
-                }
-            },
-            "territory": {
-                "name": "🗺️ Territory & Countryballs",
-                "description": "Expansion, maps, and countryball collection",
-                "commands": {
-                    "activate": "Activate a countryball as a manager",
-                    "deactivate": "Deactivate a countryball manager",
-                    "evolve": "Manually check evolution for countryballs",
-                    "expand": "Claim a province. Overseas requires navy.",
-                    "map": "Show the world map",
-                    "openpacks": "Unlock countryballs for completed subregions",
-                    "packs": "View your countryball collection and progress",
-                    "rapidexpansion": "Claim a province using only soldiers (2× cost)",
-                    "reclaim": "Fight rebel-held territories during a civil war (+30% boost)",
-                    "states": "Show global state ownership",
-                    "synergies": "Show active synergy bonuses",
-                    "territories": "List your owned provinces"
-                }
-            },
-            "other": {
-                "name": "📌 Other",
-                "description": "Miscellaneous commands",
-                "commands": {
-                    "help": "Shows this message",
-                    "updates": "Show the roadmap and update log"
-                }
-            }
-        }
+        categories = HELP_CATEGORIES
 
         if category is None:
             view = HelpView(ctx.author.id, categories)
@@ -1233,20 +1279,16 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
     # LEADERBOARD
     # =================================================================
     def _leaderboard_rows_sync(self, civs):
+        # Bulk power+prestige assembly: one prestige stream total.
+        # This used to cost 3 doc reads per civ (civ doc, prestige
+        # doc inside the power calc, prestige doc again for display).
+        powers = self.civ_manager.get_powers_for_civs(civs)
         rows = []
         for civ in civs:
             uid = civ.get("user_id")
             if not uid:
                 continue
-            try:
-                power = self.civ_manager.get_civilization_power(uid)
-            except Exception:
-                power = 0
-            try:
-                from bot.prestige import get_prestige
-                prestige_pts = get_prestige(self.db, uid)["points"]
-            except Exception:
-                prestige_pts = 0
+            power, prestige_pts = powers.get(str(uid), (0, 0))
             rows.append((power, civ.get("name", "Unknown"),
                          len(civ.get("owned_territories") or []),
                          (civ.get("resources") or {}).get("gold", 0),
@@ -1283,7 +1325,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             pages.append(embed)
         return pages
 
-    @commands.hybrid_command(name='leaderboard')
+    @commands.hybrid_command(name='leaderboard', aliases=['lb'])
     async def leaderboard(self, ctx):
         pages = await self.leaderboard_pages()
         view = PaginatorView(ctx.author.id, pages) if len(pages) > 1 else None

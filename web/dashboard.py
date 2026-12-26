@@ -7,6 +7,7 @@ import copy
 import hashlib
 import re
 import secrets
+import threading
 import time
 from io import BytesIO
 from datetime import datetime, timedelta, timezone
@@ -22,6 +23,7 @@ from bot.achievements import civ_stats, evaluate, title_for
 from bot import market as market_core
 from bot import auction as auction_core
 from bot.utils import format_number, get_civilization_rank, get_happiness_status
+from bot.quota import QuotaExceededError, is_quota_error
 try:
     from bot.seasons import hall_of_fame as _seasons_hall_of_fame
 except Exception:  # seasons module absent/broken: map still renders
@@ -41,6 +43,37 @@ logger = logging.getLogger(__name__)
 # Globals for DB / civ manager (lazy init)
 db = None
 civ_manager = None
+
+# Set by main.py when the Discord bot connects/disconnects (same
+# process); /health reports it honestly instead of guessing.
+BOT_STATE = {"connected": None}
+
+QUOTA_NOTICE = ("Data temporarily unavailable (Firestore daily quota "
+                "exceeded) — showing the last cached data if available. "
+                "Quota resets at midnight Pacific.")
+
+
+def _breaker():
+    return getattr(db, "breaker", None) if db is not None else None
+
+
+def _quota_open():
+    breaker = _breaker()
+    return bool(breaker is not None and breaker.is_open())
+
+
+def _log_db_error(context, exc):
+    """Quota errors: one warning per backoff window (via breaker),
+    never a traceback per page hit. Other errors keep tracebacks."""
+    breaker = _breaker()
+    if is_quota_error(exc):
+        if breaker is not None:
+            breaker.note_error(exc, context)
+        else:
+            logger.warning("Firestore quota exceeded in %s", context)
+        return True
+    logger.exception("Error in %s: %s", context, exc)
+    return False
 
 
 def get_db_path() -> str:
@@ -67,22 +100,107 @@ def initialize_services():
 
 # In-memory cache for the rendered map PNG (bytes, keyed by ownership hash)
 _MAP_CACHE = {"key": None, "png": None, "ts": 0.0}
-CACHE_TTL = int(os.getenv("MAP_CACHE_TTL", "15"))  # seconds
+CACHE_TTL = int(os.getenv("MAP_CACHE_TTL", "300"))  # seconds (quota: was 15)
 
 # Dashboard stats are expensive (full civ scan + wars + alliances +
-# 1000 events). Cache the computed dict; bulk civ reads are also cached
-# inside Database, but this avoids the other collections entirely.
+# events). Cache the computed dict 5 min (was 30s — quota survival;
+# stats being minutes stale is fine) and serve stale on quota/error
+# instead of re-querying or showing empty-as-if-no-civs.
 _STATS_CACHE = {"value": None, "ts": 0.0}
-STATS_CACHE_TTL = int(os.getenv("STATS_CACHE_TTL", "30"))  # seconds
+STATS_CACHE_TTL = int(os.getenv("STATS_CACHE_TTL", "300"))  # seconds
+_STATS_LOCK = threading.Lock()
+
+# Whole homepage bundle (stats+top+events+alliances) cached 2 min,
+# single-flight refresh, stale-served on quota/error. Before this,
+# every homepage hit past the 12s bulk TTL re-queried civs (N docs),
+# events, wars and alliances — a few hits/minute alone could burn
+# the 50k/day free-tier read quota.
+_HOME_CACHE = {"value": None, "ts": 0.0, "db_id": None}
+HOME_CACHE_TTL = int(os.getenv("HOME_CACHE_TTL", "120"))  # seconds
+_HOME_LOCK = threading.Lock()
+
+# Market/auctions pages: 60s cache, stale on quota.
+_LIST_CACHE = {}
+_LIST_LOCK = threading.Lock()
+LIST_CACHE_TTL = 60
+
+# Hall of fame (past season champions) changes once a week; the
+# /map page was streaming season_results on every request.
+_HOF_CACHE = {"value": None, "ts": 0.0, "db_id": None}
+HOF_CACHE_TTL = 3600  # seconds (weekly data; was 60)
+
+
+def _compute_home_bundle():
+    """All homepage sections from shared fetches (one civ snapshot,
+    one wars query, one alliances stream, one events query)."""
+    civilizations = db.get_all_civilizations(max_stale_age=300)
+    wars = db.get_wars(status="ongoing", resolve_names=False)
+    alliance_docs = [doc.to_dict() or {} for doc in
+                     db.client.collection("alliances").stream()]
+    raw_events = db.get_recent_events(200, resolve_names=False)
+    stats = _compute_dashboard_stats(
+        civilizations=civilizations, wars=wars,
+        alliance_count=len(alliance_docs), raw_events=raw_events)
+    # Warm the stats cache so /api/stats shares this refresh.
+    _STATS_CACHE.update(value=copy.deepcopy(stats), ts=time.monotonic())
+    name_by_id = {str(c.get("user_id")): c.get("name")
+                  for c in civilizations if c.get("user_id")}
+    for event in raw_events:
+        uid = event.get("user_id")
+        event["civ_name"] = (name_by_id.get(str(uid)) or "Unknown") \
+            if uid else "System"
+    return {
+        "stats": stats,
+        "top_civs": get_top_civilizations(10, civilizations=civilizations),
+        "recent_events": _format_events(raw_events[:20]),
+        "alliances": _alliance_info_from(civilizations, wars,
+                                         alliance_docs),
+    }
+
+
+def _home_bundle():
+    """(bundle, quota_notice_or_None). Single-flight refresh; stale
+    bundle served on quota/error instead of re-querying per hit."""
+    now = time.monotonic()
+    cached = _HOME_CACHE["value"]
+    if (cached is not None and _HOME_CACHE["db_id"] == id(db)
+            and now - _HOME_CACHE["ts"] < HOME_CACHE_TTL):
+        return copy.deepcopy(cached), (QUOTA_NOTICE if _quota_open()
+                                        else None)
+    if _quota_open():
+        # Breaker open: zero queries. Stale if we have it, else empty
+        # sections WITH an honest quota notice (not fake-empty stats).
+        if cached is not None and _HOME_CACHE["db_id"] == id(db):
+            return copy.deepcopy(cached), QUOTA_NOTICE
+        return {"stats": get_empty_stats(), "top_civs": [],
+                "recent_events": [], "alliances": []}, QUOTA_NOTICE
+    with _HOME_LOCK:  # single-flight: one refresh, others wait+reuse
+        now = time.monotonic()
+        cached = _HOME_CACHE["value"]
+        if (cached is not None and _HOME_CACHE["db_id"] == id(db)
+                and now - _HOME_CACHE["ts"] < HOME_CACHE_TTL):
+            return copy.deepcopy(cached), None
+        try:
+            bundle = _compute_home_bundle()
+        except Exception as e:
+            quota = _log_db_error("dashboard homepage", e)
+            if cached is not None and _HOME_CACHE["db_id"] == id(db):
+                return copy.deepcopy(cached), (QUOTA_NOTICE if quota
+                                                else None)
+            if quota:
+                return {"stats": get_empty_stats(), "top_civs": [],
+                        "recent_events": [], "alliances": []}, QUOTA_NOTICE
+            raise
+        _HOME_CACHE.update(value=copy.deepcopy(bundle),
+                           ts=time.monotonic(), db_id=id(db))
+        return bundle, None
 
 
 @app.route('/')
 def dashboard():
-    """Main dashboard page"""
+    """Main dashboard page (cached bundle; see _home_bundle)."""
     try:
         initialize_services()
-
-        # Check if services are properly initialized
         if db is None or civ_manager is None:
             return render_template('index.html',
                                    stats=get_empty_stats(),
@@ -90,27 +208,10 @@ def dashboard():
                                    recent_events=[],
                                    alliances=[],
                                    error="Database connection failed")
-
-        # Get statistics
-        stats = get_dashboard_stats()
-
-        # Get top civilizations
-        top_civs = get_top_civilizations(10)
-
-        # Get recent events
-        recent_events = get_recent_events(20)
-
-        # Get alliance information
-        alliances = get_alliance_info()
-
-        # Render template (index.html should include an <img src="/map.png">)
-        return render_template('index.html',
-                               stats=stats,
-                               top_civs=top_civs,
-                               recent_events=recent_events,
-                               alliances=alliances)
+        bundle, notice = _home_bundle()
+        return render_template('index.html', error=notice, **bundle)
     except Exception as e:
-        logger.exception(f"Error loading dashboard: {e}")
+        _log_db_error("dashboard homepage", e)
         return render_template('index.html',
                                stats=get_empty_stats(),
                                top_civs=[],
@@ -135,7 +236,7 @@ def _find_civilization_by_slug(slug):
     wanted = _slugify_name(slug)
     wanted_compact = re.sub(r"[^a-z0-9]", "", wanted)
 
-    for civ in db.get_all_civilizations():
+    for civ in db.get_all_civilizations(max_stale_age=300):
         candidates = [
             civ.get("name"),
             civ.get("country_name"),
@@ -224,12 +325,17 @@ def _achievements_summary(civ):
             "quests_claimed": int(profile.get("total_claimed", 0) or 0),
         }
     except Exception:
-        logger.exception("Achievements summary failed")
+        _log_db_error("achievements summary", _e) if False else logger.warning("Achievements summary unavailable")
         return None
 
 
 def _render_country_overview(slug):
-    civ = _find_civilization_by_slug(slug)
+    try:
+        civ = _find_civilization_by_slug(slug)
+    except Exception as e:
+        if _log_db_error("country overview", e):
+            return render_template('404.html', message=QUOTA_NOTICE), 503
+        raise
     if not civ:
         logger.info("Overview lookup failed for slug=%r", slug)
         return not_found(None)
@@ -263,7 +369,7 @@ def api_stats():
             return jsonify(get_empty_stats())
         return jsonify(get_dashboard_stats())
     except Exception as e:
-        logger.exception(f"Error getting stats: {e}")
+        _log_db_error("api stats", e)
         return jsonify(get_empty_stats())
 
 
@@ -277,7 +383,7 @@ def api_civilizations():
         civs = get_top_civilizations(50)
         return jsonify(civs)
     except Exception as e:
-        logger.exception(f"Error getting civilizations: {e}")
+        _log_db_error("api civilizations", e)
         return jsonify([])
 
 
@@ -288,10 +394,10 @@ def api_events():
         initialize_services()
         if db is None or civ_manager is None:
             return jsonify([])
-        events = get_recent_events(100)
+        events = get_recent_events(50)
         return jsonify(events)
     except Exception as e:
-        logger.exception(f"Error getting events: {e}")
+        _log_db_error("api events", e)
         return jsonify([])
 
 
@@ -308,13 +414,15 @@ def _ownership():
         initialize_services()
         if db is None:
             return {}
-        territories = db.get_all_territories() or {}
+        # Stale snapshots (5 min): map/ownership hits must not stream
+        # 176 territory docs + N civs per request.
+        territories = db.get_all_territories(max_stale_age=300) or {}
         try:
-            civs = db.get_all_civilizations()
+            civs = db.get_all_civilizations(max_stale_age=300)
         except Exception:
             civs = []
-    except Exception:
-        logger.exception("Ownership lookup failed")
+    except Exception as e:
+        _log_db_error("ownership lookup", e)
         return {}
     civ_by_id = {str(c.get("user_id")): c for c in civs if c.get("user_id")}
     ownership = {}
@@ -449,13 +557,25 @@ def _hall_of_fame():
         initialize_services()
         if db is None:
             return []
-        weeks = _seasons_hall_of_fame(db, limit=5) or []
     except Exception:
         logger.exception("Hall of fame lookup failed")
         return []
+    now = time.monotonic()
+    if (_HOF_CACHE["value"] is not None
+            and _HOF_CACHE["db_id"] == id(db)
+            and now - _HOF_CACHE["ts"] < HOF_CACHE_TTL):
+        return copy.deepcopy(_HOF_CACHE["value"])
+    if _quota_open():
+        return copy.deepcopy(_HOF_CACHE["value"]) or []
+    try:
+        weeks = _seasons_hall_of_fame(db, limit=5) or []
+    except Exception as e:
+        _log_db_error("hall of fame lookup", e)
+        return copy.deepcopy(_HOF_CACHE["value"]) or []
     for week in weeks:
         for champion in week.get("champions") or []:
             champion["slug"] = _slugify_name(champion.get("name")) or None
+    _HOF_CACHE.update(value=copy.deepcopy(weeks), ts=now, db_id=id(db))
     return weeks
 
 
@@ -474,47 +594,64 @@ def interactive_map():
         hall_of_fame=_hall_of_fame())
 
 
+def _cached_list(key, fetch):
+    """60s single-flight list cache; stale on quota/error.
+    Returns (items, available, quota_notice)."""
+    now = time.monotonic()
+    entry = _LIST_CACHE.get(key)
+    if entry and entry["db_id"] == id(db) and now - entry["ts"] < LIST_CACHE_TTL:
+        return copy.deepcopy(entry["value"]), True, None
+    if _quota_open():
+        if entry and entry["db_id"] == id(db):
+            return copy.deepcopy(entry["value"]), True, QUOTA_NOTICE
+        return [], False, QUOTA_NOTICE
+    with _LIST_LOCK:
+        entry = _LIST_CACHE.get(key)
+        if entry and entry["db_id"] == id(db) \
+                and time.monotonic() - entry["ts"] < LIST_CACHE_TTL:
+            return copy.deepcopy(entry["value"]), True, None
+        try:
+            items = fetch()
+        except Exception as e:
+            quota = _log_db_error(key + " lookup", e)
+            if entry and entry["db_id"] == id(db):
+                return copy.deepcopy(entry["value"]), True, \
+                    (QUOTA_NOTICE if quota else None)
+            return [], False, (QUOTA_NOTICE if quota else None)
+        _LIST_CACHE[key] = {"value": copy.deepcopy(items),
+                            "ts": time.monotonic(), "db_id": id(db)}
+        return items, True, None
+
+
 @app.route('/market')
 def marketplace():
-    """Player marketplace listings (read-only; trading happens in Discord).
-    expire=False keeps the GET side-effect free — stale listings are hidden
-    here and refunded on the next Discord browse/buy."""
-    listings, available = [], False
-    try:
-        initialize_services()
-        if db is not None:
-            available = True
-            listings = [{**l,
-                         "emoji": market_core.SELLABLE.get(l["resource"], "📦"),
-                         "unit_price": l["price"] / max(1, l["amount"])}
-                        for l in market_core.list_active(db, expire=False)]
-    except Exception:
-        logger.exception("Marketplace lookup failed")
-        available = False
+    """Player marketplace listings (read-only; trading in Discord).
+    expire=False keeps GET side-effect free; 60s cache (quota)."""
+    initialize_services()
+    if db is None:
+        return render_template('market.html', listings=[],
+                               database_available=False)
+    listings, available, notice = _cached_list("market", lambda: [
+        {**l, "emoji": market_core.SELLABLE.get(l["resource"], "📦"),
+         "unit_price": l["price"] / max(1, l["amount"])}
+        for l in market_core.list_active(db, expire=False)])
     return render_template('market.html', listings=listings,
-                           database_available=available)
+                           database_available=available, notice=notice)
 
 
 @app.route('/auctions')
 def auctions_page():
-    """Live resource auctions (read-only; bidding happens in Discord).
-    settle=False keeps the GET side-effect free — ended auctions are
-    hidden here and settled by the bot's loop / next Discord browse."""
-    auctions, available = [], False
-    try:
-        initialize_services()
-        if db is not None:
-            available = True
-            auctions = [{**a,
-                         "emoji": market_core.SELLABLE.get(a["resource"],
-                                                           "📦")}
-                        for a in auction_core.list_active(db,
-                                                          settle=False)]
-    except Exception:
-        logger.exception("Auctions lookup failed")
-        available = False
+    """Live auctions (read-only; bidding in Discord). settle=False
+    keeps GET side-effect free; 60s cache (quota)."""
+    initialize_services()
+    if db is None:
+        return render_template('auctions.html', auctions=[],
+                               database_available=False)
+    auctions, available, notice = _cached_list("auctions", lambda: [
+        {**a, "emoji": market_core.SELLABLE.get(a["resource"], "📦")}
+        for a in auction_core.list_active(db, settle=False)])
     return render_template('auctions.html', auctions=auctions,
-                           database_available=available)
+                           database_available=available, notice=notice)
 
 
 @app.route('/api/ownership')
@@ -565,123 +702,141 @@ def api_leaderboard(category):
         leaderboard = get_leaderboard_by_category(category, 20)
         return jsonify(leaderboard)
     except Exception as e:
-        logger.exception(f"Error getting leaderboard for {category}: {e}")
+        _log_db_error("api leaderboard", e)
         return jsonify([])
 
 
 @app.route('/health')
 def health_check():
-    """Health check endpoint for deployment monitoring"""
+    """Health for deployment monitoring. Always 200 (Render must not
+    kill the service over quota); status/database/bot fields are
+    honest: degraded + quota_exceeded while the breaker is open."""
     initialize_services()
-    db_status = "connected" if db is not None else "disconnected"
-    civ_manager_status = "initialized" if civ_manager is not None else "uninitialized"
-
+    quota = _quota_open()
+    if db is None:
+        db_status = "disconnected"
+    elif quota:
+        db_status = "quota_exceeded"
+    else:
+        db_status = "connected"
+    bot_connected = BOT_STATE.get("connected")
+    bot_status = ("connected" if bot_connected else
+                  "disconnected" if bot_connected is False else "unknown")
+    degraded = db is None or quota or bot_connected is False
     return jsonify({
-        "status": "healthy",
-        "timestamp": datetime.utcnow().isoformat(),
+        "status": "degraded" if degraded else "healthy",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "service": "warbot-dashboard",
         "database": db_status,
-        "civilization_manager": civ_manager_status
+        "civilization_manager": "initialized" if civ_manager is not None
+                                else "uninitialized",
+        "bot": bot_status,
+        "quota_breaker_open": quota,
+        "quota_retry_after_seconds": round(_breaker().remaining_seconds())
+                                     if quota and _breaker() else 0,
     }), 200
 
 
 def get_dashboard_stats():
-    """Get overall dashboard statistics using Firestore (30s cache)."""
+    """Dashboard statistics (5-min cache, single-flight, stale on
+    quota/error — never re-query per hit, never fake-empty)."""
     now = time.monotonic()
     if (_STATS_CACHE["value"] is not None
             and now - _STATS_CACHE["ts"] < STATS_CACHE_TTL):
         return copy.deepcopy(_STATS_CACHE["value"])
-    stats = _compute_dashboard_stats()
-    if stats.get("total_civilizations") or _STATS_CACHE["value"] is None:
-        _STATS_CACHE.update(value=copy.deepcopy(stats), ts=now)
-    return stats
-
-
-def _compute_dashboard_stats():
-    try:
-        if db is None:
-            initialize_services()
-        civilizations = db.get_all_civilizations()
-
-        if not civilizations:
-            logger.info("No civilizations found in database - returning empty stats")
+    if _quota_open():
+        return copy.deepcopy(_STATS_CACHE["value"]) \
+            if _STATS_CACHE["value"] is not None else get_empty_stats()
+    with _STATS_LOCK:
+        now = time.monotonic()
+        if (_STATS_CACHE["value"] is not None
+                and now - _STATS_CACHE["ts"] < STATS_CACHE_TTL):
+            return copy.deepcopy(_STATS_CACHE["value"])
+        try:
+            stats = _compute_dashboard_stats()
+        except Exception as e:
+            _log_db_error("dashboard stats", e)
+            if _STATS_CACHE["value"] is not None:
+                return copy.deepcopy(_STATS_CACHE["value"])
             return get_empty_stats()
+        if stats.get("total_civilizations") or _STATS_CACHE["value"] is None:
+            _STATS_CACHE.update(value=copy.deepcopy(stats), ts=now)
+        return stats
 
-        # Calculate totals
-        total_population = sum(civ['population']['citizens'] for civ in civilizations if 'population' in civ)
-        total_resources = sum(
-            sum(civ['resources'].values()) for civ in civilizations if 'resources' in civ
-        )
 
-        # Get active wars from Firestore
-        wars = db.get_wars(status="ongoing")
-        active_wars = len(wars)
-
-        # Get total alliances
-        alliances_ref = db.client.collection("alliances")
-        docs = alliances_ref.stream()
-        total_alliances = sum(1 for _ in docs)
-
-        # Get recent events count (last 24 hours)
-        yesterday = datetime.now(timezone.utc) - timedelta(days=1)
-        events = db.get_recent_events(limit=1000)  # get many and filter by timestamp
-        recent_events = 0
-        for ev in events:
-            ts = ev.get('timestamp')
-            if ts:
-                try:
-                    if isinstance(ts, str):
-                        ts = datetime.fromisoformat(ts.replace('Z', '+00:00'))
-                    if ts.tzinfo is None:
-                        ts = ts.replace(tzinfo=timezone.utc)
-                    if ts >= yesterday:
-                        recent_events += 1
-                except:
-                    pass
-
-        # Calculate average happiness
-        happiness_values = [civ['population']['happiness'] for civ in civilizations if 'population' in civ and 'happiness' in civ['population']]
-        avg_happiness = sum(happiness_values) / len(happiness_values) if happiness_values else 0
-
-        # Get ideology distribution
-        ideology_count = {}
-        for civ in civilizations:
-            ideology = civ.get('ideology', 'None')
-            if ideology is None:
-                ideology = "None"
-            ideology_count[ideology] = ideology_count.get(ideology, 0) + 1
-
-        return {
-            "total_civilizations": len(civilizations),
-            "total_population": total_population,
-            "total_resources": total_resources,
-            "active_wars": active_wars,
-            "total_alliances": total_alliances,
-            "recent_events": recent_events,
-            "average_happiness": round(avg_happiness, 1),
-            "ideology_distribution": ideology_count
-        }
-
-    except Exception as e:
-        logger.exception(f"Error calculating dashboard stats: {e}")
+def _compute_dashboard_stats(civilizations=None, wars=None,
+                             alliance_count=None, raw_events=None):
+    """Stats from shared fetches when given (homepage bundle), else
+    fetch (stale civ snapshot; events capped at 200 reads — the 24h
+    count saturates at 200 instead of streaming up to 1000 docs)."""
+    if db is None:
+        initialize_services()
+    if civilizations is None:
+        civilizations = db.get_all_civilizations(max_stale_age=300)
+    if not civilizations:
         return get_empty_stats()
+    total_population = sum(civ['population']['citizens'] for civ in civilizations if 'population' in civ)
+    total_resources = sum(
+        sum(civ['resources'].values()) for civ in civilizations if 'resources' in civ
+    )
+    if wars is None:
+        wars = db.get_wars(status="ongoing", resolve_names=False)
+    if alliance_count is None:
+        alliance_count = sum(1 for _ in
+                             db.client.collection("alliances").stream())
+    yesterday = datetime.now(timezone.utc) - timedelta(days=1)
+    if raw_events is None:
+        raw_events = db.get_recent_events(
+            limit=200, resolve_names=False, since=yesterday.isoformat())
+    recent_events = 0
+    for ev in raw_events:
+        ts = ev.get('timestamp')
+        if ts:
+            try:
+                if isinstance(ts, str):
+                    ts = datetime.fromisoformat(ts.replace('Z', '+00:00'))
+                if ts.tzinfo is None:
+                    ts = ts.replace(tzinfo=timezone.utc)
+                if ts >= yesterday:
+                    recent_events += 1
+            except Exception:
+                pass
+    happiness_values = [civ['population']['happiness'] for civ in civilizations if 'population' in civ and 'happiness' in civ['population']]
+    avg_happiness = sum(happiness_values) / len(happiness_values) if happiness_values else 0
+    ideology_count = {}
+    for civ in civilizations:
+        ideology = civ.get('ideology', 'None') or 'None'
+        ideology_count[ideology] = ideology_count.get(ideology, 0) + 1
+    return {
+        "total_civilizations": len(civilizations),
+        "total_population": total_population,
+        "total_resources": total_resources,
+        "active_wars": len(wars),
+        "total_alliances": alliance_count,
+        "recent_events": recent_events,
+        "average_happiness": round(avg_happiness, 1),
+        "ideology_distribution": ideology_count
+    }
 
 
-def get_top_civilizations(limit=10):
+def get_top_civilizations(limit=10, civilizations=None):
     """Get top civilizations by power score"""
     try:
         if db is None:
             initialize_services()
-        civilizations = db.get_all_civilizations()
+        if civilizations is None:
+            civilizations = db.get_all_civilizations(max_stale_age=300)
 
         if not civilizations:
             logger.info("No civilizations found for leaderboard")
             return []
 
-        # Calculate power scores and sort
+        # Bulk power assembly (one prestige stream); per-civ
+        # get_civilization_power cost 2 doc reads per civ here.
+        powers = civ_manager.get_powers_for_civs(civilizations)
         civ_scores = []
         for civ in civilizations:
-            power_score = civ_manager.get_civilization_power(civ['user_id'])
+            power_score = powers.get(str(civ['user_id']), (0, 0))[0]
             rank, rank_emoji = get_civilization_rank(power_score)
             happiness_status, happiness_emoji = get_happiness_status(civ['population']['happiness'])
 
@@ -711,42 +866,43 @@ def get_top_civilizations(limit=10):
         return civ_scores[:limit]
 
     except Exception as e:
-        logger.exception(f"Error getting top civilizations: {e}")
+        _log_db_error("dashboard top civilizations", e)
         return []
 
 
-def get_recent_events(limit=20):
-    """Get recent events with formatting using Firestore"""
+def _format_events(events):
+    formatted = []
+    for event in events:
+        formatted.append({
+            "title": event['title'],
+            "description": event['description'],
+            "event_type": event['event_type'],
+            "event_icon": get_event_icon(event['event_type']),
+            "civilization": event.get('civ_name', 'Global'),
+            "timestamp": event['timestamp'],
+            "time_ago": get_time_ago(parse_timestamp(event.get('timestamp'))),
+            "effects": event.get('effects', {})
+        })
+    return formatted
+
+
+def get_recent_events(limit=20, civilizations=None):
+    """Recent events formatted; author names from the civ snapshot."""
     try:
         if db is None:
             initialize_services()
-        events = db.get_recent_events(limit)
-
-        if not events:
-            logger.info("No events found in database")
-            return []
-
-        formatted_events = []
+        events = db.get_recent_events(limit, resolve_names=False)
+        if civilizations is None:
+            civilizations = db.get_all_civilizations(max_stale_age=300)
+        name_by_id = {str(c.get("user_id")): c.get("name")
+                      for c in civilizations if c.get("user_id")}
         for event in events:
-            timestamp = parse_timestamp(event.get('timestamp'))
-            time_ago = get_time_ago(timestamp)
-            event_icon = get_event_icon(event['event_type'])
-
-            formatted_events.append({
-                "title": event['title'],
-                "description": event['description'],
-                "event_type": event['event_type'],
-                "event_icon": event_icon,
-                "civilization": event.get('civ_name', 'Global'),
-                "timestamp": event['timestamp'],
-                "time_ago": time_ago,
-                "effects": event.get('effects', {})
-            })
-
-        return formatted_events
-
+            uid = event.get("user_id")
+            event["civ_name"] = (name_by_id.get(str(uid)) or "Unknown") \
+                if uid else "System"
+        return _format_events(events)
     except Exception as e:
-        logger.exception(f"Error getting recent events: {e}")
+        _log_db_error("dashboard recent events", e)
         return []
 
 
@@ -768,46 +924,40 @@ def parse_timestamp(value):
         return datetime.now()
 
 
-def get_alliance_info():
-    """Get alliance information using Firestore"""
+def _alliance_info_from(civilizations, wars, alliance_docs):
+    name_by_id = {str(c.get("user_id")): c.get("name")
+                  for c in civilizations if c.get("user_id")}
+    alliances = []
+    for data in alliance_docs:
+        members = data.get("members", [])
+        alliances.append({
+            "name": data.get('name', 'Unknown'),
+            "leader_id": data.get('leader_id', ''),
+            "member_count": len(members),
+            "member_names": [name_by_id[str(m)] for m in members
+                             if name_by_id.get(str(m))],
+            "created_at": data.get('created_at', ''),
+            "active_wars": sum(
+                1 for war in wars
+                if war.get("attacker_id") in members
+                or war.get("defender_id") in members),
+        })
+    return alliances
+
+
+def get_alliance_info(civilizations=None):
+    """Alliance information (quota errors log once, no traceback spam)."""
     try:
         if db is None:
             initialize_services()
-        alliances_ref = db.client.collection("alliances")
-        docs = alliances_ref.stream()
-        alliances = []
-
-        for doc in docs:
-            data = doc.to_dict()
-            members = data.get("members", [])
-            member_names = []
-            for member_id in members:
-                civ = civ_manager.get_civilization(member_id)
-                if civ:
-                    member_names.append(civ['name'])
-
-            # Count active wars for this alliance (any member in war)
-            active_wars = 0
-            wars = db.get_wars(status="ongoing")
-            for war in wars:
-                a = war.get("attacker_id")
-                d = war.get("defender_id")
-                if a in members or d in members:
-                    active_wars += 1
-
-            alliances.append({
-                "name": data.get('name', 'Unknown'),
-                "leader_id": data.get('leader_id', ''),
-                "member_count": len(members),
-                "member_names": member_names,
-                "created_at": data.get('created_at', ''),
-                "active_wars": active_wars
-            })
-
-        return alliances
-
+        if civilizations is None:
+            civilizations = db.get_all_civilizations(max_stale_age=300)
+        wars = db.get_wars(status="ongoing", resolve_names=False)
+        docs = [doc.to_dict() or {} for doc in
+                db.client.collection("alliances").stream()]
+        return _alliance_info_from(civilizations, wars, docs)
     except Exception as e:
-        logger.exception(f"Error getting alliance info: {e}")
+        _log_db_error("dashboard alliance info", e)
         return []
 
 
@@ -816,12 +966,14 @@ def get_leaderboard_by_category(category, limit=20):
     try:
         if db is None:
             initialize_services()
-        civilizations = db.get_all_civilizations()
+        civilizations = db.get_all_civilizations(max_stale_age=300)
 
         if not civilizations:
             logger.info("No civilizations found for leaderboard")
             return []
 
+        powers = (civ_manager.get_powers_for_civs(civilizations)
+                  if category == 'power' else {})
         leaderboard = []
         for civ in civilizations:
             ideology = civ.get('ideology', 'None')
@@ -835,7 +987,7 @@ def get_leaderboard_by_category(category, limit=20):
             }
 
             if category == 'power':
-                entry['value'] = civ_manager.get_civilization_power(civ['user_id'])
+                entry['value'] = powers.get(str(civ['user_id']), (0, 0))[0]
                 entry['display'] = format_number(entry['value'])
             elif category == 'population':
                 entry['value'] = civ['population']['citizens']
@@ -856,18 +1008,20 @@ def get_leaderboard_by_category(category, limit=20):
         return leaderboard[:limit]
 
     except Exception as e:
-        logger.exception(f"Error getting {category} leaderboard: {e}")
+        _log_db_error("dashboard leaderboard", e)
         return []
 
 
 def get_time_ago(timestamp):
     """Get human-readable time ago string"""
-    now = datetime.now()
+    now = datetime.now(timezone.utc)
     if isinstance(timestamp, str):
         try:
             timestamp = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
-        except:
+        except Exception:
             return "Unknown"
+    if timestamp.tzinfo is None:  # legacy naive-UTC stored strings
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
 
     diff = now - timestamp
 
@@ -923,22 +1077,13 @@ def get_empty_stats():
 # Error handlers
 @app.errorhandler(404)
 def not_found(error):
-    return render_template('index.html',
-                           stats=get_empty_stats(),
-                           top_civs=[],
-                           recent_events=[],
-                           alliances=[],
-                           error="Page not found"), 404
+    return render_template('404.html'), 404
 
 
 @app.errorhandler(500)
 def internal_error(error):
-    return render_template('index.html',
-                           stats=get_empty_stats(),
-                           top_civs=[],
-                           recent_events=[],
-                           alliances=[],
-                           error="Internal server error"), 500
+    return render_template('404.html',
+                           message="Something went wrong on our side."), 500
 
 
 if __name__ == '__main__':

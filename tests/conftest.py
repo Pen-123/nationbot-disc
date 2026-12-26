@@ -52,6 +52,9 @@ class FakeDocRef:
         return self.client.data.setdefault(self.collection_name, {})
 
     def get(self, transaction=None):
+        # doc_reads counts single-doc reads separately from `reads`
+        # (stream calls) so perf tests can assert per-civ read counts.
+        self.client.doc_reads += 1
         return FakeSnapshot(self, self._store.get(self.id))
 
     def set(self, data, merge=False):
@@ -84,18 +87,27 @@ class FakeDocRef:
 
 
 class FakeQuery:
-    def __init__(self, client, collection, filters=(), limit_n=None):
+    def __init__(self, client, collection, filters=(), limit_n=None,
+                 order=None):
         self.client = client
         self.collection_name = collection
         self.filters = filters
         self.limit_n = limit_n
+        self.order = order  # (field, descending)
 
     def where(self, field, op, value):
         return FakeQuery(self.client, self.collection_name,
-                         self.filters + ((field, op, value),), self.limit_n)
+                         self.filters + ((field, op, value),), self.limit_n,
+                         self.order)
 
     def limit(self, n):
-        return FakeQuery(self.client, self.collection_name, self.filters, n)
+        return FakeQuery(self.client, self.collection_name, self.filters, n,
+                         self.order)
+
+    def order_by(self, field, direction=None):
+        descending = str(direction).upper().endswith("DESCENDING")
+        return FakeQuery(self.client, self.collection_name, self.filters,
+                         self.limit_n, (field, descending))
 
     def stream(self):
         self.client.reads += 1
@@ -109,11 +121,27 @@ class FakeQuery:
                     ok = False
                 elif op == "array_contains" and value not in (actual or []):
                     ok = False
+                elif op in (">=", "<=", ">", "<"):
+                    if actual is None:
+                        ok = False
+                    elif op == ">=" and not actual >= value:
+                        ok = False
+                    elif op == "<=" and not actual <= value:
+                        ok = False
+                    elif op == ">" and not actual > value:
+                        ok = False
+                    elif op == "<" and not actual < value:
+                        ok = False
             if ok:
                 ref = FakeDocRef(self.client, self.collection_name, doc_id)
                 docs.append(FakeSnapshot(ref, data))
+        if self.order is not None:
+            field, descending = self.order
+            docs.sort(key=lambda d: str((d.to_dict() or {}).get(field) or ""),
+                      reverse=descending)
         if self.limit_n is not None:
             docs = docs[:self.limit_n]
+        self.client.stream_docs += len(docs)
         return iter(docs)
 
 
@@ -166,7 +194,9 @@ class FakeTransaction:
 class FakeFirestoreClient:
     def __init__(self):
         self.data = {}
-        self.reads = 0
+        self.reads = 0       # stream() calls
+        self.doc_reads = 0   # single-doc get() calls
+        self.stream_docs = 0  # documents returned by streams
         self.writes = 0
         self._ids = itertools.count(1)
 

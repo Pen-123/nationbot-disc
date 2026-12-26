@@ -21,8 +21,10 @@ a.owner:hover{border-color:#3d5a80}
 .swatch{flex:0 0 auto;width:18px;height:18px;border-radius:5px;border:1px solid rgba(255,255,255,.35)}
 .owner .count{margin-left:auto;color:#91a4bd;font-size:13px}
 </style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏛️%3C/text%3E%3C/svg%3E">
 </head>
 <body><main>
+{% include "_nav.html" %}
 <h1>🌍 World Map</h1>
 <p class="muted">Countries coloured by their owning civilization. Click an owned country to open its overview.</p>
 {% if not database_available %}

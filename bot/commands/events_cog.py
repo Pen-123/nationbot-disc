@@ -7,11 +7,10 @@ register EventsCog in main.py alongside QuestsCog/AchievementsCog.
 """
 import asyncio
 import logging
-from datetime import datetime, timezone
 
-import discord
 from discord.ext import commands
 
+from bot.utils import parse_iso_utc, utcnow
 from bot.events import (
     CHOICE_EVENT_TIMEOUT_SECONDS,
     ChoiceEventView,
@@ -66,9 +65,12 @@ class EventsCog(commands.Cog):
                            "Use `.start <name>`")
             return
         if status == "cooldown":
+            ready_ts = int(utcnow().timestamp()
+                           + result['cooldown_remaining_seconds'])
             await ctx.send(
                 prefix + "📰 Nothing is happening right now. Next event "
-                f"in about **{_cooldown_text(result['cooldown_remaining_seconds'])}**.")
+                f"in about **{_cooldown_text(result['cooldown_remaining_seconds'])}** "
+                f"(<t:{ready_ts}:R>).")
             return
 
         # offered or resumed: present buttons with the time left.
@@ -77,8 +79,10 @@ class EventsCog(commands.Cog):
         expires_at = result.get("expires_at")
         if expires_at:
             try:
-                remaining = (datetime.fromisoformat(expires_at)
-                             - datetime.now(timezone.utc)).total_seconds()
+                parsed_expiry = parse_iso_utc(expires_at)
+                if parsed_expiry is None:
+                    raise ValueError("unparsable expires_at")
+                remaining = (parsed_expiry - utcnow()).total_seconds()
                 timeout = max(10, min(CHOICE_EVENT_TIMEOUT_SECONDS,
                                       int(remaining)))
             except ValueError:

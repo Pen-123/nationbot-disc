@@ -34,7 +34,7 @@ from datetime import timedelta
 
 from bot.market import (MAX_AMOUNT, MAX_TOTAL_PRICE, MAX_UNIT_PRICE,
                         MIN_AMOUNT, MIN_TOTAL_PRICE, MIN_UNIT_PRICE,
-                        SELLABLE, _TxnReads, _iso, _now, _num, _parse_iso,
+                        _TxnReads, _iso, _now, _num, _parse_iso,
                         normalize_resource, tax_for)
 
 COLLECTION = "auctions"
@@ -486,12 +486,14 @@ def _active_docs(db):
     return docs
 
 
-def settle_expired(db, now=None, limit=50):
+def settle_expired(db, now=None, limit=50, docs=None):
     """Settle up to ``limit`` ended auctions (one txn each). Returns the
-    settlement results that actually settled (sold/unsold)."""
+    settlement results that actually settled (sold/unsold). docs:
+    optional pre-fetched _active_docs list so list_active/list_mine
+    stream the collection once, not twice."""
     now = _now(now)
     settled = []
-    for auction in _active_docs(db):
+    for auction in (_active_docs(db) if docs is None else docs):
         if len(settled) >= limit:
             break
         if is_ended(auction, now):
@@ -501,14 +503,39 @@ def settle_expired(db, now=None, limit=50):
     return settled
 
 
+def settle_sweep(db, now=None, limit=50):
+    """One active-docs stream: settle ended, return (settled, next_end).
+
+    next_end is the earliest ends_at among still-active auctions (ISO
+    str) or None. The cog's loop caches it and does ZERO queries until
+    then (capped recheck), instead of streaming active auctions every
+    60s forever — 1440 queries/day even with no auctions at all.
+    """
+    now = _now(now)
+    docs = _active_docs(db)
+    settled = settle_expired(db, now=now, limit=limit, docs=docs)
+    settled_ids = {r.get("auction_id") or r.get("id") for r in settled}
+    remaining = [a for a in docs
+                 if a.get("id") not in settled_ids and not is_ended(a, now)]
+    # Ended-but-over-limit auctions still need a prompt re-sweep.
+    overdue = [a for a in docs if is_ended(a, now)
+               and a.get("id") not in settled_ids]
+    if overdue:
+        return settled, now.isoformat()
+    next_end = min((a.get("ends_at") for a in remaining
+                    if a.get("ends_at")), default=None)
+    return settled, next_end
+
+
 def list_active(db, now=None, settle=True):
     """Active auctions, ending soonest first. settle=True (Discord)
     lazy-settles ended ones first; settle=False (dashboard GET) is
     read-only and hides ended ones."""
     now = _now(now)
+    docs = _active_docs(db)
     if settle:
-        settle_expired(db, now=now)
-    auctions = [a for a in _active_docs(db) if not is_ended(a, now)]
+        settle_expired(db, now=now, docs=docs)
+    auctions = [a for a in docs if not is_ended(a, now)]
     auctions.sort(key=lambda a: (a.get("ends_at", ""),
                                  a.get("created_at", "")))
     return auctions
@@ -517,10 +544,11 @@ def list_active(db, now=None, settle=True):
 def list_mine(db, user_id, now=None, settle=True):
     """{"selling": [...], "winning": [...]} for one player."""
     now = _now(now)
+    docs = _active_docs(db)
     if settle:
-        settle_expired(db, now=now)
+        settle_expired(db, now=now, docs=docs)
     user_id = str(user_id)
-    active = [a for a in _active_docs(db) if not is_ended(a, now)]
+    active = [a for a in docs if not is_ended(a, now)]
     active.sort(key=lambda a: a.get("ends_at", ""))
     return {
         "selling": [a for a in active

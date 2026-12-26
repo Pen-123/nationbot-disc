@@ -9,7 +9,7 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 
-from bot.utils import create_embed, format_number, get_territory_modifier
+from bot.utils import format_number
 from bot import config
 
 logger = logging.getLogger(__name__)

@@ -4,10 +4,11 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 import logging
-from datetime import datetime, timedelta, timezone
-from typing import Optional, List, Dict, Any
+from datetime import timedelta
+from typing import Optional, List, Any
 
 from bot import config
+from bot.utils import iso_utc, parse_iso_utc, utcnow
 from bot.views import ProposalView
 
 logger = logging.getLogger(__name__)
@@ -63,16 +64,16 @@ class DiplomacyCommands(commands.Cog):
         last_used = self.db.get_command_cooldown(user_id, command_name)
         if last_used:
             cooldown_end = last_used + timedelta(minutes=minutes)
-            if datetime.utcnow() < cooldown_end:
-                remaining = cooldown_end - datetime.utcnow()
+            if utcnow() < cooldown_end:
+                remaining = cooldown_end - utcnow()
                 mins = int(remaining.total_seconds() // 60)
                 secs = int(remaining.total_seconds() % 60)
                 return False, f"⏳ Please wait {mins}m {secs}s before using this command again!"
-        self.db.set_command_cooldown(user_id, command_name, datetime.utcnow())
+        self.db.set_command_cooldown(user_id, command_name, utcnow())
         return True, None
 
     def _check_war(self, a_id: str, b_id: str) -> bool:
-        for war in self.db.get_wars(status="ongoing"):
+        for war in self.db.get_wars(status="ongoing", resolve_names=False):
             a = war.get("attacker_id")
             d = war.get("defender_id")
             if (a == a_id and d == b_id) or (a == b_id and d == a_id):
@@ -149,8 +150,8 @@ class DiplomacyCommands(commands.Cog):
             "proposer_id": user_id,
             "target_id": target_id,
             "alliance_name": alliance_name,
-            "expires": (datetime.utcnow() + timedelta(minutes=30)).isoformat(),
-            "created_at": datetime.utcnow().isoformat(),
+            "expires": iso_utc(utcnow() + timedelta(minutes=30)),
+            "created_at": iso_utc(),
         }))
         embed = discord.Embed(title="🤝 Alliance Proposal Received!",
                               description=f"From **{civ['name']}** (led by {ctx.author.name})",
@@ -330,8 +331,8 @@ class DiplomacyCommands(commands.Cog):
             "proposer_id": user_id, "target_id": target_id,
             "offer_resource": offer_resource, "offer_amount": offer_amount,
             "request_resource": request_resource, "request_amount": request_amount,
-            "expires": (datetime.utcnow() + timedelta(minutes=30)).isoformat(),
-            "created_at": datetime.utcnow().isoformat(),
+            "expires": iso_utc(utcnow() + timedelta(minutes=30)),
+            "created_at": iso_utc(),
         }))
         icons = {"gold": "🪙", "food": "🌾", "wood": "🪵", "stone": "🪨"}
         embed = discord.Embed(title="💰 Trade Proposal",
@@ -452,7 +453,7 @@ class DiplomacyCommands(commands.Cog):
             proposer_civ = (await self.bot.aciv.get_civilization(proposal["proposer_id"]))
             if proposer_civ:
                 exp_raw = proposal.get("expires")
-                exp_dt = datetime.fromisoformat(exp_raw) if isinstance(exp_raw, str) else exp_raw
+                exp_dt = parse_iso_utc(exp_raw)
                 exp_ts = int(exp_dt.timestamp()) if exp_dt else 0
                 alliance_proposals.append(
                     f"**ID**: {proposal['id']} — from **{proposer_civ['name']}**\n"
@@ -466,7 +467,7 @@ class DiplomacyCommands(commands.Cog):
             proposer_civ = (await self.bot.aciv.get_civilization(trade["proposer_id"]))
             if proposer_civ:
                 exp_raw = trade.get("expires")
-                exp_dt = datetime.fromisoformat(exp_raw) if isinstance(exp_raw, str) else exp_raw
+                exp_dt = parse_iso_utc(exp_raw)
                 exp_ts = int(exp_dt.timestamp()) if exp_dt else 0
                 trade_proposals.append(
                     f"**ID**: {trade['id']} — from **{proposer_civ['name']}**\n"
@@ -485,8 +486,8 @@ class DiplomacyCommands(commands.Cog):
             exp_ts = 0
             if exp_iso:
                 try:
-                    exp_dt = datetime.fromisoformat(exp_iso)
-                    exp_ts = int(exp_dt.timestamp())
+                    exp_dt = parse_iso_utc(exp_iso)
+                    exp_ts = int(exp_dt.timestamp()) if exp_dt else 0
                 except Exception:
                     pass
             terms_summary = self._format_terms(terms, offer_type)
@@ -503,7 +504,7 @@ class DiplomacyCommands(commands.Cog):
                 if sender_civ:
                     timestamp = m['created_at']
                     if isinstance(timestamp, str):
-                        timestamp = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+                        timestamp = parse_iso_utc(timestamp)
                     messages_list.append(
                         f"**From**: {sender_civ['name']}\n{m['message']}\n<t:{int(timestamp.timestamp())}:R>"
                     )
@@ -955,11 +956,8 @@ class DiplomacyCommands(commands.Cog):
             other_name = other_civ['name'] if other_civ else other_id[:6]
             exp_iso = cf.get("expires_at", "")
             exp_ts = 0
-            try:
-                exp_dt = datetime.fromisoformat(exp_iso)
-                exp_ts = int(exp_dt.timestamp())
-            except Exception:
-                pass
+            exp_dt = parse_iso_utc(exp_iso)
+            exp_ts = int(exp_dt.timestamp()) if exp_dt else 0
             embed.add_field(name=f"vs **{other_name}**", value=f"Expires <t:{exp_ts}:R>", inline=False)
         await self._respond(ctx, embed=embed, ephemeral=True)
 

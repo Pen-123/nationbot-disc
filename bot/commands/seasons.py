@@ -8,6 +8,7 @@ previous week from a Monday-00:00-UTC job for exact-boundary freezes
 """
 import asyncio
 import logging
+from datetime import datetime, timezone
 
 import discord
 from discord.ext import commands
@@ -31,10 +32,19 @@ def _reward_text(reward):
                      for r, amount in sorted((reward or {}).items()))
 
 
+def _week_end_ts(data):
+    try:
+        end = datetime.fromisoformat(str(data["week_end"]))
+        return int(end.replace(tzinfo=timezone.utc).timestamp())
+    except (KeyError, ValueError):
+        return 0
+
+
 def standings_embed(data, viewer_id=None):
     embed = discord.Embed(
         title=f"🏁 Season {data['week_id']} — Power Gained",
-        description=(f"{data['week_start']} → {data['week_end']} (UTC). "
+        description=(f"{data['week_start']} → {data['week_end']} (UTC), "
+                     f"ends <t:{_week_end_ts(data)}:R>. "
                      "Score is power **gained this week**, so new "
                      "civilizations compete on growth, not age. "
                      "Top 3 claim rewards with `.seasonclaim` after "

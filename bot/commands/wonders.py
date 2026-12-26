@@ -74,6 +74,8 @@ class WondersCog(commands.Cog):
                 value=(f"{wonder['description']}\n"
                        f"Cost: {cost_text(wonder)}\n{status}"),
                 inline=False)
+        embed.set_footer(text="Buffs are permanent · owned wonders "
+                              "show on .status")
         return embed
 
     # ---------- purchase (shared by command + Build button) ----------
@@ -168,7 +170,12 @@ class WondersCog(commands.Cog):
         ]] = None,
     ):
         user_id = str(ctx.author.id)
-        civ = await self.bot.adb.get_civilization(user_id)
+        # One fetch serves existence + display. Display uses the
+        # merged view so union members see shared resources/progress;
+        # ownership in the embed is the merged civ's (first member's
+        # list — see coordinator notes). This used to read the civ
+        # doc twice (adb for existence, aciv for display).
+        civ = await self.bot.aciv.get_civilization(user_id)
         if not civ:
             await ctx.send("❌ You need to start a civilization first! "
                            "Use `.start <name>`")
@@ -180,10 +187,7 @@ class WondersCog(commands.Cog):
             else:
                 await ctx.send(result)
             return
-        # Display uses the merged view so union members see shared
-        # resources/progress; ownership in the embed is the merged
-        # civ's (first member's list — see coordinator notes).
-        display_civ = await self.bot.aciv.get_civilization(user_id) or civ
+        display_civ = civ
         view = None
         if len(owned_ids(display_civ)) < len(WONDERS):
             view = WondersView(self, ctx.author.id, display_civ)

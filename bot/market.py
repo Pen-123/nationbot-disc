@@ -462,12 +462,14 @@ def _active_docs(db):
     return docs
 
 
-def expire_stale(db, now=None, limit=50):
+def expire_stale(db, now=None, limit=50, docs=None):
     """Sweep up to ``limit`` stale active listings (one txn each).
-    Returns how many were expired by this call."""
+    Returns how many were expired by this call. docs: optional
+    pre-fetched _active_docs list (list_active/list_mine pass theirs
+    so a browse streams the collection once, not twice)."""
     now = _now(now)
     expired = 0
-    for listing in _active_docs(db):
+    for listing in (_active_docs(db) if docs is None else docs):
         if expired >= limit:
             break
         if is_expired(listing, now):
@@ -483,9 +485,10 @@ def list_active(db, now=None, expire=True):
     refunded first; expire=False (dashboard GET) is read-only and just
     hides stale ones."""
     now = _now(now)
+    docs = _active_docs(db)
     if expire:
-        expire_stale(db, now=now)
-    listings = [l for l in _active_docs(db) if not is_expired(l, now)]
+        expire_stale(db, now=now, docs=docs)
+    listings = [l for l in docs if not is_expired(l, now)]
     listings.sort(key=lambda l: (
         l.get("resource", ""),
         _num(l.get("price")) / max(1, _num(l.get("amount"))),
@@ -495,9 +498,10 @@ def list_active(db, now=None, expire=True):
 
 def list_mine(db, seller_id, now=None, expire=True):
     now = _now(now)
+    docs = _active_docs(db)
     if expire:
-        expire_stale(db, now=now)
-    return [l for l in _active_docs(db)
+        expire_stale(db, now=now, docs=docs)
+    return [l for l in docs
             if str(l.get("seller_id")) == str(seller_id)
             and not is_expired(l, now)]
 

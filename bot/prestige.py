@@ -126,6 +126,27 @@ def get_prestige(db, user_id):
             "last_prestige_at": data.get("last_prestige_at")}
 
 
+def get_all_prestige_points(db):
+    """{user_id: points} for every prestige doc, in ONE collection
+    stream. Leaderboard/dashboard power assembly used to read one
+    prestige doc per civ (twice, on the leaderboard); this replaces
+    N doc reads with a single bulk read. {}-safe, never raises —
+    on failure every civ counts as 0 points, matching get_prestige's
+    per-doc fallback."""
+    points = {}
+    try:
+        for doc in db.client.collection(COLLECTION).stream():
+            data = doc.to_dict() or {}
+            try:
+                points[str(doc.id)] = int(data.get("points") or 0)
+            except (TypeError, ValueError):
+                points[str(doc.id)] = 0
+    except Exception:
+        logger.exception("get_all_prestige_points failed")
+        return {}
+    return points
+
+
 def prestige_pct_for(db, user_id):
     """Sync helper for buff hooks (power calc / gather). One doc read;
     callers that already hold the prestige doc should use prestige_pct."""

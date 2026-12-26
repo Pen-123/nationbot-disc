@@ -42,6 +42,7 @@ LON_MIN, LON_MAX = -180.0, 180.0
 LAT_MIN, LAT_MAX = -60.0, 85.0
 
 _polygons = None
+_projected = None  # [(name, [(points, tiny_centroid_or_None), ...])]
 _polygons_lock = threading.Lock()
 
 
@@ -64,6 +65,40 @@ def _load_polygons():
 
 def map_data_available() -> bool:
     return bool(_load_polygons())
+
+
+def _load_projected():
+    """Polygons pre-projected to pixel points, computed once.
+
+    render_map_png used to re-project all ~9k lon/lat points (and
+    recompute each ring's bbox for the tiny-country dot) on every
+    render. The projection is a pure function of the committed
+    data file, so it is cached alongside it: each ring becomes
+    (points, centroid) where centroid is set only for rings too
+    small to see (<3px both ways), matching the old dot rule.
+    """
+    global _projected
+    if _projected is not None:
+        return _projected
+    countries = _load_polygons()
+    with _polygons_lock:
+        if _projected is None:
+            projected = []
+            for country in countries:
+                rings = []
+                for ring in country["polygons"]:
+                    points = [_project(lon, lat) for lon, lat in ring]
+                    if len(points) < 3:
+                        continue
+                    xs = [pt[0] for pt in points]
+                    ys = [pt[1] for pt in points]
+                    centroid = None
+                    if max(xs) - min(xs) < 3 and max(ys) - min(ys) < 3:
+                        centroid = (sum(xs) / len(xs), sum(ys) / len(ys))
+                    rings.append((points, centroid))
+                projected.append((country["name"], rings))
+            _projected = projected
+    return _projected
 
 
 def _font(size):
@@ -97,7 +132,7 @@ def render_map_png(ownership) -> bytes:
                           "rebel_provinces": [str, ...] (optional)}}
     """
     ownership = ownership or {}
-    countries = _load_polygons()
+    countries = _load_projected()
 
     image = Image.new("RGB", (WIDTH, HEIGHT), OCEAN)
     draw = ImageDraw.Draw(image, "RGBA")
@@ -150,22 +185,17 @@ def render_map_png(ownership) -> bytes:
         key = _normalize(country_name)
         return province_owner.get(key) or province_owner.get(aliases.get(key, ""))
 
-    for country in countries:  # file is area-sorted: small countries on top
-        owner = owner_for(country["name"])
+    for name, rings in countries:  # file is area-sorted: small on top
+        owner = owner_for(name)
         if owner is None:
             fill = UNOWNED
         else:
             map_id, is_rebel = owner
             fill = _darker(colors[map_id]) if is_rebel else colors[map_id]
-        for ring in country["polygons"]:
-            points = [_project(lon, lat) for lon, lat in ring]
-            if len(points) < 3:
-                continue
+        for points, centroid in rings:
             draw.polygon(points, fill=fill, outline=BORDER, width=1)
-            xs = [p[0] for p in points]
-            ys = [p[1] for p in points]
-            if max(xs) - min(xs) < 3 and max(ys) - min(ys) < 3:
-                cx, cy = sum(xs) / len(xs), sum(ys) / len(ys)
+            if centroid is not None:
+                cx, cy = centroid
                 draw.ellipse([cx - 2, cy - 2, cx + 2, cy + 2], fill=fill, outline=BORDER)
 
     # Title
@@ -203,5 +233,7 @@ def render_map_png(ownership) -> bytes:
                       f"+{extra} more", fill=(90, 100, 115), font=font, anchor="lm")
 
     buf = BytesIO()
-    image.save(buf, format="PNG", optimize=True)
+    # No optimize=True: it cost ~190ms of the ~290ms render (measured
+    # 2026-12-26) to save ~2% of file size. Pixels are identical.
+    image.save(buf, format="PNG")
     return buf.getvalue()

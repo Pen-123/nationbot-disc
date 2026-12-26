@@ -160,7 +160,8 @@ class PaginatorView(AuthorOnlyView):
 
 
 class ProfileView(AuthorOnlyView):
-    """Button row under .status: Map / Quests / Achievements / Leaderboard.
+    """Buttons under .status: row 1 Map/Quests/Achievements/Leaderboard,
+    row 2 Wonders/Market/Auction (7 total, within Discord row limits).
 
     handlers: {key: async callable(interaction)} supplied by the cog
     that owns the profile embed, so views.py stays logic-free.
@@ -201,3 +202,21 @@ class ProfileView(AuthorOnlyView):
     async def leaderboard_button(self, interaction: discord.Interaction,
                                  button: discord.ui.Button):
         await self._run("leaderboard", interaction)
+
+    @discord.ui.button(label="Wonders", style=discord.ButtonStyle.secondary,
+                       emoji="🏛️", row=1)
+    async def wonders_button(self, interaction: discord.Interaction,
+                             button: discord.ui.Button):
+        await self._run("wonders", interaction)
+
+    @discord.ui.button(label="Market", style=discord.ButtonStyle.secondary,
+                       emoji="🛒", row=1)
+    async def market_button(self, interaction: discord.Interaction,
+                            button: discord.ui.Button):
+        await self._run("market", interaction)
+
+    @discord.ui.button(label="Auction", style=discord.ButtonStyle.secondary,
+                       emoji="🔨", row=1)
+    async def auction_button(self, interaction: discord.Interaction,
+                             button: discord.ui.Button):
+        await self._run("auction", interaction)

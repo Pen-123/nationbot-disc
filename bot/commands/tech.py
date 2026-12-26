@@ -58,6 +58,8 @@ class TechCog(commands.Cog):
                 value=f"{tech_tree.tier_line(current)}\n"
                       f"{track['blurb']}\n{nxt}",
                 inline=False)
+        embed.set_footer(text="General tech: .buytech · branch tech: "
+                              ".tech <branch> · same prices here")
         return embed
 
     async def research(self, user_id, track_id, target_level):

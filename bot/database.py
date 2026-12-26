@@ -3,14 +3,16 @@ import json
 import random
 import logging
 import threading
-from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional, Any, Tuple
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional, Any
 
 import firebase_admin
 from firebase_admin import credentials, firestore
 
 from bot import config
 from bot.cache import TTLCache
+from bot.quota import QuotaExceededError, shared_breaker
+from bot.utils import iso_utc, parse_iso_utc, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -83,16 +85,13 @@ def _init_firebase() -> bool:
 # ────────────────────────────────────────────────────────────────
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+    # Canonical stored format: naive UTC ISO (see bot.utils.iso_utc).
+    return iso_utc()
 
 def _parse_iso_to_utc(iso_string: str) -> Optional[datetime]:
-    try:
-        dt = datetime.fromisoformat(iso_string)
-        if dt.tzinfo is not None:
-            dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
-        return dt
-    except Exception:
-        return None
+    # Accepts naive (legacy, assumed UTC), aware, and "Z" forms;
+    # always returns aware UTC.
+    return parse_iso_utc(iso_string)
 
 
 # ────────────────────────────────────────────────────────────────
@@ -103,7 +102,11 @@ class Database:
     """Firestore database wrapper – complete implementation."""
 
     def __init__(self, db_path: str = "warbot.db", database_url: str = None,
-                 client=None, cache_ttl=None):
+                 client=None, cache_ttl=None, breaker=None):
+        # Quota circuit breaker: shared process-wide by default so the
+        # bot and dashboard Database instances trip the same switch;
+        # tests inject a fresh one with a fake clock.
+        self.breaker = breaker if breaker is not None else shared_breaker
         self.db_path = db_path  # kept for compatibility (exportdb etc.)
         if client is not None:
             # Injected client (tests / fakes): skip Firebase init entirely.
@@ -115,20 +118,99 @@ class Database:
             logger.info("Firestore database ready")
         if cache_ttl is None:
             try:
-                cache_ttl = float(os.getenv("BULK_CACHE_TTL", "12"))
+                cache_ttl = float(os.getenv("BULK_CACHE_TTL", "120"))
             except ValueError:
-                cache_ttl = 12.0
+                cache_ttl = 120.0
+        # 120s default (was 12s): write paths invalidate, so freshness
+        # for normal commands is unchanged; the longer TTL only bounds
+        # staleness from direct-client writes and stops loops/dashboard
+        # re-streaming whole collections (176 territory docs / N civs)
+        # every few seconds — that was blowing the 50k/day read quota.
         self._bulk_cache = TTLCache(cache_ttl)
+        self._bulk_locks = {"civilizations": threading.Lock(),
+                            "territories": threading.Lock()}
+        self._civ_write_listeners = []  # fn(user_id_or_None), see below
 
     # ---- bulk-read cache ----
+    def add_civ_write_listener(self, fn):
+        """Register fn(user_id) called after any civilization write
+        through this Database (fn(None) = all civs, e.g. full_reset).
+        CivilizationManager uses it to drop its per-civ cache entry
+        even when a cog writes via db.update_civilization directly
+        instead of through the manager. Listeners must be cheap and
+        must not call back into Database writes."""
+        self._civ_write_listeners.append(fn)
+
+    def _notify_civ_write(self, user_id=None):
+        for fn in list(self._civ_write_listeners):
+            try:
+                fn(str(user_id) if user_id is not None else None)
+            except Exception:
+                logger.exception("civ write listener failed")
+
     def invalidate_bulk_cache(self, *keys):
-        """Drop cached get_all_civilizations/get_all_territories results.
+        """Mark bulk results not-fresh (next normal read re-queries).
 
         Called by every write path in this class that touches those
-        collections. Direct client writes elsewhere in cogs bypass it,
-        but the short TTL bounds staleness there.
+        collections. The stale snapshot is retained for quota/loop
+        callers (get_all_*(max_stale_age=...)); direct client writes
+        elsewhere in cogs bypass invalidation, bounded by the TTL.
         """
         self._bulk_cache.invalidate(*keys)
+
+
+    def _bulk_read(self, key, fetch, max_stale_age=None):
+        """Single-flight bulk collection read with stale/quota serving.
+
+        - Fresh cache hit: no query.
+        - ``max_stale_age`` set (loops/dashboard): a snapshot younger
+          than that is served WITHOUT querying, even if writes have
+          invalidated freshness — this is what caps loop reads/day.
+        - Breaker open (quota): serve any stale snapshot; with none,
+          raise QuotaExceededError instead of hammering Firestore.
+        - Query raises quota error: trip breaker, serve stale if any,
+          else raise QuotaExceededError. Other errors propagate to the
+          caller's existing handling.
+        Concurrent refreshes single-flight on a per-key lock (no
+        stampede when the TTL expires under dashboard+loop load).
+        """
+        cached = self._bulk_cache.get(key)
+        if cached is not None:
+            return cached
+        if max_stale_age is not None:
+            stale = self._bulk_cache.get_stale(key, max_age=max_stale_age)
+            if stale is not None:
+                return stale
+        if self.breaker.is_open():
+            stale = self._bulk_cache.get_stale(key)
+            if stale is not None:
+                return stale
+            raise QuotaExceededError()
+        with self._bulk_locks[key]:
+            # Re-check inside the lock: another thread may have refreshed.
+            cached = self._bulk_cache.get(key)
+            if cached is not None:
+                return cached
+            if max_stale_age is not None:
+                stale = self._bulk_cache.get_stale(key, max_age=max_stale_age)
+                if stale is not None:
+                    return stale
+            if self.breaker.is_open():
+                stale = self._bulk_cache.get_stale(key)
+                if stale is not None:
+                    return stale
+                raise QuotaExceededError()
+            try:
+                result = fetch()
+            except Exception as e:
+                if self.breaker.note_error(e, f"get_all_{key}"):
+                    stale = self._bulk_cache.get_stale(key)
+                    if stale is not None:
+                        return stale
+                    raise QuotaExceededError() from e
+                raise
+            self.breaker.record_success()
+            return self._bulk_cache.set(key, result)
 
     def _run_transaction(self, fn):
         """Run fn(transaction) atomically.
@@ -167,7 +249,11 @@ class Database:
             "choice_events", "seasons", "season_results",
             "tutorial_progress", "daily_streaks", "market_listings",
             "market_sellers", "prestige", "ceasefires",
-            "auctions", "auction_sellers"
+            "auctions", "auction_sellers", "extra_economy",
+            "alliance_proposals", "trade_proposals", "military_tech",
+            "training", "borders", "player_countryballs",
+            "active_managers",
+            # "config" deliberately kept: testing-mode flags, not game data.
         ]
         try:
             for collection_name in collections:
@@ -182,6 +268,7 @@ class Database:
                     if len(docs) < 450:
                         break
             self.invalidate_bulk_cache()
+            self._notify_civ_write(None)
             logger.warning("FULL NEW-SEASON RESET completed")
             return True
         except Exception as e:
@@ -238,6 +325,7 @@ class Database:
             }
             doc_ref.set(data)
             self.invalidate_bulk_cache("civilizations")
+            self._notify_civ_write(user_id)
             self.generate_card_selection(user_id, 1)
             logger.info(f"Created civilization '{name}' for {user_id} with starting Anti-Nuke Shield")
             return True
@@ -298,6 +386,7 @@ class Database:
             batch.delete(civ_ref)
             batch.commit()
             self.invalidate_bulk_cache()
+            self._notify_civ_write(user_id)
             logger.info(f"Deleted civilization and all related data (including industrial revolution) for {user_id}")
             return True
         except Exception as e:
@@ -323,6 +412,9 @@ class Database:
             data["user_id"] = user_id
             return data
         except Exception as e:
+            if self.breaker.note_error(e, "get_civilization"):
+                # Never masquerade as "no civilization" on quota.
+                raise QuotaExceededError() from e
             logger.error(f"get_civilization error for {user_id}: {e}")
             return None
 
@@ -332,6 +424,7 @@ class Database:
             updates["last_active"] = _utc_now_iso()
             self.client.collection("civilizations").document(user_id).update(updates)
             self.invalidate_bulk_cache("civilizations")
+            self._notify_civ_write(user_id)
             return True
         except Exception as e:
             logger.error(f"update_civilization error for {user_id}: {e}")
@@ -366,6 +459,7 @@ class Database:
             result = self._run_transaction(_txn)
             if result and result[0]:
                 self.invalidate_bulk_cache("civilizations")
+                self._notify_civ_write(user_id)
             return result
         except Exception as e:
             logger.error(f"mutate_civilization error for {user_id}: {e}")
@@ -422,12 +516,23 @@ class Database:
             user_id, deltas, extra_updates=extra_updates, guard=guard,
             require_nonnegative=True)
 
+    def _invalidate_for_collection(self, collection, doc_id=None):
+        """Bulk-cache + civ-cache invalidation for generic writes.
+        Rename flows write civilizations via update_document; without
+        this the bulk cache served the old name/union for its TTL."""
+        if collection == "civilizations":
+            self.invalidate_bulk_cache("civilizations")
+            self._notify_civ_write(doc_id)
+        elif collection == "territories":
+            self.invalidate_bulk_cache("territories")
+
     # -------------------- GENERIC DOCUMENT HELPERS --------------------
     def create_document(self, collection, data):
         """Create a doc with auto id; returns the id (or None)."""
         try:
             ref = self.client.collection(collection).document()
             ref.set(data)
+            self._invalidate_for_collection(collection, ref.id)
             return ref.id
         except Exception as e:
             logger.error(f"create_document {collection} error: {e}")
@@ -436,6 +541,7 @@ class Database:
     def update_document(self, collection, doc_id, updates):
         try:
             self.client.collection(collection).document(str(doc_id)).update(updates)
+            self._invalidate_for_collection(collection, doc_id)
             return True
         except Exception as e:
             logger.error(f"update_document {collection}/{doc_id} error: {e}")
@@ -444,6 +550,7 @@ class Database:
     def delete_document(self, collection, doc_id):
         try:
             self.client.collection(collection).document(str(doc_id)).delete()
+            self._invalidate_for_collection(collection, doc_id)
             return True
         except Exception as e:
             logger.error(f"delete_document {collection}/{doc_id} error: {e}")
@@ -565,6 +672,9 @@ class Database:
             ok = self._run_transaction(_txn)
             if ok:
                 self.invalidate_bulk_cache()
+                self._notify_civ_write(victor_id)
+                if loser_id:
+                    self._notify_civ_write(loser_id)
                 logger.info(f"Territory '{territory_name}': {loser_id or 'unowned'} → {victor_id}")
             return bool(ok)
         except Exception as e:
@@ -581,14 +691,12 @@ class Database:
             return doc.to_dict().get("owner_id")
         return None
 
-    def get_all_territories(self) -> Dict[str, Any]:
-        cached = self._bulk_cache.get("territories")
-        if cached is not None:
-            return cached
-        result = {}
-        for doc in self.client.collection("territories").stream():
-            result[doc.id] = doc.to_dict()
-        return self._bulk_cache.set("territories", result)
+    def get_all_territories(self, max_stale_age=None) -> Dict[str, Any]:
+        def _fetch():
+            return {doc.id: doc.to_dict() for doc in
+                    self.client.collection("territories").stream()}
+        return self._bulk_read("territories", _fetch,
+                               max_stale_age=max_stale_age)
 
     # -------------------- NAVY --------------------
     def get_navy(self, user_id: str) -> Dict[str, int]:
@@ -743,7 +851,7 @@ class Database:
 
     def set_command_cooldown(self, user_id: str, command: str, timestamp: datetime = None) -> bool:
         try:
-            ts = (timestamp or datetime.now(timezone.utc)).replace(tzinfo=None).isoformat()
+            ts = iso_utc(timestamp) if timestamp else iso_utc()
             self.client.collection("civilizations").document(user_id) \
                 .collection("cooldowns").document(command) \
                 .set({"last_used_at": ts})
@@ -751,6 +859,79 @@ class Database:
         except Exception as e:
             logger.error(f"set_command_cooldown error: {e}")
             return False
+
+    # -------------------- EXTRA ECONOMY INVENTORY/PRODUCTS --------------------
+    # ExtraEconomy cog calls these; they never existed, so its
+    # hasattr-guarded fallbacks silently dropped every purchase/product.
+    # Stored per-user in the additive "extra_economy" collection.
+    def get_inventory(self, user_id: str) -> List[str]:
+        try:
+            doc = self.client.collection("extra_economy").document(
+                str(user_id)).get()
+            if doc.exists:
+                return list((doc.to_dict() or {}).get("inventory") or [])
+        except Exception as e:
+            logger.error(f"get_inventory error: {e}")
+        return []
+
+    def update_inventory(self, user_id: str, items: List[str]) -> bool:
+        try:
+            self.client.collection("extra_economy").document(
+                str(user_id)).set(
+                    {"inventory": list(items or []),
+                     "updated_at": _utc_now_iso()}, merge=True)
+            return True
+        except Exception as e:
+            logger.error(f"update_inventory error: {e}")
+            return False
+
+    def get_products(self, user_id: str) -> Dict[str, Any]:
+        try:
+            doc = self.client.collection("extra_economy").document(
+                str(user_id)).get()
+            if doc.exists:
+                return dict((doc.to_dict() or {}).get("products") or {})
+        except Exception as e:
+            logger.error(f"get_products error: {e}")
+        return {}
+
+    def update_products(self, user_id: str, products: Dict[str, Any]) -> bool:
+        try:
+            self.client.collection("extra_economy").document(
+                str(user_id)).set(
+                    {"products": dict(products or {}),
+                     "updated_at": _utc_now_iso()}, merge=True)
+            return True
+        except Exception as e:
+            logger.error(f"update_products error: {e}")
+            return False
+
+    def get_all_extra_economy(self):
+        """(inventories, products) from ONE extra_economy stream.
+
+        The crypto-miner and product-income loops each used to stream
+        the whole collection hourly (2N reads/day-hour); the merged
+        loop calls this once.
+        """
+        inventories, products = {}, {}
+        try:
+            for doc in self.client.collection("extra_economy").stream():
+                data = doc.to_dict() or {}
+                if data.get("inventory"):
+                    inventories[doc.id] = list(data["inventory"])
+                if data.get("products"):
+                    products[doc.id] = dict(data["products"])
+        except Exception as e:
+            if self.breaker.note_error(e, "get_all_extra_economy"):
+                raise QuotaExceededError() from e
+            logger.error(f"get_all_extra_economy error: {e}")
+        return inventories, products
+
+    def get_all_inventories(self) -> Dict[str, List[str]]:
+        return self.get_all_extra_economy()[0]
+
+    def get_all_products(self) -> Dict[str, Dict[str, Any]]:
+        return self.get_all_extra_economy()[1]
 
     # -------------------- CARDS --------------------
     def generate_card_selection(self, user_id: str, tech_level: int) -> bool:
@@ -799,11 +980,8 @@ class Database:
             return None
 
     # -------------------- BULK READS --------------------
-    def get_all_civilizations(self) -> List[Dict[str, Any]]:
-        cached = self._bulk_cache.get("civilizations")
-        if cached is not None:
-            return cached
-        try:
+    def get_all_civilizations(self, max_stale_age=None) -> List[Dict[str, Any]]:
+        def _fetch():
             civs = []
             for doc in self.client.collection("civilizations").stream():
                 data = doc.to_dict()
@@ -814,7 +992,12 @@ class Database:
                     data.setdefault(key, {})
                 civs.append(data)
             civs.sort(key=lambda x: x.get("last_active", ""), reverse=True)
-            return self._bulk_cache.set("civilizations", civs)
+            return civs
+        try:
+            return self._bulk_read("civilizations", _fetch,
+                                   max_stale_age=max_stale_age)
+        except QuotaExceededError:
+            raise  # friendly quota reply upstream, not empty-as-if-no-civs
         except Exception as e:
             logger.error(f"get_all_civilizations error: {e}")
             return []
@@ -898,7 +1081,7 @@ class Database:
             exp = data.get("expires")
             if exp:
                 exp_dt = _parse_iso_to_utc(exp)
-                if exp_dt and exp_dt <= datetime.now(timezone.utc).replace(tzinfo=None):
+                if exp_dt and exp_dt <= utcnow():
                     self.client.collection("alliance_proposals").document(str(proposal_id)).delete()
                     return None
             return data
@@ -908,7 +1091,7 @@ class Database:
 
     def get_alliance_proposals_for_user(self, user_id: str) -> list:
         try:
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            now = utcnow()
             docs = self.client.collection("alliance_proposals").where("target_id", "==", user_id).stream()
             result = []
             for doc in docs:
@@ -952,7 +1135,7 @@ class Database:
             exp = data.get("expires")
             if exp:
                 exp_dt = _parse_iso_to_utc(exp)
-                if exp_dt and exp_dt <= datetime.now(timezone.utc).replace(tzinfo=None):
+                if exp_dt and exp_dt <= utcnow():
                     self.client.collection("trade_proposals").document(str(proposal_id)).delete()
                     return None
             return data
@@ -962,7 +1145,7 @@ class Database:
 
     def get_trade_proposals_for_user(self, user_id: str) -> list:
         try:
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            now = utcnow()
             docs = self.client.collection("trade_proposals").where("target_id", "==", user_id).stream()
             result = []
             for doc in docs:
@@ -1016,9 +1199,22 @@ class Database:
         except Exception as e:
             logger.error(f"log_event error: {e}")
 
-    def get_recent_events(self, limit: int = 50) -> List[Dict[str, Any]]:
+    def get_recent_events(self, limit: int = 50,
+                          resolve_names: bool = True,
+                          since: str = None) -> List[Dict[str, Any]]:
+        """Recent events, newest first. resolve_names=False skips the
+        per-user civ doc reads that fill civ_name (dashboard stats
+        only counts timestamps — it was paying up to `limit` doc
+        reads for names it never shows); civ_name is then the
+        'Unknown'/'System' placeholder. since (ISO timestamp) adds a
+        server-side timestamp >= since filter (single-field, no
+        composite index) so counting last-24h events doesn't stream
+        1000 docs when only a handful are recent."""
         try:
-            docs = self.client.collection("events") \
+            query = self.client.collection("events")
+            if since:
+                query = query.where("timestamp", ">=", since)
+            docs = query \
                        .order_by("timestamp", direction=firestore.Query.DESCENDING) \
                        .limit(limit) \
                        .stream()
@@ -1033,9 +1229,10 @@ class Database:
                 raw_events.append(data)
 
             civ_names = {}
-            for uid in user_ids:
-                civ = self.get_civilization(uid)
-                civ_names[uid] = civ["name"] if civ else "Unknown"
+            if resolve_names:
+                for uid in user_ids:
+                    civ = self.get_civilization(uid)
+                    civ_names[uid] = civ["name"] if civ else "Unknown"
 
             events = []
             for data in raw_events:
@@ -1044,6 +1241,8 @@ class Database:
                 events.append(data)
             return events
         except Exception as e:
+            if self.breaker.note_error(e, "get_recent_events"):
+                raise QuotaExceededError() from e
             logger.error(f"get_recent_events error: {e}")
             return []
 
@@ -1056,7 +1255,7 @@ class Database:
                 "offer": offer,
                 "request": request,
                 "created_at": _utc_now_iso(),
-                "expires_at": (datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)).isoformat(),
+                "expires_at": iso_utc(utcnow() + timedelta(days=1)),
             })
             return True
         except Exception as e:
@@ -1065,7 +1264,7 @@ class Database:
 
     def get_trade_requests(self, user_id: str) -> List[Dict]:
         try:
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            now = utcnow()
             docs = self.client.collection("trade_requests").where("recipient_id", "==", user_id).stream()
             result = []
             for doc in docs:
@@ -1094,7 +1293,7 @@ class Database:
             expires = data.get("expires_at", "")
             if expires:
                 exp_dt = _parse_iso_to_utc(expires)
-                if exp_dt and exp_dt <= datetime.now(timezone.utc).replace(tzinfo=None):
+                if exp_dt and exp_dt <= utcnow():
                     return None
             data["id"] = rid
             return data
@@ -1122,7 +1321,7 @@ class Database:
                 "sender_id": sender_id,
                 "recipient_id": recipient_id,
                 "created_at": _utc_now_iso(),
-                "expires_at": (datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)).isoformat(),
+                "expires_at": iso_utc(utcnow() + timedelta(days=1)),
             })
             return True
         except Exception as e:
@@ -1131,7 +1330,7 @@ class Database:
 
     def get_alliance_invites(self, user_id: str) -> List[Dict]:
         try:
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            now = utcnow()
             docs = self.client.collection("alliance_invitations").where("recipient_id", "==", user_id).stream()
             result = []
             for doc in docs:
@@ -1160,7 +1359,7 @@ class Database:
             expires = data.get("expires_at", "")
             if expires:
                 exp_dt = _parse_iso_to_utc(expires)
-                if exp_dt and exp_dt <= datetime.now(timezone.utc).replace(tzinfo=None):
+                if exp_dt and exp_dt <= utcnow():
                     return None
             al = self.get_alliance(data.get("alliance_id", ""))
             data["alliance_name"] = al["name"] if al else "Unknown"
@@ -1190,7 +1389,7 @@ class Database:
                 "recipient_id": recipient_id,
                 "message": message,
                 "created_at": _utc_now_iso(),
-                "expires_at": (datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)).isoformat(),
+                "expires_at": iso_utc(utcnow() + timedelta(days=1)),
             })
             return True
         except Exception as e:
@@ -1199,7 +1398,7 @@ class Database:
 
     def get_messages(self, user_id: str) -> List[Dict]:
         try:
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            now = utcnow()
             docs = self.client.collection("messages").where("recipient_id", "==", user_id) \
                        .order_by("created_at", direction=firestore.Query.DESCENDING).stream()
             result = []
@@ -1248,22 +1447,35 @@ class Database:
             logger.error(f"declare_war error: {e}")
             return None
 
-    def get_wars(self, user_id: str = None, status: str = "ongoing") -> List[Dict]:
+    def get_wars(self, user_id: str = None, status: str = "ongoing",
+                 resolve_names: bool = True) -> List[Dict]:
+        """Wars with attacker/defender names. resolve_names=False
+        skips the 2 civ doc reads per war for callers that only
+        count or compare ids (dashboard stats, _check_war)."""
         try:
             docs = self.client.collection("wars").where("result", "==", status).stream()
             result = []
+            name_cache = {}
             for doc in docs:
                 data = doc.to_dict()
                 if user_id and data.get("attacker_id") != user_id and data.get("defender_id") != user_id:
                     continue
-                atk = self.get_civilization(data.get("attacker_id", ""))
-                dfd = self.get_civilization(data.get("defender_id", ""))
-                data["attacker_name"] = atk["name"] if atk else "Unknown"
-                data["defender_name"] = dfd["name"] if dfd else "Unknown"
+                if resolve_names:
+                    for side in ("attacker", "defender"):
+                        uid = data.get(f"{side}_id", "")
+                        if uid not in name_cache:
+                            civ = self.get_civilization(uid)
+                            name_cache[uid] = civ["name"] if civ else "Unknown"
+                        data[f"{side}_name"] = name_cache[uid]
+                else:
+                    data["attacker_name"] = "Unknown"
+                    data["defender_name"] = "Unknown"
                 data["id"] = doc.id
                 result.append(data)
             return result
         except Exception as e:
+            if self.breaker.note_error(e, "get_wars"):
+                raise QuotaExceededError() from e
             logger.error(f"get_wars error: {e}")
             return []
 
@@ -1331,13 +1543,13 @@ class Database:
     # -------------------- CEASEFIRES --------------------
     def create_ceasefire(self, civ_a: str, civ_b: str, hours) -> Optional[str]:
         try:
-            expires = datetime.now(timezone.utc) + timedelta(hours=float(hours))
+            expires = utcnow() + timedelta(hours=float(hours))
             doc_ref = self.client.collection("ceasefires").document()
             doc_ref.set({
                 "civ_a": civ_a,
                 "civ_b": civ_b,
                 "created_at": _utc_now_iso(),
-                "expires_at": expires.isoformat(),
+                "expires_at": iso_utc(expires),
             })
             return doc_ref.id
         except Exception as e:
@@ -1345,15 +1557,12 @@ class Database:
             return None
 
     def _active_ceasefires(self) -> List[Dict]:
-        now = datetime.now(timezone.utc)
+        now = utcnow()
         result = []
         for doc in self.client.collection("ceasefires").stream():
             data = doc.to_dict() or {}
-            try:
-                expires = datetime.fromisoformat(data.get("expires_at", ""))
-                if expires.tzinfo is None:
-                    expires = expires.replace(tzinfo=timezone.utc)
-            except Exception:
+            expires = parse_iso_utc(data.get("expires_at", ""))
+            if expires is None:
                 continue
             if expires > now:
                 data["id"] = doc.id
@@ -1544,7 +1753,7 @@ class Database:
     # -------------------- BACKUP / INFO --------------------
     def backup_database(self, backup_path: str = None) -> bool:
         try:
-            path = backup_path or f"firestore_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+            path = backup_path or f"firestore_backup_{utcnow().strftime('%Y%m%d_%H%M%S')}.json"
             all_data = {}
             top_collections = [
                 "alliances", "messages", "trade_requests", "events",
@@ -1606,7 +1815,7 @@ class Database:
                 docs = self.client.collection(col_name).stream()
                 info[f"{col_name}_count"] = sum(1 for _ in docs)
 
-            week_ago = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=7)
+            week_ago = utcnow() - timedelta(days=7)
             active = 0
             for doc in self.client.collection("civilizations").stream():
                 last = doc.to_dict().get("last_active", "")
@@ -1631,13 +1840,16 @@ class Database:
         return snapshot
 
     def set_all_resources(self, resources_dict: Dict[str, Dict[str, int]]) -> bool:
-        self.invalidate_bulk_cache("civilizations")
         try:
             batch = self.client.batch()
             for uid, resources in resources_dict.items():
                 ref = self.client.collection("civilizations").document(uid)
                 batch.update(ref, {"resources": resources, "last_active": _utc_now_iso()})
             batch.commit()
+            # Invalidate after the commit: invalidating first let a
+            # concurrent reader re-cache pre-write balances for a TTL.
+            self.invalidate_bulk_cache("civilizations")
+            self._notify_civ_write(None)
             return True
         except Exception as e:
             logger.error(f"set_all_resources error: {e}")
@@ -1684,9 +1896,11 @@ class Database:
             return {}
 
         # Get all provinces
-        all_provinces = set(self.get_all_territories().keys())
+        all_provinces = set(self.get_all_territories(max_stale_age=3600).keys())
         total_provinces = len(all_provinces) if all_provinces else 1
-        owned = set(self.get_player_territories(user_id))
+        # civ already fetched above; get_player_territories would
+        # re-read the same doc.
+        owned = set(civ.get("owned_territories") or [])
 
         # --- Domination ---
         domination_progress = len(owned) / total_provinces if total_provinces > 0 else 0
@@ -1698,10 +1912,10 @@ class Database:
         gdp_per_citizen = gold / citizens if citizens > 0 else 0
 
         # --- Diplomatic ---
-        alliances = self.client.collection("alliances").where("members", "array_contains", user_id).stream()
-        alliance_count = sum(1 for _ in alliances)
+        alliance_docs = list(self.client.collection("alliances").where("members", "array_contains", user_id).stream())
+        alliance_count = len(alliance_docs)
         alliance_score = 0
-        for doc in self.client.collection("alliances").where("members", "array_contains", user_id).stream():
+        for doc in alliance_docs:
             data = doc.to_dict()
             members = data.get("members", [])
             alliance_score += len(members)
@@ -1837,6 +2051,8 @@ class Database:
             result = self._run_transaction(_txn)
             if result and result[0]:
                 self.invalidate_bulk_cache("civilizations")
+                self._notify_civ_write(proposer_id)
+                self._notify_civ_write(target_id)
             return result
         except Exception as e:
             logger.error(f"execute_trade error: {e}")
@@ -1950,6 +2166,7 @@ class Database:
             result = self._run_transaction(_txn)
             if result and result.get("claimed"):
                 self.invalidate_bulk_cache("civilizations")
+                self._notify_civ_write(user_id)
             return result
         except Exception as e:
             logger.error(f"claim_daily_quests error: {e}")
@@ -2009,6 +2226,7 @@ class Database:
             newly = self._run_transaction(_txn) or []
             if newly:
                 self.invalidate_bulk_cache("civilizations")
+                self._notify_civ_write(user_id)
             return newly
         except Exception as e:
             logger.error(f"unlock_achievements error: {e}")

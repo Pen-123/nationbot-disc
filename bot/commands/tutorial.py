@@ -8,6 +8,7 @@ in main.py (or use setup() below via load_extension).
 """
 import asyncio
 import logging
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Optional
@@ -187,21 +188,45 @@ class DailyClaimView(AuthorOnlyView):
 
 # ---------------------------------------------------------------- cogs
 class TutorialCog(commands.Cog):
+    # How long a recorded tag is remembered in-process before the
+    # listener re-checks Firestore. Bounds staleness if the progress
+    # doc is wiped outside the bot (fullreset clears it explicitly).
+    RECORDED_TTL = 6 * 3600
+
     def __init__(self, bot):
         self.bot = bot
         self.db = bot.db
+        self._recorded = {}  # user_id -> (monotonic_ts, {tags})
+
+    def clear_recorded_cache(self):
+        self._recorded.clear()
 
     # ---------- progress hook (own listener; no other cog edits) ----
     @commands.Cog.listener()
     async def on_command_completion(self, ctx):
         if ctx.author.bot or ctx.command is None:
             return
-        if not tutorial_core.actions_for_command(ctx.command.name):
+        tags = tutorial_core.actions_for_command(ctx.command.name)
+        if not tags:
+            return
+        # record_action is a Firestore transaction (read, maybe
+        # write) and mapped commands include .gather/.tax/.map —
+        # i.e. most gameplay, forever, even after the tutorial is
+        # long done. Once a tag is recorded for a user it never
+        # needs recording again (actions only accumulate), so
+        # remember it in-process and skip the transaction.
+        user_id = str(ctx.author.id)
+        now = time.monotonic()
+        ts, seen = self._recorded.get(user_id, (0.0, set()))
+        if now - ts >= self.RECORDED_TTL:
+            seen = set()
+        if tags <= seen:
             return
         try:
             await asyncio.to_thread(tutorial_core.record_action,
-                                    self.db, str(ctx.author.id),
+                                    self.db, user_id,
                                     ctx.command.name)
+            self._recorded[user_id] = (now, seen | tags)
         except Exception:
             logger.exception("tutorial record_action failed")
 

@@ -13,10 +13,13 @@ table{width:100%;border-collapse:collapse;margin-top:18px}
 th,td{text-align:left;padding:10px 12px;border-bottom:1px solid #20334d}
 th{color:#91a4bd;font-weight:600}code{color:#9ed0ff}
 </style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏛️%3C/text%3E%3C/svg%3E">
 </head>
 <body><main>
+{% include "_nav.html" %}
 <h1>🔨 Resource Auctions</h1>
 <p class="muted">Live auctions from Discord, ending soonest first — bid with <code>.auction</code> in the server. Bids escrow gold (outbid = instant refund); a 5% tax is burned on each sale.</p>
+{% if notice %}<div class="notice">{{ notice }}</div>{% endif %}
 {% if not database_available %}
 <div class="notice">Database unavailable — auctions will appear once the database reconnects.</div>
 {% elif not auctions %}

@@ -10,7 +10,7 @@ from discord import app_commands
 from dotenv import load_dotenv
 from discord.ext import commands
 
-from web.dashboard import app as flask_app
+from web.dashboard import BOT_STATE, app as flask_app
 from bot.database import Database
 from bot.async_db import AsyncDatabase, AsyncFacade, UserLockRegistry
 from bot.civilization import CivilizationManager
@@ -119,15 +119,30 @@ class WarBot(commands.Bot):
         logger.info("Happiness effects loop started")
         while not self.is_closed():
             try:
-                await asyncio.sleep(300)  # 5 minutes
-                civs = await self.adb.get_all_civilizations()
+                await asyncio.sleep(300)  # 5 minutes (tick unchanged)
+                if self.db.breaker.is_open():
+                    continue  # quota: skip tick, no queries at all
+                # Stale snapshot up to 15 min: bulk query at most
+                # 96x/day instead of 288x, and pass the bulk civ dict
+                # for non-union civs so apply_happiness_effects does
+                # not re-read every civ doc (was 288x2N reads/day).
+                # Union civs must re-read (merged aggregate). Effect
+                # probabilities per 5-min tick are unchanged; inputs
+                # may be up to 15 min old.
+                civs = await self.adb.get_all_civilizations(max_stale_age=900)
                 for civ in civs:
                     uid = civ.get('user_id')
                     if not uid:
                         continue
+                    members = ((civ.get('union') or {}).get('members')) or []
                     try:
-                        await self.aciv.apply_happiness_effects(uid)
+                        if len(members) >= 2:
+                            await self.aciv.apply_happiness_effects(uid)
+                        else:
+                            await self.aciv.apply_happiness_effects(uid, civ=civ)
                     except Exception as e:
+                        if self.db.breaker.note_error(e, "happiness loop"):
+                            break
                         logger.error(f"Happiness effect error for {uid}: {e}")
             except asyncio.CancelledError:
                 logger.info("Happiness effects loop cancelled")
@@ -201,6 +216,20 @@ class WarBot(commands.Bot):
             logger.info("Round 3 cogs loaded (wonders/espionage/events/seasons)")
 
             logger.info("All command cogs loaded successfully")
+            _prefix = [c for c in self.commands]
+            _aliases = sum(len(c.aliases) for c in _prefix)
+            logger.info(
+                "Startup banner: cogs=%d (%s) prefix_commands=%d "
+                "aliases=%d slash_commands=%d",
+                len(self.cogs), ", ".join(sorted(self.cogs)),
+                len(_prefix), _aliases, len(self.tree.get_commands()))
+            if not os.getenv("ADMIN_ALLOWED_IDS"):
+                logger.warning(
+                    "ADMIN_ALLOWED_IDS is NOT set — .setbalance falls "
+                    "back to the hardcoded admin ID list in "
+                    "ExtraEconomy.py. Set ADMIN_ALLOWED_IDS in the "
+                    "environment to your Discord user ID(s) "
+                    "(comma-separated) to control who is admin.")
             await self._auto_sync_commands()
         except Exception as e:
             logger.error(f"Error loading cogs: {e}", exc_info=True)
@@ -213,23 +242,39 @@ class WarBot(commands.Bot):
             self.happiness_task = asyncio.create_task(self._happiness_effects_loop())
 
     async def on_ready(self):
+        BOT_STATE["connected"] = True
         logger.info(f'{self.user} has connected to Discord!')
-        print(f'WarBot is online as {self.user}')
+        logger.info('WarBot is online as %s', self.user)
 
     async def on_message(self, message: discord.Message):
         if message.author == self.user:
             return
+        # Quota gate: while the breaker is open, DB commands would only
+        # 429 — reply friendly instead of running them. No-DB commands
+        # (warhelp/help/updates) still work.
+        content = message.content.lstrip()
+        if content.startswith('.') and self.db.breaker.is_open():
+            invoked = content[1:].split()[0].lower() if content[1:].split() else ""
+            cmd = self.get_command(invoked)
+            if cmd is not None and cmd.name not in ("warhelp", "help", "updates"):
+                from bot.quota import QUOTA_MESSAGE
+                try:
+                    await message.channel.send(QUOTA_MESSAGE)
+                except Exception:
+                    pass
+                return
         await self.process_commands(message)
 
         # ---- VICTORY CHECK AFTER COMMANDS, THROTTLED ----
-        # Victory checks hit Firestore. During command spam, repeatedly checking
-        # the same player adds avoidable latency, so allow one check every 2s.
+        # Victory checks hit Firestore (alliances query + civ reads).
+        # Throttle to one check per user per 60s (quota survival;
+        # victory announcement may lag up to a minute).
         if not message.author.bot and message.content.lstrip().startswith('.'):
             try:
                 import time
                 user_id = str(message.author.id)
                 now = time.monotonic()
-                if now - self._last_victory_check.get(user_id, 0.0) >= 2.0:
+                if now - self._last_victory_check.get(user_id, 0.0) >= 60.0:
                     self._last_victory_check[user_id] = now
                     await self.check_victory(user_id, message)
             except Exception as e:
@@ -393,6 +438,7 @@ async def run_discord_bot():
     """Start and supervise Discord bot connection."""
     token = os.getenv('DISCORD_BOT_TOKEN')
     if not token:
+        BOT_STATE["connected"] = False
         logger.warning("DISCORD_BOT_TOKEN is not set. Dashboard will run without the Discord bot.")
         return
 

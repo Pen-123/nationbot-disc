@@ -1,15 +1,13 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
-import json
 import logging
-import random
 import os
 import asyncio
-from datetime import datetime, timezone, timedelta
-from typing import Optional, Dict, List, Set
+from datetime import timedelta
+from typing import Dict, List
 
-from bot.utils import create_embed, format_number
+from bot.utils import iso_utc, utcnow
 from bot import config
 
 logger = logging.getLogger(__name__)
@@ -191,7 +189,7 @@ class CountryballManager:
             else:
                 balls = {}
             balls[ball_id] = {
-                "unlocked_at": datetime.now(timezone.utc).isoformat(),
+                "unlocked_at": iso_utc(),
                 "is_active": False,
                 "evolution_stage": "base"
             }
@@ -391,12 +389,12 @@ class CountryballCog(commands.Cog):
         last_used = self.db.get_command_cooldown(user_id, command_name)
         if last_used:
             cooldown_end = last_used + timedelta(minutes=minutes)
-            if datetime.utcnow() < cooldown_end:
-                remaining = cooldown_end - datetime.utcnow()
+            if utcnow() < cooldown_end:
+                remaining = cooldown_end - utcnow()
                 mins = int(remaining.total_seconds() // 60)
                 secs = int(remaining.total_seconds() % 60)
                 return False, f"⏳ Please wait {mins}m {secs}s before using this command again!"
-        self.db.set_command_cooldown(user_id, command_name, datetime.utcnow())
+        self.db.set_command_cooldown(user_id, command_name, utcnow())
         return True, None
 
     async def reveal_countryball(self, ctx, ball_id: str, user_id: str):

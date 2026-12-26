@@ -12,7 +12,8 @@ react to random events. Game state lives in **Firestore** (Firebase Admin SDK).
   `config.py` balance parameters, `map_render.py` Pillow map renderer)
 - `bot/commands/` — command cogs (economy, military, diplomacy, territory,
   map, store, hyperitems, industrial, unions, countryballs, admin, …)
-- `web/` — Flask dashboard (`/`, `/map.png`, `/api/*`, `/<country-slug>`)
+- `web/` — Flask dashboard (`/`, `/map`, `/market`, `/auctions`,
+  `/map.png`, `/<country-slug>`, `/country/<slug>`, `/api/*`, `/health`)
 - `data/map_polygons.json`, `province_areas.json` — committed geo data the
   bot renders/reads at runtime (see "Regenerating geo data" below)
 - `tools/generate_geojson.py` — dev-only geo data generator
@@ -37,11 +38,14 @@ Environment variables (see `.env.example`):
 | `PORT` | no (5000) | Dashboard port |
 | `FLASK_SECRET_KEY` | recommended | Stable Flask secret; random per-process key if unset |
 | `DATABASE_PATH` | no (`warbot.db`) | Legacy local path kept for compatibility |
-| `MAP_CACHE_TTL` | no (15) | Seconds to cache the dashboard map PNG |
-| `BULK_CACHE_TTL` | no (12) | Seconds to cache bulk civ/territory reads |
-| `STATS_CACHE_TTL` | no (30) | Seconds to cache dashboard stats |
+| `MAP_CACHE_TTL` | no (300) | Seconds to cache the dashboard map PNG |
+| `BULK_CACHE_TTL` | no (120) | Seconds to cache bulk civ/territory reads (writes invalidate) |
+| `STATS_CACHE_TTL` | no (300) | Seconds to cache dashboard stats |
+| `HOME_CACHE_TTL` | no (120) | Seconds to cache the dashboard homepage bundle |
+| `MAP_POLYGONS_PATH` | no | Override path for `data/map_polygons.json` |
 | `AUTO_SYNC_COMMANDS` / `TEST_GUILD_ID` | no | Sync slash commands at startup |
-| `WEBSITE_URL`, `ADMIN_ALLOWED_IDS` | no | Dashboard link / extra-economy admins |
+| `WEBSITE_URL` | no | Public dashboard base URL for `.overview` links |
+| `ADMIN_ALLOWED_IDS` | **recommended** | Comma-separated Discord IDs allowed `.setbalance`; if unset a hardcoded fallback list is used and a loud startup warning is logged — set it |
 | `GROQ_API_KEY`, `OPENROUTER`, `OPENAI_API_KEY` | no | Optional AI-flavoured commands |
 
 Note: the bot needs the **message content** and **server members** privileged
@@ -77,13 +81,20 @@ shading for rebel-held provinces.
   **Claim rewards** button when any are complete
 - `.questclaim` — claim completed quest rewards (same as the button);
   first claim each day pays a streak bonus (50 gold × streak, cap 350)
-- `.warhelp` — category select menu; `.map` — Refresh button;
+- `.warhelp` — category select menu covering **every** command
+  (194 top-level + 20 group subcommands in 13 categories,
+  coverage-tested against the real bot assembly); `.map` — Refresh button;
   `.reset` — confirm/cancel buttons instead of typing
 - `.store` — item select + Buy button (or `.store <item>`)
 - Trade/alliance proposals carry **Accept/Decline buttons** for the
   recipient (`.accepttrade` etc. still work)
-- `.status` — profile with title + Map/Quests/Achievements/
-  Leaderboard buttons; `.leaderboard` — top civs by power, paginated
+- `.status` (alias `.profile`) — profile hub: title, resources,
+  wonders count, daily streak, tutorial progress, season gain,
+  prestige + Map/Quests/Achievements/Leaderboard/Wonders/Market/
+  Auction buttons; `.leaderboard` (alias `.lb`) — top civs by
+  power, paginated. Other aliases: `.ach` achievements, `.inv`
+  inventory, `.commands` warhelp, `.labour` labor, `.buylevel`
+  buytech, `.retract` rectract, `.sp` simplepeace
 - `.achievements` — 23 achievements across territory/economy/military/
   diplomacy/quests, one-time gold rewards, titles (Founder → Emperor)
   shown on `.status` and the dashboard country page. Unlocks are
@@ -207,6 +218,79 @@ per user (`bot.user_locks`) so cooldown check-then-set can't race.
 Remaining sync code is deliberate: the Flask dashboard thread, sync
 helpers that already run inside worker threads, and the union
 shared-state hooks in `bot/commands/unions.py`.
+
+## Deploying on Render
+
+1. Create a **Web Service** from this repo (or use `render.yaml` as a
+   Blueprint). Runtime: Python.
+2. Build command: `pip install -r requirements.txt`
+3. Start command: **`python main.py`** (not `py main.py` — `py` is a
+   Windows launcher and does not exist on Render; for a manually
+   created service the dashboard setting wins over `render.yaml`).
+4. Environment variables (see `.env.example`): `DISCORD_BOT_TOKEN`,
+   `FIREBASE_SERVICE_ACCOUNT_JSON` (raw service-account JSON),
+   `ADMIN_ALLOWED_IDS` (your Discord ID), optionally
+   `FLASK_SECRET_KEY`, `WEBSITE_URL`, AI keys. Render sets `PORT`.
+5. Health check path: `/health` (always 200; JSON `status` is
+   `healthy`/`degraded`, with honest `database`/`bot` fields —
+   `database: "quota_exceeded"` while the quota breaker is open).
+6. Enable the **message content** + **server members** privileged
+   intents in the Discord Developer Portal, invite the bot, then run
+   owner-only `.sync` once to publish slash commands.
+
+Dashboard routes: `/` (cached homepage bundle), `/map` (interactive
+SVG map + season hall of fame), `/market`, `/auctions` (read-only,
+60s cache), `/<country-slug>` and `/country/<slug>` (public country
+overview), `/map.png`, `/api/stats`, `/api/civilizations`,
+`/api/events`, `/api/ownership`, `/api/leaderboard/<category>`,
+`/health`. Unknown slugs get a helpful 404 with nav links. All pages
+share a nav header (Dashboard/Map/Marketplace/Auctions).
+
+## Quota survival (Firestore free tier: 50k reads/day)
+
+Firestore counts **per document read**: streaming civilizations costs
+N reads (N = civ count), territories 176. On 2026-12-26 the live bot
+blew the daily quota (429 RESOURCE_EXHAUSTED). Audit of background
+loops (idle, no commands; N=20 / N=100 civs), **before**:
+
+| Loop | Before reads/day |
+| --- | --- |
+| Happiness (5 min: bulk N + re-read N) | 288×2N = 11,520 / 57,600 |
+| Auction sweep (60s query, even idle/empty) | 1,440 queries (+active docs each) |
+| Random events (30 min bulk) | 48N = 960 / 4,800 |
+| Corporation + investment bank (hourly, separate streams) | 48N = 960 / 4,800 |
+| Crypto miner + product income (hourly, separate streams) | 48N = 960 / 4,800 |
+| Dashboard homepage hit (past 12s cache) | ~2N + events/wars/alliances **per hit** |
+| Victory check (after every command, 2s throttle) | alliances query + civ reads per check |
+| Military blockade / coding / industrial loops | 0 (in-memory) |
+
+**After** (stale snapshots for loops/dashboard, merged hourly loops,
+auction next-end gating, 120–300s caches, single-flight refresh,
+victory throttle 60s):
+
+| Loop | After reads/day |
+| --- | --- |
+| Happiness (5-min tick, ≤15-min snapshot, civ dict passed) | ≤96N = 1,920 / 9,600 |
+| Auction sweep (0 queries until next end; 15-min idle recheck) | ≤96 idle |
+| Random events (shares snapshot when recent) | ≤48N = 960 / 4,800 |
+| Corporation + bank merged (one hourly fetch) | 24N = 480 / 2,400 |
+| Crypto + product merged (one hourly stream) | 24N = 480 / 2,400 |
+| **Idle loop total (worst case)** | **≈3,900 / ≈19,300** |
+
+That leaves most of the 50k/day for actual commands. Gameplay
+timing is unchanged (happiness/event ticks, hourly payouts, auction
+settlement within 60s of end); loop/dashboard inputs may be up to
+15 min / 2–5 min stale respectively.
+
+**429 circuit breaker** (`bot/quota.py`, shared by bot + dashboard):
+on quota exhaustion it opens for 5 → 15 → 60 min; loops skip ticks,
+bulk reads/dashboard serve stale cache with an honest quota notice,
+commands reply "database quota hit, try again later" (`.warhelp`
+still works), and only one warning is logged per window. After the
+window a single probe query tests recovery. Code cannot restore a
+blown day's quota — it resets at **midnight Pacific**; wait, or
+upgrade the Firebase project to Blaze.
+
 
 ## Tests
 

@@ -145,7 +145,7 @@ class BrowseView(discord.ui.View):
                 placeholder="Choose a listing to buy…",
                 options=[discord.SelectOption(
                     label=(f"{l['amount']} {l['resource']} — "
-                           f"{l['price']} gold")[:100],
+                           f"{l['price']:,} gold")[:100],
                     description=(f"{l.get('seller_name', 'Unknown')} · "
                                  f"{_unit_price(l):.2f} gold/unit")[:100],
                     value=l["id"],
@@ -269,7 +269,7 @@ class MineView(AuthorOnlyView):
                 placeholder="Choose a listing to cancel…",
                 options=[discord.SelectOption(
                     label=(f"{l['amount']} {l['resource']} — "
-                           f"{l['price']} gold")[:100],
+                           f"{l['price']:,} gold")[:100],
                     value=l["id"],
                     default=l["id"] == self.selected_id)
                     for l in self.listings[:25]])

@@ -1,16 +1,14 @@
 import functools          # <-- add this
 import random
-import json
 import asyncio
 import logging
-from datetime import datetime, timedelta   # <-- also add timedelta, it's used below
+from datetime import timedelta
 from typing import Optional, Dict, Any
 
 import discord
 from discord.ext import commands
-from discord import app_commands
 
-from bot.utils import format_number, create_embed
+from bot.utils import format_number, iso_utc, parse_iso_utc, utcnow
 from bot import config
 
 logger = logging.getLogger(__name__)
@@ -57,13 +55,13 @@ def industrial_cooldown(command_name: str):
             last_used = (await self.bot.adb.get_command_cooldown(user_id, command_name))
             if last_used:
                 cooldown_end = last_used + timedelta(minutes=minutes)
-                if datetime.utcnow() < cooldown_end:
-                    remaining = cooldown_end - datetime.utcnow()
+                if utcnow() < cooldown_end:
+                    remaining = cooldown_end - utcnow()
                     mins = int(remaining.total_seconds() // 60)
                     secs = int(remaining.total_seconds() % 60)
                     await ctx.send(f"⏳ Please wait {mins}m {secs}s before using this command again!")
                     return
-            (await self.bot.adb.set_command_cooldown(user_id, command_name, datetime.utcnow()))
+            (await self.bot.adb.set_command_cooldown(user_id, command_name, utcnow()))
             return await func(self, ctx, *args, **kwargs)
         return wrapper
     return decorator
@@ -91,7 +89,7 @@ class IndustrialCog(commands.Cog):
         data.setdefault("stats", DEFAULT_STATS.copy())
         if data.get("started_at") and isinstance(data["started_at"], str):
             try:
-                data["started_at"] = datetime.fromisoformat(data["started_at"])
+                data["started_at"] = parse_iso_utc(data["started_at"])
             except ValueError:
                 data["started_at"] = None
         if not isinstance(data["stats"], dict):
@@ -104,7 +102,7 @@ class IndustrialCog(commands.Cog):
         store_data = {
             "active": data["active"],
             "completed": data.get("completed", False),
-            "started_at": data["started_at"].isoformat() if data.get("started_at") else None,
+            "started_at": iso_utc(data["started_at"]) if data.get("started_at") else None,
             "stats": data["stats"]
         }
         self.db.set_industrial_revolution(user_id, store_data)
@@ -128,6 +126,10 @@ class IndustrialCog(commands.Cog):
         while not self.bot.is_closed():
             try:
                 await asyncio.sleep(300)  # 5 minutes
+                db = getattr(self.bot, "db", None)
+                if db is not None and getattr(db, "breaker", None) is not None \
+                        and db.breaker.is_open():
+                    continue  # quota: skip tick (in-memory state kept)
                 await asyncio.to_thread(self._apply_passive_income_sync)
             except asyncio.CancelledError:
                 break
@@ -315,7 +317,7 @@ class IndustrialCog(commands.Cog):
             await ctx.send("❌ Revolution cancelled (timeout).")
             return
 
-        now = datetime.utcnow()
+        now = utcnow()
         stats = DEFAULT_STATS.copy()
         tech = civ['military']['tech_level']
         stats["tech_level"] = max(1, min(10, tech + random.randint(0, 2)))
@@ -931,7 +933,7 @@ class IndustrialCog(commands.Cog):
                 started_at = data.get("started_at")
                 if started_at and isinstance(started_at, str):
                     try:
-                        started_at = datetime.fromisoformat(started_at)
+                        started_at = parse_iso_utc(started_at)
                     except ValueError:
                         started_at = None
                 loaded[doc.id] = {

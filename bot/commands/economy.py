@@ -6,13 +6,15 @@ import os
 import discord as guilded
 from discord import app_commands
 from discord.ext import commands
-from datetime import datetime, timedelta
+from datetime import timedelta
 import logging
 from bot.utils import (
     format_number,
     create_embed,
     get_territory_modifier,
     daily_limit_decorator,
+    iso_utc,
+    utcnow,
 )
 from bot import config
 from bot.wonders import scale as _wonder_scale, wonder_buffs
@@ -53,8 +55,8 @@ def check_cooldown_decorator(command_name: str):
                 self.db.get_command_cooldown, user_id, command_name)
             if last_used:
                 cooldown_end = last_used + timedelta(minutes=minutes)
-                if datetime.utcnow() < cooldown_end:
-                    remaining = cooldown_end - datetime.utcnow()
+                if utcnow() < cooldown_end:
+                    remaining = cooldown_end - utcnow()
                     mins = int(remaining.total_seconds() // 60)
                     secs = int(remaining.total_seconds() % 60)
                     await ctx.send(
@@ -63,7 +65,7 @@ def check_cooldown_decorator(command_name: str):
                     return
             await asyncio.to_thread(
                 self.db.set_command_cooldown, user_id, command_name,
-                datetime.utcnow())
+                utcnow())
             return await func(self, ctx, *args, **kwargs)
         return wrapper
     return decorator
@@ -77,8 +79,9 @@ class EconomyCommands(commands.Cog):
         self._tasks = []
 
     async def cog_load(self):
-        self._tasks.append(asyncio.create_task(self._corporation_loop()))
-        self._tasks.append(asyncio.create_task(self._investment_bank_loop()))
+        # One merged hourly loop (was two, each streaming all civs:
+        # 48N reads/day; merged + shared fetch = 24N, same payouts).
+        self._tasks.append(asyncio.create_task(self._passive_economy_loop()))
 
     async def cog_unload(self):
         for t in self._tasks:
@@ -88,19 +91,33 @@ class EconomyCommands(commands.Cog):
                 pass
 
     # ---------------- PASSIVE LOOPS ----------------
-    async def _corporation_loop(self):
+    async def _passive_economy_loop(self):
         await self.bot.wait_until_ready()
         while not self.bot.is_closed():
             await asyncio.sleep(3600)
+            if getattr(self.db, "breaker", None) is not None and self.db.breaker.is_open():
+                continue  # quota: skip hour, payouts resume after
             try:
-                # Whole tick is blocking Firestore work: run it in a thread.
-                await asyncio.to_thread(self._corporation_tick)
+                await asyncio.to_thread(self._passive_economy_tick)
             except Exception as e:
-                logger.error(f"Corporation loop error: {e}")
+                if getattr(self.db, "breaker", None) is not None and \
+                        self.db.breaker.note_error(e, "passive economy loop"):
+                    continue
+                logger.error(f"Passive economy loop error: {e}")
 
-    def _corporation_tick(self):
+    # Back-compat aliases (old loop names).
+    _corporation_loop = _passive_economy_loop
+    _investment_bank_loop = _passive_economy_loop
+
+    def _passive_economy_tick(self):
+        civs = self.db.get_all_civilizations(max_stale_age=900)
+        self._corporation_tick(civs)
+        self._investment_bank_tick(civs)
+
+    def _corporation_tick(self, civs=None):
         try:
-            for civ in self.db.get_all_civilizations():
+            for civ in (civs if civs is not None
+                        else self.db.get_all_civilizations()):
                 corps = civ.get('corporations', [])
                 if corps:
                     total_income = 0
@@ -121,18 +138,10 @@ class EconomyCommands(commands.Cog):
             return int(base * tech_multiplier / 2)
         return int(base * tech_multiplier)
 
-    async def _investment_bank_loop(self):
-        await self.bot.wait_until_ready()
-        while not self.bot.is_closed():
-            await asyncio.sleep(3600)
-            try:
-                await asyncio.to_thread(self._investment_bank_tick)
-            except Exception as e:
-                logger.error(f"Investment bank loop error: {e}")
-
-    def _investment_bank_tick(self):
+    def _investment_bank_tick(self, civs=None):
         try:
-            for civ in self.db.get_all_civilizations():
+            for civ in (civs if civs is not None
+                        else self.db.get_all_civilizations()):
                 bank = civ.get('bank', {})
                 if bank.get('deposits', 0) > 0:
                     tech = civ['military']['tech_level']
@@ -140,7 +149,7 @@ class EconomyCommands(commands.Cog):
                     interest = int(bank['deposits'] * rate)
                     if interest > 0:
                         bank['deposits'] += interest
-                        bank['last_interest'] = datetime.utcnow().isoformat()
+                        bank['last_interest'] = iso_utc()
                         self.db.update_civilization(civ['user_id'], {"bank": bank})
                         logger.info(f"Investment bank paid {interest} interest to {civ['user_id']}")
         except Exception as e:
@@ -667,7 +676,7 @@ Return ONLY valid JSON."""
                 return
             (await self.bot.aciv.spend_resources(user_id, {"gold": amount}))
             bank['deposits'] = bank.get('deposits', 0) + amount
-            bank['last_interest'] = datetime.utcnow().isoformat()
+            bank['last_interest'] = iso_utc()
             (await self.bot.adb.update_civilization(user_id, {"bank": bank}))
             await ctx.send(f"🏦 Deposited {format_number(amount)} gold. Balance: {format_number(bank['deposits'])}.")
             return
@@ -845,7 +854,7 @@ Return ONLY valid JSON."""
 
     @corporation.command(name='list', aliases=['view'])
     async def corp_list(self, ctx):
-        await self.corporation(ctx)
+        await self.corporation.callback(self, ctx)
 
     # =================================================================
     # MEGAPROJECTS
@@ -1124,7 +1133,7 @@ Return ONLY valid JSON."""
 
     @commands.command(name='policieshelp')
     async def policies_help(self, ctx):
-        await self.policy_list(ctx)
+        await self.policy_list.callback(self, ctx)
 
     # =================================================================
     # TAX (fully rewritten)

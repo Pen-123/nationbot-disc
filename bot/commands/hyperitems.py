@@ -6,7 +6,6 @@ from discord import app_commands
 import logging
 from typing import Optional
 from bot.utils import format_number, create_embed
-from bot import config
 
 logger = logging.getLogger(__name__)
 

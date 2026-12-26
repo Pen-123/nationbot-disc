@@ -902,9 +902,14 @@ class EventManager:
 
     async def process_random_events(self, bot):
         """Process random events for all civilizations"""
+        if getattr(self.db, "breaker", None) is not None and self.db.breaker.is_open():
+            return  # quota: skip cycle entirely
         try:
-            # Get all active civilizations (blocking Firestore -> thread)
-            civilizations = await asyncio.to_thread(self.db.get_all_civilizations)
+            # Stale snapshot up to 15 min (shares the happiness loop's
+            # bulk query when recent) instead of a fresh N-doc stream
+            # every 30 min on top of it.
+            civilizations = await asyncio.to_thread(
+                lambda: self.db.get_all_civilizations(max_stale_age=900))
             
             if not civilizations:
                 return
@@ -917,6 +922,9 @@ class EventManager:
                 await self._check_local_events(bot, civ)
                 
         except Exception as e:
+            if getattr(self.db, "breaker", None) is not None and \
+                    self.db.breaker.note_error(e, "random events"):
+                return
             logger.error(f"Error processing random events: {e}")
 
     async def _check_global_events(self, bot, civilizations):
@@ -928,7 +936,8 @@ class EventManager:
                     affected_civs = []
                     for civ in civilizations:
                         await asyncio.to_thread(
-                            self._apply_event_effects, civ['user_id'], event["effects"])
+                            self._apply_event_effects, civ['user_id'],
+                            event["effects"], civ)
                         affected_civs.append(civ['name'])
                         
                     # Log global event
@@ -943,7 +952,8 @@ class EventManager:
                     # Apply to random civilization
                     target_civ = random.choice(civilizations)
                     await asyncio.to_thread(
-                        self._apply_event_effects, target_civ['user_id'], event["effects"])
+                        self._apply_event_effects, target_civ['user_id'],
+                        event["effects"], target_civ)
                     await asyncio.to_thread(
                         self.db.log_event, target_civ['user_id'], "global_event",
                         event["name"], event["description"])
@@ -987,7 +997,7 @@ class EventManager:
             
             if event:
                 # Apply effects (blocking Firestore -> thread)
-                await asyncio.to_thread(self._apply_event_effects, user_id, event["effects"])
+                await asyncio.to_thread(self._apply_event_effects, user_id, event["effects"], civ)
 
                 # Log event
                 await asyncio.to_thread(
@@ -1051,10 +1061,12 @@ class EventManager:
             
         return random.choice(weighted_events) if weighted_events else None
 
-    def _apply_event_effects(self, user_id, effects):
-        """Apply event effects to a civilization"""
+    def _apply_event_effects(self, user_id, effects, civ=None):
+        """Apply event effects. civ: optional bulk dict to skip the
+        per-civ re-read (only territory effects need a fresh doc)."""
         try:
-            civ = self.db.get_civilization(user_id)
+            if civ is None or 'land_size' in effects:
+                civ = self.db.get_civilization(user_id)
             if not civ:
                 return
                 

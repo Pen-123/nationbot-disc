@@ -20,7 +20,7 @@ the backstop, exactly-once either way).
 import asyncio
 import logging
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import discord
@@ -350,10 +350,28 @@ class BrowseView(BidButtons, discord.ui.View):
 
 
 class AuctionCog(commands.Cog):
+    # Idle recheck caps: no active auctions -> re-query at most every
+    # 15 min (creation via this cog pulls the check earlier); active
+    # auctions ending far away -> recheck at most hourly (catches
+    # external creations / anti-snipe extensions). Settlement itself
+    # still happens within 60s of an auction's end.
+    IDLE_RECHECK = timedelta(minutes=15)
+    MAX_RECHECK = timedelta(hours=1)
+
     def __init__(self, bot, now_fn=None):
         self.bot = bot
         self.db = bot.db
         self.now_fn = now_fn or (lambda: datetime.now(timezone.utc))
+        self._next_sweep_at = None  # datetime; None = sweep now
+
+    def _note_auction_end(self, ends_at):
+        """Creation/bid hint: ensure a sweep is scheduled by ends_at."""
+        end = _parse_iso(ends_at) if ends_at else None
+        if end is None:
+            self._next_sweep_at = None
+            return
+        if self._next_sweep_at is None or end < self._next_sweep_at:
+            self._next_sweep_at = end
 
     # ---------- settlement loop --------------------------------------
     async def cog_load(self):
@@ -381,17 +399,37 @@ class AuctionCog(commands.Cog):
                 # settle sweep is DB-only and safe to run anyway.
                 pass
 
-    async def settle_expired_once(self):
+    async def settle_expired_once(self, force=False):
         """One settlement sweep + announcements. Never raises on a
-        missing DB / no auctions (loop-safe)."""
+        missing DB / no auctions (loop-safe).
+
+        Quota gating: if the cached next-end is in the future (or the
+        quota breaker is open) this does ZERO Firestore queries.
+        """
         if self.db is None or getattr(self.db, "client", None) is None:
             return []
-        try:
-            settled = await asyncio.to_thread(
-                auction.settle_expired, self.db, self.now_fn(), 50)
-        except Exception:
-            logger.exception("Auction settle sweep failed")
+        now = self.now_fn()
+        if not force and self._next_sweep_at is not None \
+                and now < self._next_sweep_at:
             return []
+        breaker = getattr(self.db, "breaker", None)
+        if breaker is not None and breaker.is_open():
+            return []
+        try:
+            settled, next_end = await asyncio.to_thread(
+                auction.settle_sweep, self.db, now, 50)
+        except Exception as e:
+            if breaker is not None and breaker.note_error(e, "auction sweep"):
+                return []
+            logger.exception("Auction settle sweep failed")
+            # Back off a minute on unknown errors, don't spin queries.
+            self._next_sweep_at = now + timedelta(minutes=1)
+            return []
+        end = _parse_iso(next_end) if next_end else None
+        if end is None:
+            self._next_sweep_at = now + self.IDLE_RECHECK
+        else:
+            self._next_sweep_at = min(end, now + self.MAX_RECHECK)
         for result in settled:
             self._invalidate(result)
             await self.announce_settlement(result)
@@ -418,10 +456,14 @@ class AuctionCog(commands.Cog):
     async def execute_create(self, seller_id, resource, amount,
                              starting_price, hours, buyout,
                              channel_id=None, guild_id=None):
-        return await self._run(
+        result = await self._run(
             seller_id, auction.create_auction, self.db, seller_id,
             resource, amount, starting_price, hours, buyout,
             channel_id, guild_id, self.now_fn())
+        auction_doc = (result or {}).get("auction") or {}
+        self._note_auction_end(auction_doc.get("ends_at")
+                               or (result or {}).get("ends_at"))
+        return result
 
     async def execute_bid(self, bidder_id, auction_id, amount):
         return await self._run(

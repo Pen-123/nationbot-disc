@@ -4,12 +4,11 @@ import random
 import logging
 import threading
 import requests
-from typing import Dict, List, Optional, Any, Tuple
-from datetime import datetime, timedelta
+from typing import Dict, Optional, Any
 from bot.database import Database
-from bot.utils import get_territory_modifier
+from bot.utils import get_territory_modifier, iso_utc, parse_iso_utc, utcnow
 from bot.wonders import wonder_buffs
-from bot.prestige import prestige_pct_for
+from bot.prestige import get_all_prestige_points, get_prestige, prestige_pct
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +20,13 @@ class CivilizationManager:
         self.db = db
         self._civ_cache = {}   # user_id -> (timestamp, civ_dict)
         self._civ_cache_lock = threading.RLock()
+        # Any civ write through Database (not just through this
+        # manager) drops the cached copy, so direct
+        # db.update_civilization() calls in cogs can't leave a stale
+        # civ being served for the rest of the 5s TTL.
+        register = getattr(db, "add_civ_write_listener", None)
+        if callable(register):
+            register(self._on_civ_write)
         self.ideology_modifiers = {
             "fascism": {"soldier_training_speed": 1.25, "diplomacy_success": 0.85, "luck_modifier": 0.90},
             "democracy": {"happiness_boost": 1.20, "trade_profit": 1.10, "soldier_training_speed": 0.85},
@@ -50,6 +56,14 @@ class CivilizationManager:
     def _invalidate_civ(self, user_id: str):
         with self._civ_cache_lock:
             self._civ_cache.pop(str(user_id), None)
+
+    def _on_civ_write(self, user_id=None):
+        """Database civ-write listener: one user, or all when None."""
+        with self._civ_cache_lock:
+            if user_id is None:
+                self._civ_cache.clear()
+            else:
+                self._civ_cache.pop(str(user_id), None)
 
     # ---------- EASTER EGGS ----------
     def _get_easter_egg_bonuses(self, civ_name: str) -> Dict[str, Any]:
@@ -108,6 +122,11 @@ class CivilizationManager:
                     self._civ_cache[user_id] = (now, copy.deepcopy(civ))
             return civ
         except Exception as e:
+            from bot.quota import QuotaExceededError, is_quota_error
+            if is_quota_error(e):
+                if entry:  # serve last known civ instead of "no civ"
+                    return copy.deepcopy(entry[1])
+                raise QuotaExceededError() from e
             logger.error(f"Error getting civilization for {user_id}: {e}")
             return None
 
@@ -162,12 +181,9 @@ class CivilizationManager:
             # 30-minute cooldown
             last_cw = civ.get('last_civil_war_at')
             if last_cw:
-                try:
-                    last_dt = datetime.fromisoformat(last_cw)
-                    if (datetime.utcnow() - last_dt).total_seconds() < 1800:
-                        return None
-                except (ValueError, TypeError):
-                    pass
+                last_dt = parse_iso_utc(last_cw)
+                if last_dt and (utcnow() - last_dt).total_seconds() < 1800:
+                    return None
 
             happiness = civ['population']['happiness']
             if happiness >= 50:
@@ -220,7 +236,7 @@ class CivilizationManager:
 
             cw_state = {
                 "active": True,
-                "started_at": datetime.utcnow().isoformat(),
+                "started_at": iso_utc(),
                 "loyalist_territories": loyalist,
                 "rebel_territories": rebel,
                 "rebel_strength": rebel_strength,
@@ -230,7 +246,7 @@ class CivilizationManager:
 
             self.db.update_civilization(user_id, {
                 "civil_war": cw_state,
-                "last_civil_war_at": datetime.utcnow().isoformat(),
+                "last_civil_war_at": iso_utc(),
             })
             self._invalidate_civ(user_id)
 
@@ -368,7 +384,7 @@ class CivilizationManager:
                 }
         except Exception as e:
             logger.error(f"Error in civil war battle for {user_id}: {e}")
-            return {"error": "internal", "detail": str(e)}
+            return {"error": "internal"}
 
     def end_civil_war(self, user_id: str, victory: bool) -> Dict[str, Any]:
         """End the civil war. On victory, restore all rebel territories."""
@@ -390,10 +406,13 @@ class CivilizationManager:
                 # Defeat — lose the rebel territories for real
                 for t in cw.get('rebel_territories', []):
                     self.db.client.collection("territories").document(t).delete()
+                # Direct territory deletes bypass conquer_territory's
+                # invalidation; without this the bulk territory cache
+                # (map ownership) serves the lost provinces for its TTL.
+                self.db.invalidate_bulk_cache("territories")
                 self.update_population(user_id, {"happiness": -25})
                 msg = "The rebellion succeeded. Rebel territories are lost."
 
-            self.db.update_civil_war_state = None  # no-op guard
             self.db.update_civilization(user_id, {"civil_war": None})
             self._invalidate_civ(user_id)
 
@@ -401,7 +420,7 @@ class CivilizationManager:
             return {"ended": True, "victory": victory, "message": msg}
         except Exception as e:
             logger.error(f"Error ending civil war for {user_id}: {e}")
-            return {"error": "internal", "detail": str(e)}
+            return {"error": "internal"}
 
     # =================================================================
     # AI DOCUMENTATION (called from cogs via asyncio.to_thread)
@@ -737,9 +756,14 @@ class CivilizationManager:
             return {}
 
     # ---------- HAPPINESS EFFECTS ----------
-    def apply_happiness_effects(self, user_id: str):
+    def apply_happiness_effects(self, user_id: str, civ=None):
+        """civ: optional pre-fetched dict (e.g. from the happiness
+        loop's get_all_civilizations) to skip re-reading the doc.
+        Union members must NOT pass a bulk dict — their merged
+        aggregate only comes from get_civilization."""
         try:
-            civ = self.get_civilization(user_id)
+            if civ is None:
+                civ = self.get_civilization(user_id)
             if not civ:
                 return
             population = civ['population']
@@ -919,32 +943,78 @@ class CivilizationManager:
             logger.error(f"Error spending resources for {user_id}: {e}")
             return False
 
+    @staticmethod
+    def power_from_civ(civ, prestige_points=0) -> int:
+        """Civilization power from an already-fetched civ dict.
+
+        Pure (no DB reads): the exact formula get_civilization_power
+        has always used, including KeyError-on-malformed-civ -> the
+        caller treats that as 0. prestige_points is the raw points
+        total; the +1%/point buff (capped) is applied here.
+        """
+        resources = civ['resources']
+        population = civ['population']
+        military = civ['military']
+        territory = civ['territory']
+        bonuses = civ['bonuses']
+
+        buffs = wonder_buffs(civ)
+        resource_power = sum(resources.values()) // 25
+        population_power = population['citizens'] * 1
+        military_power = military['soldiers'] * 3 + military['spies'] * 5
+        tech_power = military['tech_level'] * 50
+        territory_power = territory['land_size'] // 500
+        happiness_power = max(0, population['happiness']
+                              + buffs["happiness_points"])
+
+        defense_bonus = bonuses.get('defense_strength', 0)
+        total = (resource_power + population_power + military_power +
+                 tech_power + territory_power + happiness_power)
+        return int(total * (1 + (defense_bonus + buffs["power_pct"]
+                                 + prestige_pct(prestige_points)) / 100))
+
     def get_civilization_power(self, user_id: str) -> int:
         try:
             civ = self.get_civilization(user_id)
             if not civ:
                 return 0
-            resources = civ['resources']
-            population = civ['population']
-            military = civ['military']
-            territory = civ['territory']
-            bonuses = civ['bonuses']
-
-            resource_power = sum(resources.values()) // 25
-            population_power = population['citizens'] * 1
-            military_power = military['soldiers'] * 3 + military['spies'] * 5
-            tech_power = military['tech_level'] * 50
-            territory_power = territory['land_size'] // 500
-            happiness_power = max(0, population['happiness']
-                                  + wonder_buffs(civ)["happiness_points"])
-
-            defense_bonus = bonuses.get('defense_strength', 0)
-            wonder_power_pct = wonder_buffs(civ)["power_pct"]
-            prestige_power_pct = prestige_pct_for(self.db, user_id)
-            total = (resource_power + population_power + military_power +
-                     tech_power + territory_power + happiness_power)
-            return int(total * (1 + (defense_bonus + wonder_power_pct
-                                     + prestige_power_pct) / 100))
+            return self.power_from_civ(
+                civ, get_prestige(self.db, user_id)["points"])
         except Exception as e:
             logger.error(f"Error calculating civilization power for {user_id}: {e}")
             return 0
+
+    def get_powers_for_civs(self, civs):
+        """{user_id: (power, prestige_points)} for a bulk civ list.
+
+        One prestige collection stream total, instead of the old
+        per-civ civ-doc + prestige-doc reads (leaderboard paid 3 doc
+        reads per civ: civ, prestige inside power, prestige again for
+        display). Results are identical to calling
+        get_civilization_power per civ, with one deliberate
+        exception: union members, whose power has always been the
+        merged union aggregate via the union get_civilization hook —
+        those (rare) still take the per-civ path so their number
+        doesn't change.
+        """
+        points_by_id = get_all_prestige_points(self.db)
+        result = {}
+        for civ in civs or []:
+            uid = civ.get("user_id")
+            if not uid:
+                continue
+            uid = str(uid)
+            points = points_by_id.get(uid, 0)
+            members = ((civ.get("union") or {}).get("members")) or []
+            if len(members) >= 2:
+                try:
+                    power = self.get_civilization_power(uid)
+                except Exception:
+                    power = 0
+            else:
+                try:
+                    power = self.power_from_civ(civ, points)
+                except Exception:
+                    power = 0
+            result[uid] = (power, points)
+        return result
