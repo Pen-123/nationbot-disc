@@ -1,4 +1,4 @@
-# NationBot
+# NationBot [![Better Stack Badge](https://incidents.betterstack.com/status-badges/v1/monitor/39c0g.svg)](https://incidents.betterstack.com/?utm_source=status_badge)
 
 A Discord civilization-management game bot (discord.py) with a Flask web
 dashboard. Players found civilizations, manage resources and territory on a
