@@ -325,6 +325,41 @@ backfilled for existing civs on their next completed command
 open; `bot/identity.py`). Until a civ is backfilled, the live
 snapshot covers anyone sharing a server with the bot.
 
+## Rust mode (experimental, per-server)
+
+Server admins can flip their server between engines:
+
+- `/rust` (or `.rust`) — toggle experimental Rust mode on/off
+- `/rust status` — report the current engine without toggling
+- `/py` (or `.py`) — switch back to Python (idempotent)
+
+The Python bot stays the Discord gateway. In Rust mode, supported
+**prefix** commands (`.status`, `.gather`, `.leaderboard`/`.lb`,
+`.map`, `.attack`) route to the Rust prototype binary
+(`nationbot-rs --exec ...`, branch `rust`) as a subprocess; every
+other command — and slash versions — run Python as normal. The
+per-guild choice persists in `guild_settings` (kept across
+`.fullreset`, like `config`). `DEFAULT_ENGINE=python|rust` sets the
+engine for guilds with no stored preference; flipping it to `rust`
+later makes Rust the normal option with `/py` as the opt-out.
+
+For Rust execution the host needs:
+
+- `RUST_BOT_BINARY` — path to a built `nationbot-rs` binary
+  (`git checkout rust && cd rust && cargo build --release`).
+  **Render's Python service does not build this by default** — a
+  Docker/multi-build deploy step is still required there.
+- A database the binary can read: `SQLITE_DATABASE_PATH` pointing at
+  the shared SQLite file (same `documents` schema as the Turso
+  migration), or the Turso env once the Rust remote store lands.
+  Rust cannot read Firestore; on Firestore with no SQLite path,
+  Rust-mode commands fall back to Python with a throttled notice.
+
+Fallbacks never double-execute: infra errors before any write fall
+back to Python; Rust game outcomes (cooldown, no civ) and
+timeout/malformed output do not re-run in Python.
+
+
 ## Tests
 
 No Firebase/Discord credentials needed (fake Firestore in
