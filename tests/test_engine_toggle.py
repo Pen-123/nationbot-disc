@@ -9,8 +9,8 @@ import pytest
 
 from conftest import FakeFirestoreClient
 from bot.database import Database
-from bot.engine import (EngineRouter, default_engine, parse_routed_command,
-                        rust_availability)
+from bot.engine import (SUPPORTED_COMMANDS, EngineRouter, default_engine,
+                        parse_routed_command, rust_availability)
 from bot.commands.engine import EngineCog
 from test_integration_local import FakeBot, FakeChannel, FakeCtx, FakeUser
 
@@ -172,11 +172,29 @@ def router_with(bot, runner):
 
 
 def test_parse_routed_command():
-    assert parse_routed_command(".status") == ("status", None)
-    assert parse_routed_command(".LB") == ("lb", None)
-    assert parse_routed_command(".attack <@222>") == ("attack", "222")
-    assert parse_routed_command(".attack <@!222>") == ("attack", "222")
-    assert parse_routed_command(".tax") is None
+    assert SUPPORTED_COMMANDS == (
+        "status", "gather", "leaderboard", "lb", "map", "attack",
+        "start", "daily", "census", "tax", "overview", "conquer")
+    assert parse_routed_command(".status") == ("status", None, [])
+    assert parse_routed_command(".LB") == ("lb", None, [])
+    assert parse_routed_command(".attack <@222>") == ("attack", "222", [])
+    assert parse_routed_command(".attack <@!222>") == ("attack", "222", [])
+    assert parse_routed_command(".attack 12345") == ("attack", "12345", [])
+    # Newly routed commands + args protocol.
+    assert parse_routed_command(".start The Great Nation") == (
+        "start", None, ["The Great Nation"])
+    assert parse_routed_command(".start") == ("start", None, [])
+    assert parse_routed_command(".start   ") == ("start", None, [])
+    assert parse_routed_command(".daily claim") == ("daily", None, ["claim"])
+    assert parse_routed_command(".daily") == ("daily", None, [])
+    assert parse_routed_command(".conquer North America") == (
+        "conquer", None, ["North America"])
+    assert parse_routed_command(".conquer") == ("conquer", None, [])
+    for cmd in ("census", "tax", "overview", "gather", "map",
+                "leaderboard"):
+        assert parse_routed_command(f".{cmd}") == (cmd, None, [])
+    # Still unsupported.
+    assert parse_routed_command(".quests") is None
     assert parse_routed_command("hello") is None
     assert parse_routed_command("") is None
 
@@ -206,11 +224,29 @@ def test_routing_matrix(tmp_path, monkeypatch):
         embed = msg.channel.sent[-1]["embed"]
         assert embed.title == "🏛️ Testland"
         assert "Rust mode (experimental)" in embed.footer.text
+        # argv always carries --args-json + author identity.
+        argv = calls[-1]
+        assert argv[argv.index("--args-json") + 1] == "[]"
+        assert argv[argv.index("--username") + 1] == "user111"
+        assert argv[argv.index("--display-name") + 1] == "user111"
         # Unsupported command stays Python.
-        assert await router.maybe_route(Msg(".tax")) is False
+        assert await router.maybe_route(Msg(".quests")) is False
         # Attack passes target id.
         assert await router.maybe_route(Msg(".attack <@222>")) is True
         assert calls[-1][-2:] == ["--target-id", "222"]
+        # New commands route with their args-json payloads.
+        for content, cmd, args in [
+                (".start The Great Nation", "start", ["The Great Nation"]),
+                (".daily claim", "daily", ["claim"]),
+                (".conquer North America", "conquer", ["North America"]),
+                (".census", "census", []),
+                (".tax", "tax", []),
+                (".overview", "overview", [])]:
+            assert await router.maybe_route(Msg(content)) is True
+            argv = calls[-1]
+            assert argv[1:3] == ["--exec", cmd]
+            assert json.loads(argv[argv.index("--args-json") + 1]) == args
+            assert argv[argv.index("--username") + 1] == "user111"
         # DM never routes.
         assert await router.maybe_route(Msg(".status", guild=None)) is False
     run(scenario())
@@ -239,8 +275,51 @@ def test_firestore_without_sqlite_falls_back(monkeypatch):
     monkeypatch.delenv("SQLITE_DATABASE_PATH", raising=False)
     monkeypatch.delenv("DATABASE_BACKEND", raising=False)
     monkeypatch.delenv("TURSO_DATABASE_URL", raising=False)
+    monkeypatch.delenv("TURSO_AUTH_TOKEN", raising=False)
     available, reason = rust_availability()
     assert not available and "RUST_BOT_BINARY" in reason
+
+
+def test_rust_availability_matrix(tmp_path):
+    binary = fake_binary(tmp_path)
+    base = {"RUST_BOT_BINARY": binary}
+    # Turso remote: both vars required.
+    available, reason = rust_availability(
+        {**base, "TURSO_DATABASE_URL": "libsql://x.turso.io",
+         "TURSO_AUTH_TOKEN": "tok"})
+    assert available and reason == "Turso remote configured"
+    available, reason = rust_availability(
+        {**base, "TURSO_DATABASE_URL": "libsql://x.turso.io"})
+    assert not available and "TURSO_AUTH_TOKEN is missing" in reason
+    available, reason = rust_availability(
+        {**base, "TURSO_AUTH_TOKEN": "tok"})
+    assert not available and "TURSO_DATABASE_URL is missing" in reason
+    # URL without token is fine when a SQLite path is configured.
+    available, reason = rust_availability(
+        {**base, "TURSO_DATABASE_URL": "libsql://x.turso.io",
+         "SQLITE_DATABASE_PATH": str(tmp_path / "shared.db")})
+    assert available and "SQLite" in reason
+    # SQLite paths as before.
+    available, _ = rust_availability(
+        {**base, "SQLITE_DATABASE_PATH": str(tmp_path / "shared.db")})
+    assert available
+    available, _ = rust_availability(
+        {**base, "DATABASE_BACKEND": "sqlite",
+         "DATABASE_PATH": str(tmp_path / "shared.db")})
+    assert available
+    # Nothing configured.
+    available, reason = rust_availability(dict(base))
+    assert not available and "no shared SQLite/Turso" in reason
+    # Binary check comes first, even with full Turso env.
+    available, reason = rust_availability(
+        {"TURSO_DATABASE_URL": "libsql://x.turso.io",
+         "TURSO_AUTH_TOKEN": "tok"})
+    assert not available and "RUST_BOT_BINARY" in reason
+    available, reason = rust_availability(
+        {"RUST_BOT_BINARY": str(tmp_path / "nope"),
+         "TURSO_DATABASE_URL": "libsql://x.turso.io",
+         "TURSO_AUTH_TOKEN": "tok"})
+    assert not available and "not found/executable" in reason
 
 
 def test_rust_game_error_suppresses_python(tmp_path, monkeypatch):

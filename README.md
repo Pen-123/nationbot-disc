@@ -335,7 +335,8 @@ Server admins can flip their server between engines:
 
 The Python bot stays the Discord gateway. In Rust mode, supported
 **prefix** commands (`.status`, `.gather`, `.leaderboard`/`.lb`,
-`.map`, `.attack`) route to the Rust prototype binary
+`.map`, `.attack`, `.start`, `.daily`, `.census`, `.tax`,
+`.overview`, `.conquer`) route to the Rust prototype binary
 (`nationbot-rs --exec ...`, branch `rust`) as a subprocess; every
 other command — and slash versions — run Python as normal. The
 per-guild choice persists in `guild_settings` (kept across
@@ -351,9 +352,11 @@ For Rust execution the host needs:
   Docker/multi-build deploy step is still required there.
 - A database the binary can read: `SQLITE_DATABASE_PATH` pointing at
   the shared SQLite file (same `documents` schema as the Turso
-  migration), or the Turso env once the Rust remote store lands.
-  Rust cannot read Firestore; on Firestore with no SQLite path,
-  Rust-mode commands fall back to Python with a throttled notice.
+  migration), or the Turso remote store — set **both**
+  `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` (either one alone counts
+  as unavailable). Rust cannot read Firestore; on Firestore with no
+  SQLite path or Turso remote, Rust-mode commands fall back to Python
+  with a throttled notice.
 
 Fallbacks never double-execute: infra errors before any write fall
 back to Python; Rust game outcomes (cooldown, no civ) and

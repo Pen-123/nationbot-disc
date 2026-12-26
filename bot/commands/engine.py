@@ -1,8 +1,9 @@
 """Engine toggle commands: /rust (toggle) and /py (back to Python).
 
 Server-admin only, guild only. Rust mode is experimental: supported
-prefix commands (.status .gather .leaderboard/.lb .map .attack) route
-to the Rust binary, everything else stays Python. See bot/engine.py.
+prefix commands (.status .gather .leaderboard/.lb .map .attack .start
+.daily .census .tax .overview .conquer) route to the Rust binary,
+everything else stays Python. See bot/engine.py.
 """
 import logging
 
