@@ -84,17 +84,47 @@ shading for rebel-held provinces.
   recipient (`.accepttrade` etc. still work)
 - `.status` — profile with title + Map/Quests/Achievements/
   Leaderboard buttons; `.leaderboard` — top civs by power, paginated
-- `.achievements` — 20 achievements across territory/economy/military/
+- `.achievements` — 23 achievements across territory/economy/military/
   diplomacy/quests, one-time gold rewards, titles (Founder → Emperor)
   shown on `.status` and the dashboard country page. Unlocks are
   checked automatically (throttled) and announced in-channel
 - Slash versions: `/map`, `/quests`, `/questclaim`, `/warhelp`,
-  `/status`, `/overview`, `/leaderboard`, `/achievements`
+  `/status`, `/overview`, `/leaderboard`, `/achievements`, `/wonders`,
+  `/spy`, `/event`, `/season`, `/seasonclaim`
   (sync behaviour unchanged — see `AUTO_SYNC_COMMANDS`)
 
 Quest state lives in the `daily_quests` / `daily_quest_profiles`
 Firestore collections (new docs only — no migration for existing civs).
 Achievements live in the `achievements` collection, same deal.
+
+## Wonders, espionage, events & seasons (round 3)
+
+- `.wonders` — 8 wonders (Hanging Gardens → Orbital Spire), unique per
+  player, big multi-resource costs (30k–600k total), instant build paid
+  transactionally, permanent buffs: gather/tax/quest-reward %, effective
+  happiness, power/defense %. Select + Build button, or `.wonders <id>`.
+  Owned wonders/buffs show on `.status`; 3 extra achievements (1/4/8).
+- `.spy @user [scout|sabotage|steal]` (or `.spyname <civ name>`) —
+  button menu or direct op. Costs 25/100/75 gold, success from
+  spies/tech/power (clamped 15–92%), per-pair cooldowns (20m scout,
+  90m damaging), per-target daily caps across all attackers +
+  diminishing returns, so farming is capped and newbies are
+  EV-negative. Failure = caught: target notified, attacker loses
+  1 spy + 50 gold fine. State in the `espionage` collection.
+- `.event` — choice events: 8 events, 3 button choices (safe / risky
+  with stated odds / cautious), 6h cooldown, 180s to choose; timeout
+  applies the default outcome exactly once. Random local events
+  sometimes DM a choice event instead of a plain one.
+- `.season` / `.seasonclaim` — weekly (ISO week, UTC) season scored
+  by power *gained* vs a first-sight snapshot; top 3 with positive
+  gain claim 3000/2000/1250 gold (+food) once after the week ends;
+  standings freeze on first claim. Dashboard `/map` shows a hall of
+  fame of past champions. Collections: `choice_events`, `seasons`,
+  `season_results`.
+- Dashboard `/map` — interactive SVG world map coloured by owner,
+  click a country for its overview; `/api/ownership` JSON.
+- Friendlier command errors (usage lines, humanized cooldowns,
+  suggestions); unexpected errors never leak exception text.
 
 ## Performance notes
 

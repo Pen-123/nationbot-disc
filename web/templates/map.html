@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>World Map | NationBot</title>
+<style>
+body{margin:0;background:#07111f;color:#eaf2ff;font-family:Inter,system-ui,sans-serif}
+main{max-width:1200px;margin:0 auto;padding:32px 22px}
+h1{font-size:36px;margin:0 0 6px}.muted{color:#91a4bd}
+.notice{padding:12px 16px;border:1px solid #5b4a1f;border-radius:12px;background:#241d0b;color:#ffd98a;margin:14px 0}
+.map-wrap{position:relative;border:1px solid #20334d;border-radius:18px;overflow:hidden;background:#6fa8dc}
+svg{display:block;width:100%;height:auto}
+path.country{stroke:#d9e3ec;stroke-width:.6}
+path.country.owned{cursor:pointer}
+path.country:hover{stroke:#fff;stroke-width:1.6}
+#tooltip{position:absolute;pointer-events:none;display:none;padding:6px 10px;border-radius:8px;background:rgba(7,17,31,.92);color:#eaf2ff;font-size:13px;white-space:nowrap}
+.legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin-top:18px}
+.owner{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid #20334d;border-radius:14px;background:#0c1929;color:#eaf2ff;text-decoration:none}
+a.owner:hover{border-color:#3d5a80}
+.swatch{flex:0 0 auto;width:18px;height:18px;border-radius:5px;border:1px solid rgba(255,255,255,.35)}
+.owner .count{margin-left:auto;color:#91a4bd;font-size:13px}
+</style>
+</head>
+<body><main>
+<h1>🌍 World Map</h1>
+<p class="muted">Countries coloured by their owning civilization. Click an owned country to open its overview.</p>
+{% if not database_available %}
+<div class="notice">Database unavailable — showing the unowned map. Ownership will appear once the database reconnects.</div>
+{% elif not owners %}
+<div class="notice">No territories are owned yet. Be the first with <code>.start &lt;name&gt;</code> in Discord!</div>
+{% endif %}
+{% if not countries %}
+<div class="notice">Map geometry is unavailable on this server.</div>
+{% endif %}
+<div class="map-wrap">
+<svg id="world-map" viewBox="0 0 {{ map_width }} {{ map_height }}" role="img" aria-label="NationBot world map"></svg>
+<div id="tooltip"></div>
+</div>
+{% if owners %}
+<h2>Owners</h2>
+<div class="legend">
+{% for owner in owners %}
+{% if owner.slug %}<a class="owner" href="/{{ owner.slug }}">{% else %}<div class="owner">{% endif %}
+<span class="swatch" style="background:{{ owner.color }}"></span>
+<span>{{ owner.name }}</span>
+<span class="count">{{ owner.province_count }} province{{ 's' if owner.province_count != 1 }}</span>
+{% if owner.slug %}</a>{% else %}</div>{% endif %}
+{% endfor %}
+</div>
+{% endif %}
+{% if hall_of_fame %}
+<h2>🏆 Seasons Hall of Fame</h2>
+<div class="legend">
+{% for week in hall_of_fame %}
+<div class="owner" style="display:block">
+<div><strong>{{ week.week_id }}</strong> <span class="count">{{ week.participants }} participants</span></div>
+{% for champion in week.champions %}
+<div>{{ ['🥇','🥈','🥉'][champion.rank - 1] if champion.rank in [1,2,3] else '#' ~ champion.rank }}
+{% if champion.slug %}<a href="/{{ champion.slug }}" style="color:#9ed0ff">{{ champion.name }}</a>{% else %}{{ champion.name }}{% endif %}
+<span class="count">+{{ "{:,}".format(champion.delta) }} power</span></div>
+{% endfor %}
+</div>
+{% endfor %}
+</div>
+{% endif %}
+<p class="muted"><a href="/" style="color:#9ed0ff">← Dashboard</a> · <a href="/map.png" style="color:#9ed0ff">Static map image</a></p>
+</main>
+<script>
+"use strict";
+const COUNTRIES = {{ countries | tojson }};
+const PROVINCES = {{ provinces | tojson }};
+const UNOWNED = {{ unowned_color | tojson }};
+// Case-insensitive province lookup (DB spelling vs map-data spelling).
+const byName = {};
+for (const [name, info] of Object.entries(PROVINCES)) byName[name.toLowerCase()] = info;
+
+const svg = document.getElementById("world-map");
+const tooltip = document.getElementById("tooltip");
+const NS = "http://www.w3.org/2000/svg";
+
+for (const country of COUNTRIES) {
+  const info = byName[country.name.toLowerCase()];
+  for (const d of country.paths) {
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", d);
+    path.setAttribute("fill", info ? info.color : UNOWNED);
+    if (info && info.rebel) path.setAttribute("fill-opacity", "0.55");
+    path.classList.add("country");
+    if (info) path.classList.add("owned");
+    const label = info
+      ? country.name + " — " + info.owner_name + (info.rebel ? " (rebels)" : "")
+      : country.name + " — unowned";
+    const title = document.createElementNS(NS, "title");
+    title.textContent = label;
+    path.appendChild(title);
+    path.addEventListener("mousemove", (event) => {
+      const wrap = svg.parentElement.getBoundingClientRect();
+      tooltip.textContent = label;
+      tooltip.style.display = "block";
+      tooltip.style.left = (event.clientX - wrap.left + 12) + "px";
+      tooltip.style.top = (event.clientY - wrap.top + 12) + "px";
+    });
+    path.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+    if (info && info.slug) {
+      path.addEventListener("click", () => { window.location.href = "/" + info.slug; });
+    }
+    svg.appendChild(path);
+  }
+}
+</script>
+</body></html>

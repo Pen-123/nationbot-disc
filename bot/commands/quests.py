@@ -132,6 +132,10 @@ class QuestsCog(commands.Cog):
         lines = [f"🎁 **Claimed {len(result['claimed'])} quest(s):** "
                  + ", ".join(titles.get(q, q) for q in result["claimed"]),
                  f"Rewards: {_reward_text(result['reward'])}"]
+        if result.get("wonder_quest_pct"):
+            lines.append(f"📚 Great Library wonder bonus: "
+                         f"+{result['wonder_quest_pct']}% quest rewards "
+                         f"(included above)")
         if result.get("streak_bonus"):
             lines.append(f"🔥 {result['streak']}-day streak bonus: "
                          f"+{result['streak_bonus']:,} gold (included above)")

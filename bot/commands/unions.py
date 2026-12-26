@@ -60,7 +60,7 @@ class UnionCommands(commands.Cog):
                 if isinstance(v,dict):
                     for k,x in v.items(): merged[k]=merged.get(k,0)+x if isinstance(x,(int,float)) else deepcopy(x)
             if merged: out[field]=merged
-        for field in ("hyper_items","selected_cards","purchased_cards","owned_territories","black_market_history"):
+        for field in ("wonders","hyper_items","selected_cards","purchased_cards","owned_territories","black_market_history"):
             vals=[]; seen=set()
             for c in civs:
                 for x in (c.get(field) or []):
@@ -82,7 +82,7 @@ class UnionCommands(commands.Cog):
             x=(a or {}).get(field,{}) ; y=(b or {}).get(field,{}) ; merged=deepcopy(x)
             for k,v in y.items(): merged[k]=merged.get(k,0)+v if isinstance(v,(int,float)) and isinstance(merged.get(k),int|float) else deepcopy(v)
             if merged: out[field]=merged
-        for field in ("hyper_items","selected_cards","purchased_cards","owned_territories","black_market_history"):
+        for field in ("wonders","hyper_items","selected_cards","purchased_cards","owned_territories","black_market_history"):
             vals=[]; seen=set()
             for c in (a or {},b or {}):
                 for x in c.get(field,[]) or []:
@@ -273,6 +273,11 @@ class UnionCommands(commands.Cog):
             value=NL.join([f"Land: {land:,} km²",
                            f"Members: {len(members)}"]),
             inline=True)
+        from bot.wonders import status_lines
+        wonder_lines = status_lines(civ)
+        if wonder_lines:
+            embed.add_field(name="🏛️ Wonders",
+                            value=NL.join(wonder_lines), inline=False)
         view = ProfileView(ctx.author.id, self._profile_handlers(uid))
         view.message = await ctx.send(embed=embed, view=view)
 

@@ -17,9 +17,13 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bot.database import Database
 from bot.civilization import CivilizationManager
-from bot.map_render import render_map_png
+from bot.map_render import PALETTE, UNOWNED, render_map_png
 from bot.achievements import civ_stats, evaluate, title_for
 from bot.utils import format_number, get_civilization_rank, get_happiness_status
+try:
+    from bot.seasons import hall_of_fame as _seasons_hall_of_fame
+except Exception:  # seasons module absent/broken: map still renders
+    _seasons_hall_of_fame = None
 
 load_dotenv()
 
@@ -237,7 +241,7 @@ def _render_country_overview(slug):
 @app.route('/<slug>')
 def country_overview(slug):
     """Public country page, e.g. /united-sqr-cosmo-republic."""
-    if slug.lower() in {"api", "map.png", "static", "favicon.ico", "country"}:
+    if slug.lower() in {"api", "map", "map.png", "static", "favicon.ico", "country", "health"}:
         return not_found(None)
     return _render_country_overview(slug)
 
@@ -289,6 +293,191 @@ def api_events():
         return jsonify([])
 
 
+def _ownership():
+    """{map_id: {name, slug, provinces, rebel_provinces}} from territories.
+
+    map_id is the owner user_id, or "union:<member ids>" for union members
+    (they share one colour/name, as on map.png). "slug" is the public
+    /<slug> overview of a representative civ (the owner, or one union
+    member), or None when the owner has no civ record. Returns {} when
+    the DB is unavailable or errors — callers render an unowned map.
+    """
+    try:
+        initialize_services()
+        if db is None:
+            return {}
+        territories = db.get_all_territories() or {}
+        try:
+            civs = db.get_all_civilizations()
+        except Exception:
+            civs = []
+    except Exception:
+        logger.exception("Ownership lookup failed")
+        return {}
+    civ_by_id = {str(c.get("user_id")): c for c in civs if c.get("user_id")}
+    ownership = {}
+    for province_name, data in territories.items():
+        owner_id = (data or {}).get("owner_id")
+        if not owner_id:
+            continue
+        owner_id = str(owner_id)
+        civ = civ_by_id.get(owner_id)
+        union = (civ or {}).get("union")
+        if union and union.get("members"):
+            members = tuple(sorted(str(m) for m in union.get("members", [])))
+            map_id = "union:" + ":".join(members)
+            name = union.get("name") or (civ or {}).get("name") or owner_id[:6]
+        else:
+            map_id = owner_id
+            name = (civ or {}).get("name") or owner_id[:6]
+        info = ownership.setdefault(map_id, {
+            "name": name,
+            "slug": _slugify_name((civ or {}).get("name")) or None,
+            "provinces": [], "rebel_provinces": [],
+        })
+        info["provinces"].append(province_name)
+        if civ and province_name in ((civ.get("civil_war") or {}).get("rebel_territories") or []):
+            info["rebel_provinces"].append(province_name)
+    return ownership
+
+
+# Game province name -> map-data country name variants. Keep in sync with
+# the alias table in bot/map_render.py (deliberately exact-match only:
+# "Niger" must not claim "Nigeria").
+_MAP_ALIASES = {
+    "côte d'ivoire": "ivory coast",
+    "cabo verde": "cape verde",
+    "united states of america": "united states",
+    "bosnia and herz.": "bosnia and herzegovina",
+    "dem. rep. congo": "dr congo",
+    "congo": "republic of the congo",
+    "eswatini": "eswatini",
+}
+
+
+def _owner_colors(ownership):
+    """map_id -> '#rrggbb', same palette/order as the PNG map."""
+    ordered = PALETTE[::2] + PALETTE[1::2]
+    return {map_id: "#%02x%02x%02x" % ordered[i % len(ordered)]
+            for i, map_id in enumerate(ownership)}
+
+
+def _ownership_payload():
+    """JSON-able ownership for /api/ownership and the /map page.
+
+    owners: legend rows sorted by province count (name/slug/colour/count).
+    provinces: province name -> owner summary (rebel flag included).
+    """
+    ownership = _ownership()
+    colors = _owner_colors(ownership)
+    owners, provinces = [], {}
+    for map_id, info in ownership.items():
+        rebels = {str(p).casefold() for p in info["rebel_provinces"]}
+        owners.append({
+            "id": map_id, "name": info["name"], "slug": info["slug"],
+            "color": colors[map_id],
+            "province_count": len(info["provinces"]),
+            "provinces": sorted(info["provinces"]),
+        })
+        for province in info["provinces"]:
+            provinces[province] = {
+                "owner_id": map_id, "owner_name": info["name"],
+                "slug": info["slug"], "color": colors[map_id],
+                "rebel": str(province).casefold() in rebels,
+            }
+            # Also key by the map-data spelling so the SVG lookup is direct.
+            alias = _MAP_ALIASES.get(str(province).casefold())
+            if alias:
+                provinces.setdefault(alias.title(), provinces[province])
+    owners.sort(key=lambda o: (-o["province_count"], o["name"].casefold()))
+    return {"owners": owners, "provinces": provinces,
+            "unowned_color": "#%02x%02x%02x" % UNOWNED,
+            "database_available": db is not None}
+
+
+# Interactive-map geometry: data/map_polygons.json projected server-side
+# to integer SVG path strings in a 1000x645 viewBox (lon -180..180,
+# lat 85..-60, matching bot/map_render.py). ~77 KB embedded vs 140 KB raw
+# JSON; computed once per process.
+_MAP_PATHS = None
+_MAP_W, _MAP_H = 1000, 645
+
+
+def _map_countries():
+    """[{name, paths: ['M..L..Z', ...]}] or [] if the data file is missing."""
+    global _MAP_PATHS
+    if _MAP_PATHS is not None:
+        return _MAP_PATHS
+    path = os.getenv("MAP_POLYGONS_PATH") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "data", "map_polygons.json")
+    countries = []
+    try:
+        with open(path) as f:
+            raw = json.load(f)
+        for country in raw:
+            paths = []
+            for ring in country.get("polygons") or []:
+                points = []
+                for lon, lat in ring:
+                    x = round((lon + 180.0) / 360.0 * _MAP_W)
+                    y = round((85.0 - max(-60.0, min(85.0, lat))) / 145.0 * _MAP_H)
+                    point = f"{x},{y}"
+                    if not points or points[-1] != point:
+                        points.append(point)
+                if len(points) >= 3:
+                    paths.append("M" + "L".join(points) + "Z")
+            if paths:
+                countries.append({"name": country.get("name", "?"),
+                                  "paths": paths})
+    except Exception:
+        logger.exception("Interactive map data unavailable (%s)", path)
+        countries = []
+    _MAP_PATHS = countries
+    return countries
+
+
+def _hall_of_fame():
+    """Past season champions via bot.seasons.hall_of_fame (added by the
+    seasons phase); [] when the helper/DB is unavailable. Champion names
+    get a /<slug> link to their overview when slugifiable."""
+    if _seasons_hall_of_fame is None:
+        return []
+    try:
+        initialize_services()
+        if db is None:
+            return []
+        weeks = _seasons_hall_of_fame(db, limit=5) or []
+    except Exception:
+        logger.exception("Hall of fame lookup failed")
+        return []
+    for week in weeks:
+        for champion in week.get("champions") or []:
+            champion["slug"] = _slugify_name(champion.get("name")) or None
+    return weeks
+
+
+@app.route('/map')
+def interactive_map():
+    """Interactive world map: countries coloured by owner, click a country
+    to open the owner's /<slug> overview. Renders grey/unowned with a
+    notice when the DB is unavailable."""
+    payload = _ownership_payload()
+    return render_template(
+        'map.html', countries=_map_countries(), owners=payload["owners"],
+        provinces=payload["provinces"],
+        unowned_color=payload["unowned_color"],
+        database_available=payload["database_available"],
+        map_width=_MAP_W, map_height=_MAP_H,
+        hall_of_fame=_hall_of_fame())
+
+
+@app.route('/api/ownership')
+def api_ownership():
+    """Ownership JSON: owners (legend) + province -> owner. No geometry."""
+    return jsonify(_ownership_payload())
+
+
 @app.route('/map.png')
 def map_png():
     """Current world map PNG (ownership), rendered with Pillow only.
@@ -297,36 +486,7 @@ def map_png():
     PNG bytes so concurrent requests never share a BytesIO cursor.
     """
     try:
-        initialize_services()
-        ownership = {}
-        if db is not None:
-            territories = db.get_all_territories()
-            try:
-                civs = db.get_all_civilizations()
-            except Exception:
-                civs = []
-            civ_by_id = {str(c.get("user_id")): c for c in civs if c.get("user_id")}
-            for province_name, data in territories.items():
-                owner_id = data.get("owner_id")
-                if not owner_id:
-                    continue
-                owner_id = str(owner_id)
-                civ = civ_by_id.get(owner_id)
-                union = (civ or {}).get("union")
-                if union and union.get("members"):
-                    members = tuple(sorted(str(m) for m in union.get("members", [])))
-                    map_id = "union:" + ":".join(members)
-                    name = union.get("name") or (civ or {}).get("name") or owner_id[:6]
-                else:
-                    map_id = owner_id
-                    name = (civ or {}).get("name") or owner_id[:6]
-                info = ownership.setdefault(
-                    map_id, {"provinces": [], "name": name, "rebel_provinces": []}
-                )
-                info["provinces"].append(province_name)
-                if civ and province_name in ((civ.get("civil_war") or {}).get("rebel_territories") or []):
-                    info["rebel_provinces"].append(province_name)
-
+        ownership = _ownership()
         key = hashlib.md5(
             json.dumps(ownership, sort_keys=True).encode()
         ).hexdigest()

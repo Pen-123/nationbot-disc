@@ -8,6 +8,7 @@ from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime, timedelta
 from bot.database import Database
 from bot.utils import get_territory_modifier
+from bot.wonders import wonder_buffs
 
 logger = logging.getLogger(__name__)
 
@@ -757,6 +758,7 @@ class CivilizationManager:
                 else:
                     happiness_modifier += ih
             happiness = int(happiness * happiness_modifier)
+            happiness += wonder_buffs(civ)["happiness_points"]
 
             if happiness < 0:
                 severity = abs(happiness)
@@ -932,12 +934,14 @@ class CivilizationManager:
             military_power = military['soldiers'] * 3 + military['spies'] * 5
             tech_power = military['tech_level'] * 50
             territory_power = territory['land_size'] // 500
-            happiness_power = max(0, population['happiness'])
+            happiness_power = max(0, population['happiness']
+                                  + wonder_buffs(civ)["happiness_points"])
 
             defense_bonus = bonuses.get('defense_strength', 0)
+            wonder_power_pct = wonder_buffs(civ)["power_pct"]
             total = (resource_power + population_power + military_power +
                      tech_power + territory_power + happiness_power)
-            return int(total * (1 + defense_bonus / 100))
+            return int(total * (1 + (defense_bonus + wonder_power_pct) / 100))
         except Exception as e:
             logger.error(f"Error calculating civilization power for {user_id}: {e}")
             return 0

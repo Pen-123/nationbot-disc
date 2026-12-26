@@ -660,6 +660,11 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                     "achievements": "View achievements, progress and your title",
                     "leaderboard": "Top civilizations by power (paginated)",
                     "questclaim": "Claim rewards for completed daily quests",
+                    "wonders": "Build wonders for permanent buffs",
+                    "spy": "Espionage: scout / sabotage / steal from a rival",
+                    "event": "Face a choice event (buttons, risk vs reward)",
+                    "season": "Weekly season standings (power gained)",
+                    "seasonclaim": "Claim last week's top-3 season reward",
                     "warhelp": "Show this help menu",
                     "updates": "Show the roadmap and update log"
                 }

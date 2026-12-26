@@ -29,7 +29,12 @@ from bot.commands.countryballs import CountryballCog
 from bot.commands.unions import UnionCommands
 from bot.commands.quests import QuestsCog
 from bot.commands.achievements import AchievementsCog
+from bot.commands.wonders import WondersCog
+from bot.commands.espionage import EspionageCog
+from bot.commands.events_cog import EventsCog
+from bot.commands.seasons import SeasonsCog
 from bot.events import EventManager
+from bot.utils import describe_app_command_error, describe_command_error
 from bot import config
 
 # Configure logging
@@ -176,6 +181,11 @@ class WarBot(commands.Bot):
             logger.info("QuestsCog loaded successfully")
             await self.add_cog(AchievementsCog(self))
             logger.info("AchievementsCog loaded successfully")
+            await self.add_cog(WondersCog(self))
+            await self.add_cog(EspionageCog(self))
+            await self.add_cog(EventsCog(self))
+            await self.add_cog(SeasonsCog(self))
+            logger.info("Round 3 cogs loaded (wonders/espionage/events/seasons)")
 
             logger.info("All command cogs loaded successfully")
             await self._auto_sync_commands()
@@ -226,6 +236,33 @@ class WarBot(commands.Bot):
     # =================================================================
     # ERROR HANDLERS (safe against dead interactions)
     # =================================================================
+    @staticmethod
+    def _command_usage(ctx):
+        """'.pay <amount> [note]' from the command's usage/signature."""
+        cmd = getattr(ctx, "command", None)
+        if cmd is None:
+            return None
+        try:
+            detail = getattr(cmd, "usage", None) or getattr(cmd, "signature", "")
+            return f".{cmd.qualified_name} {detail}".strip()
+        except Exception:
+            return None
+
+    @staticmethod
+    def _app_command_usage(interaction):
+        """'/pay <amount> [note]' from the slash command's parameters."""
+        cmd = getattr(interaction, "command", None)
+        if cmd is None:
+            return None
+        try:
+            parts = [f"/{cmd.qualified_name}"]
+            for param in getattr(cmd, "parameters", []) or []:
+                parts.append(f"<{param.name}>" if param.required
+                             else f"[{param.name}]")
+            return " ".join(parts)
+        except Exception:
+            return None
+
     async def on_command_error(self, ctx, error):
         if hasattr(ctx.command, "on_error"):
             return
@@ -239,62 +276,25 @@ class WarBot(commands.Bot):
             except Exception:
                 logger.exception("Unexpected error sending error message")
 
+        attempted = (ctx.invoked_with or "").strip()
+        suggestions = []
         if isinstance(error, commands.CommandNotFound):
-            attempted = (ctx.invoked_with or "").strip()
             suggestions = self._get_command_suggestions(attempted)
-            if suggestions:
-                suggested_text = "\n".join([f"• `/{name}` or `.{name}`" for name in suggestions])
-                await _safe_send(
-                    f"❌ Command `.{attempted}` not found.\n"
-                    f"Did you mean:\n{suggested_text}\n\n"
-                    "Use `.warhelp` to browse commands."
-                )
-            else:
-                await _safe_send(
-                    f"❌ Command `.{attempted}` not found.\n"
-                    "Use `.warhelp` to browse commands."
-                )
-            return
-
-        if isinstance(error, commands.MissingRequiredArgument):
-            await _safe_send(
-                f"❌ Missing required argument: `{error.param.name}`.\n"
-                "Use `.warhelp` for usage examples."
-            )
-            return
-
-        if isinstance(error, commands.BadArgument):
-            await _safe_send(
-                "❌ Invalid argument type or value.\n"
-                "Please check command usage with `.warhelp`."
-            )
-            return
-
-        if isinstance(error, commands.CheckFailure):
-            await _safe_send("❌ You don't have permission to use that command.")
-            return
-
-        if isinstance(error, commands.CommandOnCooldown):
-            await _safe_send(
-                f"⏳ This command is on cooldown. Try again in `{error.retry_after:.1f}s`."
-            )
-            return
-
-        logger.error(f"Unhandled command error in '{ctx.invoked_with}': {error}", exc_info=True)
-        await _safe_send("❌ Something went wrong while running that command. Please try again.")
+        # Friendly message from the pure helper; tracebacks are logged
+        # here only, and exception text is never sent to the user.
+        message, unexpected = describe_command_error(
+            error, usage=self._command_usage(ctx),
+            suggestions=suggestions, invoked_with=attempted)
+        if unexpected:
+            logger.error(f"Unhandled command error in '{attempted}': {error}",
+                         exc_info=error)
+        await _safe_send(message)
 
     async def on_app_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError):
-        message = "❌ Something went wrong while running that slash command."
-
-        if isinstance(error, app_commands.CommandOnCooldown):
-            message = f"⏳ This command is on cooldown. Try again in `{error.retry_after:.1f}s`."
-        elif isinstance(error, app_commands.CheckFailure):
-            message = "❌ You don't have permission to use that command."
-        elif isinstance(error, app_commands.CommandInvokeError):
-            logger.error(f"Slash command invoke error: {error}", exc_info=True)
-            message = "❌ That command failed while executing. Please try again."
-        else:
-            logger.error(f"Unhandled app command error: {error}", exc_info=True)
+        message, unexpected = describe_app_command_error(
+            error, usage=self._app_command_usage(interaction))
+        if unexpected:
+            logger.error(f"Unhandled app command error: {error}", exc_info=error)
 
         try:
             if interaction.response.is_done():

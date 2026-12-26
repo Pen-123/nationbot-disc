@@ -163,7 +163,8 @@ class Database:
             "trade_requests", "alliance_invitations", "messages", "events",
             "territory_history", "industrial_revolutions", "unions", "navy",
             "airforce", "cards", "cooldowns", "daily_quests",
-            "daily_quest_profiles", "achievements"
+            "daily_quest_profiles", "achievements", "espionage",
+            "choice_events", "seasons", "season_results"
         ]
         try:
             for collection_name in collections:
@@ -1814,6 +1815,7 @@ class Database:
         "streak_bonus": int} or None if the civ doesn't exist.
         """
         from bot.quests import evaluate_claims, next_streak
+        from bot.wonders import scale_reward, wonder_buffs
         user_id, day = str(user_id), str(day)
         try:
             def _txn(txn):
@@ -1835,10 +1837,14 @@ class Database:
                     return {"claimed": [], "reward": {},
                             "streak": int(profile.get("streak", 0)),
                             "streak_bonus": 0}
+                civ_data = civ_doc.to_dict() or {}
+                # Wonder quest buff scales quest rewards only, not the
+                # streak bonus added below.
+                wonder_quest_pct = wonder_buffs(civ_data)["quest_pct"]
+                reward = scale_reward(reward, wonder_quest_pct)
                 streak, bonus = next_streak(profile, day)
                 if bonus:
                     reward["gold"] = reward.get("gold", 0) + bonus
-                civ_data = civ_doc.to_dict() or {}
                 resources = dict(civ_data.get("resources") or {})
                 for resource, amount in reward.items():
                     resources[resource] = resources.get(resource, 0) + amount
@@ -1856,7 +1862,8 @@ class Database:
                     "total_claimed": int(profile.get("total_claimed", 0)) + len(claimable),
                 }, merge=True)
                 return {"claimed": claimable, "reward": reward,
-                        "streak": streak, "streak_bonus": bonus}
+                        "streak": streak, "streak_bonus": bonus,
+                        "wonder_quest_pct": wonder_quest_pct}
 
             result = self._run_transaction(_txn)
             if result and result.get("claimed"):

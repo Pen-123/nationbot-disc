@@ -1,0 +1,340 @@
+"""Espionage cog: .spy / .spyname with Scout/Sabotage/Steal buttons.
+
+Usage:
+  .spy @user              -> button menu (Scout / Sabotage / Steal)
+  .spy @user steal        -> run that operation directly
+  /spy target:@user operation:Steal
+  .spyname <civ name>           -> button menu, target by civ name
+  .spyname <civ name> sabotage  -> direct operation by civ name
+
+Logic, balance and the atomic transaction live in bot/espionage.py.
+Coordinator: register with ``await bot.add_cog(EspionageCog(bot))``
+(or load this module's ``setup``).
+"""
+import asyncio
+import logging
+import random
+from datetime import datetime, timezone
+from typing import Optional
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+from bot import espionage
+from bot.espionage import OPS, normalize_op
+from bot.utils import create_embed, format_number
+from bot.views import AuthorOnlyView
+
+logger = logging.getLogger(__name__)
+
+ERROR_TEXT = {
+    "self_target": "🕵️ You can't spy on your own civilization.",
+    "same_union": "🕵️ They're in your union — spy on someone else.",
+    "no_attacker_civ": "❌ You need a civilization first! Use `.start <name>`",
+    "no_target_civ": "❌ That target doesn't have a civilization!",
+    "nothing_to_steal": "💰 Their treasury is too empty to be worth stealing from (daily caps may also be hit). No gold charged.",
+    "nothing_to_sabotage": "🧨 They have no wood/stone stockpiles worth sabotaging (daily caps may also be hit). No gold charged.",
+    "daily_cap": "🕵️ Daily espionage cap reached for that target — they've had enough for today. No gold charged.",
+    "bad_op": "🕵️ Pick an operation: `scout`, `sabotage` or `steal`.",
+}
+
+
+def _fmt_range(bounds):
+    low, high = bounds
+    return f"{format_number(low)}–{format_number(high)}"
+
+
+class SpyView(AuthorOnlyView):
+    """One-shot Scout/Sabotage/Steal menu for a chosen target."""
+
+    def __init__(self, cog, author_id, target_id, target_name, channel):
+        super().__init__(author_id, timeout=120)
+        self.cog = cog
+        self.target_id = str(target_id)
+        self.target_name = target_name
+        self.channel = channel
+        self.decided = False
+
+    async def _run(self, interaction, op):
+        if self.decided:
+            await interaction.response.send_message(
+                "Already sent your spies.", ephemeral=True)
+            return
+        self.decided = True
+        self.disable_all()
+        await interaction.response.defer()
+        embed = await self.cog.run_operation(
+            str(interaction.user.id), self.target_id, op,
+            channel=self.channel)
+        await interaction.edit_original_response(
+            content=None, embed=embed, view=self)
+        self.stop()
+
+    @discord.ui.button(label=f"Scout ({OPS['scout']['cost_gold']}g)",
+                       style=discord.ButtonStyle.primary, emoji="🔭")
+    async def scout_button(self, interaction, button):
+        await self._run(interaction, "scout")
+
+    @discord.ui.button(label=f"Sabotage ({OPS['sabotage']['cost_gold']}g)",
+                       style=discord.ButtonStyle.danger, emoji="🧨")
+    async def sabotage_button(self, interaction, button):
+        await self._run(interaction, "sabotage")
+
+    @discord.ui.button(label=f"Steal ({OPS['steal']['cost_gold']}g)",
+                       style=discord.ButtonStyle.success, emoji="💰")
+    async def steal_button(self, interaction, button):
+        await self._run(interaction, "steal")
+
+
+class EspionageCog(commands.Cog):
+    def __init__(self, bot, rng=None, now_fn=None):
+        self.bot = bot
+        self.db = bot.db
+        self.rng = rng or random.Random()
+        self.now_fn = now_fn or (lambda: datetime.now(timezone.utc))
+
+    # ---------- helpers ----------
+    def _usage_embed(self):
+        embed = create_embed(
+            "🕵️ Espionage",
+            "`.spy @user` for the button menu, `.spy @user steal` to run "
+            "one directly, or `.spyname <civ name> [scout|sabotage|steal]`.\n"
+            "Success depends on your spies, tech and power vs theirs. "
+            "Failing means you're **caught**: the target is told who did "
+            "it, and you lose a spy plus a fine.",
+            discord.Color.purple())
+        for op, spec in OPS.items():
+            embed.add_field(
+                name=f"{spec['emoji']} {spec['label']} — "
+                     f"{spec['cost_gold']} gold, {spec['min_spies']}+ spies",
+                value=f"{spec['blurb']}\nCooldown vs same target: "
+                      f"{spec['cooldown_minutes']}m. Daily caps apply.",
+                inline=False)
+        embed.set_footer(text="Train spies with .train spies <amount>. "
+                              "(.stealthbattle/.superspy are separate.)")
+        return embed
+
+    def _result_embed(self, result):
+        op, spec = result["op"], OPS[result["op"]]
+        target_name = result.get("target_name") or "Unknown"
+        chance_pct = round(result["chance"] * 100)
+        if result["status"] == "caught":
+            penalty = result["penalty"]
+            return create_embed(
+                f"🚨 Caught! {spec['label']} failed",
+                f"Your spies were caught in **{target_name}** "
+                f"({chance_pct}% success chance).\n"
+                f"Penalty: −{format_number(penalty['gold'])} gold fine, "
+                f"−{penalty['spies']} spy. Op cost "
+                f"{format_number(result['cost'])} gold also paid.\n"
+                f"**{target_name}** has been told it was you. "
+                f"Cooldown vs them: {result['cooldown_minutes']}m.",
+                discord.Color.red())
+        lines = [f"{spec['emoji']} **{spec['label']}** against "
+                 f"**{target_name}** succeeded undetected "
+                 f"({chance_pct}% chance, "
+                 f"−{format_number(result['cost'])} gold)."]
+        if op == "steal":
+            lines.append(f"💰 Stole **{format_number(result['stolen'])} "
+                         f"gold**.")
+        elif op == "sabotage":
+            dmg = result["damage"]
+            lines.append(f"🧨 Destroyed **{format_number(dmg['wood'])} "
+                         f"wood** and **{format_number(dmg['stone'])} "
+                         f"stone** of stockpiles.")
+        embed = create_embed(f"{spec['emoji']} {spec['label']} success",
+                             "\n".join(lines), discord.Color.purple())
+        if op == "scout" and result.get("report"):
+            report = result["report"]
+            res = report["resources"]
+            embed.add_field(
+                name="⚔️ Military (approx.)",
+                value=(f"Soldiers {_fmt_range(report['soldiers'])} · "
+                       f"Spies {_fmt_range(report['spies'])} · "
+                       f"Tech {report['tech_level'][0]}–"
+                       f"{report['tech_level'][1]}\n"
+                       f"Power {_fmt_range(report['power'])} · "
+                       f"Citizens {_fmt_range(report['citizens'])} · "
+                       f"Land {_fmt_range(report['land_size'])}"),
+                inline=False)
+            embed.add_field(
+                name="📦 Resources (approx.)",
+                value=" · ".join(
+                    f"{icon} {_fmt_range(res[r])}"
+                    for r, icon in (("gold", "🪙"), ("food", "🌾"),
+                                    ("wood", "🪵"), ("stone", "🪨"))),
+                inline=False)
+        embed.set_footer(text=f"Cooldown vs {target_name}: "
+                              f"{result['cooldown_minutes']}m")
+        return embed
+
+    def _error_text(self, result):
+        reason = result.get("reason")
+        if reason == "cooldown":
+            secs = result.get("cooldown_remaining", 0)
+            return (f"⏳ Your spies need to lie low — "
+                    f"{secs // 60}m {secs % 60}s before you can spy on "
+                    f"**{result.get('target_name') or 'them'}** again. "
+                    f"No gold charged.")
+        if reason == "not_enough_spies":
+            return (f"🕵️ You need at least {result['min_spies']} spies "
+                    f"for that (you have {result['spies']}). "
+                    f"Train more with `.train spies <amount>`.")
+        if reason == "insufficient_gold":
+            return (f"💰 That operation costs {result['cost']} gold — "
+                    f"you only have {format_number(result['gold'])}.")
+        return ERROR_TEXT.get(reason, "❌ Espionage failed to launch.")
+
+    async def _notify_target(self, result, attacker_id, target_id, channel):
+        """Caught: name the attacker (channel mention + DM attempt).
+        Damaging success: anonymous heads-up. Scout success: silent."""
+        op = result["op"]
+        attacker_name = result.get("attacker_name") or "Unknown"
+        target_name = result.get("target_name") or "Unknown"
+        if result["status"] == "caught":
+            text = (f"<@{target_id}> 🚨 Your counter-spies caught "
+                    f"**{attacker_name}** (<@{attacker_id}>) running a "
+                    f"**{OPS[op]['label'].lower()}** operation against "
+                    f"**{target_name}**!")
+        elif result["status"] == "ok" and op in ("sabotage", "steal"):
+            what = ("gold was stolen from your treasury" if op == "steal"
+                    else "wood/stone stockpiles were sabotaged")
+            text = (f"<@{target_id}> 🕵️ Espionage against "
+                    f"**{target_name}**: {what} — culprit unknown.")
+        else:
+            return
+        if channel is not None:
+            try:
+                await channel.send(text)
+            except Exception:
+                logger.exception("Espionage channel notify failed")
+        if result["status"] == "caught":
+            # DM-safe: closed DMs / unknown user must never break the op.
+            try:
+                user = self.bot.get_user(int(target_id)) \
+                    if hasattr(self.bot, "get_user") else None
+                if user is None and hasattr(self.bot, "fetch_user"):
+                    user = await self.bot.fetch_user(int(target_id))
+                if user is not None:
+                    await user.send(text)
+            except Exception:
+                logger.info("Espionage DM to %s not delivered", target_id)
+
+    async def run_operation(self, attacker_id, target_id, op, channel=None):
+        """Execute + notify; returns the embed to show the attacker."""
+        locks = getattr(self.bot, "user_locks", None)
+        if locks is not None:
+            async with locks.lock(attacker_id):
+                result = await self._execute(attacker_id, target_id, op)
+        else:
+            result = await self._execute(attacker_id, target_id, op)
+        if result["status"] == "error":
+            return create_embed("🕵️ Espionage",
+                                self._error_text(result),
+                                discord.Color.orange())
+        await self._notify_target(result, attacker_id, target_id, channel)
+        return self._result_embed(result)
+
+    async def _execute(self, attacker_id, target_id, op):
+        result = await asyncio.to_thread(
+            espionage.execute_operation, self.db, attacker_id, target_id,
+            op, self.now_fn(), self.rng)
+        # Drop cached civ copies for everyone the transaction touched.
+        manager = getattr(self.bot, "civ_manager", None)
+        invalidate = getattr(manager, "_invalidate_civ", None)
+        if callable(invalidate):
+            for uid in result.get("touched_user_ids") or []:
+                invalidate(uid)
+        return result
+
+    async def _resolve_civ_name(self, name):
+        """Exact case-insensitive civ-name lookup -> (user_id, civ, error)."""
+        civs = await self.bot.adb.get_all_civilizations()
+        matches = [c for c in civs
+                   if str(c.get("name", "")).lower() == name.lower()]
+        if not matches:
+            return None, None, (f"❌ No civilization named **{name}**. "
+                                f"Try `.spy @user` instead.")
+        if len(matches) > 1:
+            return None, None, (f"❌ {len(matches)} civilizations are named "
+                                f"**{name}** — use `.spy @user` to pick one.")
+        return str(matches[0]["user_id"]), matches[0], None
+
+    async def _menu_or_run(self, ctx, target_id, target_name, operation):
+        if operation:
+            embed = await self.run_operation(
+                str(ctx.author.id), target_id, operation,
+                channel=getattr(ctx, "channel", None))
+            await ctx.send(embed=embed)
+            return
+        view = SpyView(self, ctx.author.id, target_id, target_name,
+                       getattr(ctx, "channel", None))
+        embed = create_embed(
+            "🕵️ Espionage",
+            f"Send your spies into **{target_name}**. Pick an operation:\n"
+            + "\n".join(f"{s['emoji']} **{s['label']}** "
+                        f"({s['cost_gold']}g, {s['min_spies']}+ spies) — "
+                        f"{s['blurb']}" for s in OPS.values())
+            + "\nGetting caught names you to the target and costs a spy "
+              "+ fine.",
+            discord.Color.purple())
+        msg = await ctx.send(embed=embed, view=view)
+        view.message = msg
+
+    # ---------- commands ----------
+    @commands.hybrid_command(
+        name="spy",
+        description="Spy on another civilization: scout, sabotage or steal")
+    @app_commands.describe(
+        target="Civilization leader to spy on",
+        operation="Operation to run (omit for the button menu)")
+    @app_commands.choices(operation=[
+        app_commands.Choice(name="Scout", value="scout"),
+        app_commands.Choice(name="Sabotage", value="sabotage"),
+        app_commands.Choice(name="Steal", value="steal"),
+    ])
+    async def spy(self, ctx, target: Optional[discord.Member] = None,
+                  operation: Optional[str] = None):
+        if target is None:
+            await ctx.send(embed=self._usage_embed())
+            return
+        if operation and normalize_op(operation) is None:
+            await ctx.send(ERROR_TEXT["bad_op"])
+            return
+        target_civ = await self.bot.aciv.get_civilization(str(target.id))
+        if not target_civ:
+            await ctx.send(ERROR_TEXT["no_target_civ"])
+            return
+        await self._menu_or_run(ctx, str(target.id),
+                                target_civ.get("name", "Unknown"),
+                                normalize_op(operation))
+
+    @commands.hybrid_command(
+        name="spyname",
+        description="Spy on a civilization by name: scout, sabotage or steal")
+    @app_commands.describe(
+        query="Civilization name, optionally ending with scout/sabotage/steal")
+    async def spyname(self, ctx, *, query: Optional[str] = None):
+        if not query or not query.strip():
+            await ctx.send(embed=self._usage_embed())
+            return
+        query = query.strip()
+        # Prefer a civ literally named the whole query; otherwise a
+        # trailing operation word selects the direct form.
+        target_id, civ, error = await self._resolve_civ_name(query)
+        operation = None
+        if target_id is None:
+            head, _, tail = query.rpartition(" ")
+            if head and normalize_op(tail):
+                target_id, civ, error = await self._resolve_civ_name(head)
+                operation = normalize_op(tail)
+        if target_id is None:
+            await ctx.send(error)
+            return
+        await self._menu_or_run(ctx, target_id,
+                                civ.get("name", "Unknown"), operation)
+
+
+async def setup(bot):
+    await bot.add_cog(EspionageCog(bot))

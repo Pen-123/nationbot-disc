@@ -15,6 +15,7 @@ from bot.utils import (
     daily_limit_decorator,
 )
 from bot import config
+from bot.wonders import scale as _wonder_scale, wonder_buffs
 from functools import wraps
 from typing import List, Literal, Optional, Dict, Any
 
@@ -301,12 +302,21 @@ Return ONLY valid JSON."""
             for resource in gathered:
                 gathered[resource] = int(gathered[resource] * luck_modifier)
 
+        wonder_gather_pct = wonder_buffs(civ)["gather_pct"]
+        if wonder_gather_pct:
+            gathered = {r: _wonder_scale(a, wonder_gather_pct)
+                        for r, a in gathered.items()}
+
         (await self.bot.aciv.update_resources(user_id, gathered))
         embed = create_embed("🔍 Resource Gathering", "Your scouts return with valuable resources!", guilded.Color.green())
         icons = {"gold": "🪙", "wood": "🪵", "stone": "🪨", "food": "🌾"}
         embed.add_field(name="Resources Gathered",
                         value="\n".join(f"{icons[r]} {format_number(a)} {r.capitalize()}" for r, a in gathered.items()),
                         inline=False)
+        if wonder_gather_pct:
+            embed.add_field(name="🏛️ Wonder Bonus",
+                            value=f"+{wonder_gather_pct}% gather yield (included above)",
+                            inline=False)
         await ctx.send(embed=embed)
 
     @commands.command(name='work')
@@ -1137,6 +1147,8 @@ Return ONLY valid JSON."""
             territory_factor = min(1.0 + 0.15 * math.log10(land / 1000 + 1), 1.5)
 
         total_tax = int(base_tax * happiness_modifier * employment_factor * territory_factor)
+        # Wonder tax buff applies before the hard cap, so the cap binds.
+        total_tax = _wonder_scale(total_tax, wonder_buffs(civ)["tax_pct"])
 
         TAX_CAP = 150_000
         capped = total_tax > TAX_CAP

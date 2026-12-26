@@ -10,6 +10,8 @@ upgrades cost 500–3,000 gold; a full day of quests pays ~750–1,250.
 Rewards are one-time and modest (250–5,000 gold).
 """
 
+from bot.wonders import owned_ids
+
 # stat key -> how to read it lives in civ_stats() below.
 ACHIEVEMENTS = [
     # territory
@@ -77,6 +79,16 @@ ACHIEVEMENTS = [
     {"id": "victorious", "category": "🏆 Victory", "title": "Victorious",
      "description": "Achieve a victory condition", "stat": "victory",
      "target": 1, "reward_gold": 5000},
+    # wonders (appended round 3; existing ids/targets unchanged)
+    {"id": "wonder_builder", "category": "🏛️ Wonders",
+     "title": "Wonder Builder", "description": "Build 1 wonder",
+     "stat": "wonders", "target": 1, "reward_gold": 1000},
+    {"id": "wonder_collector", "category": "🏛️ Wonders",
+     "title": "Wonder Collector", "description": "Build 4 wonders",
+     "stat": "wonders", "target": 4, "reward_gold": 3000},
+    {"id": "wonder_legend", "category": "🏛️ Wonders",
+     "title": "Wonder Legend", "description": "Build all 8 wonders",
+     "stat": "wonders", "target": 8, "reward_gold": 10000},
 ]
 
 BY_ID = {a["id"]: a for a in ACHIEVEMENTS}
@@ -117,6 +129,7 @@ def civ_stats(civ, quest_profile=None):
         "quests_claimed": int(profile.get("total_claimed", 0) or 0),
         "quest_streak": int(profile.get("streak", 0) or 0),
         "victory": 1 if civ.get("victory_achieved") else 0,
+        "wonders": len(owned_ids(civ)),
     }
 
 

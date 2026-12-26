@@ -5,6 +5,8 @@ import math
 from datetime import datetime, timedelta
 from typing import Callable, Any, Optional
 import discord
+from discord import app_commands
+from discord.ext import commands
 
 logger = logging.getLogger(__name__)
 
@@ -528,3 +530,203 @@ def daily_limit_decorator(command_name: str = None):
             return await func(self, *args, **kwargs)
         return wrapper
     return decorator
+
+
+# ---------- friendly command-error messages (Phase 4 polish) ----------
+# Pure formatting helpers used by main.py's on_command_error /
+# on_app_command_error. They live here (not main.py) so tests can import
+# them without main.py's side effects (log file, dashboard, cog imports).
+# Each returns (message, unexpected): when unexpected is True the caller
+# should log the traceback; the message itself never contains exception
+# text, so internals (DB errors, tokens in URLs, ...) can't leak to users.
+
+
+class NoCivilizationError(Exception):
+    """Raise when a command needs a civilization the player doesn't have.
+
+    NOTE: no command raises this yet — existing cogs still send their own
+    "You need to start a civilization first!" messages inline. The global
+    error handlers already understand it (including when discord.py wraps
+    it in CommandInvokeError), so cogs can migrate to `raise
+    NoCivilizationError()` / `raise NoCivilizationError(target=True)`
+    whenever convenient.
+    """
+
+    def __init__(self, target: bool = False):
+        self.target = target
+        super().__init__("target has no civilization" if target
+                         else "user has no civilization")
+
+
+def humanize_cooldown(retry_after: float) -> str:
+    """65.2 -> '1m 6s', 0.4 -> '1s', 3661 -> '1h 1m' (always rounds up)."""
+    total = max(1, math.ceil(retry_after or 0))
+    if total < 60:
+        return f"{total}s"
+    if total < 3600:
+        minutes, seconds = divmod(total, 60)
+        return f"{minutes}m {seconds}s" if seconds else f"{minutes}m"
+    hours, minutes = divmod(total // 60, 60)
+    return f"{hours}h {minutes}m" if minutes else f"{hours}h"
+
+
+def _clean_echo(value, limit: int = 40) -> str:
+    """User input echoed back in an error: one line, no backticks, capped."""
+    text = str(value or "").replace("`", "'").splitlines()[0].strip() \
+        if str(value or "").strip() else ""
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+def _usage_suffix(usage) -> str:
+    return f"\nUsage: `{usage}`" if usage else \
+        "\nUse `.warhelp` to browse commands and usage."
+
+
+def _permission_names(error) -> str:
+    names = getattr(error, "missing_permissions", None) or []
+    pretty = [str(n).replace("_", " ") for n in names]
+    return ", ".join(pretty) if pretty else "the required permissions"
+
+
+def _no_civ_message(error: NoCivilizationError) -> str:
+    if error.target:
+        return "❌ That player doesn't have a civilization yet."
+    return ("❌ You don't have a civilization yet!\n"
+            "Start one with `.start <name>`.")
+
+
+_NOT_FOUND_KINDS = (
+    (commands.MemberNotFound, "member"),
+    (commands.UserNotFound, "user"),
+    (commands.ChannelNotFound, "channel"),
+    (commands.RoleNotFound, "role"),
+    (commands.EmojiNotFound, "emoji"),
+    (commands.MessageNotFound, "message"),
+    (commands.ThreadNotFound, "thread"),
+    (commands.GuildNotFound, "server"),
+    (commands.ScheduledEventNotFound, "scheduled event"),
+)
+
+
+def describe_command_error(error, *, usage=None, suggestions=(),
+                           invoked_with=None):
+    """(message, unexpected) for a prefix/hybrid command error."""
+    # discord.py wraps anything raised inside a command body.
+    if isinstance(error, commands.HybridCommandError):
+        error = error.original
+    if isinstance(error, commands.CommandInvokeError):
+        original = error.original
+        if isinstance(original, NoCivilizationError):
+            return _no_civ_message(original), False
+        if isinstance(original, commands.CommandError):
+            return describe_command_error(
+                original, usage=usage, suggestions=suggestions,
+                invoked_with=invoked_with)
+        return ("❌ Something went wrong while running that command. "
+                "Please try again.", True)
+    if isinstance(error, NoCivilizationError):
+        return _no_civ_message(error), False
+    if isinstance(error, commands.CommandNotFound):
+        attempted = _clean_echo(invoked_with)
+        lines = [f"❌ Command `.{attempted}` not found."] if attempted \
+            else ["❌ That command was not found."]
+        if suggestions:
+            lines.append("Did you mean:")
+            lines += [f"• `/{name}` or `.{name}`" for name in suggestions]
+        lines.append("Use `.warhelp` to browse commands.")
+        return "\n".join(lines), False
+    if isinstance(error, commands.MissingRequiredArgument):
+        param = getattr(getattr(error, "param", None), "name", "argument")
+        return (f"❌ Missing required argument: `{param}`."
+                + _usage_suffix(usage)), False
+    if isinstance(error, commands.TooManyArguments):
+        return ("❌ Too many arguments for that command."
+                + _usage_suffix(usage)), False
+    for exc_type, kind in _NOT_FOUND_KINDS:
+        if isinstance(error, exc_type):
+            arg = _clean_echo(getattr(error, "argument", ""))
+            shown = f" `{arg}`" if arg else ""
+            return (f"❌ Couldn't find that {kind}{shown}. "
+                    "Check the name/mention and try again."
+                    + _usage_suffix(usage)), False
+    if isinstance(error, commands.RangeError):
+        lo, hi = error.minimum, error.maximum
+        bounds = (f" between {lo} and {hi}" if lo is not None and hi is not None
+                  else f" of at least {lo}" if lo is not None
+                  else f" of at most {hi}" if hi is not None else "")
+        return (f"❌ That value is out of range — it must be{bounds}."
+                + _usage_suffix(usage)), False
+    if isinstance(error, commands.BadLiteralArgument):
+        choices = ", ".join(f"`{_clean_echo(c)}`" for c in error.literals)
+        return (f"❌ Invalid choice. Pick one of: {choices}."
+                + _usage_suffix(usage)), False
+    if isinstance(error, commands.ConversionError):
+        # error.original is the converter's exception — never echo it.
+        return ("❌ I couldn't understand one of those values."
+                + _usage_suffix(usage)), False
+    if isinstance(error, commands.UserInputError):
+        # BadArgument and friends: discord.py's own text can embed the
+        # raw input/converter detail, so keep ours generic + usage.
+        return ("❌ I couldn't understand one of those values. "
+                "Check the argument types (numbers, mentions, names)."
+                + _usage_suffix(usage)), False
+    if isinstance(error, commands.BotMissingPermissions):
+        return (f"❌ I need these permissions to do that: "
+                f"**{_permission_names(error)}**. "
+                "Ask a server admin to grant them."), False
+    if isinstance(error, commands.MissingPermissions):
+        return (f"❌ You need these permissions to use that command: "
+                f"**{_permission_names(error)}**."), False
+    if isinstance(error, (commands.BotMissingRole,
+                          commands.BotMissingAnyRole)):
+        return "❌ I'm missing a role I need to do that.", False
+    if isinstance(error, (commands.MissingRole, commands.MissingAnyRole)):
+        return "❌ You're missing a role required for that command.", False
+    if isinstance(error, commands.NoPrivateMessage):
+        return "❌ That command can only be used in a server, not DMs.", False
+    if isinstance(error, commands.PrivateMessageOnly):
+        return "❌ That command can only be used in DMs.", False
+    if isinstance(error, commands.DisabledCommand):
+        return "❌ That command is currently disabled.", False
+    if isinstance(error, commands.CommandOnCooldown):
+        return (f"⏳ This command is on cooldown. "
+                f"Try again in **{humanize_cooldown(error.retry_after)}**."), False
+    if isinstance(error, commands.CheckFailure):
+        return "❌ You don't have permission to use that command.", False
+    return ("❌ Something went wrong while running that command. "
+            "Please try again.", True)
+
+
+def describe_app_command_error(error, *, usage=None):
+    """(message, unexpected) for a slash-command error."""
+    if isinstance(error, app_commands.CommandInvokeError):
+        original = error.original
+        if isinstance(original, NoCivilizationError):
+            return _no_civ_message(original), False
+        if isinstance(original, app_commands.AppCommandError):
+            return describe_app_command_error(original, usage=usage)
+        return ("❌ That command failed while executing. "
+                "Please try again.", True)
+    if isinstance(error, NoCivilizationError):
+        return _no_civ_message(error), False
+    if isinstance(error, app_commands.CommandOnCooldown):
+        return (f"⏳ This command is on cooldown. "
+                f"Try again in **{humanize_cooldown(error.retry_after)}**."), False
+    if isinstance(error, app_commands.BotMissingPermissions):
+        return (f"❌ I need these permissions to do that: "
+                f"**{_permission_names(error)}**. "
+                "Ask a server admin to grant them."), False
+    if isinstance(error, app_commands.MissingPermissions):
+        return (f"❌ You need these permissions to use that command: "
+                f"**{_permission_names(error)}**."), False
+    if isinstance(error, (app_commands.MissingRole,
+                          app_commands.MissingAnyRole)):
+        return "❌ You're missing a role required for that command.", False
+    if isinstance(error, app_commands.TransformerError):
+        suffix = f"\nUsage: `{usage}`" if usage else ""
+        return ("❌ I couldn't understand one of those values. "
+                "Check the options and try again." + suffix), False
+    if isinstance(error, app_commands.CheckFailure):
+        return "❌ You don't have permission to use that command.", False
+    return ("❌ Something went wrong while running that slash command. "
+            "Please try again.", True)
