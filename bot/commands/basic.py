@@ -369,7 +369,7 @@ Your role is to help players understand game mechanics and strategies.
 - Economy: .gather, .work, .farm, .mine, .harvest, .drill, .fish, .labor, .raidcaravan, .tax, .lottery, .invest, .advertise, .census, .recruit, .buysoldiers, .buytech, .cheerup, .cheer, .festival, .burn, .immigration, .buycard, .corporation, .megaproject, .policy, .policieshelp
 - Military: .train, .find, .declare, .attack, .siege, .stealthbattle, .peace, .accept_peace, .addborder, .removeborder, .rectract, .retrieve, .borderinfo, .buildship, .buildplane, .tech, .trainboost, .navy, .airforce, .cards
 - Diplomacy: .ally, .acceptally, .rejectally, .break, .send, .trade, .accepttrade, .rejecttrade, .mail, .inbox, .coalition
-- Store: .store, .blackmarket, .inventory, .market
+- Store: .store, .blackmarket, .inventory, .market, .auction
 - HyperItems: .laststand, .sacrifice, .mirror, .nuke, .obliterate, .shield, .luckystrike, .propaganda, .hiremercs, .boosttech, .mintgold, .superharvest, .superspy, .megainvent, .backstab, .bomb
 - Territory: .territories, .expand, .rapidexpansion, .states, .reclaim
 - Countryballs: .openpacks, .evolve, .packs, .activate, .deactivate, .synergies
@@ -782,6 +782,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                     "buycard": "Purchase a random card for 500 gold",
                     "inventory": "View your HyperItems and store upgrades",
                     "market": "Player marketplace: .market / list / buy / cancel / mine",
+                    "auction": "Resource auctions: .auction / create / bid / cancel / mine",
                     "marketinfo": "Display information about the Black Market",
                     "store": "View the civilization store and purchase upgrades"
                 }

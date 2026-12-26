@@ -166,7 +166,8 @@ class Database:
             "daily_quest_profiles", "achievements", "espionage",
             "choice_events", "seasons", "season_results",
             "tutorial_progress", "daily_streaks", "market_listings",
-            "market_sellers", "prestige", "ceasefires"
+            "market_sellers", "prestige", "ceasefires",
+            "auctions", "auction_sellers"
         ]
         try:
             for collection_name in collections:

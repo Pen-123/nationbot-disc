@@ -35,6 +35,7 @@ from bot.commands.events_cog import EventsCog
 from bot.commands.seasons import SeasonsCog
 from bot.commands.tutorial import TutorialCog, DailyCog
 from bot.commands.market import MarketCog
+from bot.commands.auction import AuctionCog
 from bot.commands.war_depth import WarDepthCog
 from bot.commands.tech import TechCog
 from bot.commands.prestige import PrestigeCog
@@ -193,6 +194,7 @@ class WarBot(commands.Bot):
             await self.add_cog(TutorialCog(self))
             await self.add_cog(DailyCog(self))
             await self.add_cog(MarketCog(self))
+            await self.add_cog(AuctionCog(self))
             await self.add_cog(WarDepthCog(self))
             await self.add_cog(TechCog(self))
             await self.add_cog(PrestigeCog(self))

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Auctions | NationBot</title>
+<style>
+body{margin:0;background:#07111f;color:#eaf2ff;font-family:Inter,system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:32px 22px}
+h1{font-size:36px;margin:0 0 6px}.muted{color:#91a4bd}
+.notice{padding:12px 16px;border:1px solid #5b4a1f;border-radius:12px;background:#241d0b;color:#ffd98a;margin:14px 0}
+table{width:100%;border-collapse:collapse;margin-top:18px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid #20334d}
+th{color:#91a4bd;font-weight:600}code{color:#9ed0ff}
+</style>
+</head>
+<body><main>
+<h1>🔨 Resource Auctions</h1>
+<p class="muted">Live auctions from Discord, ending soonest first — bid with <code>.auction</code> in the server. Bids escrow gold (outbid = instant refund); a 5% tax is burned on each sale.</p>
+{% if not database_available %}
+<div class="notice">Database unavailable — auctions will appear once the database reconnects.</div>
+{% elif not auctions %}
+<div class="notice">No active auctions right now. Start one with <code>.auction create wood 200 300</code> in Discord!</div>
+{% else %}
+<table>
+<thead><tr><th>Resource</th><th>Amount</th><th>Current bid</th><th>High bidder</th><th>Buyout</th><th>Seller</th><th>Auction</th><th>Ends (UTC)</th></tr></thead>
+<tbody>
+{% for a in auctions %}
+<tr>
+<td>{{ a.emoji }} {{ a.resource }}</td>
+<td>{{ "{:,}".format(a.amount) }}</td>
+<td>{{ "{:,}".format(a.current_bid or a.starting_price) }} gold{% if not a.high_bidder_id %} (starting){% endif %}</td>
+<td>{{ a.high_bidder_name or "—" }}</td>
+<td>{% if a.buyout_price %}{{ "{:,}".format(a.buyout_price) }} gold{% else %}—{% endif %}</td>
+<td>{{ a.seller_name }}</td>
+<td><code>{{ a.id }}</code></td>
+<td>{{ a.ends_at[:16].replace("T", " ") }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+</main></body>
+</html>

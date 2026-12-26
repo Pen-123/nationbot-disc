@@ -193,6 +193,11 @@ class _TxnReads:
             resources = dict((self.docs[uid] or {}).get("resources") or {})
             for key, delta in deltas.items():
                 resources[key] = max(0, _num(resources.get(key)) + delta)
+            # Keep the snapshot in sync so a second apply_deltas on the
+            # same doc in one transaction accumulates instead of
+            # overwriting the first delta (auction buyout path).
+            if self.docs.get(uid) is not None:
+                self.docs[uid]["resources"] = dict(resources)
             self.txn.update(self.refs[uid], {
                 "resources": resources, "last_active": now_iso})
 

@@ -20,6 +20,7 @@ from bot.civilization import CivilizationManager
 from bot.map_render import PALETTE, UNOWNED, render_map_png
 from bot.achievements import civ_stats, evaluate, title_for
 from bot import market as market_core
+from bot import auction as auction_core
 from bot.utils import format_number, get_civilization_rank, get_happiness_status
 try:
     from bot.seasons import hall_of_fame as _seasons_hall_of_fame
@@ -491,6 +492,28 @@ def marketplace():
         logger.exception("Marketplace lookup failed")
         available = False
     return render_template('market.html', listings=listings,
+                           database_available=available)
+
+
+@app.route('/auctions')
+def auctions_page():
+    """Live resource auctions (read-only; bidding happens in Discord).
+    settle=False keeps the GET side-effect free — ended auctions are
+    hidden here and settled by the bot's loop / next Discord browse."""
+    auctions, available = [], False
+    try:
+        initialize_services()
+        if db is not None:
+            available = True
+            auctions = [{**a,
+                         "emoji": market_core.SELLABLE.get(a["resource"],
+                                                           "📦")}
+                        for a in auction_core.list_active(db,
+                                                          settle=False)]
+    except Exception:
+        logger.exception("Auctions lookup failed")
+        available = False
+    return render_template('auctions.html', auctions=auctions,
                            database_available=available)
 
 

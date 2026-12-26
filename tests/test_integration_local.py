@@ -602,6 +602,7 @@ def test_all_cogs_load_on_real_bot_offline(db, tmp_path):
         from bot.commands.seasons import SeasonsCog
         from bot.commands.tutorial import TutorialCog, DailyCog
         from bot.commands.market import MarketCog
+        from bot.commands.auction import AuctionCog
         from bot.commands.war_depth import WarDepthCog
         from bot.commands.tech import TechCog
         from bot.commands.prestige import PrestigeCog
@@ -615,7 +616,8 @@ def test_all_cogs_load_on_real_bot_offline(db, tmp_path):
                     TerritoryCog, MapCog, CountryballCog, UnionCommands,
                     QuestsCog, AchievementsCog, WondersCog, EspionageCog,
                     EventsCog, SeasonsCog, TutorialCog, DailyCog,
-                    MarketCog, WarDepthCog, TechCog, PrestigeCog):
+                    MarketCog, AuctionCog, WarDepthCog, TechCog,
+                    PrestigeCog):
             await bot.add_cog(cls(bot))
 
         names = [c.name for c in bot.commands]
@@ -626,7 +628,8 @@ def test_all_cogs_load_on_real_bot_offline(db, tmp_path):
                      "warhelp", "store", "leaderboard", "status",
                      "wonders", "spy", "spyname", "event", "season",
                      "seasonclaim", "tutorial", "daily", "market",
-                     "marketinfo", "wars", "lastbattle", "techtree",
+                     "marketinfo", "auction", "wars", "lastbattle",
+                     "techtree",
                      "prestige"):
             assert bot.get_command(name) is not None, name
 

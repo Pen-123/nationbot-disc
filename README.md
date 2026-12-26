@@ -91,7 +91,8 @@ shading for rebel-held provinces.
 - Slash versions: `/map`, `/quests`, `/questclaim`, `/warhelp`,
   `/status`, `/overview`, `/leaderboard`, `/achievements`, `/wonders`,
   `/spy`, `/event`, `/season`, `/seasonclaim`, `/tutorial`, `/daily`,
-  `/market`, `/wars`, `/lastbattle`, `/techtree`, `/prestige`
+  `/market`, `/auction`, `/wars`, `/lastbattle`, `/techtree`,
+  `/prestige`
   (sync behaviour unchanged — see `AUTO_SYNC_COMMANDS`)
 
 Quest state lives in the `daily_quests` / `daily_quest_profiles`
@@ -169,6 +170,27 @@ Achievements live in the `achievements` collection, same deal.
   vs kept (prestige, achievements+title, quest profile). Blocked in
   a union. Points live in the `prestige` collection and show on
   `.status`/`.leaderboard`.
+
+## Resource auctions
+
+- `.auction` — timed bidding on food/wood/stone, the auction sibling
+  of `.market`. Browse ending-soonest first (select → detail with
+  Bid-minimum / +10% / Buyout buttons; anyone can bid, including from
+  the creation announcement), `.auction create <resource> <amount>
+  <starting price> [hours] [buyout]` (1–48h, default 6h, goods
+  escrowed at create), `.auction bid <id> <amount>`,
+  `.auction cancel <id>` (seller only, before any bid),
+  `.auction mine` (selling + winning). Bids escrow gold and refund the
+  outbid player in the same transaction; raising your own bid only
+  escrows the difference. Minimum increment max(10 gold, 5% of current
+  bid); a bid in the final 2 minutes extends the end by 2 minutes
+  (max +30 minutes); buyout settles immediately at the buyout price.
+  Max 3 active auctions/player; 5% sale tax burned (as `.market`);
+  no-bid auctions refund the seller. Settlement is exactly-once
+  (60s loop + lazy settle on browse/bid/mine) and announced in the
+  origin channel with DMs to seller/winner. Dashboard `/auctions`
+  lists live auctions read-only. Collections: `auctions`,
+  `auction_sellers`.
 
 ## Performance notes
 

@@ -34,7 +34,7 @@ COUNTER_COMMANDS = {
         "expand", "rapidexpansion", "reclaim", "territories", "states",
     },
     "store_actions": {
-        "store", "blackmarket", "buycard", "inventory", "market",
+        "store", "blackmarket", "buycard", "inventory", "market", "auction",
     },
     "map_views": {"map"},
 }
