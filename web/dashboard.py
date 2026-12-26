@@ -5,30 +5,26 @@ import sys
 import logging
 import hashlib
 import re
-import urllib.request
+import secrets
+import time
 from io import BytesIO
 from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
-from pathlib import Path
-
-# Matplotlib headless backend + geo stack
-import matplotlib
-matplotlib.use('Agg')
-import geopandas as gpd
-import matplotlib.pyplot as plt
-import matplotlib.patches as mpatches
 
 # Add the parent directory to the path so we can import bot modules
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bot.database import Database
 from bot.civilization import CivilizationManager
+from bot.map_render import render_map_png
 from bot.utils import format_number, get_civilization_rank, get_happiness_status
 
 load_dotenv()
 
 app = Flask(__name__)
-app.config['SECRET_KEY'] = os.getenv('FLASK_SECRET_KEY', 'warbot-dashboard-secret-key')
+# No hardcoded fallback: set FLASK_SECRET_KEY in the environment for a
+# stable key across restarts; otherwise a random per-process key is used.
+app.config['SECRET_KEY'] = os.getenv('FLASK_SECRET_KEY') or secrets.token_hex(32)
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -61,8 +57,8 @@ def initialize_services():
         return None, None
 
 
-# Simple in-memory cache for generated map images to reduce CPU usage
-_MAP_CACHE = {"key": None, "buf": None, "ts": None}
+# In-memory cache for the rendered map PNG (bytes, keyed by ownership hash)
+_MAP_CACHE = {"key": None, "png": None, "ts": 0.0}
 CACHE_TTL = int(os.getenv("MAP_CACHE_TTL", "15"))  # seconds
 
 
@@ -156,13 +152,51 @@ def _civilization_stats(civ):
     }
 
 
+
+def _generate_overview(civ):
+    """Deterministic intelligence brief built from the civ's own stats."""
+    stats = _civilization_stats(civ)
+    happiness = stats["happiness"] or 0
+    mood = ("content" if happiness >= 70 else
+            "stable" if happiness >= 45 else
+            "restless" if happiness >= 25 else "on the brink of revolt")
+    military = stats["soldiers"] + stats["spies"] * 5
+    posture = ("a major military power" if military >= 50000 else
+               "a credible regional force" if military >= 5000 else
+               "lightly defended" if military > 0 else "effectively demilitarised")
+    lines = [
+        f"{stats['name']} is a {stats['ideology']} state in {stats['region']} "
+        f"with {stats['population']:,} citizens across {stats['land']:,} km². "
+        f"Public happiness sits at {happiness}%, leaving the population {mood}.",
+        f"Treasury reserves stand at {stats['gold']:,} gold with "
+        f"{stats['food']:,} food stockpiled. The armed forces field "
+        f"{stats['soldiers']:,} soldiers and {stats['spies']:,} spies, "
+        f"making it {posture}.",
+    ]
+    union = civ.get("union") or {}
+    if union.get("members"):
+        lines.append(
+            f"It acts as part of the {union.get('name') or 'unnamed'} union "
+            f"({len(union['members'])} members)."
+        )
+    civil_war = civ.get("civil_war") or {}
+    rebels = civil_war.get("rebel_territories") or []
+    if rebels:
+        lines.append(
+            f"Warning: rebels currently hold {len(rebels)} "
+            f"territor{'y' if len(rebels) == 1 else 'ies'} "
+            f"({', '.join(map(str, rebels[:5]))})."
+        )
+    return "\n\n".join(lines)
+
+
 def _render_country_overview(slug):
     civ = _find_civilization_by_slug(slug)
     if not civ:
         logger.info("Overview lookup failed for slug=%r", slug)
         return not_found(None)
 
-    overview = _generate_ai_overview(civ)
+    overview = _generate_overview(civ)
     return render_template("overview.html", civ=_civilization_stats(civ), overview=overview)
 
 
@@ -223,197 +257,57 @@ def api_events():
 
 @app.route('/map.png')
 def map_png():
-    """
-    Generate and return the current world map PNG (shows ownership).
-    Uses a short-lived in-memory cache keyed by ownership snapshot to avoid
-    regenerating on every request.
+    """Current world map PNG (ownership), rendered with Pillow only.
+
+    Cached by ownership hash for MAP_CACHE_TTL seconds; the cache stores
+    PNG bytes so concurrent requests never share a BytesIO cursor.
     """
     try:
         initialize_services()
-        if db is None or civ_manager is None:
-            fig, ax = plt.subplots(figsize=(10, 6))
-            ax.text(0.5, 0.5, "Map unavailable\nServices not ready", ha='center', va='center', fontsize=14)
-            ax.set_axis_off()
-            buf = BytesIO()
-            plt.savefig(buf, format='png', dpi=100, bbox_inches='tight')
-            plt.close(fig)
-            buf.seek(0)
-            return send_file(buf, mimetype='image/png')
-
-        # locate regions.geojson robustly
-        project_root = Path(__file__).resolve().parent.parent
-        geo_candidates = [
-            project_root / "regions.geojson",
-            Path.cwd() / "regions.geojson",
-            project_root / "data" / "regions.geojson",
-        ]
-        geo_path = None
-        for p in geo_candidates:
-            if p.exists():
-                geo_path = str(p)
-                break
-
-        if not geo_path:
-            fig, ax = plt.subplots(figsize=(10, 6))
-            ax.text(0.5, 0.5, "Map data not available\nRun generate_geojson.py", ha='center', va='center', fontsize=14)
-            ax.set_axis_off()
-            buf = BytesIO()
-            plt.savefig(buf, format='png', dpi=100, bbox_inches='tight')
-            plt.close(fig)
-            buf.seek(0)
-            return send_file(buf, mimetype='image/png')
-
-        # Read ownership from Firestore using db.get_all_territories()
-        territories = db.get_all_territories()  # dict {province_name: {owner_id: ...}}
         ownership = {}
-        # We'll build ownership dict: user_id -> {"provinces": list, "name": civ_name}
-        for province_name, data in territories.items():
-            owner_id = data.get("owner_id")
-            if owner_id:
-                if owner_id not in ownership:
-                    civ = civ_manager.get_civilization(owner_id)
-                    name = civ['name'] if civ else owner_id[:6]
-                    ownership[owner_id] = {"provinces": [], "name": name}
-                ownership[owner_id]["provinces"].append(province_name)
-
-        # Build deterministic key for cache
-        ownership_key = hashlib.md5(json.dumps(ownership, sort_keys=True).encode()).hexdigest()
-        now_ts = datetime.utcnow().timestamp()
-
-        # Serve cached buffer if key matches and not expired
-        cached = _MAP_CACHE
-        if cached["key"] == ownership_key and cached["buf"] is not None and cached["ts"] and (now_ts - cached["ts"] < CACHE_TTL):
+        if db is not None:
+            territories = db.get_all_territories()
             try:
-                cached["buf"].seek(0)
-                response = make_response(send_file(cached["buf"], mimetype='image/png'))
-                response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
-                return response
+                civs = db.get_all_civilizations()
             except Exception:
-                # If cache is corrupted, ignore and regenerate
-                cached["key"] = None
-                cached["buf"] = None
-                cached["ts"] = None
-
-        # Load GeoDataFrame
-        try:
-            gdf = gpd.read_file(geo_path)
-            # Normalize CRS handling robustly
-            try:
-                current_crs = gdf.crs.to_string() if gdf.crs is not None else None
-            except Exception:
-                current_crs = str(gdf.crs) if gdf.crs is not None else None
-
-            if current_crs is None:
-                gdf = gdf.set_crs('EPSG:4326', allow_override=True)
-            elif '4326' not in current_crs:
-                try:
-                    gdf = gdf.to_crs('EPSG:4326')
-                except Exception:
-                    # fallback: try a lenient set_crs
-                    gdf = gdf.set_crs('EPSG:4326', allow_override=True)
-
-            # Ensure valid geometries
-            if 'geometry' in gdf.columns:
-                try:
-                    gdf['geometry'] = gdf['geometry'].buffer(0)
-                except Exception:
-                    # ignore geometry fixes if they fail
-                    pass
-        except Exception as e:
-            logger.exception(f"Failed to read geojson {geo_path}: {e}")
-            fig, ax = plt.subplots(figsize=(10, 6))
-            ax.text(0.5, 0.5, "Failed to read map data", ha='center', va='center', fontsize=14)
-            ax.set_axis_off()
-            buf = BytesIO()
-            plt.savefig(buf, format='png', dpi=100, bbox_inches='tight')
-            plt.close(fig)
-            buf.seek(0)
-            return send_file(buf, mimetype='image/png')
-
-        # Prepare colors and draw map
-        colors = plt.cm.tab20.colors
-        user_colors = {}
-        for i, (user_id, info) in enumerate(ownership.items()):
-            user_colors[user_id] = colors[i % len(colors)]
-
-        fig, ax = plt.subplots(figsize=(15, 10))
-        for idx, row in gdf.iterrows():
-            # skip rows with invalid geometry
-            try:
-                geom = getattr(row, 'geometry', None)
-                if geom is None:
+                civs = []
+            civ_by_id = {str(c.get("user_id")): c for c in civs if c.get("user_id")}
+            for province_name, data in territories.items():
+                owner_id = data.get("owner_id")
+                if not owner_id:
                     continue
-            except Exception:
-                continue
+                owner_id = str(owner_id)
+                civ = civ_by_id.get(owner_id)
+                union = (civ or {}).get("union")
+                if union and union.get("members"):
+                    members = tuple(sorted(str(m) for m in union.get("members", [])))
+                    map_id = "union:" + ":".join(members)
+                    name = union.get("name") or (civ or {}).get("name") or owner_id[:6]
+                else:
+                    map_id = owner_id
+                    name = (civ or {}).get("name") or owner_id[:6]
+                info = ownership.setdefault(
+                    map_id, {"provinces": [], "name": name, "rebel_provinces": []}
+                )
+                info["provinces"].append(province_name)
+                if civ and province_name in ((civ.get("civil_war") or {}).get("rebel_territories") or []):
+                    info["rebel_provinces"].append(province_name)
 
-            country_name = None
-            for k in ('NAME', 'ADMIN', 'NAME_LONG', 'name'):
-                if k in row and row[k] is not None:
-                    country_name = row[k]
-                    break
-            country_name = country_name or 'Unknown'
+        key = hashlib.md5(
+            json.dumps(ownership, sort_keys=True).encode()
+        ).hexdigest()
+        now = time.monotonic()
+        if _MAP_CACHE["key"] != key or _MAP_CACHE["png"] is None or now - _MAP_CACHE["ts"] >= CACHE_TTL:
+            _MAP_CACHE.update(key=key, png=render_map_png(ownership), ts=now)
 
-            owner = None
-            # Find owner by matching province names (loose matching to mirror .map behavior)
-            for user_id, info in ownership.items():
-                for province in info.get("provinces", []) or []:
-                    if not province:
-                        continue
-                    pn = province.lower()
-                    cn = str(country_name).lower()
-                    if cn == pn or pn in cn or cn in pn:
-                        owner = user_id
-                        break
-                if owner:
-                    break
-
-            color = user_colors.get(owner, (0.85, 0.85, 0.85, 1))
-            # Plot the single row geometry
-            try:
-                gpd.GeoDataFrame([row], crs=gdf.crs).plot(ax=ax, facecolor=color, edgecolor='white', linewidth=0.4)
-            except Exception:
-                # On any plotting error, skip this geometry to keep map generation robust
-                continue
-
-        # Legend
-        patches = []
-        for user_id, color in user_colors.items():
-            try:
-                patches.append(mpatches.Patch(color=color, label=ownership[user_id]["name"]))
-            except Exception:
-                continue
-        if patches:
-            ax.legend(handles=patches, loc='lower left', fontsize=8)
-
-        ax.set_title("World Map of Civilizations", fontsize=14)
-        ax.set_axis_off()
-
-        buf = BytesIO()
-        plt.savefig(buf, format='png', dpi=150, bbox_inches='tight')
-        plt.close(fig)
-        buf.seek(0)
-
-        # Cache the image
-        cache_buf = BytesIO(buf.getvalue())
-        _MAP_CACHE["key"] = ownership_key
-        _MAP_CACHE["buf"] = cache_buf
-        _MAP_CACHE["ts"] = now_ts
-
-        cache_buf.seek(0)
-        response = make_response(send_file(cache_buf, mimetype='image/png'))
+        response = make_response(
+            send_file(BytesIO(_MAP_CACHE["png"]), mimetype='image/png')
+        )
         response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
         return response
-
-    except Exception as e:
-        logger.exception(f"Failed to generate map.png: {e}")
-        fig, ax = plt.subplots(figsize=(10, 6))
-        ax.text(0.5, 0.5, "Error generating map", ha='center', va='center', fontsize=14)
-        ax.set_axis_off()
-        buf = BytesIO()
-        plt.savefig(buf, format='png', dpi=100, bbox_inches='tight')
-        plt.close(fig)
-        buf.seek(0)
-        return send_file(buf, mimetype='image/png')
+    except Exception:
+        logger.exception("Failed to generate map.png")
+        return send_file(BytesIO(render_map_png({})), mimetype='image/png')
 
 
 @app.route('/api/leaderboard/<category>')

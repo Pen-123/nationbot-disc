@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Virtualenvs
+.venv/
+.venv-heavy/
+venv/
+
+# Secrets / local config
+.env
+
+# Runtime state (Firestore is the real database)
+*.db
+*.log
+data/civ_gold_fallback.json
+
+# Generated locally by tools/generate_geojson.py (the committed outputs are
+# province_areas.json and data/map_polygons.json)
+regions.geojson
+temp_geo/
+compile_tmp/

@@ -1,0 +1,69 @@
+# NationBot
+
+A Discord civilization-management game bot (discord.py) with a Flask web
+dashboard. Players found civilizations, manage resources and territory on a
+world map, train military forces, form alliances/unions, declare wars, and
+react to random events. Game state lives in **Firestore** (Firebase Admin SDK).
+
+## Layout
+
+- `main.py` — entry point: starts the Flask dashboard thread + the Discord bot
+- `bot/` — game logic (`civilization.py`, `database.py`, `events.py`,
+  `config.py` balance parameters, `map_render.py` Pillow map renderer)
+- `bot/commands/` — command cogs (economy, military, diplomacy, territory,
+  map, store, hyperitems, industrial, unions, countryballs, admin, …)
+- `web/` — Flask dashboard (`/`, `/map.png`, `/api/*`, `/<country-slug>`)
+- `data/map_polygons.json`, `province_areas.json` — committed geo data the
+  bot renders/reads at runtime (see "Regenerating geo data" below)
+- `tools/generate_geojson.py` — dev-only geo data generator
+
+## Running it (host)
+
+The host only needs the light runtime deps — no geopandas/matplotlib/GDAL:
+
+```bash
+pip install -r requirements.txt
+python main.py          # Procfile: web: python main.py
+```
+
+Environment variables (see `.env.example`):
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `DISCORD_BOT_TOKEN` | yes (bot) | Discord bot token. Without it only the dashboard runs. |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | one of the three | Raw service-account JSON (best for hosted deploys) |
+| `FIREBASE_SERVICE_ACCOUNT_PATH` | one of the three | Path to a service-account JSON file |
+| `GOOGLE_APPLICATION_CREDENTIALS` | one of the three | Standard GCP credentials path |
+| `PORT` | no (5000) | Dashboard port |
+| `FLASK_SECRET_KEY` | recommended | Stable Flask secret; random per-process key if unset |
+| `DATABASE_PATH` | no (`warbot.db`) | Legacy local path kept for compatibility |
+| `MAP_CACHE_TTL` | no (15) | Seconds to cache the dashboard map PNG |
+| `AUTO_SYNC_COMMANDS` / `TEST_GUILD_ID` | no | Sync slash commands at startup |
+| `WEBSITE_URL`, `ADMIN_ALLOWED_IDS` | no | Dashboard link / extra-economy admins |
+| `GROQ_API_KEY`, `OPENROUTER`, `OPENAI_API_KEY` | no | Optional AI-flavoured commands |
+
+Note: the bot needs the **message content** and **server members** privileged
+intents enabled in the Discord Developer Portal.
+
+## Regenerating geo data (dev machine only)
+
+`province_areas.json` and `data/map_polygons.json` are generated once and
+committed, so the host never downloads Natural Earth data or loads the geo
+stack at startup. To regenerate them after changing the region mapping:
+
+```bash
+python3 -m venv .venv-heavy
+.venv-heavy/bin/pip install -r requirements-heavy.txt
+.venv-heavy/bin/python tools/generate_geojson.py
+git add province_areas.json data/map_polygons.json
+```
+
+(`regions.geojson` is also written for local inspection but is gitignored —
+don't commit it.)
+
+## Map rendering
+
+`.map` in Discord and `/map.png` on the dashboard share `bot/map_render.py`:
+Pillow-only equirectangular rendering of the pre-simplified polygons in
+`data/map_polygons.json`, with per-civilization/union colours and darker
+shading for rebel-held provinces.

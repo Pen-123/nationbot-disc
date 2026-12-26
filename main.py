@@ -3,8 +3,6 @@ import contextlib
 import difflib
 import logging
 import os
-
-import subprocess
 import threading
 
 import discord
@@ -124,32 +122,16 @@ class WarBot(commands.Bot):
     # SETUP HOOK
     # =================================================================
     async def setup_hook(self):
-        # --- Generate regions.geojson if missing ---
-        if not os.path.exists("regions.geojson") or not os.path.exists("province_areas.json"):
-            logger.info("🌍 Geo data not found – generating it now...")
-            try:
-                result = await asyncio.to_thread(
-                    subprocess.run,
-                    ["python", "generate_geojson.py"],
-                    capture_output=True,
-                    text=True
+        # Geo data is committed to the repo (province_areas.json +
+        # data/map_polygons.json). It is generated offline/locally with
+        # tools/generate_geojson.py — never on this host, never at startup.
+        for geo_file in ("province_areas.json", os.path.join("data", "map_polygons.json")):
+            if not os.path.exists(geo_file):
+                logger.warning(
+                    "%s missing — map/area data will be degraded. "
+                    "Regenerate locally with tools/generate_geojson.py and commit it.",
+                    geo_file,
                 )
-                if result.returncode == 0:
-                    logger.info("✅ Geo data generated successfully!")
-                else:
-                    logger.error(f"❌ Generation failed (code {result.returncode}): {result.stderr}")
-                    if not os.path.exists("regions.geojson"):
-                        with open("regions.geojson", "w") as f:
-                            f.write('{"type":"FeatureCollection","features":[]}')
-                        logger.warning("⚠️ Created empty regions.geojson as fallback.")
-            except Exception as e:
-                logger.error(f"❌ Error running generator: {e}")
-                if not os.path.exists("regions.geojson"):
-                    with open("regions.geojson", "w") as f:
-                        f.write('{"type":"FeatureCollection","features":[]}')
-                    logger.warning("⚠️ Created empty regions.geojson as fallback.")
-        else:
-            logger.info("✅ Geo data already exists.")
 
         # --- Load all cogs ---
         try:

@@ -1,11 +1,9 @@
+# Host/runtime deps only — everything the bot + dashboard import.
+# Heavy geo deps live in requirements-heavy.txt (dev machine only).
 discord.py
 Flask
 aiohttp
 python-dotenv
 firebase-admin
-geopandas
-matplotlib
-shapely
 pillow
-numpy
 requests

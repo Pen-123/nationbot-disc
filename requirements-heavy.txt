@@ -1,0 +1,6 @@
+# Dev-only: regenerating geo data with tools/generate_geojson.py.
+# Do NOT install these on the bot host.
+geopandas
+pandas
+shapely
+requests
