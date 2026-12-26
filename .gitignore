@@ -21,3 +21,6 @@ data/civ_gold_fallback.json
 regions.geojson
 temp_geo/
 compile_tmp/
+
+# Rust prototype
+rust/target/
