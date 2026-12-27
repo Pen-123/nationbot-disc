@@ -176,6 +176,31 @@ def test_battle_report_file_helper():
     assert file.filename == "battle_report.png"
 
 
+def test_battle_report_attack_hook_kwargs_with_tactic():
+    # Regression: .attack victory/defeat hooks pass tactic= (and now
+    # province_captured/war_name) through battle_report_file; the
+    # renderer used to reject tactic and the image silently vanished.
+    kwargs = dict(attacker_name="Concrete Republic",
+                  defender_name="Kingdom of Prussia",
+                  attacker_forces=2400, defender_forces=1800,
+                  attacker_losses=310, defender_losses=640,
+                  outcome="attacker", territory="12,400 km²",
+                  war_score_delta={"attacker": 21, "defender": 3},
+                  spoils={"gold": 1250, "food": 300},
+                  battle_kind="Direct Attack", level=5, tactic="flank",
+                  province_captured="Brandenburg",
+                  war_name="The Concrete-Prussian War")
+    png = render_battle_report_png(**kwargs)
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    assert Image.open(io.BytesIO(png)).size == (WIDTH, HEIGHT)
+    file = battle_report_file(**kwargs)
+    assert isinstance(file, discord.File)
+    # Defeat-hook shape (no spoils/territory) and tactic=None also render.
+    defeat = dict(kwargs, outcome="defender", spoils=None, territory=None,
+                  province_captured=None, tactic=None)
+    assert render_battle_report_png(**defeat)[:8] == b"\x89PNG\r\n\x1a\n"
+
+
 # ------------------------------------------------------------ war score
 
 def test_battle_points_and_tribute_bounds():

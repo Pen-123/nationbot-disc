@@ -103,7 +103,7 @@ def _side_panel(draw, x, width, name, role, color, forces, losses,
     survivors = None
     if forces is not None and losses is not None:
         survivors = max(0, forces - losses)
-    draw.text((x + width / 2, row_y + 6),
+    draw.text((x + width / 2, row_y - 10),
               f"Survivors: {_fmt(survivors)}", fill=MUTED,
               font=_font(22), anchor="mm")
 
@@ -113,13 +113,18 @@ def render_battle_report_png(attacker_name=None, defender_name=None,
                              attacker_losses=None, defender_losses=None,
                              outcome=None, territory=None,
                              war_score_delta=None, spoils=None,
-                             battle_kind=None, level=None) -> bytes:
+                             battle_kind=None, level=None, tactic=None,
+                             province_captured=None,
+                             war_name=None) -> bytes:
     """Render a battle report PNG.
 
     outcome: "attacker", "defender", "draw", or None (unknown).
     war_score_delta: (attacker_delta, defender_delta) or
         {"attacker": x, "defender": y}, or None.
     spoils: optional {resource: amount} shown in the footer.
+    tactic: tactic key/label used by the attacker (e.g. "flank"),
+        shown in the footer. province_captured: name(s) captured.
+    war_name: shown in the title bar when known.
     Every field is optional; missing data renders as "-".
     """
     a_forces, d_forces = _num(attacker_forces), _num(defender_forces)
@@ -133,7 +138,7 @@ def render_battle_report_png(attacker_name=None, defender_name=None,
 
     # Title bar (map_render style)
     draw.rectangle([0, 0, WIDTH, TITLE_H], fill=TITLE_BG)
-    title = "Battle Report"
+    title = str(war_name)[:64] if war_name else "Battle Report"
     if battle_kind:
         title += f" - {str(battle_kind)[:40]}"
     if level is not None:
@@ -179,9 +184,11 @@ def render_battle_report_png(attacker_name=None, defender_name=None,
     draw.text((WIDTH / 2, banner_y + 31), label, fill=TEXT, font=font,
               anchor="mm")
 
-    # Footer: territory / war score / spoils
+    # Footer: captured province / territory / war score / spoils / tactic
     footer = []
-    if territory:
+    if province_captured:
+        footer.append(f"Captured: {str(province_captured)[:48]}")
+    elif territory:
         footer.append(f"Territory: {str(territory)[:48]}")
     if war_score_delta is not None:
         if isinstance(war_score_delta, dict):
@@ -201,10 +208,24 @@ def render_battle_report_png(attacker_name=None, defender_name=None,
                  if _num(amount)]
         if parts:
             footer.append("Spoils: " + ", ".join(parts[:4]))
+    if tactic:
+        label_tactic = str(tactic).replace("_", " ").strip().title()
+        if label_tactic:
+            footer.append(f"Tactic: {label_tactic[:32]}")
     if footer:
-        label, font = _fit(draw, "   |   ".join(footer), WIDTH - 80, 24)
-        draw.text((WIDTH / 2, HEIGHT - 34), label, fill=MUTED, font=font,
-                  anchor="mm")
+        # Two short lines beat one shrunken line when there's a lot to say.
+        if len(footer) > 2:
+            half = (len(footer) + 1) // 2
+            lines = ["   |   ".join(footer[:half]),
+                     "   |   ".join(footer[half:])]
+            ys = [HEIGHT - 52, HEIGHT - 22]
+        else:
+            lines = ["   |   ".join(footer)]
+            ys = [HEIGHT - 34]
+        for line, line_y in zip(lines, ys):
+            label, font = _fit(draw, line, WIDTH - 80, 24)
+            draw.text((WIDTH / 2, line_y), label, fill=MUTED, font=font,
+                      anchor="mm")
 
     buf = BytesIO()
     image.save(buf, format="PNG", optimize=True)

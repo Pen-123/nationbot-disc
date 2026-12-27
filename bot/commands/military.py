@@ -1407,9 +1407,12 @@ class MilitaryCommands(commands.Cog):
                     defender_forces=defender_civ['military']['soldiers'],
                     attacker_losses=attacker_losses,
                     defender_losses=defender_losses, outcome="attacker",
+                    territory=f"{territory_gained:,} km²" if territory_gained else None,
                     war_score_delta=_delta, spoils=spoils,
                     battle_kind="Direct Attack", level=level,
-                    tactic=(tactic_ctx or {}).get("tactic"))
+                    tactic=(tactic_ctx or {}).get("tactic"),
+                    province_captured=", ".join((tactic_ctx or {}).get("captured") or []) or None,
+                    war_name=(_rec or {}).get("war_name"))
                 embed.set_image(url="attachment://battle_report.png")
                 _msg = await ctx.send(embed=embed, file=_file,
                                       view=_again)
@@ -1517,7 +1520,8 @@ class MilitaryCommands(commands.Cog):
                     defender_losses=defender_losses, outcome="defender",
                     war_score_delta=_delta,
                     battle_kind="Direct Attack", level=level,
-                    tactic=(tactic_ctx or {}).get("tactic"))
+                    tactic=(tactic_ctx or {}).get("tactic"),
+                    war_name=(_rec or {}).get("war_name"))
                 embed.set_image(url="attachment://battle_report.png")
                 _msg = await ctx.send(embed=embed, file=_file,
                                       view=_again)

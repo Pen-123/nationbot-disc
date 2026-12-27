@@ -229,7 +229,7 @@ def latest_battle(db, user_id):
         battle = (data.get("war_score") or {}).get("last_battle")
         if battle and (best is None
                        or (battle.get("at") or "") > (best.get("at") or "")):
-            best = battle
+            best = {**battle, "war_name": data.get("war_name")}
     return best
 
 
@@ -318,6 +318,7 @@ def record_battle(db, attacker_id, defender_id, winner_id=None,
         }})
         return {"war_id": war_id, "points": points,
                 "delta": {attacker_id: a_delta, defender_id: d_delta},
+                "war_name": data.get("war_name"),
                 "last_battle": last_battle}
 
     try:

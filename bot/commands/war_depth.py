@@ -405,7 +405,10 @@ class WarDepthCog(commands.Cog):
             war_score_delta=battle.get("war_score_delta"),
             spoils=battle.get("spoils"),
             battle_kind=battle.get("battle_kind"),
-            level=battle.get("level"))
+            level=battle.get("level"),
+            tactic=battle.get("tactic"),
+            province_captured=battle.get("province_captured"),
+            war_name=battle.get("war_name"))
         await self._respond(ctx, content="⚔️ Your last recorded battle:",
                             file=file)
 
