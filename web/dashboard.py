@@ -540,7 +540,14 @@ def _ownership():
             "owner_display_name": owner_display,
             "owner_usernames": member_usernames,
             "provinces": [], "rebel_provinces": [],
+            "color": None, "flag_image_b64": None, "flag_format": None,
         })
+        if civ:
+            if not info["color"] and civ.get("map_color"):
+                info["color"] = civ["map_color"]
+            if not info["flag_image_b64"] and civ.get("flag_image_b64"):
+                info["flag_image_b64"] = civ["flag_image_b64"]
+                info["flag_format"] = civ.get("flag_format")
         info["provinces"].append(province_name)
         if civ and province_name in ((civ.get("civil_war") or {}).get("rebel_territories") or []):
             info["rebel_provinces"].append(province_name)
@@ -562,10 +569,17 @@ _MAP_ALIASES = {
 
 
 def _owner_colors(ownership):
-    """map_id -> '#rrggbb', same palette/order as the PNG map."""
+    """map_id -> '#rrggbb', same palette/order as the PNG map.
+
+    A civ's custom map_color (.color) overrides the palette slot.
+    """
+    from bot.customize import parse_color
     ordered = PALETTE[::2] + PALETTE[1::2]
-    return {map_id: "#%02x%02x%02x" % ordered[i % len(ordered)]
-            for i, map_id in enumerate(ownership)}
+    colors = {}
+    for i, (map_id, info) in enumerate(ownership.items()):
+        colors[map_id] = (parse_color(info.get("color"))
+                          or "#%02x%02x%02x" % ordered[i % len(ordered)])
+    return colors
 
 
 def _ownership_payload():
@@ -576,6 +590,7 @@ def _ownership_payload():
     """
     ownership = _ownership()
     colors = _owner_colors(ownership)
+    from bot.customize import flag_data_uri
     owners, provinces = [], {}
     for map_id, info in ownership.items():
         rebels = {str(p).casefold() for p in info["rebel_provinces"]}
@@ -585,6 +600,7 @@ def _ownership_payload():
             "owner_display_name": info.get("owner_display_name"),
             "owner_usernames": info.get("owner_usernames") or [],
             "color": colors[map_id],
+            "flag": flag_data_uri(info),
             "province_count": len(info["provinces"]),
             "provinces": sorted(info["provinces"]),
         })
@@ -594,6 +610,7 @@ def _ownership_payload():
                 "owner_username": info.get("owner_username"),
                 "owner_usernames": info.get("owner_usernames") or [],
                 "slug": info["slug"], "color": colors[map_id],
+                "flag_owner": map_id if info.get("flag_image_b64") else None,
                 "rebel": str(province).casefold() in rebels,
             }
             # Also key by the map-data spelling so the SVG lookup is direct.

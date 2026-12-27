@@ -108,9 +108,24 @@ class UnionCommands(commands.Cog):
             if vals: out[field]=vals
         out.setdefault("territory",{})["land_size"]=sum(self._own_land(m) for m in members); return out
 
-    def _write_union(self, members, union, agg):
+    def _write_union(self, members, union, agg, identity=None):
         for m in members:
-            self._ref(m).update({"resources":deepcopy(agg.get("resources",{})),"military":deepcopy(agg.get("military",{})),"population":deepcopy(agg.get("population",{})),"territory.land_size":int(agg.get("territory",{}).get("land_size",0)),"name":union.get("name",agg.get("name","Union")),"union":union,"leaders":members,"last_active":now_iso()})
+            current = self._civ(m) or {}
+            updates = {"resources": deepcopy(agg.get("resources", {})),
+                       "military": deepcopy(agg.get("military", {})),
+                       "population": deepcopy(agg.get("population", {})),
+                       "territory.land_size": int(
+                           agg.get("territory", {}).get("land_size", 0)),
+                       "name": union.get("name", agg.get("name", "Union")),
+                       "union": union, "leaders": members,
+                       "last_active": now_iso()}
+            # Remember the pre-union name so .leave can restore it.
+            # (Never overwritten while already in a union.)
+            if len(((current.get("union") or {}).get("members")) or []) < 2:
+                updates["original_union_name"] = current.get("name")
+            if identity:
+                updates.update(identity)
+            self._ref(m).update(updates)
         self._invalidate(members)
 
     def _sync_union(self,members,agg=None):
@@ -330,9 +345,19 @@ class UnionCommands(commands.Cog):
         ])
         if title:
             description += NL + f"**Title**: {title} ({len(unlocked)} achievements)"
+        from bot.customize import civ_color as _civ_color, flag_bytes
+        _custom = _civ_color(civ)
         embed = discord.Embed(
             title=f"🏛️ {civ.get('name', 'Unknown')}",
-            description=description, color=0x0099ff)
+            description=description,
+            color=int(_custom[1:], 16) if _custom else 0x0099ff)
+        _flag_raw, _flag_fmt = flag_bytes(civ)
+        _flag_file = None
+        if _flag_raw:
+            from io import BytesIO as _BytesIO
+            _flag_file = discord.File(
+                _BytesIO(_flag_raw), filename=f"flag.{_flag_fmt}")
+            embed.set_thumbnail(url=f"attachment://flag.{_flag_fmt}")
         embed.add_field(
             name="💰 Resources",
             value=NL.join([
@@ -392,54 +417,326 @@ class UnionCommands(commands.Cog):
                               "leaderboard, wonders, market, auction · "
                               ".warhelp for all commands")
         view = ProfileView(ctx.author.id, self._profile_handlers(uid))
-        view.message = await ctx.send(embed=embed, view=view)
+        if _flag_file is not None:
+            view.message = await ctx.send(
+                embed=embed, view=view, file=_flag_file)
+        else:
+            view.message = await ctx.send(embed=embed, view=view)
+
+    # ------------------------------------------------------------------
+    # Union proposals: .unite / .acceptunite / .declineunite / .leave
+    # Rules (also in help): one union at a time; proposals expire in
+    # 24h; union name/colour/flag are shared — whoever sets .rename /
+    # .color / .flag while in a union changes it for the whole union;
+    # leaving costs 500 gold from the shared pool, then resources,
+    # population and military split equally (leaver takes the floor
+    # share, remainder stays), territory stays with whoever owns each
+    # province, and pre-union nation names are restored. If one member
+    # remains, the union dissolves for them too.
+    # ------------------------------------------------------------------
+    UNION_REQUEST_TTL_HOURS = 24
+
+    def _pending_union_requests(self):
+        try:
+            docs = self.db.client.collection("union_requests").stream()
+            out = []
+            for snap in docs:
+                data = snap.to_dict() or {}
+                if data.get("status") == "pending":
+                    out.append((snap.id, data))
+            return out
+        except Exception:
+            logger.exception("union request scan failed")
+            return []
+
+    def _request_expired(self, req):
+        try:
+            created = datetime.fromisoformat(req.get("created_at") or "")
+        except ValueError:
+            return False
+        age = datetime.now(timezone.utc).replace(tzinfo=None) - created
+        return age.total_seconds() > self.UNION_REQUEST_TTL_HOURS * 3600
+
+    async def _find_request(self, ctx, request_id, verb):
+        """Resolve a request by id, or the caller's latest pending one."""
+        uid = str(ctx.author.id)
+        pending = await asyncio.to_thread(self._pending_union_requests)
+        if request_id:
+            for rid, req in pending:
+                if rid == request_id:
+                    if req.get("target_id") != uid:
+                        await ctx.send("❌ That union request isn't "
+                                       "addressed to you.")
+                        return None, None
+                    return rid, req
+            await ctx.send("❌ Union request not found (it may have "
+                           "expired or already been answered).")
+            return None, None
+        mine = [(rid, req) for rid, req in pending
+                if req.get("target_id") == uid]
+        if not mine:
+            await ctx.send(f"❌ You have no pending union request to {verb}.")
+            return None, None
+        if len(mine) > 1:
+            lines = "\n".join(
+                f"• `{rid}` — become **{req.get('new_country')}**"
+                for rid, req in mine)
+            await ctx.send(
+                f"You have {len(mine)} pending union requests:\n{lines}\n"
+                f"Use `.{verb}unite <request id>`.")
+            return None, None
+        return mine[0]
+
+    async def _accept_union(self, request_id, actor_id):
+        """Returns (ok, message). Shared by command + buttons."""
+        uid = str(actor_id)
+        ref = await asyncio.to_thread(
+            self._proposal, "union_requests", request_id)
+        snap = ref.get()
+        if not snap.exists:
+            return False, "❌ Union request not found."
+        req = snap.to_dict() or {}
+        if req.get("status") != "pending":
+            return False, "❌ That union request was already answered."
+        if req.get("target_id") != uid:
+            return False, "❌ That union request isn't addressed to you."
+        if self._request_expired(req):
+            ref.update({"status": "expired", "resolved_at": now_iso()})
+            return False, ("⌛ That union request expired (24h limit). "
+                           "Ask them to send a new `.unite`.")
+        requester = str(req.get("requester_id"))
+        civ_a = await asyncio.to_thread(self._civ, requester)
+        civ_b = await asyncio.to_thread(self._civ, uid)
+        if not civ_a or not civ_b:
+            ref.update({"status": "expired", "resolved_at": now_iso()})
+            return False, "❌ One of you no longer has a civilization."
+        for civ, who in ((civ_a, "They are"), (civ_b, "You are")):
+            if len(((civ.get("union") or {}).get("members")) or []) >= 2:
+                ref.update({"status": "expired", "resolved_at": now_iso()})
+                return False, (f"❌ {who} already in a union — "
+                               "`.leave` it first.")
+        members = [requester, uid]
+        agg = await asyncio.to_thread(
+            self._combine_aggregates,
+            await asyncio.to_thread(self._aggregate, [requester]),
+            await asyncio.to_thread(self._aggregate, [uid]), members)
+        union = {"id": request_id, "name": req["new_country"],
+                 "members": members, "created_at": now_iso()}
+        # Union identity: first member (requester first) who has a
+        # colour/flag lends it to the whole union.
+        identity = {}
+        for field in ("map_color", "flag_image_b64", "flag_format"):
+            for civ in (civ_a, civ_b):
+                if civ.get(field):
+                    identity[field] = civ[field]
+                    break
+        await asyncio.to_thread(
+            self._write_union, members, union, agg, identity)
+        ref.update({"status": "accepted", "resolved_at": now_iso()})
+        return True, (f"🤝 **{req['new_country']}** is born! "
+                      f"**{civ_a.get('name')}** + **{civ_b.get('name')}** "
+                      "now share one country, economy, military, "
+                      "population and territory. `.status` / `.map` "
+                      "show the union; `.leave` splits it (500 gold).")
+
+    async def _decline_union(self, request_id, actor_id):
+        uid = str(actor_id)
+        ref = await asyncio.to_thread(
+            self._proposal, "union_requests", request_id)
+        snap = ref.get()
+        if not snap.exists:
+            return False, "❌ Union request not found."
+        req = snap.to_dict() or {}
+        if req.get("status") != "pending":
+            return False, "❌ That union request was already answered."
+        if req.get("target_id") != uid:
+            return False, "❌ That union request isn't addressed to you."
+        ref.update({"status": "declined", "resolved_at": now_iso()})
+        return True, "❌ Union request declined. Nothing changed."
 
     @commands.command(name="unite")
-    async def unite(self,ctx,member:discord.Member=None,*,new_country:str=None):
-        if not member or not new_country:return await ctx.send("❌ Usage: `.unite @player <new country name>`")
-        uid,target=str(ctx.author.id),str(member.id)
-        if uid==target:return await ctx.send("❌ You can't unite with yourself.")
-        if not (await asyncio.to_thread(self._civ, uid)) or not (await asyncio.to_thread(self._civ, target)):return await ctx.send("❌ Both players need an active civilization.")
-        if target in (await asyncio.to_thread(self._members, uid)):return await ctx.send("❌ That player is already in your union.")
-        new_country=new_country.strip()
-        if not 2<=len(new_country)<=50:return await ctx.send("❌ The new country name must be 2-50 characters.")
-        req_id=await self.bot.adb.create_document("union_requests",{"requester_id":uid,"target_id":target,"new_country":new_country,"status":"pending","created_at":now_iso()});await ctx.send(f"🤝 {member.mention}, **{ctx.author.display_name}** wants to unite with you as **{new_country}**.\nAccept with `.acceptunite {req_id}` or decline with `.declineunite {req_id}`.")
+    @commands.cooldown(1, 10, commands.BucketType.user)
+    async def unite(self, ctx, member: discord.Member = None, *,
+                    new_country: str = None):
+        """Propose uniting with another player as one country."""
+        if member is None:
+            return await ctx.send(
+                "❌ Usage: `.unite @player [new country name]`")
+        uid, target = str(ctx.author.id), str(member.id)
+        if uid == target:
+            return await ctx.send("❌ You can't unite with yourself.")
+        civ_a = await asyncio.to_thread(self._civ, uid)
+        civ_b = await asyncio.to_thread(self._civ, target)
+        if not civ_a:
+            return await ctx.send(
+                "❌ You need a civilization first! Use `.start <name>`.")
+        if not civ_b:
+            return await ctx.send(
+                f"❌ {member.mention} doesn't have a civilization yet.")
+        for civ, who in ((civ_a, "You are"), (civ_b, "They are")):
+            if len(((civ.get("union") or {}).get("members")) or []) >= 2:
+                return await ctx.send(
+                    f"❌ {who} already in a union — `.leave` it first.")
+        pending = await asyncio.to_thread(self._pending_union_requests)
+        for _rid, req in pending:
+            pair = {req.get("requester_id"), req.get("target_id")}
+            if pair == {uid, target} and not self._request_expired(req):
+                return await ctx.send(
+                    "⏳ There's already a pending union request between "
+                    "you two — answer it with `.acceptunite` / "
+                    "`.declineunite` (expires in 24h).")
+        name = (new_country or "").strip() or \
+            f"{civ_a.get('name', 'A')} & {civ_b.get('name', 'B')}"
+        name = name[:50]
+        if len(name) < 2:
+            return await ctx.send(
+                "❌ The new country name must be 2-50 characters.")
+        req_id = await self.bot.adb.create_document("union_requests", {
+            "requester_id": uid, "target_id": target,
+            "new_country": name, "status": "pending",
+            "created_at": now_iso()})
+        gold = sum((c.get("resources") or {}).get("gold", 0)
+                   for c in (civ_a, civ_b))
+        pop = sum((c.get("population") or {}).get("citizens", 0)
+                  for c in (civ_a, civ_b))
+        soldiers = sum((c.get("military") or {}).get("soldiers", 0)
+                       for c in (civ_a, civ_b))
+        land = await asyncio.to_thread(
+            lambda: self._own_land(uid) + self._own_land(target))
+        embed = discord.Embed(
+            title=f"🤝 Union proposal: {name}",
+            description=(
+                f"{ctx.author.mention} (**{civ_a.get('name')}**) proposes "
+                f"uniting with {member.mention} (**{civ_b.get('name')}**) "
+                f"as one country: **{name}**.\n\n"
+                "Accepting merges your economy, military, population "
+                "and territory into one shared nation (both of you "
+                "lead it). Either leader can `.leave` later for "
+                "500 gold, splitting everything equally.\n\n"
+                f"Combined: 🪙 {gold:,} gold · 👥 {pop:,} citizens · "
+                f"⚔️ {soldiers:,} soldiers · 🗺️ {land:,} km²\n"
+                f"{member.mention}, use the buttons below or "
+                f"`.acceptunite` / `.declineunite`. "
+                "Expires in 24 hours."),
+            color=0x2f9e44)
+        view = UnionProposalView(self, req_id, target)
+        view.message = await ctx.send(
+            f"{member.mention} — union proposal!", embed=embed, view=view)
+        try:
+            await member.send(
+                f"🤝 **{civ_a.get('name')}** proposed uniting with "
+                f"**{civ_b.get('name')}** as **{name}** in "
+                f"{getattr(ctx.guild, 'name', 'the server')}. "
+                "Accept with `.acceptunite` there (expires in 24h).")
+        except Exception:
+            pass  # DMs closed: the channel ping above still lands.
 
     @commands.command(name="acceptunite")
-    async def accept_unite(self,ctx,request_id:str=None):
-        if not request_id:return await ctx.send("❌ Usage: `.acceptunite <request id>`")
-        uid=str(ctx.author.id);ref=(await asyncio.to_thread(self._proposal, "union_requests", request_id));snap=ref.get()
-        if not snap.exists:return await ctx.send("❌ Union request not found.")
-        req=snap.to_dict();requester=str(req.get("requester_id"));target=str(req.get("target_id"))
-        if req.get("status")!="pending" or target!=uid:return await ctx.send("❌ This union request is not waiting for you.")
-        a=(await asyncio.to_thread(self._members, requester)) or [requester];b=(await asyncio.to_thread(self._members, uid)) or [uid];members=list(dict.fromkeys(a+b))
-        a_agg=(await asyncio.to_thread(self._aggregate, a));b_agg=(await asyncio.to_thread(self._aggregate, b)) if b!=a else {};agg=(await asyncio.to_thread(self._combine_aggregates, a_agg, b_agg, members)) if a_agg and b_agg else (a_agg or b_agg)
-        old_union=(await asyncio.to_thread(self._union, requester)) or (await asyncio.to_thread(self._union, uid)) or {};union_id=old_union.get("id") or ref.id;union={"id":union_id,"name":req["new_country"],"members":members,"created_at":old_union.get("created_at",now_iso())}
-        (await asyncio.to_thread(self._write_union, members, union, agg));ref.update({"status":"accepted","accepted_at":now_iso()});await ctx.send(f"🤝 **{req['new_country']}** has expanded into a **{len(members)}-member union**! All members now share one country, economy, military, population and territory.")
+    async def accept_unite(self, ctx, request_id: str = None):
+        """Accept a union request (latest pending one if no id given)."""
+        rid, _req = await self._find_request(ctx, request_id, "accept")
+        if rid is None:
+            return
+        _ok, message = await self._accept_union(rid, ctx.author.id)
+        await ctx.send(message)
 
     @commands.command(name="declineunite")
-    async def decline_unite(self,ctx,request_id:str=None):
-        if not request_id:return await ctx.send("❌ Usage: `.declineunite <request id>`")
-        ref=(await asyncio.to_thread(self._proposal, "union_requests", request_id));snap=ref.get()
-        if not snap.exists:return await ctx.send("❌ Union request not found.")
-        req=snap.to_dict()
-        if req.get("status")!="pending" or req.get("target_id")!=str(ctx.author.id):return await ctx.send("❌ Union request not found or not addressed to you.")
-        ref.update({"status":"declined","resolved_at":now_iso()});await ctx.send("❌ Union request declined.")
+    async def decline_unite(self, ctx, request_id: str = None):
+        """Decline a union request (latest pending one if no id given)."""
+        rid, _req = await self._find_request(ctx, request_id, "decline")
+        if rid is None:
+            return
+        _ok, message = await self._decline_union(rid, ctx.author.id)
+        await ctx.send(message)
 
     @commands.command(name="leave")
-    async def leave_union(self,ctx):
-        uid=str(ctx.author.id);union=(await asyncio.to_thread(self._union, uid))
-        if not union:return await ctx.send("❌ You aren't in a union.")
-        if not (await asyncio.to_thread(self._remove_gold, uid, UNION_FINE)):return await ctx.send(f"❌ Leaving costs **{UNION_FINE} gold**. You don't have enough gold.")
-        members=[m for m in union.get("members",[]) if str(m)!=uid];old=((await asyncio.to_thread(self._civ, uid)) or {}).get("original_union_name") or "Independent Nation";shared=(await asyncio.to_thread(self._aggregate, union.get("members",[])));count=max(1,len(union.get("members",[])))
-        if members:
-            dr={k:v//count for k,v in shared.get("resources",{}).items()};rr={k:max(0,v-dr.get(k,0)) for k,v in shared.get("resources",{}).items()};dp=dict(shared.get("population",{}));dp["citizens"]//=count;dp["employed"]=min(dp.get("employed",0),dp["citizens"]);rp=dict(shared.get("population",{}));rp["citizens"]=max(0,rp.get("citizens",0)-dp["citizens"]);rp["employed"]=min(rp.get("employed",0),rp["citizens"])
-            (await asyncio.to_thread(self._ref, uid)).update({"union":None,"name":old,"original_union_name":None,"resources":dr,"population":dp,"territory.land_size":int((await asyncio.to_thread(self._own_land, uid))),"last_active":now_iso()});(await self.bot.aciv._invalidate_civ(uid))
-            newu={**union,"members":members}
-            for m in members:(await asyncio.to_thread(self._ref, m)).update({"resources":rr,"population":rp,"union":newu,"leaders":members,"territory.land_size":int(sum((await asyncio.to_thread(self._own_land, x)) for x in members)),"last_active":now_iso()});(await self.bot.aciv._invalidate_civ(m))
-        else:(await asyncio.to_thread(self._ref, uid)).update({"union":None,"name":old,"original_union_name":None,"last_active":now_iso()});(await self.bot.aciv._invalidate_civ(uid))
-        self.db.invalidate_bulk_cache("civilizations")
-        await ctx.send(f"🚪 You left **{union['name']}** and paid the **{UNION_FINE} gold** separation fine.")
+    async def leave_union(self, ctx):
+        """Leave your union: 500 gold fine, everything splits equally."""
+        uid = str(ctx.author.id)
+        civ = await asyncio.to_thread(self._civ, uid)
+        union = (civ or {}).get("union") or {}
+        members = [str(m) for m in union.get("members") or []]
+        if len(members) < 2:
+            return await ctx.send("❌ You aren't in a union.")
+        shared = await asyncio.to_thread(self._aggregate, members)
+        gold = (shared.get("resources") or {}).get("gold", 0)
+        if gold < UNION_FINE:
+            return await ctx.send(
+                f"❌ Leaving costs **{UNION_FINE} gold** from the shared "
+                f"pool — you only have {gold:,}.")
+        count = len(members)
+        remaining = [m for m in members if m != uid]
+
+        def split(field):
+            """(leaver share, remainder) — equal split, floor to leaver."""
+            total = shared.get(field) or {}
+            mine, rest = {}, {}
+            for key, value in total.items():
+                if isinstance(value, (int, float)) and key != "tech_level":
+                    mine[key] = int(value) // count
+                    rest[key] = int(value) - mine[key]
+                else:
+                    mine[key] = rest[key] = value
+            return mine, rest
+
+        my_res, rest_res = split("resources")
+        my_res["gold"] = max(0, my_res.get("gold", 0) - UNION_FINE)
+        my_mil, rest_mil = split("military")
+        my_pop = dict(shared.get("population") or {})
+        rest_pop = dict(my_pop)
+        for key in ("citizens", "employed"):
+            total = int(my_pop.get(key, 0))
+            my_pop[key] = total // count
+            rest_pop[key] = total - my_pop[key]
+        my_pop["employed"] = min(my_pop["employed"], my_pop["citizens"])
+        rest_pop["employed"] = min(rest_pop["employed"],
+                                   rest_pop["citizens"])
+
+        def restore_name(member_civ):
+            return ((member_civ or {}).get("original_union_name")
+                    or "Independent Nation")
+
+        def do_leave():
+            self._ref(uid).update({
+                "union": None, "leaders": [uid],
+                "name": restore_name(civ), "original_union_name": None,
+                "resources": my_res, "military": my_mil,
+                "population": my_pop,
+                "territory.land_size": int(self._own_land(uid)),
+                "last_active": now_iso()})
+            if len(remaining) >= 2:
+                new_union = {**union, "members": remaining}
+                for m in remaining:
+                    self._ref(m).update({
+                        "resources": rest_res, "military": rest_mil,
+                        "population": rest_pop, "union": new_union,
+                        "leaders": remaining,
+                        "territory.land_size": int(sum(
+                            self._own_land(x) for x in remaining)),
+                        "last_active": now_iso()})
+            elif remaining:  # last member: union dissolves for them too
+                m = remaining[0]
+                self._ref(m).update({
+                    "union": None, "leaders": [m],
+                    "name": restore_name(self._civ(m)),
+                    "original_union_name": None,
+                    "resources": rest_res, "military": rest_mil,
+                    "population": rest_pop,
+                    "territory.land_size": int(self._own_land(m)),
+                    "last_active": now_iso()})
+            self._invalidate(members)
+
+        await asyncio.to_thread(do_leave)
+        fate = ("The union continues without you."
+                if len(remaining) >= 2 else
+                "The union is dissolved; both nations are independent "
+                "again with their old names back.")
+        await ctx.send(
+            f"🚪 You left **{union.get('name', 'the union')}** and paid "
+            f"the **{UNION_FINE} gold** fine. Resources, population and "
+            "military split equally; your provinces stay yours. "
+            f"{fate} You're **{restore_name(civ)}** again.")
+
 
     @commands.command(name="annex")
     async def annex(self,ctx,*,country:str=None):
@@ -474,6 +771,44 @@ class UnionCommands(commands.Cog):
         req=snap.to_dict()
         if req.get("status")!="pending" or req.get("target_id")!=str(ctx.author.id):return await ctx.send("❌ This annex request is not waiting for you.")
         ref.update({"status":"declined","resolved_at":now_iso()});await ctx.send("❌ Annexation request declined.")
+
+class UnionProposalView(discord.ui.View):
+    """Accept/Decline buttons on a .unite proposal (target only)."""
+
+    def __init__(self, cog, request_id, target_id):
+        super().__init__(timeout=24 * 3600)
+        self.cog = cog
+        self.request_id = request_id
+        self.target_id = str(target_id)
+        self.message = None
+
+    async def _resolve(self, interaction, accept):
+        if str(interaction.user.id) != self.target_id:
+            await interaction.response.send_message(
+                "❌ This union proposal isn't for you.", ephemeral=True)
+            return
+        if accept:
+            _ok, message = await self.cog._accept_union(
+                self.request_id, interaction.user.id)
+        else:
+            _ok, message = await self.cog._decline_union(
+                self.request_id, interaction.user.id)
+        for item in self.children:
+            item.disabled = True
+        await interaction.response.edit_message(view=self)
+        await interaction.followup.send(message)
+        self.stop()
+
+    @discord.ui.button(label="Accept union", style=discord.ButtonStyle.success,
+                       emoji="🤝")
+    async def accept_button(self, interaction, button):
+        await self._resolve(interaction, True)
+
+    @discord.ui.button(label="Decline", style=discord.ButtonStyle.danger,
+                       emoji="✖️")
+    async def decline_button(self, interaction, button):
+        await self._resolve(interaction, False)
+
 
 async def setup(bot):
     await bot.add_cog(UnionCommands(bot))

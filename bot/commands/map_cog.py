@@ -66,8 +66,16 @@ class MapCog(commands.Cog):
                 name = (civ or {}).get("name") or owner_id[:6]
 
             info = ownership.setdefault(
-                map_id, {"provinces": [], "name": name, "rebel_provinces": []}
+                map_id, {"provinces": [], "name": name, "rebel_provinces": [],
+                         "color": None, "flag_image_b64": None}
             )
+            # Customization: first member with a colour/flag wins
+            # (union members share one map identity).
+            if civ:
+                if not info["color"] and civ.get("map_color"):
+                    info["color"] = civ["map_color"]
+                if not info["flag_image_b64"] and civ.get("flag_image_b64"):
+                    info["flag_image_b64"] = civ["flag_image_b64"]
             info["provinces"].append(province_name)
             if civ and province_name in ((civ.get("civil_war") or {}).get("rebel_territories") or []):
                 info["rebel_provinces"].append(province_name)

@@ -268,7 +268,7 @@ class Database:
             "auctions", "auction_sellers", "extra_economy",
             "alliance_proposals", "trade_proposals", "military_tech",
             "training", "borders", "player_countryballs",
-            "active_managers",
+            "active_managers", "union_requests", "annex_requests",
             # "config" deliberately kept: testing-mode flags, not game data.
             # "guild_settings" deliberately kept: per-server engine
             # preference (/rust vs /py) is server config, not game data.

@@ -35,7 +35,8 @@ KNOWN_COLLECTIONS = {
     "navy", "peace_offers", "player_countryballs", "prestige",
     "season_results", "seasons", "territories", "territory_history",
     "trade_proposals", "trade_requests", "training", "tutorial_progress",
-    "unions", "wars", "civilizations", "guild_settings",
+    "unions", "union_requests", "annex_requests", "wars",
+    "civilizations", "guild_settings",
 }
 
 

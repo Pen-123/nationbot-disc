@@ -129,7 +129,12 @@ def render_map_png(ownership) -> bytes:
     """Render the world map as PNG bytes.
 
     ownership: {map_id: {"name": str, "provinces": [str, ...],
-                          "rebel_provinces": [str, ...] (optional)}}
+                          "rebel_provinces": [str, ...] (optional),
+                          "color"/"map_color": "#rrggbb" (optional),
+                          "flag_image_b64": str (optional)}}
+    A flag fills the owner's territory (clipped to its provinces);
+    rebels get the same flag darkened. Colour is the fallback fill
+    and legend swatch when there is no flag.
     """
     ownership = ownership or {}
     countries = _load_projected()
@@ -156,10 +161,25 @@ def render_map_png(ownership) -> bytes:
         draw.line([(0, y), (WIDTH, y)], fill=(255, 255, 255, 45), width=1)
 
     ordered_palette = PALETTE[::2] + PALETTE[1::2]
-    colors = {
-        map_id: ordered_palette[i % len(ordered_palette)]
-        for i, map_id in enumerate(ownership)
-    }
+    from bot.customize import hex_to_rgb
+    colors = {}
+    for i, (map_id, info) in enumerate(ownership.items()):
+        custom = hex_to_rgb(info.get("color") or info.get("map_color"))
+        colors[map_id] = custom or ordered_palette[i % len(ordered_palette)]
+
+    # Decode each owner's flag once per render (stored <=256px).
+    flags = {}
+    for map_id, info in ownership.items():
+        b64 = info.get("flag_image_b64") or info.get("flag_b64")
+        if not b64:
+            continue
+        try:
+            import base64
+            flag = Image.open(BytesIO(base64.b64decode(b64))).convert("RGBA")
+            flag.load()
+            flags[map_id] = flag
+        except Exception:
+            logger.warning("Ignoring undecodable flag for %s", map_id)
     # province name -> (map_id, is_rebel)
     province_owner = {}
     for map_id, info in ownership.items():
@@ -198,6 +218,57 @@ def render_map_png(ownership) -> bytes:
                 cx, cy = centroid
                 draw.ellipse([cx - 2, cy - 2, cx + 2, cy + 2], fill=fill, outline=BORDER)
 
+    # Flag fill: paste each flag over the union of its owner's
+    # provinces, masked to those polygons (rebels: darkened flag).
+    if flags:
+        rings_by_owner = {}
+        for name, rings in countries:
+            owner = owner_for(name)
+            if owner is not None and owner[0] in flags:
+                rings_by_owner.setdefault(owner, []).extend(rings)
+        for (map_id, is_rebel), rings in rings_by_owner.items():
+            pts = [pt for points, _c in rings for pt in points]
+            if not pts:
+                continue
+            x0 = max(0, int(min(pt[0] for pt in pts)))
+            y0 = max(0, int(min(pt[1] for pt in pts)))
+            x1 = min(WIDTH, int(max(pt[0] for pt in pts)) + 1)
+            y1 = min(HEIGHT, int(max(pt[1] for pt in pts)) + 1)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            mask = Image.new("L", (x1 - x0, y1 - y0), 0)
+            mask_draw = ImageDraw.Draw(mask)
+            for points, centroid in rings:
+                shifted = [(x - x0, y - y0) for x, y in points]
+                mask_draw.polygon(shifted, fill=255)
+                if centroid is not None:
+                    cx, cy = centroid[0] - x0, centroid[1] - y0
+                    mask_draw.ellipse([cx - 2, cy - 2, cx + 2, cy + 2],
+                                      fill=255)
+            flag = flags[map_id]
+            # Cover-crop the flag to the territory bbox aspect.
+            scale = max((x1 - x0) / flag.width, (y1 - y0) / flag.height)
+            resized = flag.resize(
+                (max(1, round(flag.width * scale)),
+                 max(1, round(flag.height * scale))), Image.LANCZOS)
+            left = (resized.width - (x1 - x0)) // 2
+            top = (resized.height - (y1 - y0)) // 2
+            tile = resized.crop((left, top, left + x1 - x0, top + y1 - y0))
+            if is_rebel:
+                tile = Image.blend(tile, Image.new(
+                    "RGBA", tile.size, (0, 0, 0, 255)), 0.45)
+            # Respect flag alpha: transparent parts keep the colour fill.
+            # Scale mask by flag alpha so transparent parts keep the
+            # colour fill underneath and semi-transparent parts blend.
+            alpha = tile.getchannel("A")
+            combined = Image.frombytes(
+                "L", mask.size,
+                bytes(m * a // 255 for m, a in
+                      zip(mask.tobytes(), alpha.tobytes())))
+            image.paste(tile.convert("RGB"), (x0, y0), combined)
+            for points, centroid in rings:  # borders back on top
+                draw.polygon(points, outline=BORDER, width=1)
+
     # Title
     title_font = _font(34)
     draw.rectangle([0, 0, WIDTH, TITLE_H], fill=(10, 25, 45, 190))
@@ -208,24 +279,33 @@ def render_map_png(ownership) -> bytes:
     legend = []
     for map_id, info in ownership.items():
         name = str(info.get("name") or map_id)[:28]
-        legend.append((colors[map_id], f"{name} - Loyalists"))
+        legend.append((colors[map_id], f"{name} - Loyalists",
+                       flags.get(map_id)))
         if info.get("rebel_provinces"):
-            legend.append((_darker(colors[map_id]), f"{name} - Rebels"))
+            legend.append((_darker(colors[map_id]), f"{name} - Rebels",
+                           None))
     if legend:
         font = _font(20)
         row_h, pad = 27, 12
         shown = legend[:18]
         extra = len(legend) - len(shown)
-        text_w = max(draw.textlength(label, font=font) for _, label in shown)
+        text_w = max(draw.textlength(label, font=font) for _, label, _f in shown)
         box_w = int(pad * 2 + 22 + text_w)
         box_h = pad * 2 + row_h * (len(shown) + (1 if extra else 0))
         x0, y0 = 16, HEIGHT - 16 - box_h
         draw.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=10,
                                fill=(255, 255, 255, 225), outline=(120, 140, 160))
-        for i, (color, label) in enumerate(shown):
+        for i, (color, label, flag) in enumerate(shown):
             y = y0 + pad + i * row_h
-            draw.rectangle([x0 + pad, y + 3, x0 + pad + 16, y + 19],
-                           fill=color, outline=(90, 90, 90))
+            if flag is not None:
+                thumb = flag.copy()
+                thumb.thumbnail((16, 16), Image.LANCZOS)
+                image.paste(thumb, (x0 + pad, y + 3), thumb)
+                draw.rectangle([x0 + pad, y + 3, x0 + pad + 16, y + 19],
+                               outline=(90, 90, 90))
+            else:
+                draw.rectangle([x0 + pad, y + 3, x0 + pad + 16, y + 19],
+                               fill=color, outline=(90, 90, 90))
             draw.text((x0 + pad + 24, y + 11), label, fill=(20, 30, 45),
                       font=font, anchor="lm")
         if extra:

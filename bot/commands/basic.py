@@ -6,7 +6,7 @@ import asyncio
 import logging
 import json
 from typing import List, Optional, Literal
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict, deque
 from discord.ext import commands
 from discord import app_commands
@@ -95,7 +95,7 @@ class HelpView(AuthorOnlyView):
 
 
 
-# Every registered command (196 top-level + 20 group subcommands) in
+# Every registered command (198 top-level + 20 group subcommands) in
 # exactly one category. tests/test_polish_phase3.py asserts coverage
 # against the real bot assembly, so adding a command without a
 # warhelp entry fails CI. Aliases shown in parentheses.
@@ -104,6 +104,8 @@ HELP_CATEGORIES = {
         "start": "Found a new civilization (cinematic intro)",
         "status": "Your profile hub: resources, streak, wonders, prestige (alias: .profile)",
         "rename": "Rename your civilization",
+        "color": "Set your map colour (.color #ff0000 / red / reset)",
+        "flag": "Set your flag image (attach an image, URL, or reset)",
         "ideology": "Choose your government ideology",
         "regions": "View or select your region",
         "reset": "Reset your civilization (confirm buttons; irreversible)",
@@ -238,10 +240,10 @@ HELP_CATEGORIES = {
         "ceasefires": "List active ceasefires",
     }},
     "unions": {"name": "🔗 Unions & Espionage", "description": "Merge nations; spy on rivals", "commands": {
-        "unite": "Propose uniting with a player as one country",
-        "acceptunite": "Accept a union request",
+        "unite": "Propose a union: .unite @player [name] (24h expiry)",
+        "acceptunite": "Accept a union request (buttons work too)",
         "declineunite": "Decline a union request",
-        "leave": "Leave your union (500 gold fine)",
+        "leave": "Leave union: 500 gold, equal split, names restored",
         "annex": "Request peaceful annexation of a territory",
         "acceptannex": "Accept an annexation request",
         "declineannex": "Decline an annexation request",
@@ -614,7 +616,7 @@ Your role is to help players understand game mechanics and strategies.
 - Victory conditions: Domination (80% of territories), Economic (500M gold & 100k GDP/citizen), Industrial (3 megaprojects & 6 policies), Conquest (all provinces), United Nations (alliance with 5 members). Use `.victory` to track your progress.
 
 **FULL COMMAND LIST:**
-- Basic: .start, .status, .rename, .ideology, .regions, .reset, .sv, .svc, .warhelp, .updates, .victory
+- Basic: .start, .status, .rename, .color, .flag, .ideology, .regions, .reset, .sv, .svc, .warhelp, .updates, .victory
 - Economy: .gather, .work, .farm, .mine, .harvest, .drill, .labor, .raidcaravan, .tax, .lottery, .invest, .advertise, .census, .recruit, .buysoldiers, .buytech, .cheerup, .cheer, .festival, .burn, .immigration, .buycard, .corporation, .megaproject, .policy, .policieshelp
 - Military: .train, .find, .declare, .attack, .siege, .stealthbattle, .peace, .accept_peace, .addborder, .removeborder, .rectract, .retrieve, .borderinfo, .buildship, .buildplane, .tech, .trainboost, .navy, .airforce, .cards
 - Diplomacy: .ally, .acceptally, .rejectally, .break, .send, .trade, .accepttrade, .rejecttrade, .mail, .inbox, .coalition
@@ -817,13 +819,204 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                         "unions", union_id, {"name": new_name})
                 for member_id in members:
                     await self.bot.adb.update_document(
-                        "civilizations", member_id, {"union.name": new_name})
+                        "civilizations", member_id,
+                        {"union.name": new_name, "name": new_name})
                     self.civ_manager._invalidate_civ(str(member_id))
             else:
                 self.civ_manager._invalidate_civ(user_id)
             await ctx.send(f"✅ Your civilization has been renamed from **{old_name}** to **{new_name}**.")
         else:
             await ctx.send("❌ Failed to rename your civilization. Please try again.")
+
+    # =================================================================
+    # COLOR + FLAG (nation customization)
+    # =================================================================
+    @commands.hybrid_command(name='color', aliases=['colour'])
+    @commands.cooldown(1, 10, commands.BucketType.user)
+    @app_commands.describe(value="Hex code (#ff0000), colour name (red), or reset")
+    async def set_color(self, ctx, value: str = None):
+        """Set your nation's colour on the map and status."""
+        from bot.customize import NAMED_COLORS, civ_color, parse_color
+        user_id = str(ctx.author.id)
+        civ = await self.bot.aciv.get_civilization(user_id)
+        if not civ:
+            await ctx.send("❌ You need to start a civilization first! Use .start <name>")
+            return
+        text = (value or "").strip()
+        if not text:
+            current = civ_color(civ)
+            shown = f"`{current}`" if current else "auto (palette)"
+            await ctx.send(
+                f"🎨 **{civ.get('name', 'Your nation')}** map colour: {shown}\n"
+                "Set it with `.color #ff0000`, `.color red`, or "
+                "`.color reset` for the auto palette colour.\n"
+                f"Names: {', '.join(sorted(NAMED_COLORS))}")
+            return
+        # In a union the colour is shared: setting it changes the
+        # whole union's map colour (same rule as .rename/.flag).
+        members = [str(m) for m in
+                   ((civ.get("union") or {}).get("members") or [])]
+        targets = members if len(members) >= 2 else [user_id]
+        union_note = " (union-wide)" if len(targets) > 1 else ""
+        if text.lower() in ("reset", "auto", "clear", "none"):
+            ok = True
+            for target in targets:
+                ok = await self.bot.adb.update_civilization(
+                    target, {"map_color": None}) and ok
+                self.civ_manager._invalidate_civ(target)
+            if ok:
+                await ctx.send("🎨 Map colour reset — back on the auto "
+                               f"palette{union_note}. Check `.map`!")
+            else:
+                await ctx.send("❌ Failed to reset your colour. Try again.")
+            return
+        parsed = parse_color(text)
+        if not parsed:
+            await ctx.send(
+                "❌ I don't know that colour. Use a hex code like "
+                "`.color #ff0000`, a name like `.color purple`, or "
+                "`.color reset`.")
+            return
+        ok = True
+        for target in targets:
+            ok = await self.bot.adb.update_civilization(
+                target, {"map_color": parsed}) and ok
+            self.civ_manager._invalidate_civ(target)
+        if not ok:
+            await ctx.send("❌ Failed to set your colour. Try again.")
+            return
+        note = ""
+        try:
+            others = await asyncio.to_thread(
+                self.db.get_all_civilizations, 300)
+            clash = [c.get("name") for c in others or []
+                     if str(c.get("user_id")) not in targets
+                     and civ_color(c) == parsed]
+            if clash:
+                note = (f"\n⚠️ Heads up: **{clash[0]}** uses the exact "
+                        "same colour — the map may get confusing.")
+        except Exception:
+            pass
+        await ctx.send(
+            f"🎨 **{civ.get('name', 'Your nation')}** is now `{parsed}` "
+            f"on the map{union_note}. Check `.map`!{note}")
+
+    async def _download_flag_url(self, url):
+        """Fetch an image URL with SSRF/size guards; returns raw bytes."""
+        from bot.customize import MAX_FLAG_DOWNLOAD, FlagError, check_public_url
+        await asyncio.to_thread(check_public_url, url)
+        timeout = aiohttp.ClientTimeout(total=15)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(url, allow_redirects=False) as resp:
+                if resp.status in (301, 302, 303, 307, 308):
+                    raise FlagError(
+                        "That URL redirects — link the image directly, "
+                        "or attach it to your message instead.")
+                if resp.status != 200:
+                    raise FlagError(
+                        f"Couldn't download that image (HTTP {resp.status}).")
+                if (resp.content_length or 0) > MAX_FLAG_DOWNLOAD:
+                    raise FlagError("That image is too big (max 8 MB).")
+                body = bytearray()
+                async for chunk in resp.content.iter_chunked(65536):
+                    body += chunk
+                    if len(body) > MAX_FLAG_DOWNLOAD:
+                        raise FlagError("That image is too big (max 8 MB).")
+                return bytes(body)
+
+    @commands.hybrid_command(name='flag')
+    @commands.cooldown(1, 10, commands.BucketType.user)
+    @app_commands.describe(image="Flag image to upload",
+                           url="…or a public image URL, or 'reset'")
+    async def set_flag(self, ctx, image: Optional[discord.Attachment] = None,
+                       *, url: str = None):
+        """Set your flag: attach an image, give a URL, or reset."""
+        from io import BytesIO
+
+        from bot.customize import (MAX_FLAG_DOWNLOAD, FlagError, flag_bytes,
+                                   process_flag_image)
+        user_id = str(ctx.author.id)
+        civ = await self.bot.aciv.get_civilization(user_id)
+        if not civ:
+            await ctx.send("❌ You need to start a civilization first! Use .start <name>")
+            return
+        text = (url or "").strip()
+        # Prefix use: the image rides on the message itself.
+        attachment = image if isinstance(image, discord.Attachment) else None
+        if attachment is None:
+            atts = getattr(getattr(ctx, "message", None), "attachments", None) or []
+            attachment = atts[0] if atts else None
+
+        members = [str(m) for m in
+                   ((civ.get("union") or {}).get("members") or [])]
+        targets = members if len(members) >= 2 else [user_id]
+        union_note = " (union-wide)" if len(targets) > 1 else ""
+        if text.lower() in ("reset", "remove", "clear", "none"):
+            ok = True
+            for target in targets:
+                ok = await self.bot.adb.update_civilization(target, {
+                    "flag_image_b64": None, "flag_format": None,
+                    "flag_updated_at": None}) and ok
+                self.civ_manager._invalidate_civ(target)
+            if ok:
+                await ctx.send("🏳️ Flag removed — territory goes back "
+                               f"to the map colour{union_note}.")
+            else:
+                await ctx.send("❌ Failed to remove your flag. Try again.")
+            return
+
+        if attachment is None and not text:
+            raw, fmt = flag_bytes(civ)
+            if raw:
+                await ctx.send(
+                    f"🚩 Current flag of **{civ.get('name', 'your nation')}**. "
+                    "Attach a new image to change it, or `.flag reset`.",
+                    file=discord.File(BytesIO(raw), filename=f"flag.{fmt}"))
+            else:
+                await ctx.send(
+                    "🚩 No flag yet. Attach an image to `.flag` (PNG/JPG/"
+                    "WebP/GIF), or `.flag <image-url>`. It fills your "
+                    "territory on `.map` and shows on `.status`.")
+            return
+
+        try:
+            if attachment is not None:
+                if (attachment.size or 0) > MAX_FLAG_DOWNLOAD:
+                    raise FlagError("That image is too big (max 8 MB).")
+                if (attachment.filename or "").lower().endswith(".svg"):
+                    raise FlagError(
+                        "SVG flags aren't allowed — upload a PNG, JPG, "
+                        "WebP or GIF instead.")
+                raw = await attachment.read()
+            else:
+                raw = await self._download_flag_url(text)
+            b64, fmt, size = await asyncio.to_thread(process_flag_image, raw)
+        except FlagError as problem:  # message is user-facing by design
+            await ctx.send(f"❌ {problem}")
+            return
+        except Exception:
+            logger.exception("Flag download/process failed")
+            await ctx.send("❌ Couldn't fetch/process that image. "
+                           "Try attaching it directly.")
+            return
+
+        ok = True
+        for target in targets:
+            ok = await self.bot.adb.update_civilization(target, {
+                "flag_image_b64": b64, "flag_format": fmt,
+                "flag_updated_at": datetime.now(timezone.utc).isoformat()}
+            ) and ok
+            self.civ_manager._invalidate_civ(target)
+        if not ok:
+            await ctx.send("❌ Failed to save your flag. Try again.")
+            return
+        import base64 as _b64
+        await ctx.send(
+            f"🚩 Flag set for **{civ.get('name', 'your nation')}**"
+            f"{union_note} ({size // 1024} KB stored). "
+            "See it on `.map` and `.status`!",
+            file=discord.File(BytesIO(_b64.b64decode(b64)),
+                              filename=f"flag.{fmt}"))
 
     # FULL RESET
     @commands.command(name='fullreset')

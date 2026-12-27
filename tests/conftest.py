@@ -21,7 +21,10 @@ def _merge_into(target, updates):
         if _is_increment(value):
             target[key] = target.get(key, 0) + value._value
         elif isinstance(value, dict):
-            _merge_into(target.setdefault(key, {}), value)
+            node = target.get(key)
+            if not isinstance(node, dict):
+                node = target[key] = {}
+            _merge_into(node, value)
         else:
             target[key] = copy.deepcopy(value)
     return target
