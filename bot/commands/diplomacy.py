@@ -1,13 +1,32 @@
-import random
-import asyncio
-import discord
-from discord.ext import commands
-from discord import app_commands
-import logging
-from datetime import timedelta
-from typing import Optional, List, Any
+"""Diplomacy: alliances, trade, mail, peace, ceasefires, coalitions.
 
-from bot import config
+Union treatment (mirrors bot/commands/unions.py): every proposal is an
+embed with target-only Accept/Decline buttons, a channel ping and a
+best-effort DM, expires in 24h, and can be answered without copying an
+ID (no-arg = your only/latest pending proposal; several = a list to
+pick from; the ID form still works). Guards run at proposal time AND
+again inside the decision (button or command), because war/resource/
+alliance state may have changed in between. Decisions are serialized
+per proposal so a double-click / button+command race cannot apply a
+deal twice; trade additionally goes through the transactional
+Database.execute_trade, which re-checks both balances atomically.
+
+Union partners share one economy, so ally/trade/send/peace/ceasefire
+between members of the same union are refused (mirrors the same_union
+guards in market/auction/espionage): a trade or send between them
+would write the two member docs separately and corrupt the shared
+pool. Mail between union partners is harmless and stays allowed.
+"""
+import asyncio
+import logging
+import random
+from datetime import timedelta
+from typing import Optional, List
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
 from bot.utils import iso_utc, parse_iso_utc, utcnow
 from bot.views import ProposalView
 
@@ -15,6 +34,10 @@ logger = logging.getLogger(__name__)
 
 MAX_ANNEX_TERRITORIES = 5
 ANNEX_FRACTION_CAP = 0.25
+PROPOSAL_TTL_HOURS = 24
+RESOURCES = ("gold", "food", "wood", "stone")
+ICONS = {"gold": "🪙", "food": "🌾", "wood": "🪵", "stone": "🪨"}
+NO_CIV = "❌ You need a civilization first! Use `.start <name>`."
 
 
 class DiplomacyCommands(commands.Cog):
@@ -22,26 +45,55 @@ class DiplomacyCommands(commands.Cog):
         self.bot = bot
         self.db = bot.db
         self.civ_manager = bot.civ_manager
+        self._locks = {}
 
     # ============================================================
     # INTERNAL HELPERS
     # ============================================================
-    def _are_allied(self, user_a: str, user_b: str) -> bool:
-        try:
-            docs = self.db.client.collection("alliances").where("members", "array_contains", user_a).stream()
-            for doc in docs:
-                if user_b in doc.to_dict().get("members", []):
-                    return True
-            return False
-        except Exception as e:
-            logger.error(f"_are_allied error: {e}")
-            return False
+    def _lock(self, key):
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = self._locks[key] = asyncio.Lock()
+        return lock
 
-    async def _respond(self, ctx, content: str = None, embed: discord.Embed = None, ephemeral: bool = False):
+    def _invalidate(self, *user_ids):
+        """Drop per-civ caches + the bulk civilizations cache after a
+        write that bypassed CivilizationManager (alliance/peace/war
+        docs), mirroring UnionCommands._invalidate."""
+        for uid in user_ids:
+            if uid:
+                try:
+                    self.civ_manager._invalidate_civ(str(uid))
+                except Exception:
+                    pass
+        try:
+            self.db.invalidate_bulk_cache("civilizations")
+        except Exception:
+            pass
+
+    @staticmethod
+    def _same_union(civ_a, civ_b) -> bool:
+        members_a = [str(m) for m in
+                     ((civ_a or {}).get("union") or {}).get("members") or []]
+        members_b = [str(m) for m in
+                     ((civ_b or {}).get("union") or {}).get("members") or []]
+        return len(members_a) >= 2 and bool(set(members_a) & set(members_b))
+
+    @staticmethod
+    def _label(civ, user=None) -> str:
+        """'**Nation** (@username)' — username from the member object
+        when we have it, else the stored discord_username."""
+        name = (civ or {}).get("name") or "Unknown nation"
+        username = getattr(user, "name", None) or \
+            (civ or {}).get("discord_username")
+        return f"**{name}** (@{username})" if username else f"**{name}**"
+
+    async def _respond(self, ctx, content: str = None,
+                       embed: discord.Embed = None,
+                       ephemeral: bool = False):
         is_slash = getattr(ctx, "interaction", None) is not None
-        use_eph = ephemeral and is_slash
         if is_slash:
-            kwargs = {"ephemeral": use_eph}
+            kwargs = {"ephemeral": ephemeral}
             if content is not None:
                 kwargs["content"] = content
             if embed is not None:
@@ -56,1012 +108,1666 @@ class DiplomacyCommands(commands.Cog):
                 logger.exception("Interaction response failed")
         await ctx.send(content=content, embed=embed)
 
-    def _check_cooldown(self, ctx, command_name: str):
-        minutes = config.COOLDOWNS.get(command_name, 0)
-        if minutes <= 0:
-            return True, None
-        user_id = str(ctx.author.id)
-        last_used = self.db.get_command_cooldown(user_id, command_name)
-        if last_used:
-            cooldown_end = last_used + timedelta(minutes=minutes)
-            if utcnow() < cooldown_end:
-                remaining = cooldown_end - utcnow()
-                mins = int(remaining.total_seconds() // 60)
-                secs = int(remaining.total_seconds() % 60)
-                return False, f"⏳ Please wait {mins}m {secs}s before using this command again!"
-        self.db.set_command_cooldown(user_id, command_name, utcnow())
-        return True, None
+    async def _dm(self, target, text):
+        """Best-effort DM; the channel ping is the reliable path."""
+        try:
+            user = target
+            if not hasattr(user, "send"):
+                user = await self.bot.fetch_user(int(target))
+            await user.send(text)
+        except Exception:
+            pass  # DMs closed: channel ping still lands.
+
+    def _are_allied(self, user_a: str, user_b: str) -> bool:
+        try:
+            docs = self.db.client.collection("alliances") \
+                .where("members", "array_contains", user_a).stream()
+            for doc in docs:
+                if user_b in [str(m) for m in
+                              doc.to_dict().get("members", [])]:
+                    return True
+            return False
+        except Exception:
+            logger.exception("_are_allied error")
+            return False
 
     def _check_war(self, a_id: str, b_id: str) -> bool:
         for war in self.db.get_wars(status="ongoing", resolve_names=False):
-            a = war.get("attacker_id")
-            d = war.get("defender_id")
+            a, d = war.get("attacker_id"), war.get("defender_id")
             if (a == a_id and d == b_id) or (a == b_id and d == a_id):
                 return True
         return False
 
+    def _scan_pending(self, collection):
+        """All unexpired docs in a proposal collection (sync)."""
+        out = []
+        try:
+            for doc in self.db.client.collection(collection).stream():
+                data = doc.to_dict() or {}
+                exp = parse_iso_utc(data.get("expires") or "")
+                if exp is not None and exp <= utcnow():
+                    continue
+                data["id"] = doc.id
+                out.append(data)
+        except Exception:
+            logger.exception("proposal scan failed for %s", collection)
+        out.sort(key=lambda d: str(d.get("created_at") or ""))
+        return out
+
+    async def _pair_proposal(self, collection, user_id, target_id):
+        """Pending proposal between the pair, either direction."""
+        pending = await asyncio.to_thread(self._scan_pending, collection)
+        for proposal in pending:
+            pair = {str(proposal.get("proposer_id")),
+                    str(proposal.get("target_id"))}
+            if pair == {str(user_id), str(target_id)}:
+                return proposal
+        return None
+
+    async def _resolve_pending(self, ctx, given_id, pending, verb,
+                               describe, empty_hint):
+        """Resolve an ID arg, or the caller's pending proposal.
+
+        No ID + exactly one pending -> that one. No ID + several ->
+        list them and ask for an ID (union pattern). Returns the
+        proposal dict or None (message already sent)."""
+        if given_id:
+            for proposal in pending:
+                if str(proposal["id"]) == str(given_id):
+                    return proposal
+            await self._respond(
+                ctx, content="❌ That proposal isn't waiting for you "
+                             "(it may have expired or already been "
+                             f"answered). {empty_hint}")
+            return None
+        if not pending:
+            await self._respond(
+                ctx, content=f"❌ You have no pending proposal to {verb}. "
+                             f"{empty_hint}")
+            return None
+        if len(pending) > 1:
+            lines = "\n".join(f"• `{p['id']}` — {describe(p)}"
+                              for p in pending)
+            await self._respond(
+                ctx, content=f"You have {len(pending)} pending "
+                             f"proposals:\n{lines}\n"
+                             f"Use `.{verb} <id>` for the one you want.")
+            return None
+        return pending[0]
+
+    def _proposal_view(self, target_id, decision):
+        """decision(accept: bool) -> awaitable[str]. Buttons reopen if
+        the decision failed cleanly (e.g. can't afford it yet), so the
+        target can retry before the 24h expiry."""
+        return ProposalView(
+            target_id,
+            on_accept=lambda i: decision(True),
+            on_decline=lambda i: decision(False),
+            timeout=PROPOSAL_TTL_HOURS * 3600,
+            reopen_on_error=True)
+
+    async def _send_proposal(self, ctx, target, embed, view, dm_text):
+        view.message = await ctx.send(
+            f"<@{target.id}> — proposal for you!", embed=embed, view=view)
+        await self._dm(target, dm_text)
+
+    async def _pair_civs(self, ctx, target, verb):
+        """(user_id, civ, target_id, target_civ) or None after sending
+        the self / no-civ / same-union error."""
+        user_id, target_id = str(ctx.author.id), str(target.id)
+        if target_id == user_id:
+            await self._respond(
+                ctx, content=f"❌ You can't {verb} yourself.")
+            return None
+        civ = await self.bot.aciv.get_civilization(user_id)
+        if not civ:
+            await self._respond(ctx, content=NO_CIV)
+            return None
+        target_civ = await self.bot.aciv.get_civilization(target_id)
+        if not target_civ:
+            await self._respond(
+                ctx, content=f"❌ {target.mention} doesn't have a "
+                             "civilization yet — they need `.start <name>` "
+                             "first.")
+            return None
+        if self._same_union(civ, target_civ):
+            await self._respond(
+                ctx, content="❌ They're in your union — you already "
+                             "share one nation, economy and military.")
+            return None
+        return user_id, civ, target_id, target_civ
+
     # ============================================================
     # AUTOCOMPLETE
     # ============================================================
-    async def _alliance_id_autocomplete(self, interaction: discord.Interaction, current: str):
+    async def _alliance_id_autocomplete(self, interaction, current: str):
         uid = str(interaction.user.id)
         candidates = []
-        for proposal in (await self.bot.adb.get_alliance_proposals_for_user(uid)):
-            label = f"{proposal['id']} - {proposal.get('alliance_name','?')}"
+        for proposal in await self.bot.adb.get_alliance_proposals_for_user(uid):
+            label = f"{proposal['id']} - {proposal.get('alliance_name', '?')}"
             if current.lower() in label.lower():
-                candidates.append(app_commands.Choice(name=label[:100], value=proposal["id"]))
+                candidates.append(app_commands.Choice(
+                    name=label[:100], value=proposal["id"]))
         return candidates[:25]
 
-    async def _trade_id_autocomplete(self, interaction: discord.Interaction, current: str):
+    async def _trade_id_autocomplete(self, interaction, current: str):
         uid = str(interaction.user.id)
         candidates = []
-        for trade in (await self.bot.adb.get_trade_proposals_for_user(uid)):
-            label = (f"{trade['id']} - {trade.get('offer_amount','?')} {trade.get('offer_resource','?')} "
-                     f"for {trade.get('request_amount','?')} {trade.get('request_resource','?')}")
+        for trade in await self.bot.adb.get_trade_proposals_for_user(uid):
+            label = (f"{trade['id']} - {trade.get('offer_amount', '?')} "
+                     f"{trade.get('offer_resource', '?')} for "
+                     f"{trade.get('request_amount', '?')} "
+                     f"{trade.get('request_resource', '?')}")
             if current.lower() in label.lower():
-                candidates.append(app_commands.Choice(name=label[:100], value=trade["id"]))
+                candidates.append(app_commands.Choice(
+                    name=label[:100], value=trade["id"]))
         return candidates[:25]
 
-    async def _peace_id_autocomplete(self, interaction: discord.Interaction, current: str):
+    async def _peace_id_autocomplete(self, interaction, current: str):
         uid = str(interaction.user.id)
         candidates = []
         try:
-            offers = (await self.bot.adb.get_peace_offers(uid))
+            offers = await self.bot.adb.get_peace_offers(uid)
         except Exception:
             offers = []
         for offer in offers:
-            if offer.get("receiver_id") != uid:
+            if offer.get("receiver_id") != uid or self._peace_expired(offer):
                 continue
-            label = f"{offer['id']} - {offer.get('offerer_name','?')} ({offer.get('type','peace')})"
+            label = (f"{offer['id']} - {offer.get('offerer_name', '?')} "
+                     f"({offer.get('type', 'peace')})")
             if current.lower() in label.lower():
-                candidates.append(app_commands.Choice(name=label[:100], value=offer["id"]))
+                candidates.append(app_commands.Choice(
+                    name=label[:100], value=offer["id"]))
         return candidates[:25]
 
     # ============================================================
     # ALLIANCES
     # ============================================================
     @commands.hybrid_command(name='ally')
-    @app_commands.describe(target="Civilization leader to ally with", alliance_name="Name of the alliance")
-    async def propose_alliance(self, ctx, target: Optional[discord.Member] = None, alliance_name: Optional[str] = None):
-        if not target or not alliance_name:
-            await self._respond(ctx, content="🤝 **Alliance Proposal**\nUsage: `.ally <user> <alliance_name>`")
+    @commands.cooldown(1, 10, commands.BucketType.user)
+    @app_commands.describe(target="Civilization leader to ally with",
+                           alliance_name="Name of the alliance")
+    async def propose_alliance(self, ctx, target: Optional[discord.Member] = None,
+                               *, alliance_name: Optional[str] = None):
+        if not target or not (alliance_name or "").strip():
+            await self._respond(
+                ctx, content="🤝 **Alliance Proposal**\n"
+                             "Usage: `.ally <user> <alliance name>`\n"
+                             "Example: `.ally @player Iron Pact`")
             return
-        user_id = str(ctx.author.id)
-        civ = (await self.bot.aciv.get_civilization(user_id))
-        if not civ:
-            await self._respond(ctx, content="❌ You need a civilization first!")
+        alliance_name = alliance_name.strip()[:50]
+        pair = await self._pair_civs(ctx, target, "ally with")
+        if not pair:
             return
-        target_id = str(target.id)
-        if target_id == user_id:
-            await self._respond(ctx, content="❌ You cannot ally with yourself!")
-            return
-        target_civ = (await self.bot.aciv.get_civilization(target_id))
-        if not target_civ:
-            await self._respond(ctx, content="❌ Target user doesn't have a civilization!")
-            return
+        user_id, civ, target_id, target_civ = pair
         if await asyncio.to_thread(self._check_war, user_id, target_id):
-            await self._respond(ctx, content="❌ You cannot ally with someone you're at war with!")
+            await self._respond(
+                ctx, content="❌ You're at war with them — make peace "
+                             "first (`.simplepeace` / `.peacedraft`).")
             return
         if await asyncio.to_thread(self._are_allied, user_id, target_id):
-            await self._respond(ctx, content="❌ You're already in an alliance together!")
+            await self._respond(
+                ctx, content="❌ You're already in an alliance together!")
+            return
+        for uid, who in ((user_id, "You're"), (target_id, "They're")):
+            existing = await self.bot.adb.find_alliance_for_user(uid)
+            if existing:
+                await self._respond(
+                    ctx, content=f"❌ {who} already in the "
+                                 f"**{existing.get('name')}** alliance — "
+                                 "`.break` it before forming a new one.")
+                return
+        if await self.bot.adb.get_alliance_by_name(alliance_name):
+            await self._respond(
+                ctx, content=f"❌ An alliance called **{alliance_name}** "
+                             "already exists — pick another name.")
+            return
+        if await self._pair_proposal("alliance_proposals", user_id, target_id):
+            await self._respond(
+                ctx, content="⏳ There's already a pending alliance "
+                             "proposal between you two — answer it with "
+                             "`.acceptally` / `.rejectally` "
+                             "(expires in 24h).")
             return
         alliance_id = str(random.randint(100000, 999999))
-        (await self.bot.adb.save_alliance_proposal(alliance_id, {
+        while await self.bot.adb.get_alliance_proposal(alliance_id):
+            alliance_id = str(random.randint(100000, 999999))
+        saved = await self.bot.adb.save_alliance_proposal(alliance_id, {
             "proposer_id": user_id,
             "target_id": target_id,
             "alliance_name": alliance_name,
-            "expires": iso_utc(utcnow() + timedelta(minutes=30)),
+            "expires": iso_utc(utcnow() + timedelta(hours=PROPOSAL_TTL_HOURS)),
             "created_at": iso_utc(),
-        }))
-        embed = discord.Embed(title="🤝 Alliance Proposal Received!",
-                              description=f"From **{civ['name']}** (led by {ctx.author.name})",
-                              color=discord.Color.blue())
-        embed.add_field(name="Proposed Alliance",
-                        value=f"Alliance Name: **{alliance_name}**", inline=False)
-        embed.add_field(name="How to Respond",
-                        value=f"Use the buttons below, or `.acceptally {alliance_id}` / `.rejectally {alliance_id}`\nExpires in 30 minutes.",
-                        inline=False)
-        view = ProposalView(
+        })
+        if not saved:
+            await self._respond(
+                ctx, content="❌ Couldn't save that proposal — try again.")
+            return
+        embed = discord.Embed(
+            title="🤝 Alliance Proposal",
+            description=(f"{self._label(civ, ctx.author)} proposes an "
+                         f"alliance with {self._label(target_civ, target)}: "
+                         f"**{alliance_name}**."),
+            color=discord.Color.blue())
+        embed.add_field(
+            name="How to respond",
+            value=("Use the buttons below, or `.acceptally` / "
+                   "`.rejectally` (no ID needed).\n"
+                   "Expires in 24 hours."),
+            inline=False)
+        view = self._proposal_view(
             target_id,
-            on_accept=lambda i: self._alliance_decision_text(target_id, alliance_id, True),
-            on_decline=lambda i: self._alliance_decision_text(target_id, alliance_id, False),
-            timeout=1800)
-        view.message = await ctx.send(f"<@{target_id}>", embed=embed, view=view)
-        await self._respond(ctx, content=f"🤝 **Alliance Proposed!** Sent to **{target_civ['name']}**.")
+            lambda accept: self._alliance_decision_text(
+                target_id, alliance_id, accept))
+        await self._send_proposal(
+            ctx, target, embed, view,
+            f"🤝 {self._label(civ)} proposed the **{alliance_name}** "
+            f"alliance with {self._label(target_civ)}. Accept with the "
+            "buttons in the channel or `.acceptally` (expires in 24h).")
 
     async def _alliance_decision_text(self, user_id, alliance_id, accept):
         """Shared accept/reject core for commands + proposal buttons.
-        Returns a result message string."""
-        proposal = await self.bot.adb.get_alliance_proposal(alliance_id)
-        if not proposal:
-            return "❌ Invalid or expired alliance ID!"
-        if str(user_id) != str(proposal["target_id"]):
-            return "❌ This proposal isn't for you!"
-        if not accept:
+        Returns a result message string (❌-prefixed = failed cleanly,
+        proposal may still be answerable)."""
+        async with self._lock(f"ally:{alliance_id}"):
+            proposal = await self.bot.adb.get_alliance_proposal(alliance_id)
+            if not proposal:
+                return ("❌ That alliance proposal is gone (expired or "
+                        "already answered).")
+            if str(user_id) != str(proposal["target_id"]):
+                return "❌ This proposal isn't addressed to you."
+            proposer_id = str(proposal["proposer_id"])
+            name = proposal["alliance_name"]
+            if not accept:
+                await self.bot.adb.delete_alliance_proposal(alliance_id)
+                return (f"<@{proposer_id}> 🤝 **Alliance declined.** "
+                        f"**{name}** was not formed; nothing changed.")
+            # Stale-state recheck: the world may have moved in 24h.
+            proposer_civ = await self.bot.aciv.get_civilization(proposer_id)
+            target_civ = await self.bot.aciv.get_civilization(str(user_id))
+            if not proposer_civ or not target_civ:
+                await self.bot.adb.delete_alliance_proposal(alliance_id)
+                return "❌ One of you no longer has a civilization."
+            if self._same_union(proposer_civ, target_civ):
+                await self.bot.adb.delete_alliance_proposal(alliance_id)
+                return ("❌ You're in the same union now — an alliance "
+                        "on top of that does nothing.")
+            if await asyncio.to_thread(self._check_war, proposer_id,
+                                       str(user_id)):
+                return ("❌ You're at war with them now — make peace "
+                        "before allying. The proposal stays open for 24h.")
+            if await asyncio.to_thread(self._are_allied, proposer_id,
+                                       str(user_id)):
+                await self.bot.adb.delete_alliance_proposal(alliance_id)
+                return "❌ You're already allied together."
+            for uid, who in ((proposer_id, "They are"),
+                             (str(user_id), "You are")):
+                existing = await self.bot.adb.find_alliance_for_user(uid)
+                if existing:
+                    return (f"❌ {who} already in the "
+                            f"**{existing.get('name')}** alliance — "
+                            "`.break` it first. The proposal stays "
+                            "open for 24h.")
+            if await self.bot.adb.get_alliance_by_name(name):
+                return (f"❌ An alliance called **{name}** already "
+                        "exists — ask them to re-propose with a "
+                        "different name.")
+            if not await self.bot.adb.create_alliance(
+                    name, proposer_id, description=""):
+                return "❌ Failed to create the alliance — try again."
+            alliance = await self.bot.adb.get_alliance_by_name(name)
+            added = alliance and await self.bot.adb.update_document(
+                "alliances", alliance["id"],
+                {"members": [proposer_id, str(user_id)]})
+            if not added:
+                if alliance:
+                    await self.bot.adb.delete_document(
+                        "alliances", alliance["id"])
+                return "❌ Failed to form the alliance — try again."
             await self.bot.adb.delete_alliance_proposal(alliance_id)
-            return (f"<@{proposal['proposer_id']}> 🤝 **Alliance Rejected!**")
-        success = await self.bot.adb.create_alliance(
-            proposal["alliance_name"], proposal["proposer_id"], description="")
-        if not success:
-            return "❌ Failed to create alliance."
-        alliance = await self.bot.adb.get_alliance_by_name(
-            proposal["alliance_name"])
-        if alliance:
-            await self.bot.adb.add_alliance_member(alliance["id"], user_id)
-        await self.bot.adb.delete_alliance_proposal(alliance_id)
-        return (f"🤝 **Alliance Formed!** **{proposal['alliance_name']}** "
-                f"has been established! <@{proposal['proposer_id']}>")
+            self._invalidate(proposer_id, user_id)
+            return (f"🤝 **Alliance Formed!** **{name}**: "
+                    f"{self._label(proposer_civ)} + "
+                    f"{self._label(target_civ)}. "
+                    f"<@{proposer_id}> `.break` leaves it.")
+
+    async def _alliance_decision_command(self, ctx, alliance_id, accept):
+        verb = "acceptally" if accept else "rejectally"
+        pending = await self.bot.adb.get_alliance_proposals_for_user(
+            str(ctx.author.id))
+        proposal = await self._resolve_pending(
+            ctx, alliance_id, pending, verb,
+            lambda p: f"**{p.get('alliance_name', '?')}** alliance",
+            "Proposals arrive via `.ally @player <name>`; check "
+            "`.inbox`.")
+        if proposal is None:
+            return
+        text = await self._alliance_decision_text(
+            str(ctx.author.id), proposal["id"], accept)
+        await self._respond(ctx, content=text)
 
     @commands.hybrid_command(name='acceptally')
-    @app_commands.describe(alliance_id="Pending alliance proposal ID")
+    @app_commands.describe(
+        alliance_id="Pending alliance proposal ID (optional)")
     @app_commands.autocomplete(alliance_id=_alliance_id_autocomplete)
     async def accept_alliance(self, ctx, alliance_id: str = None):
-        if not alliance_id:
-            await self._respond(ctx, content="Usage: `.acceptally <id>`")
-            return
-        text = await self._alliance_decision_text(
-            str(ctx.author.id), alliance_id, True)
-        await self._respond(ctx, content=text)
+        await self._alliance_decision_command(ctx, alliance_id, True)
 
     @commands.hybrid_command(name='rejectally')
-    @app_commands.describe(alliance_id="Pending alliance proposal ID")
+    @app_commands.describe(
+        alliance_id="Pending alliance proposal ID (optional)")
     @app_commands.autocomplete(alliance_id=_alliance_id_autocomplete)
     async def reject_alliance(self, ctx, alliance_id: str = None):
-        if not alliance_id:
-            await self._respond(ctx, content="Usage: `.rejectally <id>`")
-            return
-        text = await self._alliance_decision_text(
-            str(ctx.author.id), alliance_id, False)
-        await self._respond(ctx, content=text)
+        await self._alliance_decision_command(ctx, alliance_id, False)
 
     @commands.hybrid_command(name='break')
+    @commands.cooldown(1, 10, commands.BucketType.user)
     async def break_alliance(self, ctx):
         user_id = str(ctx.author.id)
-        civ = (await self.bot.aciv.get_civilization(user_id))
+        civ = await self.bot.aciv.get_civilization(user_id)
         if not civ:
-            await self._respond(ctx, content="❌ You need a civilization first!")
+            await self._respond(ctx, content=NO_CIV)
             return
-        alliance_data = await self.bot.adb.find_alliance_for_user(user_id)
-        if not alliance_data:
-            await self._respond(ctx, content="❌ You are not in an alliance!")
+        alliance = await self.bot.adb.find_alliance_for_user(user_id)
+        if not alliance:
+            await self._respond(
+                ctx, content="❌ You're not in an alliance. Form one "
+                             "with `.ally @player <alliance name>`.")
             return
-        members = list(alliance_data.get("members", []))
-        await self.bot.adb.leave_alliance(alliance_data["id"], user_id)
-        (await self.bot.aciv.update_population(user_id, {"happiness": -10}))
-        embed = discord.Embed(title="💔 Alliance Broken",
-                              description=f"Left the **{alliance_data['name']}** alliance.",
-                              color=discord.Color.red())
+        members = [str(m) for m in alliance.get("members", [])]
+        left = await self.bot.adb.leave_alliance(alliance["id"], user_id)
+        if not left:
+            await self._respond(
+                ctx, content="❌ Couldn't leave the alliance — "
+                             "nothing changed, try again.")
+            return
+        await self.bot.aciv.update_population(user_id, {"happiness": -10})
+        self._invalidate(user_id, *members)
+        dissolved = len(members) <= 2
+        embed = discord.Embed(
+            title="💔 Alliance Broken",
+            description=(f"{self._label(civ, ctx.author)} left "
+                         f"**{alliance['name']}**"
+                         + (" — with only two members, the alliance is "
+                            "dissolved." if dissolved else ".")
+                         + "\nConsequence: **-10 happiness**."),
+            color=discord.Color.red())
         await self._respond(ctx, embed=embed)
-        for member_id in members:
-            if member_id != user_id:
-                await ctx.send(f"<@{member_id}> 💔 {civ['name']} left the **{alliance_data['name']}** alliance.")
+        others = [m for m in members if m != user_id]
+        if others:
+            await ctx.send(
+                " ".join(f"<@{m}>" for m in others)
+                + f" 💔 {self._label(civ)} left the "
+                  f"**{alliance['name']}** alliance.")
 
     # ============================================================
     # SEND / TRADE
     # ============================================================
     @commands.hybrid_command(name='send')
-    @app_commands.describe(target="Recipient", resource_type="Resource", amount="Amount")
+    @commands.cooldown(1, 5, commands.BucketType.user)
+    @app_commands.describe(target="Recipient", resource_type="Resource",
+                           amount="Amount")
     @app_commands.choices(resource_type=[
-        app_commands.Choice(name="gold", value="gold"),
-        app_commands.Choice(name="food", value="food"),
-        app_commands.Choice(name="wood", value="wood"),
-        app_commands.Choice(name="stone", value="stone"),
-    ])
+        app_commands.Choice(name=r, value=r) for r in RESOURCES])
     async def send_resources(self, ctx, target: Optional[discord.Member] = None,
-                             resource_type: Optional[str] = None, amount: Optional[int] = None):
+                             resource_type: Optional[str] = None,
+                             amount: Optional[int] = None):
         if not target or not resource_type or amount is None:
-            await self._respond(ctx, content="📦 **Resource Transfer**\nUsage: `.send <user> <resource> <amount>`")
+            await self._respond(
+                ctx, content="📦 **Resource Transfer**\n"
+                             "Usage: `.send <user> <resource> <amount>`\n"
+                             "Example: `.send @player gold 500` "
+                             "(90% arrives, 95% if allied)")
             return
-        if resource_type not in ['gold', 'food', 'wood', 'stone']:
-            await self._respond(ctx, content="❌ Invalid resource type!")
+        resource_type = resource_type.lower()
+        if resource_type not in RESOURCES:
+            await self._respond(
+                ctx, content="❌ Resource must be one of: "
+                             + ", ".join(RESOURCES) + ".")
             return
-        if amount < 1:
-            await self._respond(ctx, content="❌ Amount must be positive!")
+        if not isinstance(amount, int) or isinstance(amount, bool) \
+                or amount < 1:
+            await self._respond(
+                ctx, content="❌ Amount must be a positive whole number.")
             return
-        user_id = str(ctx.author.id)
-        civ = (await self.bot.aciv.get_civilization(user_id))
-        if not civ:
-            await self._respond(ctx, content="❌ You need a civilization first!")
+        pair = await self._pair_civs(ctx, target, "send resources to")
+        if not pair:
             return
-        target_id = str(target.id)
-        target_civ = (await self.bot.aciv.get_civilization(target_id))
-        if not target_civ:
-            await self._respond(ctx, content="❌ Target has no civilization!")
-            return
-        if not (await self.bot.aciv.can_afford(user_id, {resource_type: amount})):
-            await self._respond(ctx, content=f"❌ You don't have {amount} {resource_type}!")
-            return
-        is_allied = await asyncio.to_thread(self._are_allied, user_id, target_id)
+        user_id, civ, target_id, target_civ = pair
+        is_allied = await asyncio.to_thread(
+            self._are_allied, user_id, target_id)
         efficiency = 0.95 if is_allied else 0.9
         received = int(amount * efficiency)
-        (await self.bot.aciv.spend_resources(user_id, {resource_type: amount}))
-        (await self.bot.aciv.update_resources(target_id, {resource_type: received}))
-        icons = {"gold": "🪙", "food": "🌾", "wood": "🪵", "stone": "🪨"}
-        embed = discord.Embed(title="📦 Resources Sent",
-                              description=f"Sent to **{target_civ['name']}**!",
-                              color=discord.Color.blue())
-        embed.add_field(name="Transfer",
-                        value=f"{icons[resource_type]} Sent: {amount}\n{icons[resource_type]} Received: {received}\n📊 Efficiency: {int(efficiency * 100)}%",
-                        inline=False)
-        if is_allied:
-            embed.add_field(name="Alliance Bonus", value="Higher efficiency!", inline=False)
+        if received < 1:
+            await self._respond(
+                ctx, content=f"❌ {amount} {resource_type} would arrive "
+                             "as 0 after transfer losses — send at "
+                             "least 2.")
+            return
+        async with self._lock(f"send:{':'.join(sorted([user_id, target_id]))}"):
+            # Re-read inside the lock: balances may have moved.
+            civ = await self.bot.aciv.get_civilization(user_id)
+            target_civ = await self.bot.aciv.get_civilization(target_id)
+            if not civ or not target_civ:
+                await self._respond(
+                    ctx, content="❌ One of those civilizations no "
+                                 "longer exists — nothing was sent.")
+                return
+            before_from = (civ.get("resources") or {}).get(resource_type, 0)
+            before_to = (target_civ.get("resources") or {}).get(
+                resource_type, 0)
+            if before_from < amount:
+                await self._respond(
+                    ctx, content=f"❌ You have {before_from:,} "
+                                 f"{resource_type}, not {amount:,}. "
+                                 "Nothing was sent.")
+                return
+            if not await self.bot.aciv.spend_resources(
+                    user_id, {resource_type: amount}):
+                await self._respond(
+                    ctx, content="❌ The transfer failed before charging "
+                                 "you — nothing was sent.")
+                return
+            if not await self.bot.aciv.update_resources(
+                    target_id, {resource_type: received}):
+                await self.bot.aciv.update_resources(
+                    user_id, {resource_type: amount})  # refund
+                await self._respond(
+                    ctx, content="❌ The transfer failed and you were "
+                                 "refunded in full.")
+                return
+        self._invalidate(user_id, target_id)
+        icon = ICONS[resource_type]
+        embed = discord.Embed(
+            title="📦 Resources Sent",
+            description=(f"{self._label(civ, ctx.author)} → "
+                         f"{self._label(target_civ, target)}"),
+            color=discord.Color.blue())
+        embed.add_field(
+            name="Transfer",
+            value=(f"{icon} Sent: **{amount:,}** {resource_type} "
+                   f"({before_from:,} → {before_from - amount:,})\n"
+                   f"{icon} Received: **{received:,}** {resource_type} "
+                   f"({before_to:,} → {before_to + received:,})\n"
+                   f"📊 Efficiency: {int(efficiency * 100)}%"
+                   + (" (alliance bonus)" if is_allied else "")),
+            inline=False)
         if ctx.interaction is not None:
             await self._respond(ctx, embed=embed, ephemeral=True)
-            try:
-                u = await self.bot.fetch_user(int(target_id))
-                await u.send(f"📦 **Received** {received} {resource_type} from {civ['name']}!")
-            except Exception:
-                pass
         else:
             await ctx.send(embed=embed)
-            await ctx.send(f"<@{target_id}> 📦 **Received** {received} {resource_type} from {civ['name']}!")
+            await ctx.send(
+                f"<@{target_id}> 📦 {self._label(civ)} sent you "
+                f"**{received:,} {resource_type}**!")
+        await self._dm(
+            target,
+            f"📦 {self._label(civ)} sent you **{received:,} "
+            f"{resource_type}** (your {resource_type}: {before_to:,} → "
+            f"{before_to + received:,}).")
 
     @commands.hybrid_command(name='trade')
-    @app_commands.describe(target="Trade partner", offer_resource="You offer", offer_amount="Amount",
-                           request_resource="You want", request_amount="Amount")
+    @commands.cooldown(1, 10, commands.BucketType.user)
+    @app_commands.describe(target="Trade partner",
+                           offer_resource="You offer",
+                           offer_amount="Amount",
+                           request_resource="You want",
+                           request_amount="Amount")
     @app_commands.choices(
-        offer_resource=[app_commands.Choice(name=r, value=r) for r in ["gold", "food", "wood", "stone"]],
-        request_resource=[app_commands.Choice(name=r, value=r) for r in ["gold", "food", "wood", "stone"]]
-    )
+        offer_resource=[app_commands.Choice(name=r, value=r)
+                        for r in RESOURCES],
+        request_resource=[app_commands.Choice(name=r, value=r)
+                          for r in RESOURCES])
     async def propose_trade(self, ctx, target: Optional[discord.Member] = None,
-                            offer_resource: Optional[str] = None, offer_amount: Optional[int] = None,
-                            request_resource: Optional[str] = None, request_amount: Optional[int] = None):
-        if not all([target, offer_resource, offer_amount, request_resource, request_amount]):
-            await self._respond(ctx, content="💰 **Trade**\nUsage: `.trade <user> <offer_resource> <offer_amount> <request_resource> <request_amount>`")
+                            offer_resource: Optional[str] = None,
+                            offer_amount: Optional[int] = None,
+                            request_resource: Optional[str] = None,
+                            request_amount: Optional[int] = None):
+        if not target or not offer_resource or offer_amount is None \
+                or not request_resource or request_amount is None:
+            await self._respond(
+                ctx, content="💰 **Trade**\n"
+                             "Usage: `.trade <user> <offer_resource> "
+                             "<offer_amount> <request_resource> "
+                             "<request_amount>`\n"
+                             "Example: `.trade @player gold 500 food 300`")
             return
-        valid = ['gold', 'food', 'wood', 'stone']
-        if offer_resource not in valid or request_resource not in valid:
-            await self._respond(ctx, content=f"❌ Invalid resource!")
+        offer_resource = offer_resource.lower()
+        request_resource = request_resource.lower()
+        if offer_resource not in RESOURCES \
+                or request_resource not in RESOURCES:
+            await self._respond(
+                ctx, content="❌ Resources must be one of: "
+                             + ", ".join(RESOURCES) + ".")
             return
-        user_id = str(ctx.author.id)
-        civ = (await self.bot.aciv.get_civilization(user_id))
-        if not civ:
-            await self._respond(ctx, content="❌ You need a civilization first!")
+        if offer_resource == request_resource:
+            await self._respond(
+                ctx, content="❌ Trading a resource for itself makes "
+                             "no sense — use `.send` for a gift.")
             return
-        target_id = str(target.id)
-        target_civ = (await self.bot.aciv.get_civilization(target_id))
-        if not target_civ:
-            await self._respond(ctx, content="❌ Target has no civilization!")
+        for amount in (offer_amount, request_amount):
+            if not isinstance(amount, int) or isinstance(amount, bool) \
+                    or amount < 1:
+                await self._respond(
+                    ctx, content="❌ Amounts must be positive whole "
+                                 "numbers.")
+                return
+        pair = await self._pair_civs(ctx, target, "trade with")
+        if not pair:
             return
-        if not (await self.bot.aciv.can_afford(user_id, {offer_resource: offer_amount})):
-            await self._respond(ctx, content=f"❌ You don't have {offer_amount} {offer_resource}!")
+        user_id, civ, target_id, target_civ = pair
+        have = (civ.get("resources") or {}).get(offer_resource, 0)
+        if have < offer_amount:
+            await self._respond(
+                ctx, content=f"❌ You have {have:,} {offer_resource}, "
+                             f"not {offer_amount:,} — you can't offer "
+                             "what you don't have.")
+            return
+        if await self._pair_proposal("trade_proposals", user_id, target_id):
+            await self._respond(
+                ctx, content="⏳ There's already a pending trade between "
+                             "you two — answer it with `.accepttrade` / "
+                             "`.rejecttrade` (expires in 24h).")
             return
         trade_id = str(random.randint(100000, 999999))
-        (await self.bot.adb.save_trade_proposal(trade_id, {
+        while await self.bot.adb.get_trade_proposal(trade_id):
+            trade_id = str(random.randint(100000, 999999))
+        saved = await self.bot.adb.save_trade_proposal(trade_id, {
             "proposer_id": user_id, "target_id": target_id,
             "offer_resource": offer_resource, "offer_amount": offer_amount,
-            "request_resource": request_resource, "request_amount": request_amount,
-            "expires": iso_utc(utcnow() + timedelta(minutes=30)),
+            "request_resource": request_resource,
+            "request_amount": request_amount,
+            "expires": iso_utc(utcnow() + timedelta(hours=PROPOSAL_TTL_HOURS)),
             "created_at": iso_utc(),
-        }))
-        icons = {"gold": "🪙", "food": "🌾", "wood": "🪵", "stone": "🪨"}
-        embed = discord.Embed(title="💰 Trade Proposal",
-                              description=f"From **{civ['name']}**",
-                              color=discord.Color.blue())
-        embed.add_field(name="Terms",
-                        value=(f"They offer: {icons[offer_resource]} {offer_amount} {offer_resource.capitalize()}\n"
-                               f"They request: {icons[request_resource]} {request_amount} {request_resource.capitalize()}"),
-                        inline=False)
-        embed.add_field(name="Respond",
-                        value=f"Use the buttons below, or `.accepttrade {trade_id}` / `.rejecttrade {trade_id}`\nExpires in 30 min.",
-                        inline=False)
-        view = ProposalView(
+        })
+        if not saved:
+            await self._respond(
+                ctx, content="❌ Couldn't save that trade — try again.")
+            return
+        target_have = (target_civ.get("resources") or {}).get(
+            request_resource, 0)
+        embed = discord.Embed(
+            title="💰 Trade Proposal",
+            description=(f"{self._label(civ, ctx.author)} → "
+                         f"{self._label(target_civ, target)}"),
+            color=discord.Color.blue())
+        embed.add_field(
+            name="Terms",
+            value=(f"They offer: {ICONS[offer_resource]} "
+                   f"**{offer_amount:,} {offer_resource}**\n"
+                   f"They request: {ICONS[request_resource]} "
+                   f"**{request_amount:,} {request_resource}**"
+                   + (f"\n⚠️ You currently have {target_have:,} "
+                      f"{request_resource}."
+                      if target_have < request_amount else "")),
+            inline=False)
+        embed.add_field(
+            name="Respond",
+            value=("Use the buttons below, or `.accepttrade` / "
+                   "`.rejecttrade` (no ID needed).\n"
+                   "Expires in 24 hours. Both balances are re-checked "
+                   "on accept — nothing moves if either side can't pay."),
+            inline=False)
+        view = self._proposal_view(
             target_id,
-            on_accept=lambda i: self._trade_decision_text(target_id, trade_id, True),
-            on_decline=lambda i: self._trade_decision_text(target_id, trade_id, False),
-            timeout=1800)
-        view.message = await ctx.send(f"<@{target_id}>", embed=embed, view=view)
-        await self._respond(ctx, content="💰 **Trade Proposed!**")
+            lambda accept: self._trade_decision_text(
+                target_id, trade_id, accept))
+        await self._send_proposal(
+            ctx, target, embed, view,
+            f"💰 {self._label(civ)} offers you {offer_amount:,} "
+            f"{offer_resource} for {request_amount:,} "
+            f"{request_resource}. Accept with the buttons in the "
+            "channel or `.accepttrade` (expires in 24h).")
 
     async def _trade_decision_text(self, user_id, trade_id, accept):
         """Shared accept/reject core for commands + proposal buttons."""
-        trade = await self.bot.adb.get_trade_proposal(trade_id)
-        if not trade:
-            return "❌ Invalid or expired trade ID!"
-        if str(user_id) != str(trade["target_id"]):
-            return "❌ Not for you!"
-        if not accept:
-            await self.bot.adb.delete_trade_proposal(trade_id)
-            return f"<@{trade['proposer_id']}> 💰 **Trade Rejected!**"
-        # One Firestore transaction: re-checks both balances and swaps
-        # atomically, so double-accepts can't dupe resources.
-        ok, reason = await self.bot.adb.execute_trade(
-            trade_id, trade["proposer_id"], user_id,
-            trade["offer_resource"], trade["offer_amount"],
-            trade["request_resource"], trade["request_amount"],
-        )
-        if not ok:
-            messages = {
-                "gone": "❌ Invalid or expired trade ID!",
-                "proposer_broke": "❌ Proposer no longer has the offered resources!",
-                "target_broke": "❌ You no longer have the requested resources!",
-            }
-            return messages.get(reason, "❌ Trade failed. Try again.")
-        self.civ_manager._invalidate_civ(str(trade["proposer_id"]))
-        self.civ_manager._invalidate_civ(str(user_id))
-        return f"<@{trade['proposer_id']}> 💰 **Trade Accepted!**"
+        async with self._lock(f"trade:{trade_id}"):
+            trade = await self.bot.adb.get_trade_proposal(trade_id)
+            if not trade:
+                return ("❌ That trade is gone (expired or already "
+                        "answered) — nothing moved.")
+            if str(user_id) != str(trade["target_id"]):
+                return "❌ This trade isn't addressed to you."
+            proposer_id = str(trade["proposer_id"])
+            terms = (f"{trade['offer_amount']:,} {trade['offer_resource']} "
+                     f"⇄ {trade['request_amount']:,} "
+                     f"{trade['request_resource']}")
+            if not accept:
+                await self.bot.adb.delete_trade_proposal(trade_id)
+                return (f"<@{proposer_id}> 💰 **Trade declined** "
+                        f"({terms}). Nothing moved.")
+            proposer_civ = await self.bot.aciv.get_civilization(proposer_id)
+            target_civ = await self.bot.aciv.get_civilization(str(user_id))
+            if not proposer_civ or not target_civ:
+                await self.bot.adb.delete_trade_proposal(trade_id)
+                return "❌ One of you no longer has a civilization."
+            if self._same_union(proposer_civ, target_civ):
+                await self.bot.adb.delete_trade_proposal(trade_id)
+                return ("❌ You're in the same union now — you already "
+                        "share one economy, so the trade is void.")
+            # One Firestore transaction: re-checks both balances and
+            # swaps atomically, so double-accepts can't dupe and a
+            # payer who spent meanwhile fails with no movement.
+            ok, reason = await self.bot.adb.execute_trade(
+                trade_id, proposer_id, str(user_id),
+                trade["offer_resource"], trade["offer_amount"],
+                trade["request_resource"], trade["request_amount"])
+            if not ok:
+                messages = {
+                    "gone": "❌ That trade is gone (expired or already "
+                            "answered) — nothing moved.",
+                    "proposer_broke": "❌ They no longer have the "
+                                      "offered resources — nothing "
+                                      "moved and the trade is cancelled.",
+                    "target_broke": "❌ You no longer have the requested "
+                                    "resources — nothing moved and the "
+                                    "trade is cancelled.",
+                }
+                return messages.get(
+                    reason, "❌ Trade failed — nothing moved. Try again.")
+            self._invalidate(proposer_id, user_id)
+            proposer_after = await self.bot.aciv.get_civilization(proposer_id)
+            target_after = await self.bot.aciv.get_civilization(str(user_id))
+
+            def bal(civ, res):
+                return (civ.get("resources") or {}).get(res, 0) if civ else 0
+
+            return (f"<@{proposer_id}> 💰 **Trade Accepted!** {terms}\n"
+                    f"{self._label(proposer_after)}: "
+                    f"{ICONS[trade['offer_resource']]} "
+                    f"{bal(proposer_after, trade['offer_resource']):,} "
+                    f"{trade['offer_resource']}, "
+                    f"{ICONS[trade['request_resource']]} "
+                    f"{bal(proposer_after, trade['request_resource']):,} "
+                    f"{trade['request_resource']}\n"
+                    f"{self._label(target_after)}: "
+                    f"{ICONS[trade['offer_resource']]} "
+                    f"{bal(target_after, trade['offer_resource']):,} "
+                    f"{trade['offer_resource']}, "
+                    f"{ICONS[trade['request_resource']]} "
+                    f"{bal(target_after, trade['request_resource']):,} "
+                    f"{trade['request_resource']}")
+
+    async def _trade_decision_command(self, ctx, trade_id, accept):
+        verb = "accepttrade" if accept else "rejecttrade"
+        pending = await self.bot.adb.get_trade_proposals_for_user(
+            str(ctx.author.id))
+        trade = await self._resolve_pending(
+            ctx, trade_id, pending, verb,
+            lambda t: (f"{t['offer_amount']:,} {t['offer_resource']} ⇄ "
+                       f"{t['request_amount']:,} {t['request_resource']}"),
+            "Trades arrive via `.trade @player ...`; check `.inbox`.")
+        if trade is None:
+            return
+        text = await self._trade_decision_text(
+            str(ctx.author.id), trade["id"], accept)
+        await self._respond(ctx, content=text)
 
     @commands.hybrid_command(name='accepttrade')
-    @app_commands.describe(trade_id="Pending trade ID")
+    @app_commands.describe(trade_id="Pending trade ID (optional)")
     @app_commands.autocomplete(trade_id=_trade_id_autocomplete)
     async def accept_trade(self, ctx, trade_id: str = None):
-        if not trade_id:
-            await self._respond(ctx, content="Usage: `.accepttrade <id>`")
-            return
-        text = await self._trade_decision_text(
-            str(ctx.author.id), trade_id, True)
-        await self._respond(ctx, content=text)
+        await self._trade_decision_command(ctx, trade_id, True)
 
     @commands.hybrid_command(name='rejecttrade')
-    @app_commands.describe(trade_id="Pending trade ID")
+    @app_commands.describe(trade_id="Pending trade ID (optional)")
     @app_commands.autocomplete(trade_id=_trade_id_autocomplete)
     async def reject_trade(self, ctx, trade_id: str = None):
-        if not trade_id:
-            await self._respond(ctx, content="Usage: `.rejecttrade <id>`")
-            return
-        text = await self._trade_decision_text(
-            str(ctx.author.id), trade_id, False)
-        await self._respond(ctx, content=text)
+        await self._trade_decision_command(ctx, trade_id, False)
 
     # ============================================================
-    # MAIL
+    # MAIL / INBOX
     # ============================================================
     @commands.hybrid_command(name='mail')
-    @app_commands.describe(target="Recipient", message="Diplomatic message")
-    async def send_diplomatic_message(self, ctx, target: Optional[discord.Member] = None, *, message: Optional[str] = None):
-        if not target or not message:
-            await self._respond(ctx, content="📜 **Mail**\nUsage: `.mail <user> <message>`")
+    @commands.cooldown(1, 10, commands.BucketType.user)
+    @app_commands.describe(target="Recipient",
+                           message="Diplomatic message")
+    async def send_diplomatic_message(
+            self, ctx, target: Optional[discord.Member] = None,
+            *, message: Optional[str] = None):
+        if not target or not (message or "").strip():
+            await self._respond(
+                ctx, content="📜 **Mail**\n"
+                             "Usage: `.mail <user> <message>`\n"
+                             "Example: `.mail @player We should talk "
+                             "about that border.`")
             return
+        message = message.strip()
         if len(message) > 500:
-            await self._respond(ctx, content="❌ Message too long! Max 500 chars.")
+            await self._respond(
+                ctx, content=f"❌ Message too long ({len(message)} "
+                             "chars) — max 500.")
             return
-        user_id = str(ctx.author.id)
-        civ = (await self.bot.aciv.get_civilization(user_id))
+        user_id, target_id = str(ctx.author.id), str(target.id)
+        if target_id == user_id:
+            await self._respond(
+                ctx, content="❌ You can't mail yourself.")
+            return
+        civ = await self.bot.aciv.get_civilization(user_id)
         if not civ:
-            await self._respond(ctx, content="❌ You need a civilization first!")
+            await self._respond(ctx, content=NO_CIV)
             return
-        target_id = str(target.id)
-        target_civ = (await self.bot.aciv.get_civilization(target_id))
+        target_civ = await self.bot.aciv.get_civilization(target_id)
         if not target_civ:
-            await self._respond(ctx, content="❌ Target has no civilization!")
+            await self._respond(
+                ctx, content=f"❌ {target.mention} doesn't have a "
+                             "civilization yet — they need "
+                             "`.start <name>` first.")
             return
-        (await self.bot.adb.send_message(user_id, target_id, message))
+        if not await self.bot.adb.send_message(user_id, target_id, message):
+            await self._respond(
+                ctx, content="❌ Couldn't deliver that mail — try again.")
+            return
         if ctx.interaction is not None:
-            await self._respond(ctx, content=f"📜 **Message sent to {target_civ['name']}.** Only you see this.", ephemeral=True)
-            try:
-                u = await self.bot.fetch_user(int(target_id))
-                await u.send(f"📜 **Mail from {civ['name']}!** Check `.inbox`.")
-            except Exception:
-                pass
+            await self._respond(
+                ctx, content=f"📜 **Mail sent to "
+                             f"{self._label(target_civ, target)}.** "
+                             "Only you see this confirmation.",
+                ephemeral=True)
         else:
-            await ctx.send(f"<@{target_id}> 📜 Mail from {civ['name']}! Check `.inbox`.")
-            await ctx.send("📜 **Sent.**")
+            await ctx.send(
+                f"<@{target_id}> 📜 Mail from {self._label(civ)}! "
+                "Read it with `.inbox`.")
+            await ctx.send(
+                f"📜 **Sent** to {self._label(target_civ, target)}.")
+        await self._dm(
+            target,
+            f"📜 **Mail from {self._label(civ)}:** {message}\n"
+            "Reply with `.mail` in the server.")
 
     @commands.hybrid_command(name='inbox')
     async def check_inbox(self, ctx):
         user_id = str(ctx.author.id)
-        civ = (await self.bot.aciv.get_civilization(user_id))
+        civ = await self.bot.aciv.get_civilization(user_id)
         if not civ:
-            await self._respond(ctx, content="❌ You need a civilization first!")
+            await self._respond(ctx, content=NO_CIV)
             return
-        embed = discord.Embed(title="📬 Inbox",
-                              description=f"Pending proposals for **{civ['name']}**",
-                              color=discord.Color.blue())
+        embed = discord.Embed(
+            title="📬 Inbox",
+            description=(f"Pending proposals for "
+                         f"{self._label(civ, ctx.author)}. Answer with "
+                         "the buttons on each proposal, or the commands "
+                         "below — no ID needed if there's only one of "
+                         "each kind."),
+            color=discord.Color.blue())
 
-        alliance_proposals = []
-        for proposal in (await self.bot.adb.get_alliance_proposals_for_user(user_id)):
-            proposer_civ = (await self.bot.aciv.get_civilization(proposal["proposer_id"]))
-            if proposer_civ:
-                exp_raw = proposal.get("expires")
-                exp_dt = parse_iso_utc(exp_raw)
-                exp_ts = int(exp_dt.timestamp()) if exp_dt else 0
-                alliance_proposals.append(
-                    f"**ID**: {proposal['id']} — from **{proposer_civ['name']}**\n"
-                    f"Alliance: **{proposal['alliance_name']}**\n"
-                    f"`.acceptally {proposal['id']}` / `.rejectally {proposal['id']}` | Expires <t:{exp_ts}:R>"
-                )
+        def expiry_text(raw):
+            exp = parse_iso_utc(raw or "")
+            return f"Expires <t:{int(exp.timestamp())}:R>" if exp else ""
 
-        trade_proposals = []
-        icons = {"gold": "🪙", "food": "🌾", "wood": "🪵", "stone": "🪨"}
-        for trade in (await self.bot.adb.get_trade_proposals_for_user(user_id)):
-            proposer_civ = (await self.bot.aciv.get_civilization(trade["proposer_id"]))
-            if proposer_civ:
-                exp_raw = trade.get("expires")
-                exp_dt = parse_iso_utc(exp_raw)
-                exp_ts = int(exp_dt.timestamp()) if exp_dt else 0
-                trade_proposals.append(
-                    f"**ID**: {trade['id']} — from **{proposer_civ['name']}**\n"
-                    f"Offers: {icons[trade['offer_resource']]} {trade['offer_amount']}\n"
-                    f"Requests: {icons[trade['request_resource']]} {trade['request_amount']}\n"
-                    f"`.accepttrade {trade['id']}` / `.rejecttrade {trade['id']}` | Expires <t:{exp_ts}:R>"
-                )
+        alliance_lines = []
+        for proposal in await self.bot.adb.get_alliance_proposals_for_user(user_id):
+            proposer = await self.bot.aciv.get_civilization(
+                proposal["proposer_id"])
+            alliance_lines.append(
+                f"**{proposal['alliance_name']}** — from "
+                f"{self._label(proposer)}\n"
+                f"`.acceptally {proposal['id']}` / "
+                f"`.rejectally {proposal['id']}` | "
+                f"{expiry_text(proposal.get('expires'))}")
 
-        peace_offers_list = []
-        for offer in (await self.bot.adb.get_peace_offers(user_id)):
-            if offer.get("receiver_id") != user_id:
+        trade_lines = []
+        for trade in await self.bot.adb.get_trade_proposals_for_user(user_id):
+            proposer = await self.bot.aciv.get_civilization(
+                trade["proposer_id"])
+            trade_lines.append(
+                f"From {self._label(proposer)}: "
+                f"{ICONS[trade['offer_resource']]} "
+                f"{trade['offer_amount']:,} {trade['offer_resource']} ⇄ "
+                f"{ICONS[trade['request_resource']]} "
+                f"{trade['request_amount']:,} {trade['request_resource']}\n"
+                f"`.accepttrade {trade['id']}` / "
+                f"`.rejecttrade {trade['id']}` | "
+                f"{expiry_text(trade.get('expires'))}")
+
+        peace_lines = []
+        for offer in await self.bot.adb.get_peace_offers(user_id):
+            if offer.get("receiver_id") != user_id \
+                    or self._peace_expired(offer):
                 continue
-            terms = offer.get("terms", {}) or {}
-            offer_type = offer.get("type", "peace")
-            exp_iso = offer.get("expires_at")
-            exp_ts = 0
-            if exp_iso:
-                try:
-                    exp_dt = parse_iso_utc(exp_iso)
-                    exp_ts = int(exp_dt.timestamp()) if exp_dt else 0
-                except Exception:
-                    pass
-            terms_summary = self._format_terms(terms, offer_type)
-            peace_offers_list.append(
-                f"**ID**: {offer['id']} — from **{offer.get('offerer_name','?')}** ({offer_type})\n"
-                f"{terms_summary}\n"
-                f"`.acceptpeace {offer['id']}` / `.rejectpeace {offer['id']}` | Expires <t:{exp_ts}:R>"
-            )
+            peace_lines.append(
+                f"From **{offer.get('offerer_name', '?')}** "
+                f"({offer.get('type', 'peace')})\n"
+                f"{self._format_terms(offer.get('terms') or {}, offer.get('type', 'peace'))}\n"
+                f"`.acceptpeace {offer['id']}` / "
+                f"`.rejectpeace {offer['id']}` | "
+                f"{expiry_text(self._peace_expiry_iso(offer))}")
 
-        messages_list = []
+        message_lines = []
         try:
-            for m in (await self.bot.adb.get_messages(user_id)):
-                sender_civ = (await self.bot.aciv.get_civilization(m['sender_id']))
-                if sender_civ:
-                    timestamp = m['created_at']
-                    if isinstance(timestamp, str):
-                        timestamp = parse_iso_utc(timestamp)
-                    messages_list.append(
-                        f"**From**: {sender_civ['name']}\n{m['message']}\n<t:{int(timestamp.timestamp())}:R>"
-                    )
-        except Exception as e:
-            logger.error(f"Error fetching messages: {e}")
+            for m in await self.bot.adb.get_messages(user_id):
+                sender = await self.bot.aciv.get_civilization(
+                    m["sender_id"])
+                stamp = m.get("created_at")
+                if isinstance(stamp, str):
+                    stamp = parse_iso_utc(stamp)
+                when = (f" <t:{int(stamp.timestamp())}:R>"
+                        if stamp is not None else "")
+                message_lines.append(
+                    f"**From {self._label(sender)}**{when}\n"
+                    f"{str(m.get('message', ''))[:300]}")
+        except Exception:
+            logger.exception("Error fetching messages")
 
-        embed.add_field(name="🤝 Alliance Proposals",
-                        value="\n\n".join(alliance_proposals) if alliance_proposals else "None.",
-                        inline=False)
-        embed.add_field(name="💰 Trade Proposals",
-                        value="\n\n".join(trade_proposals) if trade_proposals else "None.",
-                        inline=False)
-        embed.add_field(name="🕊️ Peace Offers",
-                        value="\n\n".join(peace_offers_list) if peace_offers_list else "None.",
-                        inline=False)
-        embed.add_field(name="📜 Messages",
-                        value="\n\n".join(messages_list) if messages_list else "None.",
-                        inline=False)
+        def field(lines, empty):
+            if not lines:
+                return empty
+            shown = lines[:5]
+            text = "\n\n".join(shown)
+            if len(lines) > 5:
+                text += f"\n\n… and {len(lines) - 5} more."
+            return text[:1024]
 
+        embed.add_field(
+            name="🤝 Alliance Proposals",
+            value=field(alliance_lines,
+                        "None. Propose one with `.ally @player <name>`."),
+            inline=False)
+        embed.add_field(
+            name="💰 Trade Proposals",
+            value=field(trade_lines,
+                        "None. Propose one with `.trade @player "
+                        "gold 500 food 300`."),
+            inline=False)
+        embed.add_field(
+            name="🕊️ Peace / Ceasefire Offers",
+            value=field(peace_lines,
+                        "None. At war? Offer `.simplepeace @player` "
+                        "or `.ceasefire @player 24`."),
+            inline=False)
+        embed.add_field(
+            name="📜 Messages",
+            value=field(message_lines,
+                        "None. Send one with `.mail @player <message>`."),
+            inline=False)
         await self._respond(ctx, embed=embed, ephemeral=True)
 
     # ============================================================
-    # SIMPLE PEACE (renamed from 'peace' to avoid military.py collision)
+    # PEACE / CEASEFIRE PROPOSALS
     # ============================================================
+    @staticmethod
+    def _peace_expiry_iso(offer):
+        """Expiry stamped on new offers; legacy offers (no stamp)
+        expire 24h after they were offered."""
+        if offer.get("expires_at"):
+            return offer["expires_at"]
+        offered = parse_iso_utc(offer.get("offered_at") or "")
+        if offered is None:
+            return None
+        return iso_utc(offered + timedelta(hours=PROPOSAL_TTL_HOURS))
+
+    def _peace_expired(self, offer) -> bool:
+        exp = parse_iso_utc(self._peace_expiry_iso(offer) or "")
+        return exp is not None and exp <= utcnow()
+
+    async def _pending_peace_between(self, user_id, target_id):
+        for offer in await self.bot.adb.get_peace_offers(user_id):
+            pair = {str(offer.get("offerer_id")),
+                    str(offer.get("receiver_id"))}
+            if pair == {str(user_id), str(target_id)} \
+                    and not self._peace_expired(offer):
+                return offer
+        return None
+
+    async def _create_peace_proposal(self, ctx, target, civ, target_civ,
+                                     offer_type, terms, title):
+        """Create + announce a peace/ceasefire proposal with buttons,
+        ping and DM. Returns offer_id or None (message sent)."""
+        user_id, target_id = str(ctx.author.id), str(target.id)
+        if await self._pending_peace_between(user_id, target_id):
+            await self._respond(
+                ctx, content="⏳ There's already a pending peace/"
+                             "ceasefire offer between you two — answer "
+                             "it with `.acceptpeace` / `.rejectpeace` "
+                             "(expires in 24h).")
+            return None
+        offer_id = await self.bot.adb.create_peace_offer(
+            user_id, target_id, offer_type=offer_type, terms=terms)
+        if not offer_id:
+            await self._respond(
+                ctx, content="❌ Failed to create that offer — "
+                             "try again.")
+            return None
+        # create_peace_offer has no expiry field; stamp one so the
+        # 24h rule is enforceable on accept/inbox.
+        await self.bot.adb.update_document(
+            "peace_offers", offer_id,
+            {"expires_at": iso_utc(
+                utcnow() + timedelta(hours=PROPOSAL_TTL_HOURS))})
+        summary = self._format_terms(terms, offer_type)
+        embed = discord.Embed(
+            title=title,
+            description=(f"{self._label(civ, ctx.author)} → "
+                         f"{self._label(target_civ, target)}"),
+            color=discord.Color.green())
+        embed.add_field(name="Terms", value=summary, inline=False)
+        embed.add_field(
+            name="Respond",
+            value=("Use the buttons below, or `.acceptpeace` / "
+                   "`.rejectpeace` (no ID needed).\n"
+                   "Expires in 24 hours."),
+            inline=False)
+        view = self._proposal_view(
+            target_id,
+            lambda accept: self._peace_decision_text(
+                target_id, offer_id, accept))
+        await self._send_proposal(
+            ctx, target, embed, view,
+            f"🕊️ {self._label(civ)} sent you a {offer_type} offer:\n"
+            f"{summary}\nAccept with the buttons in the channel or "
+            "`.acceptpeace` (expires in 24h).")
+        return offer_id
+
+    async def _war_pair(self, ctx, target, verb):
+        """_pair_civs + must actually be at war."""
+        pair = await self._pair_civs(ctx, target, verb)
+        if not pair:
+            return None
+        user_id, _civ, target_id, _target_civ = pair
+        if not await asyncio.to_thread(self._check_war, user_id, target_id):
+            await self._respond(
+                ctx, content="❌ You're not at war with them, so "
+                             "there's nothing to make peace over.")
+            return None
+        return pair
+
     @commands.hybrid_command(name='simplepeace', aliases=['sp'])
+    @commands.cooldown(1, 10, commands.BucketType.user)
     @app_commands.describe(target="Civilization leader to offer peace to")
     async def simple_peace(self, ctx, target: Optional[discord.Member] = None):
-        """Simple permanent peace — no terms. (Renamed from .peace to avoid clash with military.)"""
+        """Simple permanent peace — no terms."""
         if not target:
-            await self._respond(ctx, content="🕊️ **Simple Peace**\nUsage: `.simplepeace <user>` (alias `.sp`)\nFor a customizable deal, use `.peacedraft`.")
+            await self._respond(
+                ctx, content="🕊️ **Simple Peace**\n"
+                             "Usage: `.simplepeace <user>` (alias `.sp`)\n"
+                             "Example: `.sp @player` — permanent peace, "
+                             "no terms. For a deal with terms, use "
+                             "`.peacedraft @player`.")
             return
-        user_id = str(ctx.author.id)
-        civ = (await self.bot.aciv.get_civilization(user_id))
-        if not civ:
-            await self._respond(ctx, content="❌ You need a civilization first!")
+        pair = await self._war_pair(ctx, target, "make peace with")
+        if not pair:
             return
-        target_id = str(target.id)
-        if target_id == user_id:
-            await self._respond(ctx, content="❌ You're at peace with yourself!")
-            return
-        target_civ = (await self.bot.aciv.get_civilization(target_id))
-        if not target_civ:
-            await self._respond(ctx, content="❌ Target has no civilization!")
-            return
-        if not await asyncio.to_thread(self._check_war, user_id, target_id):
-            await self._respond(ctx, content="❌ You're not at war with them!")
-            return
-        existing = (await self.bot.adb.get_peace_offers(user_id))
-        for offer in existing:
-            if offer.get("offerer_id") == user_id and offer.get("receiver_id") == target_id:
-                await self._respond(ctx, content="❌ You already have a pending offer!")
-                return
-        offer_id = (await self.bot.adb.create_peace_offer(
-            user_id, target_id, offer_type="peace",
-            terms={"gold": 0, "food": 0, "wood": 0, "stone": 0,
-                   "annex_territories": [], "ceasefire_hours": 0}
-        ))
-        if not offer_id:
-            await self._respond(ctx, content="❌ Failed to create peace offer.")
-            return
-        embed = discord.Embed(title="🕊️ Peace Offer Sent",
-                              description=f"**{civ['name']}** offered **permanent peace** to **{target_civ['name']}**.",
-                              color=discord.Color.green())
-        embed.add_field(name="No terms — just peace.",
-                        value=f"Offer ID: `{offer_id}`\n`{target.mention}` respond with `.acceptpeace {offer_id}` or `.rejectpeace {offer_id}`",
-                        inline=False)
-        await ctx.send(embed=embed)
-        try:
-            await ctx.send(f"{target.mention} 🕊️ Peace offer received! Use `.acceptpeace {offer_id}`.")
-        except Exception:
-            pass
+        _user_id, civ, _target_id, target_civ = pair
+        await self._create_peace_proposal(
+            ctx, target, civ, target_civ, "peace",
+            {"gold": 0, "food": 0, "wood": 0, "stone": 0,
+             "annex_territories": [], "ceasefire_hours": 0},
+            "🕊️ Peace Offer — No Terms")
 
-    # ============================================================
-    # DRAFTED PEACE
-    # ============================================================
+    @commands.hybrid_command(name='ceasefire')
+    @commands.cooldown(1, 10, commands.BucketType.user)
+    @app_commands.describe(target="Civilization leader",
+                           hours="Duration in hours (1-720)")
+    async def ceasefire(self, ctx, target: Optional[discord.Member] = None,
+                        hours: int = None):
+        if not target or hours is None:
+            await self._respond(
+                ctx, content="⏳ **Ceasefire**\n"
+                             "Usage: `.ceasefire <user> <hours>`\n"
+                             "Example: `.ceasefire @player 24` "
+                             "(1–720 hours; the war pauses, it doesn't "
+                             "end).")
+            return
+        if not isinstance(hours, int) or isinstance(hours, bool) \
+                or hours < 1 or hours > 720:
+            await self._respond(
+                ctx, content="❌ Hours must be a whole number between "
+                             "1 and 720 (30 days).")
+            return
+        pair = await self._war_pair(ctx, target, "ceasefire with")
+        if not pair:
+            return
+        user_id, civ, target_id, target_civ = pair
+        active = await self.bot.adb.get_active_ceasefire(user_id, target_id)
+        if active:
+            await self._respond(
+                ctx, content="❌ There's already an active ceasefire "
+                             "between you — see `.ceasefires`.")
+            return
+        await self._create_peace_proposal(
+            ctx, target, civ, target_civ, "ceasefire",
+            {"ceasefire_hours": hours},
+            f"⏳ Ceasefire Proposal — {hours}h")
+
     @commands.hybrid_command(name='peacedraft')
+    @commands.cooldown(1, 30, commands.BucketType.user)
     @app_commands.describe(target="Civilization leader to negotiate with")
     async def peace_draft(self, ctx, target: Optional[discord.Member] = None):
-        """Interactive peace deal drafting — annex territories, demand resources, set ceasefire time."""
+        """Interactive peace deal drafting — annex territories, demand
+        resources, set ceasefire time."""
         if not target:
-            await self._respond(ctx, content="🕊️ **Draft Peace**\nUsage: `.peacedraft <user>`")
+            await self._respond(
+                ctx, content="🕊️ **Draft Peace**\n"
+                             "Usage: `.peacedraft <user>`\n"
+                             "Example: `.peacedraft @player` — then "
+                             "answer each prompt (`skip` = 0).")
             return
-        user_id = str(ctx.author.id)
-        civ = (await self.bot.aciv.get_civilization(user_id))
-        if not civ:
-            await self._respond(ctx, content="❌ You need a civilization first!")
+        pair = await self._war_pair(ctx, target, "negotiate with")
+        if not pair:
             return
-        target_id = str(target.id)
-        if target_id == user_id:
-            await self._respond(ctx, content="❌ You cannot negotiate with yourself!")
-            return
-        target_civ = (await self.bot.aciv.get_civilization(target_id))
-        if not target_civ:
-            await self._respond(ctx, content="❌ Target has no civilization!")
-            return
-        if not await asyncio.to_thread(self._check_war, user_id, target_id):
-            await self._respond(ctx, content="❌ You're not at war with them!")
+        user_id, civ, target_id, target_civ = pair
+        if await self._pending_peace_between(user_id, target_id):
+            await self._respond(
+                ctx, content="⏳ There's already a pending peace/"
+                             "ceasefire offer between you two — answer "
+                             "it first (`.acceptpeace` / "
+                             "`.rejectpeace`).")
             return
 
         embed = discord.Embed(
             title="🕊️ Draft a Peace Deal",
             description=(
-                f"Negotiating with **{target_civ['name']}**.\n"
+                f"Negotiating with {self._label(target_civ, target)}.\n"
                 "You'll be asked for each term one at a time.\n"
-                "**Type `skip` for any field** to leave it at 0.\n"
-                "Whole draft expires in **5 minutes**."
-            ),
-            color=discord.Color.blue()
-        )
+                "**Type `skip` for any field** to leave it at 0, or "
+                "`cancel` to abort.\n"
+                "Each answer has 90 seconds."),
+            color=discord.Color.blue())
         await ctx.send(embed=embed)
 
         def check(m):
-            return m.author.id == ctx.author.id and m.channel.id == ctx.channel.id
+            return m.author.id == ctx.author.id \
+                and m.channel.id == ctx.channel.id
 
-        async def ask(question: str, max_val: Optional[int] = None) -> Optional[int]:
+        async def ask(question, max_val=None):
+            """int, or None after sending why the draft stopped."""
             await ctx.send(question)
             try:
-                msg = await self.bot.wait_for('message', timeout=90, check=check)
-                content = msg.content.strip().lower()
-                if content == "skip" or content == "0":
-                    return 0
-                val = int(content)
-                if val < 0:
-                    return 0
-                if max_val is not None and val > max_val:
-                    val = max_val
-                return val
+                msg = await self.bot.wait_for(
+                    'message', timeout=90, check=check)
             except asyncio.TimeoutError:
+                await ctx.send("❌ Draft timed out — nothing was sent. "
+                               "Run `.peacedraft` again when ready.")
                 return None
-            except (ValueError, AttributeError):
+            content = msg.content.strip().lower()
+            if content == "cancel":
+                await ctx.send("🛑 Draft cancelled — nothing was sent.")
                 return None
+            if content in ("skip", "0"):
+                return 0
+            try:
+                val = int(content)
+            except ValueError:
+                await ctx.send(
+                    f"❌ `{msg.content.strip()[:50]}` isn't a number — "
+                    "draft cancelled, nothing was sent.")
+                return None
+            if val < 0:
+                await ctx.send("❌ Demands can't be negative — draft "
+                               "cancelled, nothing was sent.")
+                return None
+            if max_val is not None and val > max_val:
+                await ctx.send(f"⚠️ Capped at **{max_val:,}** (all they "
+                               "have / the maximum).")
+                val = max_val
+            return val
 
-        gold_demand = await ask(f"💰 **How much gold?** Target has {target_civ['resources']['gold']:,}.", target_civ['resources']['gold'])
-        if gold_demand is None:
-            await ctx.send("❌ Draft timed out.")
-            return
-        food_demand = await ask(f"🌾 **How much food?** Target has {target_civ['resources']['food']:,}.", target_civ['resources']['food'])
-        if food_demand is None:
-            await ctx.send("❌ Draft timed out.")
-            return
-        wood_demand = await ask(f"🪵 **How much wood?** Target has {target_civ['resources']['wood']:,}.", target_civ['resources']['wood'])
-        if wood_demand is None:
-            await ctx.send("❌ Draft timed out.")
-            return
-        stone_demand = await ask(f"🪨 **How much stone?** Target has {target_civ['resources']['stone']:,}.", target_civ['resources']['stone'])
-        if stone_demand is None:
-            await ctx.send("❌ Draft timed out.")
-            return
+        demands = {}
+        for resource in RESOURCES:
+            have = (target_civ.get("resources") or {}).get(resource, 0)
+            demands[resource] = await ask(
+                f"{ICONS[resource]} **How much {resource}?** "
+                f"They have {have:,}.", have)
+            if demands[resource] is None:
+                return
         hours = await ask(
             "⏳ **Ceasefire duration in hours?**\n"
             "`0` = permanent peace (ends the war)\n"
             "Any positive = temporary ceasefire (war continues after)\n"
             "Max 720 hours (30 days).",
-            max_val=720
-        )
+            max_val=720)
         if hours is None:
-            await ctx.send("❌ Draft timed out.")
             return
 
-        target_territories = (await self.bot.adb.get_player_territories(target_id))
+        target_territories = await self.bot.adb.get_player_territories(
+            target_id)
         annex_list: List[str] = []
         if target_territories:
-            max_annex = min(MAX_ANNEX_TERRITORIES, max(1, int(len(target_territories) * ANNEX_FRACTION_CAP)))
+            max_annex = min(
+                MAX_ANNEX_TERRITORIES,
+                max(1, int(len(target_territories) * ANNEX_FRACTION_CAP)))
             preview = ", ".join(target_territories[:20])
             if len(target_territories) > 20:
                 preview += f"... (+{len(target_territories) - 20} more)"
             await ctx.send(
                 f"🏴 **Which territories to annex?**\n"
                 f"You can annex up to **{max_annex}**.\n"
-                f"Target owns: {preview}\n\n"
-                f"Type comma-separated names, or `skip` for none."
-            )
+                f"They own: {preview}\n\n"
+                "Type comma-separated names, or `skip` for none.")
             try:
-                msg = await self.bot.wait_for('message', timeout=90, check=check)
-                content = msg.content.strip()
-                if content.lower() != "skip":
-                    requested = [t.strip() for t in content.split(",") if t.strip()]
-                    matched = []
-                    for req in requested:
-                        for t in target_territories:
-                            if t.lower() == req.lower():
-                                matched.append(t)
-                                break
-                    annex_list = matched[:max_annex]
-                    if len(matched) > max_annex:
-                        await ctx.send(f"⚠️ Only first **{max_annex}** will be included.")
+                msg = await self.bot.wait_for(
+                    'message', timeout=90, check=check)
             except asyncio.TimeoutError:
-                await ctx.send("❌ Draft timed out.")
+                await ctx.send("❌ Draft timed out — nothing was sent.")
                 return
+            content = msg.content.strip()
+            if content.lower() == "cancel":
+                await ctx.send("🛑 Draft cancelled — nothing was sent.")
+                return
+            if content.lower() != "skip":
+                requested = [t.strip() for t in content.split(",")
+                             if t.strip()]
+                matched, unmatched = [], []
+                for req in requested:
+                    hit = next((t for t in target_territories
+                                if t.lower() == req.lower()), None)
+                    (matched if hit else unmatched).append(hit or req)
+                if unmatched:
+                    await ctx.send(
+                        "⚠️ They don't own: "
+                        + ", ".join(unmatched)
+                        + " — left out of the deal.")
+                annex_list = matched[:max_annex]
+                if len(matched) > max_annex:
+                    await ctx.send(
+                        f"⚠️ Only the first **{max_annex}** will be "
+                        "included.")
 
-        terms = {
-            "gold": gold_demand,
-            "food": food_demand,
-            "wood": wood_demand,
-            "stone": stone_demand,
-            "annex_territories": annex_list,
-            "ceasefire_hours": hours,
-        }
+        terms = {**demands, "annex_territories": annex_list,
+                 "ceasefire_hours": hours}
         summary = self._format_terms(terms, "peace")
-
-        embed = discord.Embed(title="📜 Peace Deal Summary",
-                              description=f"From **{civ['name']}** → **{target_civ['name']}**",
-                              color=discord.Color.gold())
+        embed = discord.Embed(
+            title="📜 Peace Deal Summary",
+            description=(f"{self._label(civ, ctx.author)} → "
+                         f"{self._label(target_civ, target)}"),
+            color=discord.Color.gold())
         embed.add_field(name="Terms", value=summary, inline=False)
-        embed.set_footer(text="Type 'confirm' within 60s to send, or 'cancel' to abort.")
+        embed.set_footer(
+            text="Type 'confirm' within 60s to send, anything else "
+                 "to abort.")
         await ctx.send(embed=embed)
-
         try:
-            msg = await self.bot.wait_for('message', timeout=60, check=check)
-            if msg.content.strip().lower() != "confirm":
-                await ctx.send("🛑 Draft cancelled.")
-                return
+            msg = await self.bot.wait_for('message', timeout=60,
+                                          check=check)
         except asyncio.TimeoutError:
-            await ctx.send("❌ Draft timed out.")
+            await ctx.send("❌ Draft timed out — nothing was sent.")
             return
-
-        offer_id = (await self.bot.adb.create_peace_offer(user_id, target_id, offer_type="peace", terms=terms))
-        if not offer_id:
-            await ctx.send("❌ Failed to create peace offer.")
+        if msg.content.strip().lower() != "confirm":
+            await ctx.send("🛑 Draft cancelled — nothing was sent.")
             return
-        embed = discord.Embed(title="🕊️ Peace Offer Sent!",
-                              description=f"**{civ['name']}** sent terms to **{target_civ['name']}**.",
-                              color=discord.Color.green())
-        embed.add_field(name="Terms", value=summary, inline=False)
-        embed.add_field(name="Respond",
-                        value=f"`{target.mention}` — `.acceptpeace {offer_id}` or `.rejectpeace {offer_id}`",
-                        inline=False)
-        await ctx.send(embed=embed)
+        # Re-check war state: it may have ended while drafting.
+        if not await asyncio.to_thread(self._check_war, user_id, target_id):
+            await ctx.send("❌ That war is already over — no offer "
+                           "was sent.")
+            return
+        await self._create_peace_proposal(
+            ctx, target, civ, target_civ, "peace", terms,
+            "🕊️ Peace Offer Sent")
 
     # ============================================================
     # ACCEPT / REJECT PEACE
     # ============================================================
+    async def _peace_decision_text(self, user_id, offer_id, accept):
+        """Shared accept/reject core for commands + buttons. Serialized
+        per offer; every term is re-validated before anything moves,
+        and payment is checked before the other side is credited."""
+        async with self._lock(f"peace:{offer_id}"):
+            offer = await self.bot.adb.get_peace_offer_by_id(offer_id)
+            if not offer:
+                return ("❌ That offer is gone (expired or already "
+                        "answered) — nothing changed.")
+            if str(offer.get("receiver_id")) != str(user_id):
+                return "❌ This offer isn't addressed to you."
+            offerer_id = str(offer.get("offerer_id"))
+            offer_type = offer.get("type", "peace")
+            terms = offer.get("terms") or {}
+            if self._peace_expired(offer):
+                await self.bot.adb.delete_peace_offer(offer_id)
+                return ("⌛ That offer expired (24h limit) — nothing "
+                        "changed. Ask them to send a new one.")
+            if not accept:
+                await self.bot.adb.delete_peace_offer(offer_id)
+                return (f"<@{offerer_id}> 🕊️ **{offer_type.capitalize()} "
+                        "offer declined.** The war continues; nothing "
+                        "changed.")
+            offerer_civ = await self.bot.aciv.get_civilization(offerer_id)
+            receiver_civ = await self.bot.aciv.get_civilization(
+                str(user_id))
+            if not offerer_civ or not receiver_civ:
+                await self.bot.adb.delete_peace_offer(offer_id)
+                return "❌ One of you no longer has a civilization."
+            if self._same_union(offerer_civ, receiver_civ):
+                await self.bot.adb.delete_peace_offer(offer_id)
+                return ("❌ You're in the same union now — this offer "
+                        "is void.")
+            if not await asyncio.to_thread(
+                    self._check_war, offerer_id, str(user_id)):
+                await self.bot.adb.delete_peace_offer(offer_id)
+                return ("❌ That war is already over — this offer is "
+                        "void and nothing was paid.")
+            try:
+                ceasefire_hours = int(terms.get("ceasefire_hours", 0) or 0)
+            except (TypeError, ValueError):
+                ceasefire_hours = 0
+            if ceasefire_hours > 0:
+                active = await self.bot.adb.get_active_ceasefire(
+                    offerer_id, str(user_id))
+                if active:
+                    await self.bot.adb.delete_peace_offer(offer_id)
+                    return ("❌ There's already an active ceasefire "
+                            "between you — this offer is void.")
+            costs = {r: int(terms.get(r, 0) or 0) for r in RESOURCES}
+            if any(amt < 0 for amt in costs.values()):
+                await self.bot.adb.delete_peace_offer(offer_id)
+                return "❌ That offer has invalid terms — voided."
+            costs = {r: amt for r, amt in costs.items() if amt > 0}
+            have = receiver_civ.get("resources") or {}
+            short = [f"{amt:,} {r} (you have {have.get(r, 0):,})"
+                     for r, amt in costs.items()
+                     if have.get(r, 0) < amt]
+            if short:
+                # Keep the offer: they may earn the difference before
+                # the 24h expiry. Nothing has moved.
+                return ("❌ You can't cover those terms right now: "
+                        + ", ".join(short)
+                        + ". Nothing was paid; the offer stays open "
+                          "until it expires.")
+            annex_list = list(terms.get("annex_territories") or [])
+            owned = set(await self.bot.adb.get_player_territories(
+                str(user_id)))
+            missing = [t for t in annex_list if t not in owned]
+            if missing:
+                return (f"❌ You no longer own: {', '.join(missing)}. "
+                        "Nothing was paid; the offer stays open until "
+                        "it expires.")
+
+            # Pay first (one atomic spend), credit only on success,
+            # refund if crediting fails. No charge-then-fail, no
+            # credit-without-charge.
+            if costs:
+                if not await self.bot.aciv.spend_resources(
+                        str(user_id), costs):
+                    return ("❌ Payment failed before charging you — "
+                            "nothing moved. Try again.")
+                if not await self.bot.aciv.update_resources(
+                        offerer_id, costs):
+                    await self.bot.aciv.update_resources(
+                        str(user_id), costs)
+                    return ("❌ Payment couldn't be delivered and you "
+                            "were refunded in full — nothing moved.")
+
+            transferred = []
+            territory_cog = self.bot.get_cog("TerritoryCog")
+            for territory in annex_list:
+                if await self.bot.adb.conquer_territory(
+                        offerer_id, str(user_id), territory):
+                    area = (territory_cog.province_areas.get(
+                        territory, 1000) if territory_cog else 1000)
+                    await self.bot.aciv.update_territory(
+                        offerer_id, {"land_size": area})
+                    await self.bot.aciv.update_territory(
+                        str(user_id), {"land_size": -area})
+                    transferred.append(territory)
+            if len(transferred) != len(annex_list):
+                # Roll the whole deal back rather than keep a partial
+                # annexation + full payment.
+                for territory in transferred:
+                    await self.bot.adb.conquer_territory(
+                        str(user_id), offerer_id, territory)
+                if costs:
+                    await self.bot.aciv.spend_resources(offerer_id, costs)
+                    await self.bot.aciv.update_resources(
+                        str(user_id), costs)
+                self._invalidate(offerer_id, user_id)
+                return ("❌ A territory changed hands mid-deal, so "
+                        "the whole deal was rolled back — nothing "
+                        "was paid. Ask for a fresh offer.")
+
+            if ceasefire_hours > 0:
+                created = await self.bot.adb.create_ceasefire(
+                    offerer_id, str(user_id), ceasefire_hours)
+                war_ended = False
+                if not created:
+                    return ("❌ Couldn't start the ceasefire — the "
+                            "offer stays open, try again.")
+            else:
+                await self.bot.adb.end_war(offerer_id, str(user_id),
+                                           "peace")
+                war_ended = True
+            await self.bot.aciv.update_population(
+                str(user_id), {"happiness": 15})
+            await self.bot.aciv.update_population(
+                offerer_id, {"happiness": 15})
+            await self.bot.adb.delete_peace_offer(offer_id)
+            self._invalidate(offerer_id, user_id)
+
+            lines = [
+                f"<@{offerer_id}> "
+                + ("🕊️ **Peace Accepted!**" if war_ended
+                   else "⏳ **Ceasefire Accepted!**"),
+                f"{self._label(receiver_civ)} accepted terms from "
+                f"{self._label(offerer_civ)}.",
+            ]
+            if costs:
+                lines.append("Paid: " + ", ".join(
+                    f"{ICONS[r]} {amt:,} {r}"
+                    for r, amt in costs.items()))
+            if transferred:
+                lines.append("Annexed: " + ", ".join(transferred))
+            if war_ended:
+                lines.append("⚔️ **War ended** — permanent peace.")
+            else:
+                lines.append(
+                    f"⏳ Ceasefire for **{ceasefire_hours}h** — the "
+                    "war pauses, then resumes unless peace is made "
+                    "(`.ceasefires` to check).")
+            lines.append("Both nations gain **+15 happiness**.")
+            return "\n".join(lines)
+
+    async def _peace_decision_command(self, ctx, offer_id, accept):
+        verb = "acceptpeace" if accept else "rejectpeace"
+        user_id = str(ctx.author.id)
+        pending = [o for o in await self.bot.adb.get_peace_offers(user_id)
+                   if o.get("receiver_id") == user_id
+                   and not self._peace_expired(o)]
+        offer = await self._resolve_pending(
+            ctx, offer_id, pending, verb,
+            lambda o: (f"{o.get('type', 'peace')} from "
+                       f"**{o.get('offerer_name', '?')}**"),
+            "Offers arrive via `.simplepeace` / `.peacedraft` / "
+            "`.ceasefire`; check `.inbox`.")
+        if offer is None:
+            return
+        text = await self._peace_decision_text(
+            user_id, offer["id"], accept)
+        await self._respond(ctx, content=text)
+
     @commands.hybrid_command(name='acceptpeace')
-    @app_commands.describe(offer_id="Peace offer ID")
+    @app_commands.describe(offer_id="Peace offer ID (optional)")
     @app_commands.autocomplete(offer_id=_peace_id_autocomplete)
     async def accept_peace(self, ctx, offer_id: str = None):
-        if not offer_id:
-            await self._respond(ctx, content="Usage: `.acceptpeace <id>`")
-            return
-        user_id = str(ctx.author.id)
-        offer = (await self.bot.adb.get_peace_offer_by_id(offer_id))
-        if not offer:
-            await self._respond(ctx, content="❌ Invalid or expired peace offer.")
-            return
-        if offer.get("receiver_id") != user_id:
-            await self._respond(ctx, content="❌ Not for you!")
-            return
-
-        offerer_id = offer.get("offerer_id")
-        offerer_civ = (await self.bot.aciv.get_civilization(offerer_id))
-        receiver_civ = (await self.bot.aciv.get_civilization(user_id))
-        if not offerer_civ or not receiver_civ:
-            await self._respond(ctx, content="❌ One of the civilizations no longer exists.")
-            (await self.bot.adb.delete_peace_offer(offer_id))
-            return
-
-        terms = offer.get("terms", {}) or {}
-        offer_type = offer.get("type", "peace")
-
-        costs = {
-            "gold": terms.get("gold", 0),
-            "food": terms.get("food", 0),
-            "wood": terms.get("wood", 0),
-            "stone": terms.get("stone", 0),
-        }
-        if not (await self.bot.aciv.can_afford(user_id, costs)):
-            await self._respond(ctx, content="❌ You can no longer afford those terms!")
-            (await self.bot.adb.delete_peace_offer(offer_id))
-            return
-
-        receiver_territories = set((await self.bot.adb.get_player_territories(user_id)))
-        annex_list = terms.get("annex_territories", [])
-        missing = [t for t in annex_list if t not in receiver_territories]
-        if missing:
-            await self._respond(ctx, content=f"❌ You no longer own: {', '.join(missing)}.")
-            (await self.bot.adb.delete_peace_offer(offer_id))
-            return
-
-        paid = {}
-        for res, amt in costs.items():
-            if amt > 0:
-                (await self.bot.aciv.spend_resources(user_id, {res: amt}))
-                (await self.bot.aciv.update_resources(offerer_id, {res: amt}))
-                paid[res] = amt
-
-        transferred = []
-        territory_cog = self.bot.get_cog("TerritoryCog")
-        for t in annex_list:
-            success = (await self.bot.adb.conquer_territory(offerer_id, user_id, t))
-            if success:
-                area = territory_cog.province_areas.get(t, 1000) if territory_cog else 1000
-                (await self.bot.aciv.update_territory(offerer_id, {"land_size": area}))
-                (await self.bot.aciv.update_territory(user_id, {"land_size": -area}))
-                transferred.append(t)
-
-        ceasefire_hours = terms.get("ceasefire_hours", 0)
-        if ceasefire_hours and ceasefire_hours > 0:
-            (await self.bot.adb.create_ceasefire(offerer_id, user_id, ceasefire_hours))
-            war_ended = False
-        else:
-            (await self.bot.adb.end_war(offerer_id, user_id, "peace"))
-            war_ended = True
-
-        (await self.bot.aciv.update_population(user_id, {"happiness": 15}))
-        (await self.bot.aciv.update_population(offerer_id, {"happiness": 15}))
-        (await self.bot.adb.delete_peace_offer(offer_id))
-
-        icons = {"gold": "🪙", "food": "🌾", "wood": "🪵", "stone": "🪨"}
-        embed = discord.Embed(
-            title="🕊️ Peace Deal Accepted!" if war_ended else "⏳ Ceasefire Accepted!",
-            description=f"**{receiver_civ['name']}** accepted terms from **{offerer_civ['name']}**.",
-            color=discord.Color.green()
-        )
-        if paid:
-            embed.add_field(name="Resources Transferred",
-                            value="\n".join([f"{icons[r]} {v:,} {r.capitalize()}" for r, v in paid.items()]),
-                            inline=False)
-        if transferred:
-            embed.add_field(name="Territories Annexed",
-                            value=", ".join(transferred),
-                            inline=False)
-        if ceasefire_hours and ceasefire_hours > 0:
-            embed.add_field(name="Ceasefire Duration",
-                            value=f"{ceasefire_hours} hours",
-                            inline=False)
-        else:
-            embed.add_field(name="War Status", value="⚔️ **War Ended** — permanent peace.", inline=False)
-        embed.add_field(name="Morale Boost", value="Both nations gain +15 happiness.", inline=False)
-        await ctx.send(embed=embed)
+        await self._peace_decision_command(ctx, offer_id, True)
 
     @commands.hybrid_command(name='rejectpeace')
-    @app_commands.describe(offer_id="Peace offer ID")
+    @app_commands.describe(offer_id="Peace offer ID (optional)")
     @app_commands.autocomplete(offer_id=_peace_id_autocomplete)
     async def reject_peace(self, ctx, offer_id: str = None):
-        if not offer_id:
-            await self._respond(ctx, content="Usage: `.rejectpeace <id>`")
-            return
-        user_id = str(ctx.author.id)
-        offer = (await self.bot.adb.get_peace_offer_by_id(offer_id))
-        if not offer:
-            await self._respond(ctx, content="❌ Invalid or expired.")
-            return
-        if offer.get("receiver_id") != user_id:
-            await self._respond(ctx, content="❌ Not for you!")
-            return
-        offerer_id = offer.get("offerer_id")
-        (await self.bot.adb.delete_peace_offer(offer_id))
-        await ctx.send(f"<@{offerer_id}> 🕊️ **Peace offer rejected!**")
-        await self._respond(ctx, content="🕊️ **Rejected.**")
+        await self._peace_decision_command(ctx, offer_id, False)
 
     @commands.hybrid_command(name='peaceinfo')
-    @app_commands.describe(offer_id="Peace offer ID")
+    @app_commands.describe(offer_id="Peace offer ID (optional)")
+    @app_commands.autocomplete(offer_id=_peace_id_autocomplete)
     async def peace_info(self, ctx, offer_id: str = None):
-        if not offer_id:
-            await self._respond(ctx, content="Usage: `.peaceinfo <id>`")
+        user_id = str(ctx.author.id)
+        mine = [o for o in await self.bot.adb.get_peace_offers(user_id)
+                if not self._peace_expired(o)]
+        if offer_id:
+            offer = next((o for o in mine
+                          if str(o["id"]) == str(offer_id)), None)
+            if offer is None:
+                await self._respond(
+                    ctx, content="❌ No pending offer with that ID "
+                                 "involving you (it may have expired). "
+                                 "See `.myoffers`.")
+                return
+        elif not mine:
+            await self._respond(
+                ctx, content="📭 No pending peace/ceasefire offers "
+                             "involving you. At war? Offer "
+                             "`.simplepeace @player`, `.peacedraft "
+                             "@player` or `.ceasefire @player 24`.")
             return
-        offer = (await self.bot.adb.get_peace_offer_by_id(offer_id))
-        if not offer:
-            await self._respond(ctx, content="❌ Invalid or expired.")
+        elif len(mine) > 1:
+            lines = "\n".join(
+                f"• `{o['id']}` — {o.get('type', 'peace')} from "
+                f"**{o.get('offerer_name', '?')}** to "
+                f"**{o.get('receiver_name', '?')}**" for o in mine)
+            await self._respond(
+                ctx, content=f"You have {len(mine)} pending offers:\n"
+                             f"{lines}\nUse `.peaceinfo <id>`.")
             return
-        terms = offer.get("terms", {}) or {}
+        else:
+            offer = mine[0]
+        offerer = await self.bot.aciv.get_civilization(
+            offer.get("offerer_id"))
+        receiver = await self.bot.aciv.get_civilization(
+            offer.get("receiver_id"))
         offer_type = offer.get("type", "peace")
-        summary = self._format_terms(terms, offer_type)
-        embed = discord.Embed(title=f"📜 Peace Offer {offer_id}",
-                              description=f"From <@{offer.get('offerer_id')}> → <@{offer.get('receiver_id')}>",
-                              color=discord.Color.blue())
-        embed.add_field(name="Type", value=offer_type.capitalize(), inline=True)
-        embed.add_field(name="Terms", value=summary, inline=False)
+        embed = discord.Embed(
+            title=f"📜 {offer_type.capitalize()} Offer",
+            description=(f"{self._label(offerer)} → "
+                         f"{self._label(receiver)}"),
+            color=discord.Color.blue())
+        embed.add_field(
+            name="Terms",
+            value=self._format_terms(offer.get("terms") or {}, offer_type),
+            inline=False)
+        exp = parse_iso_utc(self._peace_expiry_iso(offer) or "")
+        if exp:
+            embed.add_field(name="Expires",
+                            value=f"<t:{int(exp.timestamp())}:R>",
+                            inline=False)
+        if offer.get("receiver_id") == user_id:
+            embed.set_footer(
+                text=f"Answer with `.acceptpeace {offer['id']}` / "
+                     f"`.rejectpeace {offer['id']}` or the buttons "
+                     "on the proposal.")
         await self._respond(ctx, embed=embed, ephemeral=True)
 
     @commands.hybrid_command(name='myoffers')
     async def my_offers(self, ctx):
         user_id = str(ctx.author.id)
-        offers = (await self.bot.adb.get_peace_offers(user_id))
-        if not offers:
-            await self._respond(ctx, content="📭 You have no pending peace offers.")
+        civ = await self.bot.aciv.get_civilization(user_id)
+        if not civ:
+            await self._respond(ctx, content=NO_CIV)
             return
-        embed = discord.Embed(title="📭 Your Peace Offers", color=discord.Color.blue())
-        for offer in offers:
-            direction = "📤 SENT" if offer.get("offerer_id") == user_id else "📥 RECEIVED"
-            terms = offer.get("terms", {}) or {}
-            summary = self._format_terms(terms, offer.get("type", "peace"))
-            embed.add_field(name=f"{direction} — ID `{offer['id']}`", value=summary, inline=False)
+        offers = [o for o in await self.bot.adb.get_peace_offers(user_id)
+                  if not self._peace_expired(o)]
+        if not offers:
+            await self._respond(
+                ctx, content="📭 No pending peace/ceasefire offers. "
+                             "At war? Offer `.simplepeace @player`, "
+                             "`.peacedraft @player` or "
+                             "`.ceasefire @player 24`.")
+            return
+        embed = discord.Embed(
+            title="📭 Your Peace / Ceasefire Offers",
+            description="Offers expire 24h after they're sent.",
+            color=discord.Color.blue())
+        for offer in offers[:10]:
+            sent = offer.get("offerer_id") == user_id
+            other = (offer.get("receiver_name") if sent
+                     else offer.get("offerer_name")) or "?"
+            exp = parse_iso_utc(self._peace_expiry_iso(offer) or "")
+            expiry = f"\nExpires <t:{int(exp.timestamp())}:R>" if exp else ""
+            action = ("" if sent else
+                      f"\n`.acceptpeace {offer['id']}` / "
+                      f"`.rejectpeace {offer['id']}`")
+            embed.add_field(
+                name=(f"{'📤 SENT to' if sent else '📥 RECEIVED from'} "
+                      f"**{other}** ({offer.get('type', 'peace')})"),
+                value=(self._format_terms(offer.get("terms") or {},
+                                          offer.get("type", "peace"))
+                       + expiry + action)[:1024],
+                inline=False)
+        if len(offers) > 10:
+            embed.set_footer(text=f"… and {len(offers) - 10} more.")
         await self._respond(ctx, embed=embed, ephemeral=True)
 
     # ============================================================
-    # CEASEFIRE (was in ceasefire.py — now baked here)
+    # CEASEFIRE LIST / BREAK
     # ============================================================
-    @commands.hybrid_command(name='ceasefire')
-    @app_commands.describe(target="Civilization leader", hours="Duration in hours (1-720)")
-    async def ceasefire(self, ctx, target: Optional[discord.Member] = None, hours: int = None):
-        if not target or hours is None:
-            await self._respond(ctx, content="⏳ **Ceasefire**\nUsage: `.ceasefire <user> <hours>`\nMax 720 hours (30 days).")
-            return
-        if hours < 1 or hours > 720:
-            await self._respond(ctx, content="❌ Hours must be between 1 and 720.")
-            return
-        user_id = str(ctx.author.id)
-        civ = (await self.bot.aciv.get_civilization(user_id))
-        if not civ:
-            await self._respond(ctx, content="❌ You need a civilization first!")
-            return
-        target_id = str(target.id)
-        if target_id == user_id:
-            await self._respond(ctx, content="❌ You cannot ceasefire with yourself!")
-            return
-        target_civ = (await self.bot.aciv.get_civilization(target_id))
-        if not target_civ:
-            await self._respond(ctx, content="❌ Target has no civilization!")
-            return
-        if not await asyncio.to_thread(self._check_war, user_id, target_id):
-            await self._respond(ctx, content="❌ You're not at war with them!")
-            return
-        active = (await self.bot.adb.get_active_ceasefire(user_id, target_id))
-        if active:
-            await self._respond(ctx, content="❌ There's already an active ceasefire!")
-            return
-        offer_id = (await self.bot.adb.create_peace_offer(
-            user_id, target_id, offer_type="ceasefire",
-            terms={"ceasefire_hours": hours}
-        ))
-        if not offer_id:
-            await self._respond(ctx, content="❌ Failed to create ceasefire proposal.")
-            return
-        embed = discord.Embed(
-            title="⏳ Ceasefire Proposed",
-            description=f"**{civ['name']}** → **{target_civ['name']}** for **{hours} hours**.",
-            color=discord.Color.blue()
-        )
-        embed.add_field(name="Terms",
-                        value=f"War continues, but no military actions for {hours}h.",
-                        inline=False)
-        embed.add_field(name="Respond",
-                        value=f"`{target.mention}` — `.acceptpeace {offer_id}` or `.rejectpeace {offer_id}`",
-                        inline=False)
-        await ctx.send(embed=embed)
-
     @commands.hybrid_command(name='ceasefires')
     async def list_ceasefires(self, ctx):
         user_id = str(ctx.author.id)
-        ceasefires = (await self.bot.adb.get_all_ceasefires_for_user(user_id))
-        if not ceasefires:
-            await self._respond(ctx, content="📭 No active ceasefires.")
+        civ = await self.bot.aciv.get_civilization(user_id)
+        if not civ:
+            await self._respond(ctx, content=NO_CIV)
             return
-        embed = discord.Embed(title="⏳ Active Ceasefires", color=discord.Color.blue())
-        for cf in ceasefires:
-            other_id = cf.get("civ_b") if cf.get("civ_a") == user_id else cf.get("civ_a")
-            other_civ = (await self.bot.aciv.get_civilization(other_id))
-            other_name = other_civ['name'] if other_civ else other_id[:6]
-            exp_iso = cf.get("expires_at", "")
-            exp_ts = 0
-            exp_dt = parse_iso_utc(exp_iso)
-            exp_ts = int(exp_dt.timestamp()) if exp_dt else 0
-            embed.add_field(name=f"vs **{other_name}**", value=f"Expires <t:{exp_ts}:R>", inline=False)
+        ceasefires = await self.bot.adb.get_all_ceasefires_for_user(user_id)
+        if not ceasefires:
+            await self._respond(
+                ctx, content="📭 No active ceasefires. At war? "
+                             "Propose one with `.ceasefire @player 24`.")
+            return
+        embed = discord.Embed(title="⏳ Active Ceasefires",
+                              color=discord.Color.blue())
+        for cf in ceasefires[:10]:
+            other_id = cf.get("civ_b") if cf.get("civ_a") == user_id \
+                else cf.get("civ_a")
+            other_civ = await self.bot.aciv.get_civilization(other_id)
+            exp = parse_iso_utc(cf.get("expires_at") or "")
+            expiry = (f"Ends <t:{int(exp.timestamp())}:R> — then the "
+                      "war resumes." if exp else "Expiry unknown.")
+            embed.add_field(
+                name=f"vs {self._label(other_civ)}",
+                value=expiry + f"\nBreak it early: "
+                               f"`.breakceasefire <@{other_id}>`",
+                inline=False)
         await self._respond(ctx, embed=embed, ephemeral=True)
 
     @commands.hybrid_command(name='breakceasefire')
+    @commands.cooldown(1, 10, commands.BucketType.user)
     @app_commands.describe(target="Civilization leader")
-    async def break_ceasefire(self, ctx, target: Optional[discord.Member] = None):
+    async def break_ceasefire(self, ctx,
+                              target: Optional[discord.Member] = None):
         if not target:
-            await self._respond(ctx, content="Usage: `.breakceasefire <user>`")
+            await self._respond(
+                ctx, content="💔 **Break Ceasefire**\n"
+                             "Usage: `.breakceasefire <user>`\n"
+                             "Example: `.breakceasefire @player` "
+                             "(costs 15 happiness; the war resumes). "
+                             "See yours with `.ceasefires`.")
             return
-        user_id = str(ctx.author.id)
-        target_id = str(target.id)
-        cf = (await self.bot.adb.get_active_ceasefire(user_id, target_id))
+        pair = await self._pair_civs(ctx, target, "break a ceasefire with")
+        if not pair:
+            return
+        user_id, civ, target_id, target_civ = pair
+        cf = await self.bot.adb.get_active_ceasefire(user_id, target_id)
         if not cf:
-            await self._respond(ctx, content="❌ No active ceasefire between you.")
+            await self._respond(
+                ctx, content=f"❌ No active ceasefire with "
+                             f"{self._label(target_civ, target)}. "
+                             "See `.ceasefires`.")
             return
-        await self.bot.adb.delete_document("ceasefires", cf["id"])
-        (await self.bot.aciv.update_population(user_id, {"happiness": -15}))
-        embed = discord.Embed(title="💔 Ceasefire Broken",
-                              description=f"**{ctx.author.display_name}** broke the ceasefire with **{target.display_name}**.",
-                              color=discord.Color.red())
-        embed.add_field(name="Consequence", value="-15 happiness", inline=False)
-        await ctx.send(embed=embed)
+        if not await self.bot.adb.delete_document("ceasefires", cf["id"]):
+            await self._respond(
+                ctx, content="❌ Couldn't break the ceasefire — "
+                             "nothing changed, try again.")
+            return
+        await self.bot.aciv.update_population(user_id, {"happiness": -15})
+        self._invalidate(user_id, target_id)
+        embed = discord.Embed(
+            title="💔 Ceasefire Broken",
+            description=(f"{self._label(civ, ctx.author)} broke the "
+                         f"ceasefire with "
+                         f"{self._label(target_civ, target)}.\n"
+                         "⚔️ The war resumes now.\n"
+                         "Consequence: **-15 happiness**."),
+            color=discord.Color.red())
+        await ctx.send(f"<@{target_id}>", embed=embed)
+        await self._dm(
+            target,
+            f"💔 {self._label(civ)} broke your ceasefire — the war "
+            "has resumed.")
 
     # ============================================================
     # UTIL
     # ============================================================
     def _format_terms(self, terms: dict, offer_type: str) -> str:
-        lines = []
         if offer_type == "ceasefire":
-            hours = terms.get("ceasefire_hours", 0)
-            lines.append(f"⏳ Ceasefire for **{hours}** hours")
-            return "\n".join(lines)
-
-        gold = terms.get("gold", 0)
-        food = terms.get("food", 0)
-        wood = terms.get("wood", 0)
-        stone = terms.get("stone", 0)
-        annex = terms.get("annex_territories", [])
-        hours = terms.get("ceasefire_hours", 0)
-
-        if gold:
-            lines.append(f"🪙 **{gold:,}** gold")
-        if food:
-            lines.append(f"🌾 **{food:,}** food")
-        if wood:
-            lines.append(f"🪵 **{wood:,}** wood")
-        if stone:
-            lines.append(f"🪨 **{stone:,}** stone")
+            return (f"⏳ Ceasefire for **{terms.get('ceasefire_hours', 0)}"
+                    "** hours (war pauses, then resumes)")
+        lines = []
+        for resource in RESOURCES:
+            amount = terms.get(resource, 0) or 0
+            if amount:
+                lines.append(f"{ICONS[resource]} **{amount:,}** {resource}")
+        annex = terms.get("annex_territories") or []
         if annex:
             lines.append(f"🏴 Annex: **{', '.join(annex)}**")
-        if hours and hours > 0:
+        hours = terms.get("ceasefire_hours", 0) or 0
+        if hours > 0:
             lines.append(f"⏳ Ceasefire: **{hours}** hours (war continues)")
         else:
             lines.append("🕊️ **Permanent peace** (war ends)")
-
-        if not lines:
-            lines.append("*No terms — pure peace.*")
         return "\n".join(lines)
 
     # ============================================================
     # COALITION
     # ============================================================
     @commands.hybrid_command(name='coalition')
+    @commands.cooldown(1, 60, commands.BucketType.user)
     @app_commands.describe(target_alliance="Target alliance name")
-    async def form_coalition(self, ctx, target_alliance: str = None):
-        if not target_alliance:
-            await self._respond(ctx, content="⚔️ **Coalition**\nUsage: `.coalition <target_alliance_name>`")
+    async def form_coalition(self, ctx, *, target_alliance: str = None):
+        if not (target_alliance or "").strip():
+            await self._respond(
+                ctx, content="⚔️ **Coalition**\n"
+                             "Usage: `.coalition <target alliance name>`\n"
+                             "Example: `.coalition Iron Pact` — your "
+                             "alliance declares against theirs. Bigger "
+                             "alliance = better odds (max 80%); failure "
+                             "costs 10 happiness.")
             return
+        target_alliance = target_alliance.strip()
         user_id = str(ctx.author.id)
-        civ = (await self.bot.aciv.get_civilization(user_id))
+        civ = await self.bot.aciv.get_civilization(user_id)
         if not civ:
-            await self._respond(ctx, content="❌ You need a civilization first!")
+            await self._respond(ctx, content=NO_CIV)
             return
-        user_alliance_data = await self.bot.adb.find_alliance_for_user(user_id)
-        if not user_alliance_data:
-            await self._respond(ctx, content="❌ You must be in an alliance!")
+        user_alliance = await self.bot.adb.find_alliance_for_user(user_id)
+        if not user_alliance:
+            await self._respond(
+                ctx, content="❌ You must be in an alliance first — "
+                             "form one with `.ally @player <name>`.")
             return
-        target_alliance_data = (await self.bot.adb.get_alliance_by_name(target_alliance))
-        if not target_alliance_data:
-            await self._respond(ctx, content=f"❌ Alliance '{target_alliance}' not found!")
+        target_data = await self.bot.adb.get_alliance_by_name(
+            target_alliance)
+        if not target_data:
+            # Case-insensitive fallback so "iron pact" finds "Iron Pact".
+            def _scan():
+                for doc in self.db.client.collection("alliances").stream():
+                    data = doc.to_dict() or {}
+                    if str(data.get("name", "")).lower() == \
+                            target_alliance.lower():
+                        data["id"] = doc.id
+                        return data
+                return None
+            target_data = await asyncio.to_thread(_scan)
+        if not target_data:
+            await self._respond(
+                ctx, content=f"❌ No alliance called "
+                             f"**{target_alliance}** — check the "
+                             "spelling (names are shown in `.inbox` "
+                             "proposals and alliance announcements).")
             return
-        if user_alliance_data['name'] == target_alliance:
-            await self._respond(ctx, content="❌ Cannot target your own alliance!")
+        if str(target_data.get("id")) == str(user_alliance.get("id")):
+            await self._respond(
+                ctx, content="❌ You can't form a coalition against "
+                             "your own alliance!")
             return
-        user_members = user_alliance_data.get("members", [])
-        target_members = target_alliance_data.get("members", [])
-        success_chance = min(0.8, len(user_members) / max(1, len(target_members)))
+        user_members = [str(m) for m in user_alliance.get("members", [])]
+        target_members = [str(m) for m in target_data.get("members", [])]
+        success_chance = min(
+            0.8, len(user_members) / max(1, len(target_members)))
+        odds = (f"{len(user_members)} vs {len(target_members)} members "
+                f"→ {int(success_chance * 100)}% chance")
         if random.random() < success_chance:
-            embed = discord.Embed(title="⚔️ Coalition Formed!",
-                                  description=f"**{user_alliance_data['name']}** formed a coalition against **{target_alliance}**!",
-                                  color=discord.Color.red())
-            for m in user_members + target_members:
-                if m != user_id:
-                    if m in user_members:
-                        await ctx.send(f"<@{m}> ⚔️ Coalition formed against {target_alliance}!")
-                    else:
-                        await ctx.send(f"<@{m}> ⚔️ Coalition formed against your alliance!")
+            embed = discord.Embed(
+                title="⚔️ Coalition Declared!",
+                description=(f"**{user_alliance['name']}** formed a "
+                             f"coalition against "
+                             f"**{target_data['name']}**!\n{odds}."),
+                color=discord.Color.red())
             await self._respond(ctx, embed=embed)
+            pings = [m for m in user_members + target_members
+                     if m != user_id]
+            if pings:
+                await ctx.send(
+                    " ".join(f"<@{m}>" for m in pings[:20])
+                    + f" ⚔️ **{user_alliance['name']}** declared a "
+                      f"coalition against **{target_data['name']}**!")
         else:
-            embed = discord.Embed(title="⚔️ Coalition Failed",
-                                  description=f"Failed coalition against **{target_alliance}**.",
-                                  color=discord.Color.red())
-            embed.add_field(name="Consequence", value="-10 happiness", inline=False)
-            (await self.bot.aciv.update_population(user_id, {"happiness": -10}))
+            await self.bot.aciv.update_population(
+                user_id, {"happiness": -10})
+            self._invalidate(user_id)
+            embed = discord.Embed(
+                title="⚔️ Coalition Failed",
+                description=(f"**{user_alliance['name']}** failed to "
+                             f"form a coalition against "
+                             f"**{target_data['name']}**.\n{odds}."),
+                color=discord.Color.red())
+            embed.add_field(name="Consequence",
+                            value="-10 happiness", inline=False)
             await self._respond(ctx, embed=embed)
 
 

@@ -81,14 +81,22 @@ class ProposalView(AuthorOnlyView):
     message. Buttons disable after either decision (or timeout), so a
     proposal can't be accepted twice from the buttons; the underlying
     accept logic is transactional/idempotent anyway.
+
+    reopen_on_error: for handlers whose ❌/⌛ result means "failed
+    cleanly, proposal still answerable" (e.g. can't afford it yet) —
+    the buttons re-enable so the recipient can retry before expiry
+    instead of being locked out by one failed click. Off by default
+    because some handlers use ❌ for a final decline.
     """
 
-    def __init__(self, recipient_id, on_accept, on_decline, timeout=1800):
+    def __init__(self, recipient_id, on_accept, on_decline, timeout=1800,
+                 reopen_on_error=False):
         super().__init__(
             recipient_id, timeout=timeout,
             deny_message="This proposal isn't addressed to you.")
         self.on_accept = on_accept
         self.on_decline = on_decline
+        self.reopen_on_error = reopen_on_error
         self.decided = False
 
     async def _decide(self, interaction, handler):
@@ -104,6 +112,18 @@ class ProposalView(AuthorOnlyView):
         except Exception:
             logger.exception("Proposal handler failed")
             result = "❌ Something went wrong handling that proposal."
+        if self.reopen_on_error and isinstance(result, str) and \
+                result.startswith(("❌", "⌛")):
+            # Clean failure: proposal still open, let them retry.
+            self.decided = False
+            for item in self.children:
+                item.disabled = False
+            try:
+                await interaction.edit_original_response(
+                    content=result, view=self)
+            except discord.HTTPException:
+                pass
+            return
         try:
             await interaction.edit_original_response(
                 content=result, view=self)
