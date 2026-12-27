@@ -8,10 +8,55 @@ from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
+# Bot-admin fallback IDs (same pair .fullreset has always accepted).
+# ADMIN_ALLOWED_IDS (comma-separated Discord user IDs) extends this;
+# the bot application owner is always allowed too. The fallback is
+# deliberately kept so the owner keeps access even if the env var is
+# missing/misconfigured on the host.
+ADMIN_FALLBACK_IDS = {"1221063035842727998", "1477923077244457044"}
+
+
+def admin_allowed_ids():
+    """Fallback IDs ∪ ADMIN_ALLOWED_IDS env (never removes fallback)."""
+    ids = set(ADMIN_FALLBACK_IDS)
+    for raw in os.getenv("ADMIN_ALLOWED_IDS", "").split(","):
+        raw = raw.strip()
+        if raw:
+            ids.add(raw)
+    return ids
+
+
+async def is_bot_admin(bot, user):
+    """True for bot owner, ADMIN_ALLOWED_IDS, or the fallback pair."""
+    if user is None:
+        return False
+    if str(getattr(user, "id", "")) in admin_allowed_ids():
+        return True
+    owner_id = getattr(bot, "owner_id", None)
+    if owner_id is not None and str(owner_id) == str(user.id):
+        return True
+    is_owner = getattr(bot, "is_owner", None)
+    if is_owner is not None:
+        try:
+            return bool(await is_owner(user))
+        except Exception:
+            logger.exception("bot.is_owner check failed")
+    return False
+
 
 class AdminCommands(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+
+    async def _guard_admin(self, ctx, what):
+        """In-callback admin check (decorator checks are bypassed when
+        callbacks are invoked directly, and exportdb had none at all)."""
+        if await is_bot_admin(self.bot, ctx.author):
+            return True
+        await ctx.send(
+            f"❌ `.{what}` is bot-admin only (bot owner / "
+            "ADMIN_ALLOWED_IDS). Nothing was changed or sent.")
+        return False
 
     @commands.hybrid_command(name="sync", with_app_command=True)
     @commands.is_owner()
@@ -25,7 +70,9 @@ class AdminCommands(commands.Cog):
         app_commands.Choice(name="copy_global_to_guild", value="copy_global_to_guild"),
     ])
     async def sync_commands(self, ctx, scope: str = "global", guild_id: int = None):
-        """Owner-only command to sync slash commands."""
+        """Owner/admin-only command to sync slash commands."""
+        if not await self._guard_admin(ctx, "sync"):
+            return
         scope = (scope or "global").lower().strip()
 
         async def _send(message: str, **kwargs):
@@ -74,26 +121,40 @@ class AdminCommands(commands.Cog):
 
     @commands.hybrid_command(name='exportdb')
     async def export_database(self, ctx):
-        """Export the current database file (.db) with instructions."""
+        """Admin-only: DM the legacy local database file (.db).
+
+        This used to have NO permission check and posted the file in
+        the channel — anyone could download every player's data.
+        Now: bot-admin only, and the file goes to the admin's DMs.
+        Note it exports the legacy local SQLite file (warbot.db);
+        on Firestore/Turso backends that file may be absent or stale
+        and is NOT a live export of the current game database.
+        """
+        if not await self._guard_admin(ctx, "exportdb"):
+            return
         try:
             db_path = self.bot.db.db_path
             if not os.path.exists(db_path):
-                await ctx.send("❌ Database file not found.")
+                await ctx.send(
+                    "❌ No local database file found. On the "
+                    "Firestore/Turso backend there is no local `.db` "
+                    "to export — use the backend's own export instead.")
                 return
 
             with open(db_path, 'rb') as f:
                 file_data = f.read()
 
             file_size_mb = len(file_data) / (1024 * 1024)
-            if file_size_mb > 8:
-                await ctx.send(f"⚠️ Database file is **{file_size_mb:.1f} MB** – larger than Discord's 8MB limit. Please use a different method to retrieve it.")
+            if file_size_mb > 24:
+                await ctx.send(f"⚠️ Database file is **{file_size_mb:.1f} MB** – larger than Discord's upload limit. Please use a different method to retrieve it.")
                 return
 
             file = discord.File(io.BytesIO(file_data), filename="warbot.db")
             embed = discord.Embed(
-                title="📦 Database Export",
+                title="📦 Database Export (admin only)",
                 description=(
-                    "Here is the current database file.\n\n"
+                    "Here is the legacy local database file. It contains "
+                    "raw player/game data — **do not share it publicly**.\n\n"
                     "**To restore:**\n"
                     "1. Stop the bot.\n"
                     "2. Replace the existing `warbot.db` with this file.\n"
@@ -105,7 +166,16 @@ class AdminCommands(commands.Cog):
             )
             embed.add_field(name="File Size", value=f"{file_size_mb:.2f} MB", inline=True)
             embed.add_field(name="Created", value=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"), inline=True)
-            await ctx.send(embed=embed, file=file)
+            try:
+                await ctx.author.send(embed=embed, file=file)
+            except Exception:
+                logger.exception("exportdb DM failed")
+                await ctx.send(
+                    "❌ I couldn't DM you the export (DMs closed?). "
+                    "Open DMs from server members and run `.exportdb` "
+                    "again — the file is never posted in-channel.")
+                return
+            await ctx.send("📦 Database export sent to your DMs.")
 
         except Exception:
             logger.exception("Error exporting database")
@@ -114,9 +184,14 @@ class AdminCommands(commands.Cog):
     @commands.command(name='alliancecheck')
     @commands.is_owner()
     async def alliance_check(self, ctx, user1: discord.Member = None, user2: discord.Member = None):
-        """Owner diagnostic: check if two users share an alliance."""
+        """Owner/admin diagnostic: check if two users share an alliance."""
+        if not await self._guard_admin(ctx, "alliancecheck"):
+            return
         if not user1 or not user2:
-            await ctx.send("Usage: `.alliancecheck @user1 @user2`")
+            await ctx.send("Usage: `.alliancecheck @user1 @user2` — tells you if they share an alliance.")
+            return
+        if user1.id == user2.id:
+            await ctx.send("❌ Pick two different users: `.alliancecheck @user1 @user2`.")
             return
         try:
             matches = await self.bot.adb.find_alliances_containing_both(str(user1.id), str(user2.id))

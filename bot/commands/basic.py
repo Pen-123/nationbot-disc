@@ -5,7 +5,7 @@ import aiohttp
 import asyncio
 import logging
 import json
-from typing import List, Optional, Literal
+from typing import List, Optional
 from datetime import datetime, timedelta, timezone
 from collections import defaultdict, deque
 from discord.ext import commands
@@ -46,7 +46,7 @@ def help_overview_embed(categories):
                     "`.warhelp <category>`.",
         color=discord.Color.blue(),
     )
-    lines = [f"**{d['name']}** – *{d['description']}*"
+    lines = [f"**{d['name']}** ({len(d['commands'])}) – *{d['description']}*"
              for d in categories.values()]
     for i, chunk in enumerate(_chunk_lines(lines), 1):
         embed.add_field(name="Categories" if i == 1 else f"Categories (Part {i})",
@@ -101,39 +101,39 @@ class HelpView(AuthorOnlyView):
 # warhelp entry fails CI. Aliases shown in parentheses.
 HELP_CATEGORIES = {
     "basic": {"name": "🏛️ Basic", "description": "Start and manage your civilization", "commands": {
-        "start": "Found a new civilization (cinematic intro)",
+        "start": "Found your civilization: .start <name> (names are unique)",
         "status": "Your profile hub: resources, streak, wonders, prestige (alias: .profile)",
-        "rename": "Rename your civilization",
-        "color": "Set your map colour (.color #ff0000 / red / reset)",
-        "flag": "Set your flag image (attach an image, URL, or reset)",
-        "ideology": "Choose your government ideology",
-        "regions": "View or select your region",
-        "reset": "Reset your civilization (confirm buttons; irreversible)",
-        "overview": "Public AI country overview page link",
-        "victory": "Progress toward victory conditions",
-        "warhelp": "This help menu (alias: .commands)",
+        "rename": "Rename your civilization: .rename <new name> (union-wide in a union)",
+        "color": "Set your map colour (.color #ff0000 / red / reset; union-wide)",
+        "flag": "Set your flag image (attach an image, URL, or reset; union-wide)",
+        "ideology": "Choose your government ideology (one-time; .ideology lists options)",
+        "regions": "View subregions / pick yours once: .regions <subregion>",
+        "reset": "Delete YOUR civilization (confirm buttons; irreversible; leave union first)",
+        "overview": "Public AI country overview page link for your nation",
+        "victory": "Your progress toward each victory condition",
+        "warhelp": "This help menu: .warhelp [category] (alias: .commands)",
         "help": "Default discord.py help",
         "updates": "Roadmap and update log",
-        "sv": "Start a saved AI chat (no timeout)",
-        "svc": "Close and delete your saved AI chat",
+        "sv": "Start a saved AI chat (no 30-min timeout; in-memory only)",
+        "svc": "Close and delete your saved AI chat (confirm buttons)",
     }},
     "progression": {"name": "📈 Progression", "description": "Quests, streaks, seasons, wonders, prestige", "commands": {
-        "tutorial": "Guided 8-step tutorial with rewards",
-        "daily": "Daily login streak calendar and reward",
+        "tutorial": "Guided 8-step tutorial: .tutorial claim / skip (skip forfeits rewards)",
+        "daily": "Daily login streak: .daily claim (resets 00:00 UTC)",
         "quests": "Today's 3 daily quests and progress",
-        "questclaim": "Claim completed daily quest rewards (+streak bonus)",
+        "questclaim": "Claim completed daily quests (double-claim safe)",
         "achievements": "Achievements, progress and title (alias: .ach)",
-        "leaderboard": "Top civilizations by power, paginated (alias: .lb)",
+        "leaderboard": "Top civilizations by power with @usernames, paginated (alias: .lb)",
         "wonders": "Browse/build 8 wonders for permanent buffs (.wonders <id>)",
         "event": "Choice event: pick 1 of 3 button outcomes (6h cooldown)",
         "season": "Weekly season standings (power gained this week)",
-        "seasonclaim": "Claim last week's top-3 season reward",
-        "techtree": "Tech tiers: view/research general, ground, naval, air",
+        "seasonclaim": "Claim last week's top-3 season reward (after Mon 00:00 UTC)",
+        "techtree": "Tech tiers: select track + Research (.techtree ground preselects)",
         "prestige": "Reset civ for permanent prestige points (+1%/pt, cap +25%)",
     }},
     "economy": {"name": "💰 Economy", "description": "Gather, tax, trade goods, grow", "commands": {
         "advertise": "Campaigns to attract citizens",
-        "burn": "Burn excess resources down to 1000 each",
+        "burn": "Burn excess resources down to 1,000 each (yes-confirm)",
         "census": "Gold and population snapshot",
         "cheer": "Boost happiness (50 gold)",
         "cheerup": "Boost happiness toward 100 (2000 gold)",
@@ -142,16 +142,16 @@ HELP_CATEGORIES = {
         "farm": "Farm food for your civilization",
         "festival": "Grand festival to boost happiness",
         "gather": "Gather random resources from your territory",
-        "globaltrade": "Trade on the global market",
+        "globaltrade": "Trade 10,000+ of a resource for a random other (Tech 3+)",
         "harvest": "Large harvest",
         "immigration": "Open borders for citizens (protest/riot risk)",
         "invest": "Invest gold for delayed profit",
-        "investmentbank": "Bank deposits earning hourly interest",
+        "investmentbank": "Deposit/withdraw/balance — hourly interest",
         "labor": "Forced labor for wood/stone (Tech 3+; alias: .labour)",
         "lottery": "Gamble gold for the jackpot",
         "mine": "Mine stone and wood",
         "raidcaravan": "Raid NPC merchant caravans",
-        "sell": "Sell hyper items to wandering merchants",
+        "sell": "Sell a hyper item by name (see .inventory)",
         "tax": "Collect taxes (happiness risk; capped)",
         "work": "Employ citizens for immediate gold",
     }},
@@ -176,16 +176,16 @@ HELP_CATEGORIES = {
         "jobs": "List job categories",
         "job": "Apply for a job (bank/police/security/government/military)",
         "extrawork": "Work your job for salary",
-        "code": "Coding projects for gold (virus/website/messenger)",
-        "extrastore": "Extra store: weapons and crypto miners",
+        "code": "Coding projects for gold, one at a time (virus/website/messenger)",
+        "extrastore": "Extra store: weapons and crypto miners (limited stock)",
         "darkweb": "Dark web items (scam risk)",
         "extrainventory": "Your extra-economy inventory",
-        "slots": "Slot machine",
-        "blackjack": "Blackjack vs the house",
-        "extracards": "Card gambling",
-        "extragamble": "Coin-flip style gamble",
-        "rob": "Rob another player (arrest risk)",
-        "arrest": "Arrest a player and seize gold",
+        "slots": "Slot machine (stake only taken on a loss)",
+        "blackjack": "Blackjack vs the house (stake only taken on a loss)",
+        "extracards": "Card gambling (stake only taken on a loss)",
+        "extragamble": "Coin-flip style gamble (stake only taken on a loss)",
+        "rob": "Rob a player for 100-300 gold (50% success; no legit job)",
+        "arrest": "Arrest a player, seize up to 200 gold (police job only)",
     }},
     "military": {"name": "⚔️ Military & War", "description": "Armies, navy, airforce, wars and peace", "commands": {
         "recruit": "Convert citizens into soldiers",
@@ -196,18 +196,18 @@ HELP_CATEGORIES = {
         "trainboost": "Soldier training level up (max 3)",
         "find": "Search for wandering soldiers (1min cooldown)",
         "declare": "Declare war on a civilization",
-        "attack": "Direct attack (3min cooldown; battle report image)",
-        "siege": "Lay siege to an enemy (10min cooldown)",
-        "stealthbattle": "Spy-based stealth attack (4min cooldown)",
+        "attack": "Direct attack (2min cooldown; battle report image)",
+        "siege": "Lay siege to an enemy (5min cooldown)",
+        "stealthbattle": "Spy-based stealth attack (3min cooldown)",
         "wars": "Your wars, war score, peace/tribute buttons",
         "lastbattle": "Battle report image of your last battle",
-        "peace": "Offer peace to an enemy (military channel)",
-        "accept_peace": "Accept a peace offer",
-        "addborder": "Build a defensive border (5min cooldown)",
-        "borderinfo": "Border status (1min cooldown)",
+        "peace": "Offer plain peace (buttons/DM; terms via .wars/.peacedraft)",
+        "accept_peace": "Accept a peace offer (no arg = latest incoming)",
+        "addborder": "Build a defensive border (3min cooldown)",
+        "borderinfo": "Border status and strength",
         "rectract": "Assign soldiers to the border (alias: .retract)",
         "retrieve": "Retrieve soldiers from the border",
-        "removeborder": "Remove border, retrieve soldiers (2min cooldown)",
+        "removeborder": "Remove border, retrieve soldiers (1min cooldown)",
         "navy": "Your navy fleet",
         "buildship": "Build navy ships",
         "navalattack": "Naval attack on an enemy",
@@ -218,25 +218,25 @@ HELP_CATEGORIES = {
         "cards": "View or use your purchased cards",
     }},
     "diplomacy": {"name": "🤝 Diplomacy", "description": "Alliances, trade, peace deals, mail", "commands": {
-        "ally": "Propose an alliance",
-        "acceptally": "Accept an alliance proposal",
-        "rejectally": "Reject an alliance proposal",
-        "break": "Break your alliance",
-        "coalition": "Form a coalition against an alliance",
-        "trade": "Propose a resource trade",
-        "accepttrade": "Accept a trade proposal",
-        "rejecttrade": "Reject a trade proposal",
-        "myoffers": "Your pending outgoing offers",
-        "send": "Send resources to an ally",
-        "mail": "Send a diplomatic message",
+        "ally": "Propose an alliance: .ally @player <name> (buttons, 24h expiry)",
+        "acceptally": "Accept an alliance proposal (no ID needed)",
+        "rejectally": "Reject an alliance proposal (no ID needed)",
+        "break": "Leave your alliance (-10 happiness)",
+        "coalition": "Declare a coalition vs an alliance: .coalition <name>",
+        "trade": "Propose a trade: .trade @player gold 500 food 300 (24h expiry)",
+        "accepttrade": "Accept a trade (no ID needed; balances re-checked)",
+        "rejecttrade": "Reject a trade (no ID needed)",
+        "myoffers": "Your pending peace/ceasefire offers (sent + received)",
+        "send": "Send resources: .send @player gold 500 (90% arrives, 95% allied)",
+        "mail": "Send a diplomatic message: .mail @player <message>",
         "inbox": "Pending proposals and diplomatic messages",
         "peacedraft": "Draft a peace deal (territory/resources/ceasefire)",
-        "peaceinfo": "Details of a peace offer",
-        "acceptpeace": "Accept a peace offer (diplomacy)",
-        "rejectpeace": "Reject a peace offer",
+        "peaceinfo": "Details of a peace offer (no ID needed if only one)",
+        "acceptpeace": "Accept a peace/ceasefire offer (no ID needed)",
+        "rejectpeace": "Reject a peace/ceasefire offer (no ID needed)",
         "simplepeace": "Simple permanent peace, no terms (alias: .sp)",
-        "ceasefire": "Propose a ceasefire",
-        "breakceasefire": "Break a ceasefire",
+        "ceasefire": "Propose a ceasefire: .ceasefire @player 24",
+        "breakceasefire": "Break a ceasefire (-15 happiness, war resumes)",
         "ceasefires": "List active ceasefires",
     }},
     "unions": {"name": "🔗 Unions & Espionage", "description": "Merge nations; spy on rivals", "commands": {
@@ -244,63 +244,63 @@ HELP_CATEGORIES = {
         "acceptunite": "Accept a union request (buttons work too)",
         "declineunite": "Decline a union request",
         "leave": "Leave union: 500 gold, equal split, names restored",
-        "annex": "Request peaceful annexation of a territory",
-        "acceptannex": "Accept an annexation request",
-        "declineannex": "Decline an annexation request",
+        "annex": "Propose annexing a province: .annex Spain (buttons, 24h expiry)",
+        "acceptannex": "Accept an annex request (buttons or no-arg)",
+        "declineannex": "Decline an annex request (buttons or no-arg)",
         "spy": "Espionage vs a player: scout/sabotage/steal (buttons or direct)",
         "spyname": "Espionage by civilization name",
     }},
     "store": {"name": "🏪 Store & Market", "description": "Upgrades, black market, player trading", "commands": {
         "store": "Civilization store: select + Buy upgrades",
         "inventory": "HyperItems and store upgrades (alias: .inv)",
-        "blackmarket": "Buy random HyperItems",
+        "blackmarket": "Random HyperItem — fee preview + confirm first",
         "marketinfo": "Black market information",
         "buycard": "Buy a random card (500 gold)",
         "market": "Player marketplace: browse listings (select + Buy)",
         "market list": "List food/wood/stone for gold (escrowed)",
-        "market buy": "Buy a listing by ID (5% tax burned)",
-        "market cancel": "Cancel your listing (escrow refunded)",
+        "market buy": "Buy a listing by ID, or select+Buy in .market (5% tax)",
+        "market cancel": "Cancel your listing, or Cancel button in .market mine",
         "market mine": "Your active listings",
         "market help": "Marketplace rules and usage",
         "auction": "Resource auctions: browse, ending soonest first",
         "auction create": "Create an auction (escrowed, 1-48h, optional buyout)",
-        "auction bid": "Bid on an auction (outbid = instant refund)",
-        "auction cancel": "Cancel your auction (seller, before any bid)",
-        "auction mine": "Auctions you're selling or winning",
+        "auction bid": "Bid by ID, or Bid buttons in .auction (outbid = refund)",
+        "auction cancel": "Cancel your auction (seller, before any bid; or .auction mine)",
+        "auction mine": "Auctions you're selling (Cancel buttons) or winning",
         "auction help": "Auction rules and usage",
     }},
-    "hyperitems": {"name": "💎 HyperItems", "description": "Powerful one-time items (see .inventory)", "commands": {
-        "backstab": "Dagger: zero target happiness, steal 30% gold (60% if allied)",
-        "bomb": "Missiles: mid-tier military strike",
-        "boosttech": "Ancient Scroll: instantly advance technology",
-        "clone": "Bio-Replicator: shadow army mirroring your military",
-        "fakeflag": "Decoy Banner: next attack blamed on another country",
-        "glitch_protocol": "Corrupted: randomize next attack's outcome",
-        "hiremercs": "Mercenary Contract: hire professional soldiers",
-        "laststand": "Last Stand: emergency aid under 500 gold",
-        "luckystrike": "Lucky Charm: guaranteed critical success",
-        "megainvent": "Tech Core: advance multiple tech levels",
-        "mintgold": "Gold Mint: generate large gold",
-        "mirror": "Mirror status: reflects ANY attack",
-        "nuke": "Nuclear attack (Warhead required)",
-        "obliterate": "HyperLaser: obliterate a civilization",
-        "propaganda": "Propaganda Kit: steal enemy soldiers",
-        "sacrifice": "Destroy your civ and another (mutual destruction)",
-        "shield": "Anti-Nuke Shield status",
-        "superharvest": "Harvest Engine: massive food",
-        "superspy": "Spy Network: elite espionage",
+    "hyperitems": {"name": "💎 HyperItems", "description": "One-time items from .blackmarket; offensive ones confirm first, no union partners", "commands": {
+        "backstab": "Dagger vs @user: 60% success; ally loses 60% gold to you + happiness 0, non-ally 10%",
+        "bomb": "Missiles vs @user: 10-25% citizens, 20-40% soldiers, resource damage (confirm first)",
+        "boosttech": "Ancient Scroll: +2-4 tech levels (not usable at tech 10)",
+        "clone": "Bio-Replicator: +50% soldiers / +40% spies (tech-scaled), -15 happiness",
+        "fakeflag": "Decoy Banner: .fakeflag @user frames them for your next attack (.fakeflag status/clear)",
+        "glitch_protocol": "Corrupted: randomize next attack on you (.glitch_protocol status/clear)",
+        "hiremercs": "Mercenary Contract: hire scaled soldiers + spies instantly",
+        "laststand": "Last Stand: only under 500 gold — huge soldier/spy/tech surge, +40 happiness",
+        "luckystrike": "Lucky Charm: your next action critically succeeds (one pending at a time)",
+        "megainvent": "Tech Core: +5-10 tech levels (not usable at tech 10)",
+        "mintgold": "Gold Mint: generate scaled gold (cap 100M)",
+        "mirror": "Mirror status: reflects the next ANY attack back (auto, consumed on reflect)",
+        "nuke": "Nuclear Warhead vs @user: massive % losses (confirm first; shield/mirror can stop it)",
+        "obliterate": "HyperLaser vs @user: weakened target (stat at 0) dies; else random stat zeroed, 30% backfire",
+        "propaganda": "Propaganda Kit vs @user: steal 15-35% of their soldiers",
+        "sacrifice": "Sacrifice vs @user: destroys BOTH civilizations (typed confirm; irreversible)",
+        "shield": "Anti-Nuke Shield status: auto-blocks the next ANY attack (consumed on block)",
+        "superharvest": "Harvest Engine: massive food, +15 happiness, hunger cleared",
+        "superspy": "Spy Network vs @user: 90% success — steal tech/gold, sabotage soldiers",
     }},
     "territory": {"name": "🗺️ Territory & Countryballs", "description": "Expansion, maps, collection", "commands": {
-        "expand": "Claim a province (overseas needs navy)",
+        "expand": "Claim an unowned province (overseas needs navy)",
         "rapidexpansion": "Claim a province with soldiers only (2x cost)",
         "reclaim": "Fight rebel-held territory in a civil war (+30%)",
         "civilwar": "Your civil war status",
         "territories": "Your owned provinces",
         "states": "Global state ownership",
-        "map": "World map (Refresh button)",
+        "map": "World map with custom colors/flags (Refresh button)",
         "packs": "Countryball collection and progress",
         "openpacks": "Unlock countryballs for completed subregions",
-        "activate": "Activate a countryball manager",
+        "activate": "Activate a countryball manager (max 3)",
         "deactivate": "Deactivate a countryball manager",
         "evolve": "Check countryball evolution",
         "synergies": "Active countryball synergy bonuses",
@@ -336,13 +336,13 @@ HELP_CATEGORIES = {
         "indushelp": "All Industrial Revolution commands",
     }},
     "admin": {"name": "🛡️ Admin", "description": "Owner/admin only", "commands": {
-        "sync": "Sync slash commands (owner only)",
-        "exportdb": "Export the legacy database file",
-        "alliancecheck": "Check if two users share an alliance (owner only)",
-        "fullreset": "New-season wipe of all game data (admin only)",
+        "sync": "Sync slash commands (bot admin only)",
+        "exportdb": "DM yourself the legacy local DB file (bot admin only)",
+        "alliancecheck": "Check if two users share an alliance (bot admin only)",
+        "fullreset": "New-season wipe of ALL game data (bot admin; button + typed confirm)",
         "setbalance": "Set your civ gold (ADMIN_ALLOWED_IDS only)",
-        "rust": "Toggle experimental Rust mode for this server (admin only)",
-        "py": "Switch this server back to Python engine (admin only)",
+        "rust": "Toggle experimental Rust mode for this server (server admin; /rust status for anyone)",
+        "py": "Switch this server back to Python engine (server admin only)",
     }},
 }
 
@@ -372,6 +372,38 @@ class BasicCommands(commands.Cog):
             if owner:
                 all_provinces.append(territory_name)
         return all_provinces
+
+    @staticmethod
+    def _validate_civ_name(name):
+        """Shared .start/.rename name rules. Returns error text or None."""
+        if not name:
+            return "❌ Give your civilization a name, e.g. `.start Testland`."
+        if len(name) > 64:
+            return "❌ Civilization names must be 64 characters or fewer."
+        if any(ord(ch) < 32 for ch in name):
+            return "❌ That name contains invalid control characters."
+        if "@everyone" in name.lower() or "@here" in name.lower():
+            return "❌ That name would ping everyone — pick another."
+        return None
+
+    async def _name_taken(self, name, exclude_ids=()):
+        """Case-insensitive duplicate-name check vs other civs.
+
+        Names are unique (leaderboard/overview/map all key off them),
+        so .start and .rename both reject a name another nation has.
+        Fails open on a DB hiccup rather than blocking the player."""
+        exclude = {str(x) for x in exclude_ids}
+        try:
+            others = await asyncio.to_thread(
+                self.db.get_all_civilizations, 300)
+        except Exception:
+            logger.exception("Duplicate-name check failed")
+            return False
+        wanted = name.strip().lower()
+        return any(
+            str(c.get("user_id")) not in exclude
+            and (c.get("name") or "").strip().lower() == wanted
+            for c in others or [])
 
     def _get_conversation_history(self, user_id):
         history = []
@@ -414,16 +446,34 @@ class BasicCommands(commands.Cog):
         user_id = str(ctx.author.id)
         civ = await self.bot.aciv.get_civilization(user_id)
         if not civ:
-            await ctx.send("❌ You don't have a civilization to reset!")
+            await ctx.send("❌ You don't have a civilization to reset! "
+                           "Start one with `.start <name>`.")
             return
+        members = [str(m) for m in
+                   ((civ.get("union") or {}).get("members") or [])]
+        if len(members) >= 2:
+            await ctx.send(
+                "❌ You're in a union — resetting would strand your "
+                "partner. `.leave` the union first, then `.reset`.")
+            return
+        resources = civ.get("resources") or {}
         embed = discord.Embed(
             title="⚠️ CIVILIZATION RESET CONFIRMATION",
-            description="**This action is PERMANENT and cannot be undone!**",
+            description=f"**{civ.get('name', 'Your civilization')}** will be "
+                        "deleted. **This is PERMANENT and cannot be undone!**",
             color=0xff0000
         )
         embed.add_field(
             name="You will lose:",
-            value="• All resources and progress\n• Your military and population\n• Your territory and items\n• Your region and ideology",
+            value=(f"• 🪙 {format_number(resources.get('gold', 0))} gold and "
+                   "all other resources\n"
+                   f"• ⚔️ {format_number((civ.get('military') or {}).get('soldiers', 0))} soldiers, "
+                   f"👤 {format_number((civ.get('population') or {}).get('citizens', 0))} citizens\n"
+                   f"• 🗺️ {len(civ.get('owned_territories') or [])} territories and "
+                   f"{len(civ.get('hyper_items') or [])} HyperItems\n"
+                   f"• Ideology ({civ.get('ideology') or 'none'}) and "
+                   f"region ({civ.get('region') or 'none'})\n"
+                   "Prestige points are kept."),
             inline=False
         )
         embed.add_field(
@@ -460,7 +510,8 @@ class BasicCommands(commands.Cog):
                 else:
                     await ctx.send("❌ Failed to reset civilization. Please try again later.")
             else:
-                await ctx.send("🛑 Reset cancelled. Your civilization is safe.")
+                await ctx.send("🛑 Reset cancelled (or timed out). "
+                               "Your civilization is safe.")
         except Exception:
             logger.exception("Reset failed")
             await ctx.send("❌ Failed to reset civilization. Please try again later.")
@@ -485,7 +536,7 @@ class BasicCommands(commands.Cog):
         )
         embed.add_field(
             name="Features:",
-            value="• No 30-minute timeout\n• Persistent across bot restarts\n• Up to 100 messages\n• Use `.svc` to close and delete",
+            value="• No 30-minute timeout\n• Kept in memory only — a bot restart clears it\n• Up to 100 messages\n• Use `.svc` to close and delete",
             inline=False
         )
         await ctx.send(embed=embed)
@@ -495,6 +546,17 @@ class BasicCommands(commands.Cog):
         user_id = str(ctx.author.id)
         if user_id not in self.saved_chats:
             await ctx.send("❌ You don't have a saved chat running! Use `.sv` to start one.")
+            return
+        count = len(self.conversations.get(user_id) or [])
+        view = ConfirmView(ctx.author.id, timeout=60,
+                           confirm_label="Delete saved chat",
+                           cancel_label="Keep it")
+        view.message = await ctx.send(
+            f"🗑️ Delete your saved chat ({count} messages)? "
+            "This cannot be undone.", view=view)
+        await view.wait()
+        if not view.confirmed:
+            await ctx.send("🛑 Saved chat kept.")
             return
         if user_id in self.conversations:
             del self.conversations[user_id]
@@ -617,7 +679,7 @@ Your role is to help players understand game mechanics and strategies.
 
 **FULL COMMAND LIST:**
 - Basic: .start, .status, .rename, .color, .flag, .ideology, .regions, .reset, .sv, .svc, .warhelp, .updates, .victory
-- Economy: .gather, .work, .farm, .mine, .harvest, .drill, .labor, .raidcaravan, .tax, .lottery, .invest, .advertise, .census, .recruit, .buysoldiers, .buytech, .cheerup, .cheer, .festival, .burn, .immigration, .buycard, .corporation, .megaproject, .policy, .policieshelp
+- Economy: .gather, .work, .farm, .mine, .harvest, .drill, .labor, .raidcaravan, .tax, .lottery, .invest, .advertise, .census, .recruit, .buysoldiers, .buytech, .cheerup, .cheer, .festival, .burn, .immigration, .buycard, .corporation, .megaproject, .policy, .policieshelp, .globaltrade, .investmentbank, .revolution, .drive, .sell
 - Military: .train, .find, .declare, .attack, .siege, .stealthbattle, .peace, .accept_peace, .addborder, .removeborder, .rectract, .retrieve, .borderinfo, .buildship, .buildplane, .tech, .trainboost, .navy, .airforce, .cards
 - Diplomacy: .ally, .acceptally, .rejectally, .break, .send, .trade, .accepttrade, .rejecttrade, .mail, .inbox, .coalition
 - Store: .store, .blackmarket, .inventory, .market, .auction
@@ -796,16 +858,21 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             return
         new_name = (new_name or "").strip()
         if not new_name:
-            await ctx.send("❌ Usage: .rename <new civilization name>")
+            await ctx.send(f"❌ Usage: `.rename <new name>` — currently "
+                           f"**{civ.get('name', 'Unknown')}**.")
             return
-        if len(new_name) > 64:
-            await ctx.send("❌ Civilization names must be 64 characters or fewer.")
-            return
-        if any(ord(ch) < 32 for ch in new_name):
-            await ctx.send("❌ That name contains invalid control characters.")
+        problem = self._validate_civ_name(new_name)
+        if problem:
+            await ctx.send(problem)
             return
         if new_name == civ.get("name"):
             await ctx.send("❌ Your civilization already has that name.")
+            return
+        members = [str(m) for m in
+                   ((civ.get("union") or {}).get("members") or [])]
+        if await self._name_taken(new_name, exclude_ids=[user_id] + members):
+            await ctx.send(f"❌ Another civilization is already called "
+                           f"**{new_name}** — names are unique. Pick another.")
             return
         old_name = civ.get("name", "Unknown")
         if (await self.bot.adb.update_civilization(user_id, {"name": new_name})):
@@ -824,7 +891,10 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                     self.civ_manager._invalidate_civ(str(member_id))
             else:
                 self.civ_manager._invalidate_civ(user_id)
-            await ctx.send(f"✅ Your civilization has been renamed from **{old_name}** to **{new_name}**.")
+            union_note = (" (union-wide — your partner's nation was "
+                          "renamed too)" if len(members) >= 2 else "")
+            await ctx.send(f"✅ Your civilization has been renamed from "
+                           f"**{old_name}** to **{new_name}**{union_note}.")
         else:
             await ctx.send("❌ Failed to rename your civilization. Please try again.")
 
@@ -1021,13 +1091,48 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
     # FULL RESET
     @commands.command(name='fullreset')
     async def full_reset(self, ctx):
-        """Admin-only new-season wipe."""
-        allowed = {"1221063035842727998", "1477923077244457044"}
-        if str(ctx.author.id) not in allowed:
-            await ctx.send("❌ You are not authorized to start a new season.")
+        """Admin-only new-season wipe (bot owner / ADMIN_ALLOWED_IDS /
+        the long-standing fallback pair — fallback never removed)."""
+        from bot.commands.admin import is_bot_admin
+        if not await is_bot_admin(self.bot, ctx.author):
+            await ctx.send("❌ You are not authorized to start a new season. "
+                           "(`.fullreset` is bot-admin only.)")
             return
 
-        await ctx.send("⚠️ **FULL SEASON RESET** will wipe **ALL** persistent game data. Type **CONFIRM NEW SEASON** within 30 seconds.")
+        try:
+            civ_count = len(await self.bot.adb.get_all_civilizations())
+        except Exception:
+            civ_count = "?"
+        embed = discord.Embed(
+            title="⚠️ FULL SEASON RESET",
+            description="This wipes **ALL** persistent NationBot game data "
+                        "for **every player** and cannot be undone.",
+            color=0xff0000)
+        embed.add_field(
+            name="Scope",
+            value=(f"• {civ_count} civilizations (resources, military, "
+                   "items, flags)\n"
+                   "• Territories, alliances, unions, wars, peace/trade "
+                   "offers\n"
+                   "• Quests, streaks, achievements, seasons, prestige, "
+                   "market/auction listings, countryballs\n"
+                   "Kept: bot config and per-server engine settings."),
+            inline=False)
+        embed.add_field(
+            name="Two-step confirmation",
+            value="1. Press **Wipe everything** below.\n"
+                  "2. Then type **CONFIRM NEW SEASON** within 30 seconds.",
+            inline=False)
+        view = ConfirmView(ctx.author.id, timeout=60,
+                           confirm_label="Wipe everything",
+                           cancel_label="Cancel")
+        view.message = await ctx.send(embed=embed, view=view)
+        await view.wait()
+        if not view.confirmed:
+            await ctx.send("🛑 New-season reset cancelled. Nothing was wiped.")
+            return
+        await ctx.send("⚠️ Last step: type **CONFIRM NEW SEASON** within "
+                       "30 seconds to wipe everything.")
 
         def check(m):
             return m.author.id == ctx.author.id and m.channel.id == ctx.channel.id
@@ -1046,6 +1151,8 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             # a nonexistent _cache_timestamps attribute, which crashed AFTER
             # Firestore had already been wiped.
             self.civ_manager._civ_cache.clear()
+            if hasattr(self.db, "invalidate_bulk_cache"):
+                self.db.invalidate_bulk_cache()
             # Tutorial progress was wiped too; drop the listener's
             # recorded-tags memory or it would skip re-recording.
             tutorial_cog = self.bot.get_cog("TutorialCog")
@@ -1076,11 +1183,14 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
 
         base_url = os.getenv("WEBSITE_URL", "").rstrip("/")
         if not base_url:
-            await ctx.send("❌ The website URL is not configured. Set WEBSITE_URL in the bot environment.")
+            logger.warning("overview used but WEBSITE_URL is not set")
+            await ctx.send("❌ The overview website isn't available right "
+                           "now — ask a bot admin to check the hosting.")
             return
 
         await ctx.send(
-            f"🌐 **{civ['name']} overview:** {base_url}/{slug}\n"
+            f"🌐 **{civ['name']}** (@{ctx.author.name}) overview: "
+            f"{base_url}/{slug}\n"
             f"Anyone with the link can view the AI-generated country overview."
         )
 
@@ -1096,10 +1206,17 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                 embed=help_overview_embed(categories), view=view)
             return
 
-        category_key = category.lower()
+        category_key = category.lower().strip()
         if category_key not in categories:
-            await ctx.send(f"❌ Unknown category `{category}`. Use `.warhelp` to see all categories.")
-            return
+            # Accept a unique prefix, e.g. .warhelp hyper / .warhelp mil
+            matches = [k for k in categories if k.startswith(category_key)]
+            if len(matches) == 1:
+                category_key = matches[0]
+            else:
+                await ctx.send(
+                    f"❌ Unknown category `{category}`. Categories: "
+                    f"{', '.join(categories)} — or just `.warhelp` for the menu.")
+                return
 
         view = HelpView(ctx.author.id, categories)
         embeds = help_category_embeds(categories[category_key])
@@ -1151,6 +1268,19 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             "• Added `.rapidexpansion`"
         )
         embed.add_field(name="📝 Update Log", value=updates, inline=False)
+        recent = (
+            "• **Unions**: `.unite @player` merges two nations into one "
+            "shared civilization (`.leave` to split)\n"
+            "• **Customise**: `.color` and `.flag` for the map/status "
+            "(union-wide)\n"
+            "• **Help**: `.warhelp` category menu covers every command\n"
+            "• **Safety**: destructive commands confirm first; admin "
+            "tools are admin-only\n"
+            "• Server admins can try `/rust` (experimental engine; "
+            "`/rust status` shows the state)"
+        )
+        embed.add_field(name="🆕 Recent", value=recent, inline=False)
+        embed.set_footer(text="Use .warhelp to browse every command")
         await ctx.send(embed=embed)
 
     # =================================================================
@@ -1171,47 +1301,48 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
 
         embed = discord.Embed(
             title="🏆 Victory Progress",
-            description=f"Progress toward victory for **{civ['name']}**\nComplete any one condition to win!",
+            description=f"Progress toward victory for **{civ['name']}** "
+                        f"(@{ctx.author.name})\nComplete any one condition to win!",
             color=discord.Color.gold()
         )
 
-        d = progress["domination"]
-        bar = self._create_bar(d["progress"], d["target"])
+        d = progress.get("domination") or {}
+        bar = self._create_bar(d.get("progress", 0), d.get("target", 1))
         embed.add_field(
             name="⚔️ Domination",
-            value=f"{bar} {d['owned']}/{d['threshold']} provinces ({d['progress']*100:.1f}%)",
+            value=f"{bar} {format_number(d.get('owned', 0))}/{format_number(d.get('threshold', 0))} provinces ({d.get('progress', 0)*100:.1f}%)",
             inline=False
         )
 
-        e = progress["economic"]
-        gold_bar = self._create_bar(e["gold"], e["target_gold"])
-        gdp_bar = self._create_bar(e["gdp"], e["target_gdp"])
+        e = progress.get("economic") or {}
+        gold_bar = self._create_bar(e.get("gold", 0), e.get("target_gold", 1))
+        gdp_bar = self._create_bar(e.get("gdp", 0), e.get("target_gdp", 1))
         embed.add_field(
             name="💰 Economic",
-            value=f"{gold_bar} Gold: {format_number(e['gold'])}/{format_number(e['target_gold'])}\n"
-                  f"{gdp_bar} GDP/citizen: {format_number(e['gdp'])}/{format_number(e['target_gdp'])}",
+            value=f"{gold_bar} Gold: {format_number(e.get('gold', 0))}/{format_number(e.get('target_gold', 0))}\n"
+                  f"{gdp_bar} GDP/citizen: {format_number(e.get('gdp', 0))}/{format_number(e.get('target_gdp', 0))}",
             inline=False
         )
 
-        ind = progress["industrial"]
-        mega_bar = self._create_bar(ind["megaprojects"], ind["target_megaprojects"])
-        policy_bar = self._create_bar(ind["policies"], ind["target_policies"])
+        ind = progress.get("industrial") or {}
+        mega_bar = self._create_bar(ind.get("megaprojects", 0), ind.get("target_megaprojects", 1))
+        policy_bar = self._create_bar(ind.get("policies", 0), ind.get("target_policies", 1))
         embed.add_field(
             name="🏭 Industrial",
-            value=f"{mega_bar} Megaprojects: {ind['megaprojects']}/{ind['target_megaprojects']}\n"
-                  f"{policy_bar} Policies: {ind['policies']}/{ind['target_policies']}",
+            value=f"{mega_bar} Megaprojects: {ind.get('megaprojects', 0)}/{ind.get('target_megaprojects', 0)}\n"
+                  f"{policy_bar} Policies: {ind.get('policies', 0)}/{ind.get('target_policies', 0)}",
             inline=False
         )
 
-        c = progress["conquest"]
-        status = "✅ Complete" if c["completed"] else f"❌ {c['owned']}/{c['total']} provinces"
+        c = progress.get("conquest") or {}
+        status = "✅ Complete" if c.get("completed") else f"❌ {format_number(c.get('owned', 0))}/{format_number(c.get('total', 0))} provinces"
         embed.add_field(name="🌍 Conquest", value=f"Own all provinces: {status}", inline=False)
 
-        un = progress["united_nations"]
-        un_status = "✅ In alliance" if un["in_alliance"] else "❌ No alliance"
+        un = progress.get("united_nations") or {}
+        un_status = "✅ In alliance" if un.get("in_alliance") else "❌ No alliance (use `.ally @player`)"
         embed.add_field(
             name="🕊️ United Nations",
-            value=f"{un_status}\nMembers in your alliance: {un['members']}/{un['target']}",
+            value=f"{un_status}\nMembers in your alliance: {un.get('members', 0)}/{un.get('target', 0)}",
             inline=False
         )
 
@@ -1278,11 +1409,18 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                     matched_subregion = sub
                     break
         if not matched_subregion:
-            await ctx.send(f"❌ Unknown subregion: `{region_name}`. Use `.regions` to see available subregions.")
+            import difflib
+            close = difflib.get_close_matches(
+                input_name, [sub.lower() for sub in ALL_SUBREGIONS], n=3)
+            hint = (f" Did you mean: {', '.join(close)}?" if close else "")
+            await ctx.send(f"❌ Unknown subregion: `{region_name}`.{hint} "
+                           "Use `.regions` to see available subregions.")
             return
 
         if civ.get('region'):
-            await ctx.send(f"❌ You've already selected the **{civ['region']}** region. Region selection cannot be changed.")
+            await ctx.send(f"❌ You've already selected the **{civ['region']}** region. "
+                           "Region selection is one-time and cannot be changed "
+                           "(only `.reset` + `.start` begins again).")
             return
 
         provinces_in_subregion = PROVINCES.get(matched_subregion, [])
@@ -1311,6 +1449,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
         }
         bonuses = continent_bonuses.get(continent, continent_bonuses["Unknown"])
 
+        research_bonuses = None
         updated_resources = civ['resources'].copy()
         updated_population = civ['population'].copy()
         for resource, amount in bonuses.items():
@@ -1321,40 +1460,62 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             elif resource == "happiness":
                 updated_population['happiness'] = min(100, updated_population['happiness'] + amount)
             elif resource == "research":
-                current_bonuses = civ.get('bonuses', {})
+                # Folded into update_data below — writing it here
+                # (before the confirm) let players farm +25 research
+                # by repeatedly starting and cancelling region select.
+                current_bonuses = dict(civ.get('bonuses') or {})
                 current_bonuses['research_speed'] = current_bonuses.get('research_speed', 0) + amount
-                (await self.bot.adb.update_civilization(user_id, {'bonuses': current_bonuses}))
+                research_bonuses = current_bonuses
 
+        bonus_text = ", ".join([f"+{amount} {resource}" for resource, amount in bonuses.items()])
+        view = ConfirmView(ctx.author.id, timeout=60,
+                           confirm_label=f"Settle in {matched_subregion}",
+                           cancel_label="Not yet")
+        view.message = await ctx.send(
+            f"🌍 Settle **{civ.get('name', 'your nation')}** in "
+            f"**{matched_subregion}** ({continent})?\n"
+            f"Bonuses: {bonus_text}. Your starting province is picked "
+            f"at random from {len(available_provinces)} unclaimed ones.\n"
+            "⚠️ Region choice is **one-time** and cannot be changed.",
+            view=view)
+        await view.wait()
+        if not view.confirmed:
+            await ctx.send("🛑 Region not selected. Run `.regions` whenever "
+                           "you're ready.")
+            return
+
+        territory_cog = self.bot.get_cog("TerritoryCog")
+        if territory_cog is None:
+            await ctx.send("❌ Territory system not available. Please contact an admin.")
+            return
+        # Assign the province BEFORE writing region/bonuses, so a
+        # failure here doesn't leave a region-locked civ with no land.
+        if not territory_cog._add_province(user_id, chosen_province):
+            await ctx.send("❌ Failed to assign starting province — "
+                           "nothing was changed. Try `.regions` again.")
+            return
         update_data = {
             'region': matched_subregion,
             'resources': updated_resources,
             'population': updated_population,
         }
-
-        if (await self.bot.adb.update_civilization(user_id, update_data)):
-            territory_cog = self.bot.get_cog("TerritoryCog")
-            if territory_cog:
-                success = territory_cog._add_province(user_id, chosen_province)
-                if not success:
-                    await ctx.send("❌ Failed to assign starting province. Please contact an admin.")
-                    return
-            else:
-                await ctx.send("❌ Territory system not available. Please contact an admin.")
-                return
-
-            area = territory_cog.province_areas.get(chosen_province, 1000) if territory_cog else 1000
-            bonus_text = ", ".join([f"+{amount} {resource}" for resource, amount in bonuses.items()])
-            embed = discord.Embed(
-                title=f"🌍 Region Selected: {matched_subregion}",
-                description=f"Your civilization is now established in **{matched_subregion}** ({continent}).",
-                color=0x00ff00
-            )
-            embed.add_field(name="Bonuses Applied", value=bonus_text, inline=False)
-            embed.add_field(name="🏛️ Starting Province", value=f"You have been granted **{chosen_province}** (area: {area:,} km²).", inline=False)
-            embed.add_field(name="🎉 Nation Complete!", value="Use `.status` to view your complete stats and `.warhelp` to see all available commands.", inline=False)
-            await ctx.send(embed=embed)
-        else:
-            await ctx.send("❌ Failed to update your region. Please try again later.")
+        if research_bonuses is not None:
+            update_data['bonuses'] = research_bonuses
+        if not (await self.bot.adb.update_civilization(user_id, update_data)):
+            await ctx.send("⚠️ Province assigned but saving your region "
+                           "failed — contact an admin before retrying.")
+            return
+        self.civ_manager._invalidate_civ(user_id)
+        area = territory_cog.province_areas.get(chosen_province, 1000)
+        embed = discord.Embed(
+            title=f"🌍 Region Selected: {matched_subregion}",
+            description=f"Your civilization is now established in **{matched_subregion}** ({continent}).",
+            color=0x00ff00
+        )
+        embed.add_field(name="Bonuses Applied", value=bonus_text, inline=False)
+        embed.add_field(name="🏛️ Starting Province", value=f"You have been granted **{chosen_province}** (area: {area:,} km²).", inline=False)
+        embed.add_field(name="🎉 Nation Complete!", value="Use `.status` to view your complete stats and `.warhelp` to see all available commands.", inline=False)
+        await ctx.send(embed=embed)
 
     # =================================================================
     # START
@@ -1362,12 +1523,26 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
     @commands.command(name='start')
     @app_commands.describe(civ_name="Name of your civilization")
     async def start_civilization(self, ctx, *, civ_name: str = None):
+        civ_name = (civ_name or "").strip()
         if not civ_name:
-            await ctx.send("❌ Please provide a civilization name: `.start <civilization_name>`")
+            await ctx.send("❌ Please provide a civilization name: "
+                           "`.start <civilization_name>` (e.g. `.start Testland`)")
+            return
+        problem = self._validate_civ_name(civ_name)
+        if problem:
+            await ctx.send(problem)
             return
         user_id = str(ctx.author.id)
-        if (await self.bot.aciv.get_civilization(user_id)):
-            await ctx.send("❌ You already have a civilization! Use `.status` to view it.")
+        existing = await self.bot.aciv.get_civilization(user_id)
+        if existing:
+            await ctx.send(
+                f"❌ You already lead **{existing.get('name', 'a civilization')}**! "
+                "Use `.status` to view it, `.rename <new name>` to rename it, "
+                "or `.reset` (irreversible) to start over.")
+            return
+        if await self._name_taken(civ_name, exclude_ids=[user_id]):
+            await ctx.send(f"❌ Another civilization is already called "
+                           f"**{civ_name}** — names are unique. Pick another name.")
             return
         intro_art = get_ascii_art("civilization_start")
         founding_events = [
@@ -1390,10 +1565,15 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
         if random.random() < 0.05:
             common_items = ["Lucky Charm", "Propaganda Kit", "Mercenary Contract"]
             hyper_item = random.choice(common_items)
-        (await self.bot.aciv.create_civilization(
+        created = await self.bot.aciv.create_civilization(
             user_id, civ_name, bonus_resources, name_bonuses, hyper_item,
             discord_username=getattr(ctx.author, "name", None),
-            discord_display_name=getattr(ctx.author, "display_name", None)))
+            discord_display_name=getattr(ctx.author, "display_name", None))
+        if not created:
+            await ctx.send("❌ Couldn't found your civilization — you may "
+                           "already have one (`.status`) or the database "
+                           "hiccuped. Nothing was created; try again.")
+            return
         embed = discord.Embed(title=f"🏛️ The Founding of {civ_name}", description=f"{intro_art}\n\n{event_text}\n{special_message}", color=0x00ff00)
         if hyper_item:
             embed.add_field(name="🎁 Rare Discovery!", value=f"Your scouts found a **{hyper_item}**! This powerful item unlocks special abilities.", inline=False)
@@ -1419,7 +1599,10 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
         app_commands.Choice(name="federalism", value="federalism"),
         app_commands.Choice(name="monarchy", value="monarchy"),
     ])
-    async def choose_ideology(self, ctx, ideology_type: Optional[Literal["fascism", "democracy", "communism", "theocracy", "anarchy", "destruction", "pacifist", "socialism", "terrorism", "capitalism", "federalism", "monarchy"]] = None):
+    async def choose_ideology(self, ctx, ideology_type: str = None):
+        # str (not Literal) so a mistyped prefix command gets the
+        # friendly option list below instead of a raw converter error;
+        # slash still gets the choices dropdown above.
         if not ideology_type:
             ideologies = {
                 "fascism": "+25% soldier training speed, -15% diplomacy success, -10% luck",
@@ -1438,7 +1621,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             embed = discord.Embed(title="🏛️ Government Ideologies", color=0x0099ff)
             for name, description in ideologies.items():
                 embed.add_field(name=name.capitalize(), value=description, inline=False)
-            embed.add_field(name="Usage", value="`.ideology <type>`", inline=False)
+            embed.add_field(name="Usage", value="`.ideology <type>` — one-time choice, cannot be changed later", inline=False)
             await ctx.send(embed=embed)
             return
         user_id = str(ctx.author.id)
@@ -1446,15 +1629,22 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
         if not civ:
             await ctx.send("❌ You need to start a civilization first! Use `.start <name>`")
             return
-        if civ.get('ideology'):
-            await ctx.send("❌ You have already chosen an ideology! It cannot be changed.")
-            return
-        ideology_type = ideology_type.lower()
+        ideology_type = str(ideology_type).strip().lower()
         valid_ideologies = ["fascism", "democracy", "communism", "theocracy", "anarchy", "destruction", "pacifist", "socialism", "terrorism", "capitalism", "federalism", "monarchy"]
         if ideology_type not in valid_ideologies:
-            await ctx.send(f"❌ Invalid ideology! Choose from: {', '.join(valid_ideologies)}")
+            await ctx.send(f"❌ `{ideology_type}` isn't an ideology. Choose one of: "
+                           f"{', '.join(valid_ideologies)} — or `.ideology` "
+                           "with no argument to see what each does.")
             return
-        (await self.bot.aciv.set_ideology(user_id, ideology_type))
+        if civ.get('ideology'):
+            await ctx.send(f"❌ **{civ.get('name', 'Your nation')}** already follows "
+                           f"**{civ['ideology']}**. Ideology is a one-time choice "
+                           "and cannot be changed (only `.reset` + `.start` "
+                           "begins again).")
+            return
+        if not (await self.bot.aciv.set_ideology(user_id, ideology_type)):
+            await ctx.send("❌ Failed to set your ideology. Please try again.")
+            return
         ideology_descriptions = {
             "fascism": "⚔️ **Fascism**: Your military grows strong, but diplomacy suffers.",
             "democracy": "🗳️ **Democracy**: Your people are happy and trade flourishes.",
@@ -1482,15 +1672,24 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
         # doc inside the power calc, prestige doc again for display).
         powers = self.civ_manager.get_powers_for_civs(civs)
         rows = []
+        seen_unions = set()
         for civ in civs:
             uid = civ.get("user_id")
             if not uid:
                 continue
+            # Union partners share one nation (mirrored docs) — list
+            # it once, not once per member.
+            union = civ.get("union") or {}
+            if len(union.get("members") or []) >= 2 and union.get("id"):
+                if union["id"] in seen_unions:
+                    continue
+                seen_unions.add(union["id"])
             power, prestige_pts = powers.get(str(uid), (0, 0))
             rows.append((power, civ.get("name", "Unknown"),
                          len(civ.get("owned_territories") or []),
                          (civ.get("resources") or {}).get("gold", 0),
-                         prestige_pts))
+                         prestige_pts,
+                         civ.get("discord_username")))
         rows.sort(reverse=True)
         return rows[:50]
 
@@ -1509,12 +1708,14 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                 title="👑 Leaderboard — Top Civilizations",
                 color=discord.Color.gold())
             lines = []
-            for i, (power, name, territories, gold, prestige_pts) in enumerate(
+            for i, (power, name, territories, gold, prestige_pts,
+                    username) in enumerate(
                     rows[start:start + 10], start=start):
                 lines.append(
-                    f"{medals.get(i, f'#{i + 1}')} **{name}** — "
-                    f"{format_number(power)} power · "
-                    f"{territories} territories · "
+                    f"{medals.get(i, f'#{i + 1}')} **{name}**"
+                    + (f" (@{username})" if username else "")
+                    + f" — {format_number(power)} power · "
+                    f"{format_number(territories)} territories · "
                     f"🪙 {format_number(gold)}"
                     + (f" · 🌟 {prestige_pts}" if prestige_pts else ""))
             embed.description = "\n".join(lines)
@@ -1536,58 +1737,68 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
     # =================================================================
     @commands.command(name='status')
     async def civilization_status(self, ctx):
+        # Fallback status: UnionCommands replaces this with the full
+        # profile hub when loaded. Keep it crash-safe on partial docs.
         user_id = str(ctx.author.id)
         civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             await ctx.send("❌ You don't have a civilization yet! Use `.start <name>` to begin.")
             return
+        resources = civ.get('resources') or {}
+        population = civ.get('population') or {}
+        military = civ.get('military') or {}
+        territory = civ.get('territory') or {}
+        hyper_items = civ.get('hyper_items') or []
+        union = civ.get('union') or {}
+        in_union = len(union.get('members') or []) >= 2
         embed = discord.Embed(
-            title=f"🏛️ {civ['name']}",
-            description=f"**Leader**: {ctx.author.name}\n**Ideology**: {civ['ideology'].capitalize() if civ.get('ideology') else 'None'}\n**Region**: {civ.get('region', 'Not selected')}",
+            title=f"🏛️ {civ.get('name', 'Unknown')}",
+            description=(
+                f"**Leader**: @{ctx.author.name}\n"
+                f"**Ideology**: {civ['ideology'].capitalize() if civ.get('ideology') else 'None — pick with `.ideology`'}\n"
+                f"**Region**: {civ.get('region') or 'Not selected — pick with `.regions`'}"
+                + ("\n🔗 **Union nation** (shared with your partner)" if in_union else "")),
             color=0x0099ff
         )
-        resources = civ['resources']
         embed.add_field(
             name="💰 Resources",
-            value=(f"🪙 Gold: {format_number(resources['gold'])}\n"
-                   f"🌾 Food: {format_number(resources['food'])}\n"
-                   f"🪨 Stone: {format_number(resources['stone'])}\n"
-                   f"🪵 Wood: {format_number(resources['wood'])}"),
+            value=(f"🪙 Gold: {format_number(resources.get('gold', 0))}\n"
+                   f"🌾 Food: {format_number(resources.get('food', 0))}\n"
+                   f"🪨 Stone: {format_number(resources.get('stone', 0))}\n"
+                   f"🪵 Wood: {format_number(resources.get('wood', 0))}"),
             inline=True
         )
-        population = civ['population']
-        military = civ['military']
         embed.add_field(
             name="👥 Population & Military",
-            value=(f"👤 Citizens: {format_number(population['citizens'])}\n"
-                   f"😊 Happiness: {population['happiness']}%\n"
-                   f"🍽️ Hunger: {population['hunger']}%\n"
-                   f"⚔️ Soldiers: {format_number(military['soldiers'])}\n"
-                   f"🕵️ Spies: {format_number(military['spies'])}"),
+            value=(f"👤 Citizens: {format_number(population.get('citizens', 0))}\n"
+                   f"😊 Happiness: {population.get('happiness', 0)}%\n"
+                   f"🍽️ Hunger: {population.get('hunger', 0)}%\n"
+                   f"⚔️ Soldiers: {format_number(military.get('soldiers', 0))} "
+                   f"(tech {military.get('tech_level', 1)})\n"
+                   f"🕵️ Spies: {format_number(military.get('spies', 0))}"),
             inline=True
         )
-        territory = civ['territory']
-        hyper_items = civ.get('hyper_items', [])
         embed.add_field(
             name="🗺️ Territory & Items",
-            value=(f"🏞️ Land Size: {format_number(territory['land_size'])} km²\n"
-                   f"🎁 HyperItems: {len(hyper_items)}\n" +
-                   ("\n".join(f"• {item}" for item in hyper_items[:5]) + ("..." if len(hyper_items) > 5 else ""))),
+            value=(f"🏞️ Land Size: {format_number(territory.get('land_size', 0))} km² "
+                   f"({len(civ.get('owned_territories') or [])} territories)\n"
+                   f"🎁 HyperItems: {len(hyper_items)}" +
+                   (("\n" + "\n".join(f"• {item}" for item in hyper_items[:5])
+                     + ("..." if len(hyper_items) > 5 else ""))
+                    if hyper_items else " — try `.blackmarket`")),
             inline=True
         )
-
-        # Civil war status
         cw = civ.get('civil_war') or {}
         if cw.get('active'):
             embed.add_field(
                 name="⚠️ CIVIL WAR ACTIVE",
                 value=(f"Rebel territories: {len(cw.get('rebel_territories', []))}\n"
-                       f"Rebel strength: {cw.get('rebel_strength', 0)}\n"
+                       f"Rebel strength: {format_number(cw.get('rebel_strength', 0))}\n"
                        f"Use `.reclaim <territory>` to fight back."),
                 inline=False
             )
+        embed.set_footer(text=".warhelp for commands · .color/.flag to customise")
         await ctx.send(embed=embed)
-
 
 async def setup(bot):
     await bot.add_cog(BasicCommands(bot))
