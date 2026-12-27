@@ -183,12 +183,15 @@ def test_every_command_callback_smoke(tmp_path, monkeypatch):
             return True
 
     monkeypatch.setattr(basic_mod, "ConfirmView", FastConfirm)
+    # .buildport confirm button (military cog) — same timeout path.
+    import bot.commands.military as military_mod
+    monkeypatch.setattr(military_mod, "ConfirmView", FastConfirm)
 
     bot, _client, cogs = _make_world(tmp_path)
     commands = _all_commands(cogs)
     top_level = [c for c in commands if " " not in c[2]]
-    assert len(top_level) == 214, (
-        f"expected 214 top-level commands, found {len(top_level)}; "
+    assert len(top_level) == 215, (
+        f"expected 215 top-level commands, found {len(top_level)}; "
         "update this count deliberately when adding/removing commands")
     assert len(commands) > len(top_level)  # group subcommands included
 

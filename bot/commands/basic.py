@@ -200,8 +200,9 @@ HELP_CATEGORIES = {
         "train": "Train military units (2min cooldown)",
         "trainboost": "Soldier training level up (max 3)",
         "find": "Search for wandering soldiers (1min cooldown)",
-        "declare": "Declare war (you must border them — land or narrow sea)",
-        "attack": "Attack a bordering nation: .attack <nation> 5 flank — win captures ONE province",
+        "declare": "Declare war (border them, or ⚓ port = anywhere overseas)",
+        "attack": "Attack a nation: .attack <nation> 5 flank — border/navy, or ⚓ port = anywhere",
+        "buildport": "⚓ Build a port: 5,000 gold ONE-TIME, then attack overseas ANY country (alias: .port)",
         "stance": "Your defensive tactic stance (.stance flank)",
         "tactics": "AI tactics MENU + battle tactic matrix: buttons for domain/formation/level, live simulation, launch",
         "formations": "List military formations/tactics for .tactics (land/sea/air)",
@@ -236,7 +237,7 @@ HELP_CATEGORIES = {
         "rejectally": "Reject an alliance proposal (no ID needed)",
         "break": "Break one pact: .break <nation> (-10 happiness, other alliances untouched)",
         "leavealliance": "Leave a group alliance: .leavealliance [name] (-10 happiness)",
-        "pact": "HOI4 faction: .pact create/invite/join/leave/kick/list/info/color/flag/union (one per nation, .map pact paints it)",
+        "pact": "HOI4 faction: .pact create/invite/join/leave/kick/list/info/color/flag/union (one per nation)",
         "coalition": "Join ally's war .coalition @ally; call allies into yours .coalition call [ally]; leave = separate peace",
         "acceptcall": "Answer a call to war (join your ally's war)",
         "rejectcall": "Decline a call to war",
@@ -308,7 +309,7 @@ HELP_CATEGORIES = {
         "superspy": "Spy Network vs @user: 90% success — steal tech/gold, sabotage soldiers",
     }},
     "territory": {"name": "🗺️ Territory & Countryballs", "description": "Expansion, maps, collection", "commands": {
-        "expand": "Claim an unowned province bordering your land (incl. narrow-sea crossings)",
+        "expand": "Claim an unowned province bordering your land (⚓ port = anywhere)",
         "rapidexpansion": "Claim a province with soldiers only (2x cost)",
         "reclaim": "Fight rebel-held territory in a civil war (+30%)",
         "civilwar": "Your civil war status",
@@ -1956,6 +1957,9 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                     if hyper_items else " — try `.blackmarket`")),
             inline=True
         )
+        from bot.port import status_line as _port_line
+        embed.add_field(name="⚓ Port", value=_port_line(civ),
+                        inline=False)
         cw = civ.get('civil_war') or {}
         if cw.get('active'):
             embed.add_field(

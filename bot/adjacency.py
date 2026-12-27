@@ -257,17 +257,42 @@ def same_or_neighbour_subregion(owned_a, owned_b):
     return False
 
 
-def range_ok(kind, owned_a, owned_b, has_navy=False):
+def port_landing_province(defender_provinces, capital=None):
+    """Where a port expedition lands: a coastal province of the
+    target if it has one, else any province — capital last (the
+    nation only falls when its last province goes). Deterministic
+    (sorted) so repeated attacks keep hitting the same beachhead
+    and advance the same capture campaign."""
+    provinces = sorted(defender_provinces or [])
+    if not provinces:
+        return None
+    if capital is None:
+        capital = (defender_provinces or [None])[0]
+    non_capital = [p for p in provinces if p != capital]
+    pool = non_capital or provinces
+    coastal_pool = [p for p in pool if coastal(p)]
+    return (coastal_pool or pool)[0]
+
+
+def range_ok(kind, owned_a, owned_b, has_navy=False, has_port=False):
     """(ok, reason) for a hostile action kind. Aahil's rule:
     land capture = shared LAND border only; overseas/sea capture
     requires a navy (naval landing on a coastal, sea-adjacent
     province); air strikes damage only and capture nothing.
     naval/blockade fleet actions: sea-adjacent or within 8 state hops
-    (~3 old country hops). air: within 8 state hops or neighbouring subregion."""
+    (~3 old country hops). air: within 8 state hops or neighbouring subregion.
+
+    Port (one-time 5k build, bot/port.py): the expedition fleet
+    reaches ANY country — land/declare/stealth/siege/naval/blockade
+    range is unlimited, no border, ships or sea-adjacency needed.
+    Air range is NOT extended (planes are not ships)."""
     if not owned_a or not owned_b:
         return True, "no territory data"
     if land_borders(owned_a, owned_b):
         return True, "land border"
+    if has_port and kind in ("land", "stealth", "siege", "declare",
+                             "naval", "blockade"):
+        return True, "port expedition (attack anywhere)"
     if kind in ("land", "stealth", "siege", "declare"):
         if sea_borders(owned_a, owned_b):
             if has_navy:

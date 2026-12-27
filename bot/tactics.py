@@ -383,6 +383,7 @@ def plan_offense(attacker, defender, *, atk_navy=None, atk_air=None,
                            def_training)
     geo = geography(attacker_provinces, defender_provinces)
     shares = geo["shares_border"]
+    has_port = bool((attacker or {}).get("has_port"))
     a_mil, d_mil = attacker.get("military") or {}, defender.get("military") or {}
     atk_soldiers, def_soldiers = a_mil.get("soldiers", 0), d_mil.get("soldiers", 0)
     ships = sum((atk_navy or {}).values())
@@ -432,12 +433,16 @@ def plan_offense(attacker, defender, *, atk_navy=None, atk_air=None,
         land_p, chosen, atk_soldiers, def_soldiers, margin)
     routes = [{
         "name": "🪖 Land assault (.attack)",
-        "feasible": atk_soldiers >= 10 and shares,
-        "probability": land_p if shares else None, "own_losses": f"~{land_own:g} soldiers",
+        "feasible": atk_soldiers >= 10 and (shares or has_port),
+        "probability": land_p if (shares or has_port) else None,
+        "own_losses": f"~{land_own:g} soldiers",
         "enemy_losses": f"~{land_enemy:g} soldiers",
         "note": f"Level {chosen}, cost {s_cost} soldiers/{g_cost:,} gold"
-                + ("" if shares else
-                   "; BLOCKED: no shared border — expand toward them"),
+                + ("; ⚓ port expedition — no border needed"
+                   if has_port and not shares else
+                   "" if shares else
+                   "; BLOCKED: no shared border — expand toward "
+                   "them or build a ⚓ port (.buildport)"),
     }]
 
     # Sea route.
@@ -693,11 +698,12 @@ def plan_offense(attacker, defender, *, atk_navy=None, atk_air=None,
                        f"{ships} ships in screen formation",
                        "sea attack x0.95, own losses x0.55")
         elif key == "amphibious":
-            if ships < 3 or s < 50:
+            if (ships < 3 and not has_port) or s < 50:
                 return impossible(f"Amphibious landing needs 3+ ships "
-                                  f"and 50+ soldiers (you have "
-                                  f"{ships} ships, {s} soldiers).")
-            if hops is not None and hops > 2:
+                                  f"(or a ⚓ port) and 50+ soldiers "
+                                  f"(you have {ships} ships, "
+                                  f"{s} soldiers).")
+            if hops is not None and hops > 2 and not has_port:
                 return impossible(f"Target is {hops} subregion hops "
                                   f"away — landing logistics cap at "
                                   f"2 hops. Stage closer first.")

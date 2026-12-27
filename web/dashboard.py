@@ -732,6 +732,8 @@ def _owner_stats(ownership):
             "soldiers": _sum(
                 lambda c: (c.get("military") or {}).get("soldiers")),
             "navy": sum(navy.get(m, 0) for m in member_ids),
+            "has_port": any(bool(c.get("has_port"))
+                            for c in members),
             "airforce": sum(air.get(m, 0) for m in member_ids),
             "gold": _sum(lambda c: (c.get("resources") or {}).get("gold")),
             "tech_level": max(

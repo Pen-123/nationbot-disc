@@ -453,7 +453,7 @@ def recruit_needed(player_soldiers, player_tech, bot_civ,
 
 
 def bots_display_lines(bots, player_soldiers=None, player_tech=1,
-                       my_land=None):
+                       my_land=None, has_port=False):
     """Compact .bots lines grouped by tier, one line per bot.
 
     Plain emoji only (🟢🟡🔴🤖⚔️💰) — no glyphs that render as
@@ -482,6 +482,7 @@ def bots_display_lines(bots, player_soldiers=None, player_tech=1,
                     my_land or [], bot.get("owned_territories") or [])
                 line += (f" · you {dot} ~{pct}% · "
                          + ("borders you ✓" if land else
+                            "⚓ port reach ✓" if has_port else
                             "sea — needs navy" if sea else
                             "no border"))
             lines.append(line)

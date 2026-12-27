@@ -107,7 +107,8 @@ def operation_name(attacker, province):
 
 def province_profile(province, attacker_land, defender_land, *,
                      area=1000, ships=0, planes=0, soldiers=0,
-                     defender_soldiers=0, stance="frontal"):
+                     defender_soldiers=0, stance="frontal",
+                     has_port=False):
     """Geography + per-strategy feasibility/score for one province."""
     from bot import adjacency as adj
     from bot import battle_tactics as bt
@@ -134,8 +135,11 @@ def province_profile(province, attacker_land, defender_land, *,
         "capital": capital, "area": area, "hops": hops,
         "fronts": mine, "land_fronts": land_fronts,
         "sea_fronts": sea_fronts, "bordering": bool(mine),
+        "has_port": bool(has_port),
         "force_ratio": ratio, "stance": stance,
         "supply": ("adjacent — supply lines short" if mine else
+                   "⚓ supplied by port expedition fleet"
+                   if has_port else
                    f"{hops} hop(s) away — supply strain modelled"
                    if hops else "no route — supply impossible"),
     }
@@ -166,11 +170,15 @@ def province_profile(province, attacker_land, defender_land, *,
 def _score_strategy(key, p, *, ships, planes):
     score, reasons, blockers = 0.5, [], []
     terrain, ratio = p["terrain"], p["force_ratio"]
-    if not p["bordering"]:
+    if not p["bordering"] and not p.get("has_port"):
         blockers.append(
             f"{p['province']} does not border your land (or a narrow "
-            "sea link) — capture the province in front of it first")
+            "sea link) — capture the province in front of it first, "
+            "or build a port (`.buildport`, 5,000 gold one-time) to "
+            "attack overseas anywhere")
         return 0.0, reasons, blockers
+    if p.get("has_port") and not p["bordering"]:
+        reasons.append("⚓ port expedition — no border needed")
     if key == "air_suppression":
         blockers.append("air power alone captures nothing; use it "
                         "inside combined arms")
@@ -178,9 +186,13 @@ def _score_strategy(key, p, *, ships, planes):
             blockers.append("needs planes (`.buildplane`)")
         return 0.3, reasons, blockers
     if key == "naval_landing":
-        if not ships:
-            blockers.append("needs ships (`.buildship`)")
-        if p["sea_fronts"] or p["coastal"]:
+        if not ships and not p.get("has_port"):
+            blockers.append("needs ships (`.buildship`) or a port "
+                            "(`.buildport`)")
+        if p.get("has_port"):
+            score += 0.35
+            reasons.append("⚓ port expedition fleet lands anywhere")
+        elif p["sea_fronts"] or p["coastal"]:
             score += 0.35
             reasons.append("coastal/sea-link approach")
         else:
@@ -196,7 +208,7 @@ def _score_strategy(key, p, *, ships, planes):
         if p["capital"]:
             score += 0.1
             reasons.append("capital needs everything at once")
-    elif not p["land_fronts"]:
+    elif not p["land_fronts"] and not p.get("has_port"):
         blockers.append("no land border — only a sea approach works "
                         "(naval landing / combined arms)")
         return 0.1, reasons, blockers

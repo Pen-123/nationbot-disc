@@ -111,7 +111,8 @@ class BotsCog(commands.Cog):
         lines = bc.bots_display_lines(
             bots,
             player_soldiers=soldiers if civ else None,
-            player_tech=tech, my_land=my_land)
+            player_tech=tech, my_land=my_land,
+            has_port=bool((civ or {}).get("has_port")))
         embed = discord.Embed(
             title="🤖 Bot Countries",
             description="\n".join(lines),
@@ -175,18 +176,25 @@ class BotsCog(commands.Cog):
                 me.get("owned_territories") or [], provinces)
             step, path = adjacency.nearest_approach(
                 me.get("owned_territories") or [], provinces)
+            _port = bool(me.get("has_port"))
             embed.add_field(
                 name="Border",
                 value=("Land-borders you ✓ — you can declare/attack."
                        if bordering else
+                       "⚓ Your port reaches them — declare/attack "
+                       "overseas, no border or navy needed."
+                       if _port else
                        "Across the sea — capture needs a navy "
-                       "(`.attack <nation> 5 naval`)."
+                       "(`.attack <nation> 5 naval`) or a ⚓ port "
+                       "(`.buildport`, 5,000 gold one-time)."
                        if sea_bordering else
                        "No border — expand toward them"
                        + (f" via {' → '.join(path[1:4])}"
                           if path and len(path) > 1 else "")
                        + (f" (start: `.expand {step}`)" if step
-                          else "") + "."),
+                          else "")
+                       + ", or build a ⚓ port (`.buildport`, "
+                         "5,000 gold one-time) to attack anywhere."),
                 inline=False)
             my_military = me.get("military") or {}
             pct, dot, text = bc.conquer_odds(
@@ -198,12 +206,15 @@ class BotsCog(commands.Cog):
                       f"(your {format_number(my_military.get('soldiers', 0))}"
                       " soldiers)",
                 inline=False)
-            if pct >= 70 and bordering:
+            if pct >= 70 and (bordering or _port):
                 advice = (f"Green light: `.declare {civ.get('name')}` "
-                          f"then `.attack {civ.get('name')} 5`.")
+                          f"then `.attack {civ.get('name')} 5`"
+                          + (" (⚓ port expedition)." if _port
+                             and not bordering else "."))
             elif pct >= 70:
                 advice = ("You'd win, but you don't border them — "
-                          "expand toward them first.")
+                          "expand toward them first, or build a "
+                          "⚓ port (`.buildport`).")
             elif pct >= 30:
                 need = bc.recruit_needed(
                     my_military.get("soldiers", 0),

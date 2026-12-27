@@ -752,6 +752,7 @@ function selectNation(ownerId, zoom) {
       ${wars}
       ${(st.union_members || []).length ? `<div>🤝 Union: ${st.union_members.map(esc).join(", ")}</div>` : ""}
       ${(st.alliances || []).length ? `<div>🛡️ Alliances/allies: ${st.alliances.map(esc).join(", ")}</div>` : ""}
+      ${st.has_port ? `<div>⚓ Port built — can attack overseas anywhere</div>` : ""}
       ${owner.slug ? `<div><a href="/${esc(owner.slug)}">Open nation overview →</a></div>` : ""}
     </div>`;
   panel.style.display = "block";

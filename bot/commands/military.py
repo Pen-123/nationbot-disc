@@ -12,7 +12,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from bot.utils import format_number, create_embed, utcnow, parse_iso_utc
-from bot.views import ProposalView
+from bot.views import ConfirmView, ProposalView
 from bot import config
 
 logger = logging.getLogger(__name__)
@@ -206,8 +206,10 @@ class MilitaryCommands(commands.Cog):
                             or {}).values()) > 0
         except Exception:
             pass
-        ok, _reason = adjacency.range_ok(kind, mine, theirs,
-                                         has_navy=has_navy)
+        from bot.port import has_port as _has_port
+        ok, _reason = adjacency.range_ok(
+            kind, mine, theirs, has_navy=has_navy,
+            has_port=_has_port(civ))
         if ok:
             return True, None
         name = target_civ.get("name", "them")
@@ -231,13 +233,17 @@ class MilitaryCommands(commands.Cog):
                 msg = (f"🚢 **{name}** is across the sea — overseas "
                        "capture needs a NAVY for a naval landing "
                        "(`.buildship frigate 1`, then "
-                       f"`.attack {name} 5 naval`). Air force can "
+                       f"`.attack {name} 5 naval`), or build a "
+                       "⚓ port (`.buildport`, 5,000 gold one-time) "
+                       "to attack overseas anywhere. Air force can "
                        "only kill soldiers, never capture land. "
                        "Nothing was charged.")
             else:
                 msg = (f"🗺️ You don't land-border **{name}** — land "
                        "capture needs a shared land border; overseas "
-                       "needs a navy + coastal target."
+                       "needs a navy + coastal target, or a ⚓ port "
+                       "(`.buildport`, 5,000 gold one-time) to "
+                       "attack anywhere."
                        f"{hint} Nothing was charged.")
         return False, msg
 
@@ -825,14 +831,19 @@ class MilitaryCommands(commands.Cog):
             # --- battle tactics: stance/terrain/traits/morale ---
             from bot import battle_tactics as _bt
             from bot import bot_countries as _bc_t
+            from bot.port import has_port as _has_port
+            _port = _has_port(civ)
             _ships = _planes = 0
             if tactic in ("naval", "air"):
                 _fleet = await asyncio.to_thread(
                     self._get_navy if tactic == "naval"
                     else self._get_airforce, user_id)
                 _count = sum((_fleet or {}).values())
-                if not _count:
-                    _need = ("ships (`.buildship`)"
+                # A port's expedition fleet satisfies the naval
+                # tactic even with 0 built ships.
+                if not _count and not (tactic == "naval" and _port):
+                    _need = ("ships (`.buildship`) or a port "
+                             "(`.buildport`)"
                              if tactic == "naval"
                              else "planes (`.buildplane`)")
                     await ctx.send(
@@ -874,6 +885,15 @@ class MilitaryCommands(commands.Cog):
                     return _bt.pick_capture_province(
                         _def_land, _bordering)
                 _province = await asyncio.to_thread(_best_province)
+            elif _port and tactic != "air" and _def_land:
+                # Port expedition: land anywhere — coastal province
+                # first, capital last. Same beachhead every attack
+                # so the capture campaign keeps advancing.
+                _province = _adj_t.port_landing_province(
+                    _def_land,
+                    capital=target_civ.get("capital_province"))
+                if _province:
+                    _bordering = [_province]
             else:
                 _province = None
             if _bc_t.is_bot(target_civ):
@@ -926,7 +946,8 @@ class MilitaryCommands(commands.Cog):
                     planes=sum((_air_all or {}).values()),
                     soldiers=civ['military']['soldiers'],
                     defender_soldiers=target_civ['military'][
-                        'soldiers'], stance=stance)
+                        'soldiers'], stance=stance,
+                    has_port=_port)
                 tactic_ctx["profile"] = _profile
                 _ok, _gate_msg = _pc.strategy_gate(
                     _profile, _camp_strategy)
@@ -1494,6 +1515,8 @@ class MilitaryCommands(commands.Cog):
         areas = (territory_cog.province_areas
                  if territory_cog else {})
         stance = target_civ.get("defense_stance") or "frontal"
+        from bot.port import has_port as _has_port
+        _port = _has_port(civ)
         profiles = {}
         for prov in def_land:
             profiles[prov] = pc.province_profile(
@@ -1503,7 +1526,7 @@ class MilitaryCommands(commands.Cog):
                 planes=forces.get("planes", 0),
                 soldiers=forces.get("atk_soldiers", 0),
                 defender_soldiers=forces.get("def_soldiers", 0),
-                stance=stance)
+                stance=stance, has_port=_port)
         bordering = [pr for pr in def_land
                      if profiles[pr]["bordering"]]
         ordered = bordering + [pr for pr in def_land
@@ -1515,8 +1538,16 @@ class MilitaryCommands(commands.Cog):
         selected = state.get("province")
         if selected not in profiles:
             pool = [pr for pr in bordering
-                    if not profiles[pr]["capital"]] or bordering \
-                or ordered
+                    if not profiles[pr]["capital"]] or bordering
+            if not pool and _port and ordered:
+                # Port expedition default beachhead: coastal first,
+                # capital last (same pick as .attack).
+                from bot import adjacency as _adj
+                _landing = _adj.port_landing_province(
+                    def_land,
+                    capital=target_civ.get("capital_province"))
+                pool = [_landing] if _landing else ordered
+            pool = pool or ordered
             selected = (max(pool, key=lambda pr: float(
                 campaigns[pr].get("progress") or 0)) if pool else None)
         if not selected:
@@ -1537,6 +1568,7 @@ class MilitaryCommands(commands.Cog):
                             else "")
                          + (" · borders you"
                             if profiles[pr]["bordering"]
+                            else " · ⚓ port reach" if _port
                             else " · NO border yet")),
             } for pr in ordered],
             "strategies": profile["ranked"],
@@ -2981,6 +3013,119 @@ class MilitaryCommands(commands.Cog):
     # =================================================================
     # NAVY / AIRFORCE / TECH / TRAINING
     # =================================================================
+
+    async def _build_port(self, user_id):
+        """Charge-once port build. Returns (status, message) where
+        status is 'built' | 'already' | 'poor' | 'nociv' | 'failed'.
+        Re-checks ownership + funds on a fresh civ read, so a double
+        click / double invoke can never charge twice."""
+        from bot.port import PORT_COST_GOLD, has_port
+        civ = await self.bot.aciv.get_civilization(user_id)
+        if not civ:
+            return "nociv", ("❌ You need to start a civilization "
+                             "first! Use `.start`")
+        if has_port(civ):
+            return "already", (
+                "⚓ You already have a **port** — it's a one-time "
+                "build, so nothing was charged. Attack overseas "
+                "anywhere: `.declare <nation>` then "
+                "`.attack <nation> 5 naval`.")
+        gold = (civ.get("resources") or {}).get("gold", 0)
+        if gold < PORT_COST_GOLD:
+            return "poor", (
+                f"❌ A port costs **{PORT_COST_GOLD:,} gold** "
+                f"(one-time) — you have {gold:,}, need "
+                f"{PORT_COST_GOLD - gold:,} more. Nothing was "
+                "charged.")
+        if not (await self.bot.aciv.spend_resources(
+                user_id, {"gold": PORT_COST_GOLD})):
+            return "failed", ("❌ Building the port failed — you "
+                              "were **not** charged. Try again.")
+        ok = await self.bot.adb.update_civilization(user_id, {
+            "has_port": True,
+            "port_built_at": utcnow().isoformat()})
+        if not ok:
+            await self.bot.aciv.update_resources(
+                user_id, {"gold": PORT_COST_GOLD})
+            return "failed", ("❌ Building the port failed — your "
+                              f"{PORT_COST_GOLD:,} gold was refunded.")
+        self._invalidate(user_id)
+        return "built", (
+            f"⚓ **Port built for {civ.get('name', 'your nation')}!** "
+            f"−{PORT_COST_GOLD:,} gold "
+            f"({gold:,} → {gold - PORT_COST_GOLD:,}). One-time, "
+            "permanent. You can now declare war and attack "
+            "**overseas on ANY country** — no border, no navy ships "
+            "needed — and `.expand` into unclaimed land anywhere. "
+            "Try `.declare <far nation>` then "
+            "`.attack <far nation> 5 naval`.")
+
+    @commands.hybrid_command(name='buildport', aliases=['port'])
+    @app_commands.describe(
+        confirm="Type 'confirm' to build without the button")
+    @_user_locked
+    async def build_port(self, ctx, confirm: str = None):
+        """⚓ Build a port (5,000 gold, one-time): attack overseas anywhere."""
+        from bot.port import PORT_COST_GOLD, has_port, status_line
+        try:
+            user_id = str(ctx.author.id)
+            civ = await self.bot.aciv.get_civilization(user_id)
+            if not civ:
+                await ctx.send("❌ You need to start a civilization "
+                               "first! Use `.start`")
+                return
+            if has_port(civ):
+                _status, msg = await self._build_port(user_id)
+                await ctx.send(msg)
+                return
+            gold = (civ.get("resources") or {}).get("gold", 0)
+            if str(confirm or "").lower() in ("confirm", "yes",
+                                               "build"):
+                _status, msg = await self._build_port(user_id)
+                await ctx.send(msg)
+                return
+            embed = create_embed(
+                "⚓ Build a Port?",
+                "One-time long-term investment: your expedition "
+                "fleet can reach **any country overseas** — declare "
+                "war and attack anywhere, no shared border and no "
+                "navy ships needed. Also `.expand` into unclaimed "
+                "land anywhere. Permanent; built once, never "
+                "charged again.",
+                guilded.Color.blue())
+            embed.add_field(
+                name="Cost",
+                value=(f"🪙 {PORT_COST_GOLD:,} gold "
+                       f"(you have {gold:,} → "
+                       f"{gold - PORT_COST_GOLD:,} after)"),
+                inline=True)
+            embed.add_field(name="Status", value=status_line(civ),
+                            inline=False)
+            if gold < PORT_COST_GOLD:
+                embed.add_field(
+                    name="Not yet",
+                    value=(f"You need {PORT_COST_GOLD - gold:,} "
+                           "more gold — nothing was charged."),
+                    inline=False)
+                await ctx.send(embed=embed)
+                return
+            view = ConfirmView(
+                ctx.author.id, timeout=60,
+                confirm_label=f"Build port — {PORT_COST_GOLD:,} gold",
+                cancel_label="Not yet")
+            view.message = await ctx.send(embed=embed, view=view)
+            await view.wait()
+            if not view.confirmed:
+                await ctx.send("⚓ Port not built — nothing was "
+                               "charged.")
+                return
+            _status, msg = await self._build_port(user_id)
+            await ctx.send(msg)
+        except Exception as e:
+            logger.error(f"Error in buildport: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were "
+                           "charged, check `.status` / `.port`; "
+                           "otherwise just try again.")
 
     @commands.command(name='buildship')
     @app_commands.describe(ship_type="Type of ship", amount="How many")

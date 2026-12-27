@@ -376,6 +376,13 @@ class TerritoryCog(commands.Cog):
             base = max(config.EXPANSION["min_soldier_cost"], area // config.EXPANSION["soldier_per_area_small"])
         return min(base, config.EXPANSION["max_soldier_cost"])
 
+    def _has_port(self, user_id: str) -> bool:
+        try:
+            civ = self.db.get_civilization(str(user_id)) or {}
+        except Exception:
+            civ = {}
+        return bool(civ.get("has_port"))
+
     def _get_navy_and_airforce(self, user_id: str):
         navy = self.db.get_navy(user_id)
         air = self.db.get_airforce(user_id)
@@ -444,7 +451,10 @@ class TerritoryCog(commands.Cog):
         has_navy, has_airforce = self._get_navy_and_airforce(user_id)
         is_overseas = self._is_overseas(user_id, target_subregion)
         if is_overseas:
-            if has_navy:
+            if self._has_port(user_id):
+                reduction = 0.75
+                reason = "⚓ Port expedition (25% off – overseas)"
+            elif has_navy:
                 reduction = 0.75
                 reason = "🛳️ Navy (25% off – overseas)"
             else:
@@ -498,10 +508,14 @@ class TerritoryCog(commands.Cog):
         if _adj.sea_borders(owned, [country]):
             return (f"🚢 **{country}** is overseas — expansion "
                     "across the sea needs a NAVY "
-                    "(`.buildship frigate 1`). Air force never "
+                    "(`.buildship frigate 1`) or a ⚓ port "
+                    "(`.buildport`, 5,000 gold one-time, expand "
+                    "anywhere). Air force never "
                     "substitutes. Nothing was charged.")
         return (f"🗺️ **{country}** doesn't land-border your land — "
-                f"you can only expand into neighbouring provinces."
+                f"you can only expand into neighbouring provinces "
+                f"(or anywhere with a ⚓ port: `.buildport`, "
+                f"5,000 gold one-time)."
                 + (f" Nearest approach: **{route}**"
                    + (f" — start with `.expand {step}`." if step else ".")
                    if route else "")
@@ -687,7 +701,10 @@ class TerritoryCog(commands.Cog):
             await ctx.send(owner_text)
             return
         available = (await asyncio.to_thread(self._get_countries_available, user_id))
-        if country not in available:
+        # A port reaches unclaimed land anywhere overseas (owner
+        # guard above already proved the province is unowned).
+        if country not in available and not (await asyncio.to_thread(
+                self._has_port, user_id)):
             await ctx.send(await asyncio.to_thread(
                 self._no_border_text, user_id, country))
             return
@@ -851,7 +868,10 @@ class TerritoryCog(commands.Cog):
             await ctx.send(owner_text)
             return
         available = (await asyncio.to_thread(self._get_countries_available, user_id))
-        if country not in available:
+        # A port reaches unclaimed land anywhere overseas (owner
+        # guard above already proved the province is unowned).
+        if country not in available and not (await asyncio.to_thread(
+                self._has_port, user_id)):
             await ctx.send(await asyncio.to_thread(
                 self._no_border_text, user_id, country))
             return

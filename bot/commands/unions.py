@@ -386,6 +386,9 @@ class UnionCommands(commands.Cog):
             value=NL.join([f"Land: {land:,} km²",
                            f"Members: {len(members)}"]),
             inline=True)
+        from bot.port import status_line as _port_line
+        embed.add_field(name="⚓ Port", value=_port_line(civ),
+                        inline=False)
         from bot.wonders import WONDERS, owned_ids, status_lines
         wonder_lines = status_lines(civ) or [
             f"🏛️ **Wonders (0/{len(WONDERS)}):** none yet — "
