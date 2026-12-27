@@ -350,16 +350,12 @@ class DiplomacyCommands(commands.Cog):
         # alliance name by longest matching civ name.
         if isinstance(target, str) and alliance_name:
             from bot import bot_countries as _bc
-            words = f"{target} {alliance_name}".split()
-            for cut in range(len(words), 0, -1):  # full = no pact name
-                cand = " ".join(words[:cut])
-                civ = await asyncio.to_thread(
-                    _bc.find_bot_by_name, self.bot.db, cand)
-                if civ and (civ.get("name") or "").lower() \
-                        == cand.lower():
-                    target = cand
-                    alliance_name = " ".join(words[cut:])
-                    break
+            _civ, _rest = await asyncio.to_thread(
+                _bc.match_name_prefix, self.bot.db,
+                f"{target} {alliance_name}")
+            if _civ is not None:
+                target = _civ.get("name")
+                alliance_name = _rest
         if not target:
             await self._respond(
                 ctx, content="🤝 **Alliance Proposal**\n"

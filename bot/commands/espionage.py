@@ -325,17 +325,20 @@ class EspionageCog(commands.Cog):
         app_commands.Choice(name="Steal", value="steal"),
     ])
     async def spy(self, ctx, target=None,
-                  operation: Optional[str] = None):
+                  operation: Optional[str] = None,
+                  *, rest: Optional[str] = None):
         if target is None:
             await ctx.send(embed=self._usage_embed())
             return
         if isinstance(target, str):
-            # Nation name (incl. bot countries): .spy Kingdom of Prussia steal
-            # Multi-word names: operation may be the last word.
-            name = target
-            if operation and normalize_op(operation) is None:
-                name = f"{target} {operation}"
-                operation = None
+            # Nation name (incl. bot countries): .spy Kingdom of
+            # Prussia steal — prefix form splits into
+            # target/operation/rest; recombine everything, then a
+            # trailing operation word is peeled below. (Resolving
+            # "kingdom of" alone used to pick Republic of Genoa.)
+            name = " ".join(x for x in (target, operation, rest)
+                            if x)
+            operation = None
             target_id, civ, error = await self._resolve_civ_name(name)
             if target_id is None and operation is None:
                 head, _, tail = name.rpartition(" ")

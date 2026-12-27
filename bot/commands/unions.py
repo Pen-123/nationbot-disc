@@ -587,6 +587,16 @@ class UnionCommands(commands.Cog):
         if member is None:
             return await ctx.send(
                 "❌ Usage: `.unite @player [new country name]`")
+        if isinstance(member, str) and new_country:
+            # ".unite Kingdom of Prussia New Name": member arrives
+            # as "Kingdom"; recombine by longest nation name.
+            from bot import bot_countries as _bc
+            _civ0, _rest = await asyncio.to_thread(
+                _bc.match_name_prefix, self.db,
+                f"{member} {new_country}")
+            if _civ0 is not None:
+                member = _civ0.get("name")
+                new_country = _rest or None
         if isinstance(member, str):
             from bot import bot_countries as _bc
             _tid, _civ = await asyncio.to_thread(

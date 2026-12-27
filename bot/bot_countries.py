@@ -1684,61 +1684,170 @@ def list_bots(db):
     return bots
 
 
+# Words that describe a polity type, not WHICH nation it is.
+# Matching on these alone caused "kingdom" -> Republic of Genoa
+# (unique prefix of the old alias "kingdom of tamar"), so any
+# command that only passed the first word silently picked Genoa
+# for "Kingdom of Prussia" / "Kingdom of Italy".
+NAME_STOPWORDS = frozenset({
+    "kingdom", "of", "the", "republic", "empire", "emirate",
+    "duchy", "sultanate", "commonwealth", "union", "federation",
+    "confederation", "principality", "grand", "state", "states",
+})
+
+
+def _name_tokens(text):
+    return re.findall(r"[a-z0-9]+", str(text or "").lower())
+
+
+def _distinctive_tokens(text):
+    return [t for t in _name_tokens(text)
+            if t not in NAME_STOPWORDS]
+
+
+def _normalized_name(text):
+    return " ".join(_name_tokens(text))
+
+
 def find_bot_by_name(db, name):
-    """Resolve a bot (or any civ) by nation name: exact, then
-    unique prefix, then unique substring (case-insensitive).
-    'brick' -> Brickistan; ambiguous partials return None."""
-    needle = (name or "").strip().lower()
+    """Resolve a bot (or any civ) by nation name.
+
+    Order: exact full name (absolute) -> exact old-name alias ->
+    distinctive-token match ("prussia", "kingdom of genoa" ->
+    Republic of Genoa) -> unique distinctive prefix/substring.
+    Polity stopwords (kingdom/of/republic/empire/...) never score,
+    so "kingdom" alone is ambiguous and returns None instead of
+    silently picking a nation. Ambiguous partials return None;
+    callers show did_you_mean()."""
+    needle = _normalized_name(name)
     if not needle:
         return None
-    # Old roster names still resolve ("brickistan" -> Kingdom of Prussia),
-    # including unique prefixes of old names ("brick").
-    alias = OLD_NAME_ALIASES.get(needle)
-    if alias is None:
-        hits = [v for k, v in OLD_NAME_ALIASES.items()
-                if k.startswith(needle)]
-        if len(hits) == 1:
-            alias = hits[0]
-    if alias:
-        needle = alias.lower()
-    civs = db.get_all_civilizations() or []
+    civs = [c for c in (db.get_all_civilizations() or [])
+            if c.get("name")]
+    by_exact = {}
     for civ in civs:
-        if (civ.get("name") or "").lower() == needle:
-            return civ
-    prefix = [c for c in civs
-              if (c.get("name") or "").lower().startswith(needle)]
-    if len(prefix) == 1:
-        return prefix[0]
-    matches = [c for c in civs
-               if needle in (c.get("name") or "").lower()]
-    return matches[0] if len(matches) == 1 else None
+        by_exact.setdefault(_normalized_name(civ["name"]), civ)
+    # 1. Exact full name wins absolute, even over aliases.
+    if needle in by_exact:
+        return by_exact[needle]
+    # 2. Exact old-roster alias ("brickistan", "kingdom of tamar").
+    alias = OLD_NAME_ALIASES.get(needle)
+    if alias and _normalized_name(alias) in by_exact:
+        return by_exact[_normalized_name(alias)]
+    query = _distinctive_tokens(name)
+    if not query:
+        return None  # only stopwords: "kingdom", "of", "empire"
+    # Candidates: live civ names + old aliases (mapped to live civ).
+    candidates = [(civ, _distinctive_tokens(civ["name"]))
+                  for civ in civs]
+    for old, new_name in OLD_NAME_ALIASES.items():
+        civ = by_exact.get(_normalized_name(new_name))
+        if civ is not None:
+            candidates.append((civ, _distinctive_tokens(old)))
+
+    def unique(civs_found):
+        seen = {}
+        for civ in civs_found:
+            seen[str(civ.get("user_id") or civ["name"])] = civ
+        return next(iter(seen.values())) if len(seen) == 1 else None
+
+    # 3. Distinctive tokens exactly equal ("prussia",
+    #    "kingdom of genoa" -> [genoa], "polish lithuanian").
+    hit = unique([c for c, toks in candidates if toks == query])
+    if hit is not None:
+        return hit
+    # 4. Every query token is a distinctive token of the name
+    #    ("france" in Napoleonic France, "soviet").
+    hit = unique([c for c, toks in candidates
+                  if set(query) <= set(toks)])
+    if hit is not None:
+        return hit
+    # 5. Unique distinctive-token prefix ("prus", "brick").
+    hit = unique([c for c, toks in candidates
+                  if all(any(t.startswith(q) for t in toks)
+                         for q in query)])
+    if hit is not None:
+        return hit
+    # 6. Unique distinctive substring ("russi" in prussia).
+    return unique([c for c, toks in candidates
+                   if all(any(q in t for t in toks)
+                          for q in query)])
 
 
-def suggest_names(db, name, limit=3):
-    """Did-you-mean nation names for a failed lookup."""
+def match_name_prefix(db, text):
+    """Longest leading word-run of `text` that resolves to a civ,
+    for commands where a multi-word nation name is followed by
+    other args (".ally Kingdom of Prussia Iron Pact",
+    ".tactics Kingdom of Italy sea"). Returns (civ, rest_text)
+    or (None, text). A prefix must consume the nation's whole
+    distinctive name (or an exact alias), so "kingdom iron" and
+    "kingdom of" never match."""
+    words = str(text or "").split()
+    for cut in range(len(words), 0, -1):
+        cand = " ".join(words[:cut])
+        civ = find_bot_by_name(db, cand)
+        if civ is None:
+            continue
+        if (_normalized_name(cand)
+                == _normalized_name(civ.get("name"))
+                or _distinctive_tokens(cand)
+                == _distinctive_tokens(civ.get("name"))
+                or _normalized_name(cand) in OLD_NAME_ALIASES):
+            return civ, " ".join(words[cut:])
+    return None, str(text or "")
+
+
+def suggest_names(db, name, limit=5):
+    """Did-you-mean nation names for a failed lookup, ranked by
+    distinctive-token overlap (stopwords ignored). "kingdom"
+    suggests the kingdoms, never one silent wrong pick."""
     import difflib
-    needle = str(name or "").strip().lower()
+    needle = _normalized_name(name)
     if not needle:
         return []
-    civs = db.get_all_civilizations() or []
-    names = [c.get("name") for c in civs if c.get("name")]
-    # Old roster names suggest their historic replacements.
-    alias_hits = [v for k, v in OLD_NAME_ALIASES.items()
-                  if needle in k or k in needle]
-    close_alias = difflib.get_close_matches(
-        needle, list(OLD_NAME_ALIASES), n=limit, cutoff=0.5)
-    alias_hits.extend(OLD_NAME_ALIASES[k] for k in close_alias)
-    names.extend(alias_hits)
-    close = difflib.get_close_matches(
-        needle, [n.lower() for n in names], n=limit, cutoff=0.5)
-    by_lower = {n.lower(): n for n in names}
-    out = list(dict.fromkeys(alias_hits))
-    out.extend(by_lower[c] for c in close
-               if by_lower[c] not in out)
-    for n in names:
-        if needle in n.lower() and n not in out:
-            out.append(n)
-    return out[:limit]
+    civs = [c for c in (db.get_all_civilizations() or [])
+            if c.get("name")]
+    names = [c["name"] for c in civs]
+    by_exact = {_normalized_name(n): n for n in names}
+    # Old aliases are candidates too (scored on the alias,
+    # displayed as the live name): "Brikistan" -> Prussia.
+    alias_of = {}
+    for old, new_name in OLD_NAME_ALIASES.items():
+        live = by_exact.get(_normalized_name(new_name))
+        if live:
+            alias_of.setdefault(live, []).append(old)
+    query = _distinctive_tokens(name)
+    stop_query = [t for t in _name_tokens(name)
+                  if t in NAME_STOPWORDS]
+
+    def score(candidate):
+        toks = _name_tokens(candidate)
+        distinctive = _distinctive_tokens(candidate)
+        for old in alias_of.get(candidate, []):
+            distinctive += _distinctive_tokens(old)
+        s = 0
+        if _normalized_name(candidate) == needle:
+            s += 100
+        for q in query:
+            if q in distinctive:
+                s += 10
+            elif any(t.startswith(q) for t in distinctive):
+                s += 6
+            elif any(q in t for t in distinctive):
+                s += 3
+            else:
+                s += int(4 * max(
+                    (difflib.SequenceMatcher(None, q, t).ratio()
+                     for t in distinctive), default=0))
+        # Stopword-only query ("kingdom"): list nations whose
+        # name carries that polity word.
+        if not query and stop_query:
+            s += 5 * sum(1 for t in stop_query if t in toks)
+        return s
+
+    ranked = sorted(dict.fromkeys(names),
+                    key=lambda n: (-score(n), n.lower()))
+    return [n for n in ranked if score(n) > 0][:limit]
 
 
 def did_you_mean(db, name):

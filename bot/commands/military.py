@@ -1932,7 +1932,7 @@ class MilitaryCommands(commands.Cog):
     @commands.hybrid_command(name='campaign')
     @app_commands.describe(
         target="Nation/@user whose provinces you are capturing")
-    async def campaign_status(self, ctx, target: str = None):
+    async def campaign_status(self, ctx, *, target: str = None):
         """Province capture meters + direct strategy needed."""
         from bot import province_campaign as pc
         if not target:
@@ -1988,7 +1988,7 @@ class MilitaryCommands(commands.Cog):
     @commands.hybrid_command(name='warfilm')
     @app_commands.describe(
         target="Nation/@user the war film is about")
-    async def war_film(self, ctx, target: str = None):
+    async def war_film(self, ctx, *, target: str = None):
         """Render the whole-war recap video from campaign story."""
         if not target:
             await ctx.send("🎬 Usage: `.warfilm <nation/@user>`")
@@ -2035,7 +2035,23 @@ class MilitaryCommands(commands.Cog):
         if parsed["level"] and not 1 <= parsed["level"] <= 10:
             await ctx.send("❌ Attack level must be between 1 and 10!")
             return
-        # Nation names work too (bot countries): .tactics Kingdom of Prussia
+        # Nation names work too (bot countries): .tactics Kingdom
+        # of Prussia — prefix form splits target="Kingdom",
+        # options="of Prussia ...", so recombine by longest
+        # matching nation name before resolving (resolving the
+        # first word alone used to pick the wrong nation).
+        if isinstance(target, str) and target.strip() and options:
+            from bot import bot_countries as _bc
+            _civ, _rest = await asyncio.to_thread(
+                _bc.match_name_prefix, self.db,
+                f"{target} {options}")
+            if _civ is not None:
+                target = _civ.get("name")
+                options = _rest
+                parsed = parse_tactics_options(options)
+                if parsed["error"]:
+                    await ctx.send(f"❌ {parsed['error']}")
+                    return
         if isinstance(target, str) and target.strip():
             _resolved, _tid = await self._resolve_target(target)
             if _resolved is None:
