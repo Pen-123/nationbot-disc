@@ -646,9 +646,17 @@ class MilitaryCommands(commands.Cog):
             if lucky_crit or decoy_id or glitch_active:
                 self._invalidate(user_id, target_id)
 
-            shares_border = self._do_attackers_border_defender(user_id, target_id)
-            attacker_strength = (await asyncio.to_thread(self._calculate_military_strength, civ))
-            defender_strength = (await asyncio.to_thread(self._calculate_military_strength, target_civ))
+            # Border check hits the DB (territory lookups) — it used to
+            # run sync on the event loop, freezing every guild. Run it
+            # and both strength calcs (each several DB reads)
+            # concurrently instead of back-to-back.
+            (shares_border, attacker_strength,
+             defender_strength) = await asyncio.gather(
+                asyncio.to_thread(self._do_attackers_border_defender,
+                                  user_id, target_id),
+                asyncio.to_thread(self._calculate_military_strength, civ),
+                asyncio.to_thread(self._calculate_military_strength,
+                                  target_civ))
 
             level_multiplier = 0.5 + (level - 1) * (1.5 / 9)
             attacker_strength *= level_multiplier
@@ -953,6 +961,216 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error processing attack defeat: {e}", exc_info=True)
 
     # =================================================================
+    # AI TACTICS — simulated offense preparation
+    # =================================================================
+
+    @commands.command(name='tactics', aliases=['offense', 'planattack'])
+    @app_commands.describe(
+        target="Civilization leader to plan against",
+        level="Land attack level to simulate (1-10, default: AI picks)",
+        mode="'launch' executes the recommended route after planning")
+    async def tactics(self, ctx, target: Optional[guilded.Member] = None,
+                      level: int = 0,
+                      mode: Optional[Literal["launch", "plan"]] = None):
+        """Simulate land/sea/air/combined offenses against a target.
+
+        Not @_user_locked: planning is read-only, and 'launch' calls
+        the attack commands which take the per-user lock themselves
+        (locking here too would deadlock)."""
+        user_id = str(ctx.author.id)
+        if await self._cooldown_blocked(ctx, user_id, 'tactics',
+                                         'running tactics'):
+            return
+        if not target:
+            await ctx.send(
+                "🧠 **AI Tactics**\nUsage: `.tactics @user [level] "
+                "[launch]` — e.g. `.tactics @rival`, `.tactics @rival "
+                "7`, `.tactics @rival 7 launch`\nSimulates land, sea, "
+                "air and combined-arms routes against their actual "
+                "forces, tech and geography. `launch` executes the "
+                "recommended route.")
+            return
+        if level and not 1 <= level <= 10:
+            await ctx.send("❌ Attack level must be between 1 and 10!")
+            return
+        target_id = str(target.id)
+        if target_id == user_id:
+            await ctx.send("❌ Your staff refuses to plan against yourself!")
+            return
+        # Instant feedback first; everything slow happens after.
+        status = await ctx.send("🧠 AI staff preparing offense…")
+        try:
+            civ, target_civ = await asyncio.gather(
+                self.bot.aciv.get_civilization(user_id),
+                self.bot.aciv.get_civilization(target_id))
+            if not civ or not target_civ:
+                await status.edit(content=(
+                    "❌ Both sides need a civilization first! "
+                    "Use `.start`"))
+                return
+            territory_cog = self.bot.get_cog("TerritoryCog")
+
+            def _provinces(uid, civ_dict):
+                if territory_cog is not None:
+                    try:
+                        return territory_cog._get_owned_provinces(uid)
+                    except Exception:
+                        pass
+                return civ_dict.get("owned_territories") or []
+
+            (atk_navy, atk_air, atk_tech, atk_training,
+             def_navy, def_air, def_tech, def_training,
+             atk_provinces, def_provinces, def_border,
+             at_war) = await asyncio.gather(
+                asyncio.to_thread(self._get_navy, user_id),
+                asyncio.to_thread(self._get_airforce, user_id),
+                asyncio.to_thread(self._get_military_tech, user_id),
+                asyncio.to_thread(self._get_training, user_id),
+                asyncio.to_thread(self._get_navy, target_id),
+                asyncio.to_thread(self._get_airforce, target_id),
+                asyncio.to_thread(self._get_military_tech, target_id),
+                asyncio.to_thread(self._get_training, target_id),
+                asyncio.to_thread(_provinces, user_id, civ),
+                asyncio.to_thread(_provinces, target_id, target_civ),
+                asyncio.to_thread(self._get_border_info, target_id),
+                asyncio.to_thread(self._check_war, user_id, target_id))
+
+            from bot.tactics import ai_prompt, plan_offense
+            plan = plan_offense(
+                civ, target_civ, atk_navy=atk_navy, atk_air=atk_air,
+                def_navy=def_navy, def_air=def_air, atk_tech=atk_tech,
+                def_tech=def_tech, atk_training=atk_training,
+                def_training=def_training,
+                attacker_provinces=atk_provinces,
+                defender_provinces=def_provinces,
+                defender_border=def_border,
+                level=level or None, at_war=at_war)
+            self._start_cooldown(user_id, 'tactics', 30)
+
+            # Optional LLM staff note over the computed numbers.
+            # Hard 8s cap: a slow provider never delays the plan.
+            staff_note = None
+            basic_cog = self.bot.get_cog("BasicCommands")
+            if basic_cog is not None:
+                try:
+                    note = await asyncio.wait_for(
+                        basic_cog.generate_ai_response(
+                            [{"role": "system", "content": ai_prompt(
+                                civ.get("name", "Attacker"),
+                                target_civ.get("name", "Defender"),
+                                plan)}]),
+                        timeout=8)
+                    if note and "unavailable" not in note.lower():
+                        staff_note = note.strip()[:600]
+                except Exception:
+                    logger.debug("tactics AI note skipped",
+                                 exc_info=True)
+
+            geo, forces = plan["geography"], plan["forces"]
+            atk_s, def_s = (plan["attacker_strength"],
+                            plan["defender_strength"])
+            embed = create_embed(
+                f"🧠 AI Offense Plan: {civ.get('name')} → "
+                f"{target_civ.get('name')}",
+                f"{plan['verdict']}\n**Best route:** "
+                f"{plan['best_route']['name']} "
+                f"({(plan['best_route']['probability'] or 0):.0%} "
+                f"simulated win chance)",
+                guilded.Color.dark_red())
+            embed.add_field(
+                name="⚖️ Forces (ground/sea/air = total)",
+                value=(f"You: {atk_s['ground']:.0f}/{atk_s['sea']:.0f}/"
+                       f"{atk_s['air']:.0f} = **{atk_s['total']:.0f}** "
+                       f"({forces['atk_soldiers']:,} soldiers, "
+                       f"{forces['ships']} ships, {forces['planes']} "
+                       f"planes, {forces['spies']} spies)\n"
+                       f"Them: {def_s['ground']:.0f}/{def_s['sea']:.0f}/"
+                       f"{def_s['air']:.0f} = **{def_s['total']:.0f}** "
+                       f"({forces['def_soldiers']:,} soldiers, "
+                       f"{forces['def_ships']} ships, "
+                       f"{forces['def_planes']} planes)\n"
+                       f"Tech (ground/naval/air): "
+                       f"{atk_tech.get('ground_tech',1)}/"
+                       f"{atk_tech.get('naval_tech',1)}/"
+                       f"{atk_tech.get('air_tech',1)} vs "
+                       f"{def_tech.get('ground_tech',1)}/"
+                       f"{def_tech.get('naval_tech',1)}/"
+                       f"{def_tech.get('air_tech',1)}"),
+                inline=False)
+            embed.add_field(
+                name="🗺️ Geography & logistics",
+                value=(f"{', '.join(geo['attacker_subregions']) or '?'}"
+                       f" → {', '.join(geo['defender_subregions']) or '?'}"
+                       f" | distance: "
+                       f"{geo['distance_hops'] if geo['distance_hops'] is not None else '?'}"
+                       f" subregion hop(s) | shared border: "
+                       f"{'yes' if geo['shares_border'] else 'NO (defender +50%)'}"
+                       f" | overseas: {'yes' if geo['overseas'] else 'no'}"
+                       f" | at war: {'yes' if at_war else 'NO — .declare first'}"),
+                inline=False)
+            for route in plan["routes"]:
+                prob = (f"{route['probability']:.0%}"
+                        if route["probability"] is not None else "n/a")
+                embed.add_field(
+                    name=f"{route['name']} — {prob}",
+                    value=(f"Expected losses: you {route['own_losses']}, "
+                           f"them {route['enemy_losses']}\n"
+                           f"{route['note']}"),
+                    inline=False)
+            embed.add_field(
+                name=f"🎖️ Formation: {plan['formation']}",
+                value=plan["formation_note"], inline=False)
+            if plan["build_up"]:
+                embed.add_field(name="🔨 Build-up to flip the odds",
+                                value="\n".join("• " + b for b in
+                                                plan["build_up"]),
+                                inline=False)
+            if staff_note:
+                embed.add_field(name="🧠 AI chief of staff",
+                                value=staff_note, inline=False)
+            embed.set_footer(text="Simulated from live forces/tech/"
+                                  "geography. " +
+                                  " ".join(plan["data_gaps"]))
+            await status.edit(content=None, embed=embed)
+
+            if mode == "launch":
+                await ctx.send(
+                    f"🚀 **Launching the attack** — executing "
+                    f"{plan['best_route']['name']} against "
+                    f"**{target_civ.get('name')}**…")
+                best = plan["best_route"]["name"]
+                if "Combined" in best:
+                    if forces["planes"] >= 1:
+                        await self.air_attack.callback(
+                            self, ctx, target)
+                    if forces["ships"] >= 1:
+                        await self.naval_attack.callback(
+                            self, ctx, target)
+                    await self.attack_civilization.callback(
+                        self, ctx, target, plan["level"])
+                elif "Sea" in best:
+                    await self.naval_attack.callback(self, ctx, target)
+                elif "Air" in best:
+                    await self.air_attack.callback(self, ctx, target)
+                else:
+                    await self.attack_civilization.callback(
+                        self, ctx, target, plan["level"])
+            else:
+                await ctx.send(
+                    f"Ready when you are: `.tactics {target.mention} "
+                    f"{plan['level']} launch` executes the best route, "
+                    f"or `.attack {target.mention} {plan['level']}` "
+                    f"for land only.")
+        except Exception as e:
+            logger.error(f"Error in tactics: {e}", exc_info=True)
+            try:
+                await status.edit(
+                    content="❌ Staff planning failed — try again.")
+            except Exception:
+                await ctx.send("❌ Staff planning failed — try again.")
+
+
+    # =================================================================
     # STEALTH / SIEGE / FIND / PEACE
     # =================================================================
 
@@ -996,8 +1214,9 @@ class MilitaryCommands(commands.Cog):
                                              require_war=None):
                 return
 
-            tech = (await asyncio.to_thread(self._get_military_tech, user_id))
-            target_tech = (await asyncio.to_thread(self._get_military_tech, target_id))
+            tech, target_tech = await asyncio.gather(
+                asyncio.to_thread(self._get_military_tech, user_id),
+                asyncio.to_thread(self._get_military_tech, target_id))
             attacker_spy_power = civ['military']['spies'] * tech.get("ground_tech", 1)
             defender_spy_power = target_civ['military']['spies'] * target_tech.get("ground_tech", 1)
 
@@ -2059,8 +2278,9 @@ class MilitaryCommands(commands.Cog):
             await ctx.send("❌ You need to start a civilization first! Use `.start`")
             return
 
-        navy = (await asyncio.to_thread(self._get_navy, user_id))
-        tech = (await asyncio.to_thread(self._get_military_tech, user_id))
+        navy, tech = await asyncio.gather(
+            asyncio.to_thread(self._get_navy, user_id),
+            asyncio.to_thread(self._get_military_tech, user_id))
         naval_tech = tech.get("naval_tech", 1)
 
         embed = create_embed("🚢 Navy Fleet", f"**{civ['name']}**'s naval forces (Naval Tech: {naval_tech})", guilded.Color.blue())
@@ -2090,8 +2310,9 @@ class MilitaryCommands(commands.Cog):
             await ctx.send("❌ You need to start a civilization first! Use `.start`")
             return
 
-        air = (await asyncio.to_thread(self._get_airforce, user_id))
-        tech = (await asyncio.to_thread(self._get_military_tech, user_id))
+        air, tech = await asyncio.gather(
+            asyncio.to_thread(self._get_airforce, user_id),
+            asyncio.to_thread(self._get_military_tech, user_id))
         air_tech = tech.get("air_tech", 1)
 
         embed = create_embed("✈️ Airforce Fleet", f"**{civ['name']}**'s air forces (Air Tech: {air_tech})", guilded.Color.blue())
@@ -2161,8 +2382,9 @@ class MilitaryCommands(commands.Cog):
             their_ships = sum((await asyncio.to_thread(self._get_navy, target_id)).values())
             self._start_cooldown(user_id, 'navalattack', cooldown_seconds)
 
-            attacker_strength = (await asyncio.to_thread(self._get_naval_strength, user_id))
-            defender_strength = (await asyncio.to_thread(self._get_naval_strength, target_id))
+            attacker_strength, defender_strength = await asyncio.gather(
+                asyncio.to_thread(self._get_naval_strength, user_id),
+                asyncio.to_thread(self._get_naval_strength, target_id))
 
             att_roll = random.uniform(0.8, 1.2)
             def_roll = random.uniform(0.8, 1.2)
@@ -2279,8 +2501,10 @@ class MilitaryCommands(commands.Cog):
             their_planes = sum((await asyncio.to_thread(self._get_airforce, target_id)).values())
             self._start_cooldown(user_id, 'airattack', cooldown_seconds)
 
-            attacker_strength = (await asyncio.to_thread(self._get_air_strength, user_id))
-            defender_air_strength = (await asyncio.to_thread(self._get_air_strength, target_id))
+            attacker_strength, defender_air_strength = (
+                await asyncio.gather(
+                    asyncio.to_thread(self._get_air_strength, user_id),
+                    asyncio.to_thread(self._get_air_strength, target_id)))
             ground_defense = target_civ['military']['soldiers'] * 0.1
             defender_strength = defender_air_strength + ground_defense
 

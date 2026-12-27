@@ -343,6 +343,19 @@ class WarBot(commands.Bot):
         except Exception:
             logger.debug("Author identity note failed", exc_info=True)
 
+    async def on_command(self, ctx):
+        # Instant feedback: typing indicator the moment a prefix
+        # command is recognised, instead of silence while DB/AI
+        # work runs. Fire-and-forget so it never delays the command;
+        # slash invocations already show Discord's own pending UI.
+        if getattr(ctx, "interaction", None) is None:
+            async def _typing():
+                try:
+                    await ctx.channel.trigger_typing()
+                except Exception:
+                    pass
+            asyncio.create_task(_typing())
+
     async def on_command_completion(self, ctx):
         self._note_author_identity(getattr(ctx, "author", None))
         # Perf visibility in Render logs: wall time + DB round trips.

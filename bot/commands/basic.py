@@ -2,6 +2,7 @@ import random
 import discord
 import os
 import aiohttp
+import contextlib
 import asyncio
 import logging
 import json
@@ -197,6 +198,7 @@ HELP_CATEGORIES = {
         "find": "Search for wandering soldiers (1min cooldown)",
         "declare": "Declare war on a civilization",
         "attack": "Direct attack (2min cooldown; battle report image)",
+        "tactics": "AI offense simulation: land/sea/air/combined odds, formation, launch (alias: .offense)",
         "siege": "Lay siege to an enemy (5min cooldown)",
         "stealthbattle": "Spy-based stealth attack (3min cooldown)",
         "wars": "Your wars, war score, peace/tribute buttons",
@@ -364,6 +366,7 @@ class BasicCommands(commands.Cog):
         self.conversations = defaultdict(deque)
         self.last_interaction = {}
         self.saved_chats = set()
+        self._ai_session = None  # shared, see _http_session()
 
     # ---- Firestore-based territory helper ----
     def _get_all_owned_provinces(self) -> list:
@@ -738,6 +741,14 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             except Exception:
                 pass
 
+    def _http_session(self):
+        """Shared aiohttp session for AI providers: connection reuse
+        instead of a fresh TCP+TLS handshake on every AI call.
+        Recreated if closed (e.g. after a loop restart)."""
+        if self._ai_session is None or self._ai_session.closed:
+            self._ai_session = aiohttp.ClientSession()
+        return self._ai_session
+
     async def generate_ai_response(self, messages):
         # --- GROQ ---
         if self.groq_key:
@@ -752,7 +763,8 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                 "temperature": 0.7
             }
             try:
-                async with aiohttp.ClientSession() as session:
+                async with contextlib.nullcontext(
+                        self._http_session()) as session:
                     async with session.post(
                         "https://api.groq.com/openai/v1/chat/completions",
                         headers=headers,
@@ -786,7 +798,8 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             }
 
             try:
-                async with aiohttp.ClientSession() as session:
+                async with contextlib.nullcontext(
+                        self._http_session()) as session:
                     async with session.post(
                         "https://openrouter.ai/api/v1/chat/completions",
                         headers=headers, json=payload, timeout=60
@@ -827,7 +840,8 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                 "temperature": 0.7
             }
             try:
-                async with aiohttp.ClientSession() as session:
+                async with contextlib.nullcontext(
+                        self._http_session()) as session:
                     async with session.post(
                         "https://api.openai.com/v1/chat/completions",
                         headers=headers, json=payload, timeout=60
