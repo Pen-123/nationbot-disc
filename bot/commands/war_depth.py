@@ -152,6 +152,7 @@ class WarDepthCog(commands.Cog):
         self.db = bot.db
         self._warpreview_cache = {}
         self._warpreview_cooldowns = {}
+        self._warpreview_render_times = []
 
     # ------------------------------------------------------------- utils
     async def _respond(self, ctx, content=None, embed=None, view=None,
@@ -533,32 +534,86 @@ class WarDepthCog(commands.Cog):
         return None, (f"❌ No war found for **{query}**. "
                       f"`.warpreview` lists every war to pick from.")
 
-    async def _send_warpreview(self, ctx, war):
-        """Render (cached, in thread) + send the animated GIF."""
+    def _estimate_render_seconds(self):
+        times = getattr(self, "_warpreview_render_times", [])
+        if times:
+            return max(2, round(sum(times) / len(times)))
+        return 10  # measured ~9s for 216 frames on shared CPU
+
+    async def _send_warpreview(self, ctx, war=None, demo=False,
+                               force=False, user_id=None):
+        """Render (cached, in thread, progress edits) + send GIF."""
         import hashlib
         import io as _io
         import json as _json
         import time as _time
         from bot import war_preview
-        user_id = str(ctx.author.id)
-        now = _time.monotonic()
-        last = self._warpreview_cooldowns.get(user_id, 0)
-        remaining = int(self.WARPREVIEW_COOLDOWN_SECONDS
-                        - (now - last))
-        if remaining > 0:
-            await self._respond(
-                ctx, content=f"⌛ War previews take a moment to "
-                             f"render — try again in {remaining}s.")
-            return
-        self._warpreview_cooldowns[user_id] = now
-        data = await asyncio.to_thread(
-            war_preview.assemble_preview_data, self.db, war)
+        from bot.views import AuthorOnlyView
+        user_id = str(user_id or ctx.author.id)
+        if demo:
+            data = war_preview.demo_war_data()
+        else:
+            data = await asyncio.to_thread(
+                war_preview.assemble_preview_data, self.db, war)
         cache_key = hashlib.md5(_json.dumps(
             data, sort_keys=True, default=str).encode()).hexdigest()
-        gif = self._warpreview_cache.get(cache_key)
+        gif = None if force else self._warpreview_cache.get(cache_key)
+        cached = gif is not None
+        war_name = data.get("war_name") or "The War"
         if gif is None:
-            gif = await asyncio.to_thread(
-                war_preview.render_war_preview_gif, data)
+            now = _time.monotonic()
+            last = self._warpreview_cooldowns.get(user_id, 0)
+            remaining = int(self.WARPREVIEW_COOLDOWN_SECONDS
+                            - (now - last))
+            if remaining > 0:
+                await self._respond(
+                    ctx, content=f"⌛ War previews take a moment to "
+                                 f"render — try again in "
+                                 f"{remaining}s.")
+                return
+            self._warpreview_cooldowns[user_id] = now
+            estimate = self._estimate_render_seconds()
+            loading = await self._respond(
+                ctx, content=f"🎬 Rendering **{war_name}**… "
+                             f"estimated ~{estimate}s "
+                             f"▱▱▱▱▱▱▱▱▱▱ 0%")
+            progress_state = {"done": 0, "total": war_preview.FRAMES}
+
+            def _progress(done, total):
+                progress_state["done"] = done
+                progress_state["total"] = total
+
+            started = _time.monotonic()
+            render_task = asyncio.ensure_future(asyncio.to_thread(
+                war_preview.render_war_preview_gif, data, _progress))
+            while not render_task.done():
+                try:
+                    await asyncio.wait_for(
+                        asyncio.shield(render_task), timeout=2.0)
+                except asyncio.TimeoutError:
+                    pass
+                if render_task.done() or loading is None:
+                    break
+                done = progress_state["done"]
+                total = max(1, progress_state["total"])
+                pct = int(100 * done / total)
+                filled = int(10 * done / total)
+                bar = "▰" * filled + "▱" * (10 - filled)
+                elapsed = int(_time.monotonic() - started)
+                try:
+                    await loading.edit(
+                        content=f"🎬 Rendering **{war_name}**… "
+                                f"{bar} {pct}% · {elapsed}s elapsed "
+                                f"· estimated ~{estimate}s total")
+                except Exception:
+                    loading = None
+            gif = await render_task
+            elapsed = _time.monotonic() - started
+            times = getattr(self, "_warpreview_render_times", None)
+            if times is None:
+                times = self._warpreview_render_times = []
+            times.append(elapsed)
+            del times[:-8]
             if len(self._warpreview_cache) >= 8:
                 self._warpreview_cache.pop(
                     next(iter(self._warpreview_cache)), None)
@@ -574,32 +629,167 @@ class WarDepthCog(commands.Cog):
             side_labels.append(" + ".join(
                 str(p.get("name") or "Unknown")
                 for p in participants))
-        coalition_bits = []
-        if data.get("battles_log"):
-            kind = (f"🎬 Battle replay — "
-                    f"{len(data['battles_log'])} recorded battle(s)")
+        outcome = war_preview.war_outcome(
+            data, sides,
+            [[s.get("principal") or {}] +
+             list(s.get("members") or []) for s in sides],
+            [sum(int(p.get("soldiers") or 0) for p in
+                 [s.get("principal") or {}] +
+                 list(s.get("members") or [])) for s in sides])
+        if demo:
+            kind = ("🧪 Demo test war — seeded example, not a real "
+                    "war, nothing written to the database")
+        elif outcome["projected"]:
+            kind = ("🎬 Full-arc projection — recorded battles, "
+                    "then projected outcome (war ongoing)")
+        elif outcome["kind"] == "peace":
+            kind = "🎬 Battle replay — full war, ends in peace"
         else:
-            kind = "🎬 Live preview — current state, no recorded " \
-                   "battles yet"
+            kind = (f"🎬 Battle replay — full war, "
+                    f"{len(data.get('battles_log') or [])} "
+                    f"recorded battle(s)")
+        if cached:
+            kind += " · ⚡ Cached"
         caption = (
-            f"⚔️ **{data.get('war_name') or 'The War'}** — "
+            f"⚔️ **{war_name}** — "
             f"{side_labels[0]} vs {side_labels[1]} · score "
             f"**{points[0]}-{points[1]}**"
             + f"\n{kind} · war `{data.get('war_id')}` · "
               f"`.coalition` to join an ally's war")
+        cog = self
+
+        class ResultView(AuthorOnlyView):
+            def __init__(self):
+                super().__init__(int(user_id), timeout=300)
+
+            @discord.ui.button(label="Refresh",
+                               style=discord.ButtonStyle.primary,
+                               emoji="🔄")
+            async def refresh(self, interaction, button):
+                await interaction.response.defer()
+                await cog._send_warpreview(
+                    ctx, war, demo=demo, force=True,
+                    user_id=interaction.user.id)
+
+            @discord.ui.button(label="All wars",
+                               style=discord.ButtonStyle.secondary,
+                               emoji="📋")
+            async def all_wars(self, interaction, button):
+                await interaction.response.defer()
+                await cog._send_war_picker(ctx)
+
+        view = ResultView()
         file = discord.File(_io.BytesIO(gif),
                             filename="warpreview.gif")
-        await self._respond(ctx, content=caption, file=file)
+        view.message = await self._respond(
+            ctx, content=caption, file=file, view=view)
+
+    async def _send_war_picker(self, ctx, edit_message=None):
+        """War selection menu: demo test war pinned + real wars,
+        with a refresh button anyone can use."""
+        from bot import war_preview
+        from bot.views import AuthorOnlyView
+        wars = await asyncio.to_thread(
+            war_preview.list_wars, self.db, 24)
+        labels = await asyncio.to_thread(
+            lambda: [self._war_label(w) for w in wars])
+        embed = discord.Embed(
+            title="🎬 War Preview",
+            description="Pick a war to watch the full arc animated "
+                        "— declaration, battles, decisive sweep, "
+                        "victory. The 🧪 test war shows how it's "
+                        "supposed to look.",
+            color=discord.Color.red())
+        embed.add_field(
+            name="🧪 Test War — The First European War (demo)",
+            value="Concrete Republic + Brickistan vs Napoleonic "
+                  "France · seeded demo, not a real war",
+            inline=False)
+        for war, label in list(zip(wars, labels))[:9]:
+            embed.add_field(
+                name=label,
+                value=f"`.warpreview {war.get('id')}`",
+                inline=False)
+        if not wars:
+            embed.add_field(
+                name="🕊️ No real wars yet",
+                value="Declare one with `.declare @user` — allies "
+                      "can pile in with `.coalition`.",
+                inline=False)
+        cog = self
+        author_id = ctx.author.id
+
+        class WarPickView(AuthorOnlyView):
+            def __init__(self):
+                super().__init__(author_id, timeout=300)
+                options = [discord.SelectOption(
+                    label="🧪 Test War — The First European War "
+                          "(demo)"[:100],
+                    value="demo",
+                    description="Seeded demo: Concrete Republic + "
+                                "Brickistan vs Napoleonic France")]
+                options += [
+                    discord.SelectOption(
+                        label=label[:100], value=str(i),
+                        description=(
+                            "Ongoing" if w.get("result") == "ongoing"
+                            else f"Ended ({w.get('result')})"
+                        )[:100])
+                    for i, (w, label) in enumerate(
+                        zip(wars, labels))]
+                select = discord.ui.Select(
+                    placeholder="Choose a war…", options=options[:25])
+                select.callback = self._on_pick
+                self.add_item(select)
+
+            async def interaction_check(self, interaction):
+                # Anyone may refresh the list; picking is author's.
+                if (interaction.data or {}).get(
+                        "custom_id") == "warpreview_refresh":
+                    return True
+                return await super().interaction_check(interaction)
+
+            async def _on_pick(self, interaction):
+                value = interaction.data["values"][0]
+                await interaction.response.defer()
+                if value == "demo":
+                    await cog._send_warpreview(ctx, demo=True)
+                else:
+                    await cog._send_warpreview(
+                        ctx, wars[int(value)])
+
+            @discord.ui.button(label="Refresh wars",
+                               style=discord.ButtonStyle.secondary,
+                               emoji="🔄",
+                               custom_id="warpreview_refresh")
+            async def refresh(self, interaction, button):
+                await interaction.response.defer()
+                await cog._send_war_picker(
+                    ctx, edit_message=self.message)
+
+        view = WarPickView()
+        if edit_message is not None:
+            try:
+                await edit_message.edit(embed=embed, view=view)
+                view.message = edit_message
+                return view
+            except Exception:
+                pass
+        view.message = await self._respond(
+            ctx, embed=embed, view=view)
+        return view
 
     @commands.hybrid_command(name="warpreview")
     @app_commands.describe(
-        query="War ID, nation name, or @player (empty = pick from "
-              "all wars)")
+        query="War ID, nation name, @player, or 'test' for the "
+              "demo war (empty = pick from all wars)")
     async def warpreview(self, ctx, *, query: Optional[str] = None):
         """Animated GIF preview of any war: flags, map, score."""
-        from bot import war_preview
-        from bot.views import AuthorOnlyView
         if query and query.strip():
+            if query.strip().lower() in ("test", "demo",
+                                         "test war", "demo war"):
+                await self._send_warpreview(ctx, demo=True)
+                return
             war, error = await asyncio.to_thread(
                 self._resolve_war, query)
             if error:
@@ -607,60 +797,14 @@ class WarDepthCog(commands.Cog):
                 return
             if war is None:
                 await self._respond(
-                    ctx, content="🕊️ No wars in the database yet — "
-                                 "declare one with `.declare @user`, "
-                                 "then `.warpreview` will animate it.")
+                    ctx, content="🕊️ No real wars in the database "
+                                 "yet — try `.warpreview test` for "
+                                 "the demo, or declare one with "
+                                 "`.declare @user`.")
                 return
             await self._send_warpreview(ctx, war)
             return
-        wars = await asyncio.to_thread(
-            war_preview.list_wars, self.db, 25)
-        if not wars:
-            await self._respond(
-                ctx, content="🕊️ No wars in the database yet — "
-                             "declare one with `.declare @user`, "
-                             "then `.warpreview` will animate it. "
-                             "Allies can pile in with `.coalition`.")
-            return
-        labels = await asyncio.to_thread(
-            lambda: [self._war_label(w) for w in wars])
-        embed = discord.Embed(
-            title="🎬 War Preview",
-            description="Pick a war to watch it animated — flags, "
-                        "territory, battle flashes and score.",
-            color=discord.Color.red())
-        for war, label in list(zip(wars, labels))[:10]:
-            embed.add_field(
-                name=label,
-                value=f"`.warpreview {war.get('id')}`",
-                inline=False)
-        cog = self
-
-        class WarPickView(AuthorOnlyView):
-            def __init__(self):
-                super().__init__(ctx.author.id, timeout=180)
-                select = discord.ui.Select(
-                    placeholder="Choose a war…",
-                    options=[
-                        discord.SelectOption(
-                            label=label[:100], value=str(i),
-                            description=(
-                                "Ongoing" if w.get("result")
-                                == "ongoing"
-                                else f"Ended ({w.get('result')})"
-                            )[:100])
-                        for i, (w, label) in enumerate(
-                            zip(wars, labels))])
-                select.callback = self._on_pick
-                self.add_item(select)
-
-            async def _on_pick(self, interaction):
-                war = wars[int(interaction.data["values"][0])]
-                await interaction.response.defer()
-                await cog._send_warpreview(ctx, war)
-
-        view = WarPickView()
-        view.message = await self._respond(ctx, embed=embed, view=view)
+        await self._send_war_picker(ctx)
 
     @commands.hybrid_command(name="warname")
     @app_commands.describe(

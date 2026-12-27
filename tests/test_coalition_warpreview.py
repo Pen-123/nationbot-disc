@@ -363,8 +363,8 @@ def test_warpreview_gif_valid_frames_size():
     assert gif[:6] in (b"GIF89a", b"GIF87a")
     assert len(gif) < 8 * 1024 * 1024
     img = Image.open(io.BytesIO(gif))
-    assert img.height == 720 and 540 <= img.width <= 684
-    assert img.n_frames >= 100
+    assert img.height == 720 and 520 <= img.width <= 640
+    assert img.n_frames >= 200  # ~12s full war arc at 18fps
     # Frames actually change (animation, not a static image).
     img.seek(2)
     early = img.convert("RGB").tobytes()
@@ -382,8 +382,8 @@ def test_warpreview_fallbacks_no_flag_no_territory_no_log():
         side["members"] = []
     gif = war_preview.render_war_preview_gif(data)
     img = Image.open(io.BytesIO(gif))
-    assert img.height == 720 and 540 <= img.width <= 684
-    assert img.n_frames >= 24
+    assert img.height == 720 and 520 <= img.width <= 640
+    assert img.n_frames >= 200
 
 
 def test_warpreview_command_picker_direct_and_cooldown():
@@ -411,12 +411,13 @@ def test_warpreview_command_picker_direct_and_cooldown():
         await select.callback(interaction)
         sent = ctx.sent[-1]
         assert sent.get("file") is not None
-        assert "Battle replay" in sent["content"]
+        assert "projected outcome" in sent["content"]
         assert "coalition" in sent["content"]
-        # Cooldown blocks an immediate second render.
+        # Immediate second view is served from cache instantly.
         ctx2 = FakeCtx(alice)
         await cog.warpreview.callback(cog, ctx2, query="w1")
-        assert "try again in" in _last(ctx2)
+        assert "Cached" in _last(ctx2)
+        assert ctx2.sent[-1].get("file") is not None
         # Direct by nation name for a fresh user.
         ctx3 = FakeCtx(Member(555, "eve"))
         await cog.warpreview.callback(cog, ctx3, query="Testland")
@@ -429,16 +430,86 @@ def test_warpreview_command_picker_direct_and_cooldown():
     _run(scenario())
 
 
-def test_warpreview_no_wars():
+def test_warpreview_no_wars_picker_has_test_war():
     client, db, bot = _world(war=False)
     cog = WarDepthCog(bot)
 
     async def scenario():
         ctx = FakeCtx(Member(111, "alice"))
         await cog.warpreview.callback(cog, ctx)
-        assert "No wars in the database yet" in _last(ctx)
+        embed = ctx.sent[-1]["embed"]
+        assert any("Test War" in f.name for f in embed.fields)
+        assert any("No real wars yet" in f.name
+                   for f in embed.fields)
+        view = ctx.sent[-1]["view"]
+        select = next(c for c in view.children
+                      if isinstance(c, discord.ui.Select))
+        assert select.options[0].value == "demo"
+        assert "Test War" in select.options[0].label
+        # Refresh button present and usable by anyone.
+        refresh = next(c for c in view.children
+                       if getattr(c, "custom_id", None)
+                       == "warpreview_refresh")
+        other = FakeInteraction(
+            Member(999, "mallory"),
+            data={"custom_id": "warpreview_refresh"})
+        assert await view.interaction_check(other) is True
+        await refresh.callback(other)
+        assert ctx.sent[-1]["message"].edits  # picker re-listed
 
     _run(scenario())
+
+
+def test_warpreview_demo_loading_progress_and_refresh(monkeypatch):
+    client, db, bot = _world(war=False)
+    cog = WarDepthCog(bot)
+    calls = {"renders": 0, "progress": 0}
+
+    def fake_render(data, progress=None):
+        calls["renders"] += 1
+        assert data["war_id"] == "demo"
+        if progress:
+            progress(0, 216)
+            progress(108, 216)
+            progress(216, 216)
+            calls["progress"] += 1
+        return b"GIF89a-demo"
+
+    monkeypatch.setattr(war_preview, "render_war_preview_gif",
+                        fake_render)
+    before = {k: dict(v) for k, v in client.data.items()}
+
+    async def scenario():
+        ctx = FakeCtx(Member(111, "alice"))
+        await cog.warpreview.callback(cog, ctx, query="test")
+        loading = ctx.sent[0]
+        assert "Rendering" in loading["content"]
+        assert "estimated ~" in loading["content"]
+        sent = ctx.sent[-1]
+        assert sent.get("file") is not None
+        assert "Demo test war" in sent["content"]
+        assert calls["renders"] == 1 and calls["progress"] == 1
+        # Result view: Refresh bypasses cache (cooldown cleared
+        # here to simulate waiting), All wars returns to picker.
+        view = sent["view"]
+        labels = [c.label for c in view.children]
+        assert "Refresh" in labels and "All wars" in labels
+        cog._warpreview_cooldowns.clear()
+        refresh = next(c for c in view.children
+                       if c.label == "Refresh")
+        interaction = FakeInteraction(Member(111, "alice"))
+        await refresh.callback(interaction)
+        assert calls["renders"] == 2
+        assert "Demo test war" in ctx.sent[-1]["content"]
+        # Cached path is instant and does not re-render.
+        ctx2 = FakeCtx(Member(222, "bob"))
+        await cog.warpreview.callback(cog, ctx2, query="demo")
+        assert calls["renders"] == 2
+        assert "Cached" in _last(ctx2)
+
+    _run(scenario())
+    # Demo war wrote nothing to the database.
+    assert {k: dict(v) for k, v in client.data.items()} == before
 
 
 def test_wars_shows_coalition_for_member():
@@ -540,3 +611,39 @@ def test_declare_war_stores_name_and_warname_rename():
         assert client.data["wars"][war_id]["war_name_auto"] is False
 
     _run(scenario())
+
+
+def test_war_outcome_resolution():
+    data = _preview_data()
+    sides = data["sides"]
+    parts = [[s["principal"]] + s["members"] for s in sides]
+    soldiers = [5100, 3100]
+    # Ongoing -> projection to current score leader.
+    out = war_preview.war_outcome(data, sides, parts, soldiers)
+    assert out == {"kind": "projected", "winner": 0,
+                   "projected": True}
+    # Finished attacker/defender/peace results.
+    for result, kind, winner in [
+            ("attacker", "victory", 0), ("defender", "victory", 1),
+            ("peace", "peace", None), ("white_peace", "peace", None)]:
+        out = war_preview.war_outcome(
+            _preview_data(result=result), sides, parts, soldiers)
+        assert out["kind"] == kind and out["winner"] == winner
+        assert out["projected"] is False
+    # Unknown finished result falls back to score leader.
+    out = war_preview.war_outcome(
+        _preview_data(result="ended"), sides, parts, soldiers)
+    assert out["kind"] == "victory" and out["winner"] == 0
+    # Tied score projects by army strength.
+    tied = _preview_data()
+    tied["sides"][0]["points"] = tied["sides"][1]["points"] = 5
+    out = war_preview.war_outcome(tied, tied["sides"], parts,
+                                  [100, 900])
+    assert out["winner"] == 1 and out["projected"] is True
+
+
+def test_warpreview_peace_ending_renders():
+    gif = war_preview.render_war_preview_gif(_preview_data(
+        result="peace", ended_at="2026-12-25T00:00:00+00:00"))
+    img = Image.open(io.BytesIO(gif))
+    assert img.n_frames >= 200 and len(gif) < 8 * 1024 * 1024
