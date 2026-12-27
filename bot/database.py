@@ -11,7 +11,8 @@ from firebase_admin import credentials, firestore
 
 from bot import config
 from bot.cache import TTLCache
-from bot.quota import QuotaExceededError, shared_breaker
+from bot.quota import QuotaCircuitBreaker, QuotaExceededError, shared_breaker
+from bot.turso_shim import backend_from_env, make_client_from_env
 from bot.utils import iso_utc, parse_iso_utc, utcnow
 
 logger = logging.getLogger(__name__)
@@ -106,11 +107,26 @@ class Database:
         # Quota circuit breaker: shared process-wide by default so the
         # bot and dashboard Database instances trip the same switch;
         # tests inject a fresh one with a fake clock.
-        self.breaker = breaker if breaker is not None else shared_breaker
+        self.backend = backend_from_env() if client is None else "injected"
+        if breaker is not None:
+            self.breaker = breaker
+        elif self.backend in ("turso", "sqlite"):
+            # Quota breaker is Firestore-specific: on Turso/SQLite it
+            # must never pause loops/commands, so give this Database a
+            # disabled (inert) breaker instead of the shared one.
+            self.breaker = QuotaCircuitBreaker(enabled=False)
+        else:
+            self.breaker = shared_breaker
         self.db_path = db_path  # kept for compatibility (exportdb etc.)
         if client is not None:
             # Injected client (tests / fakes): skip Firebase init entirely.
             self.client = client
+        elif backend_from_env() in ("turso", "sqlite"):
+            # DATABASE_BACKEND=turso|sqlite: Firestore-API shim over
+            # Turso/libSQL or a local SQLite file; skip Firebase init.
+            # _run_transaction already prefers client.run_transaction.
+            self.client = make_client_from_env()
+            logger.info(f"Database backend: {backend_from_env()} (Firestore shim)")
         else:
             if not _init_firebase():
                 raise RuntimeError("Firebase initialisation failed. Check credentials.")
