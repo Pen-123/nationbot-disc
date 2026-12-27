@@ -2002,9 +2002,13 @@ class Database:
         if not civ:
             return {}
 
-        # Get all provinces
-        all_provinces = set(self.get_all_territories(max_stale_age=3600).keys())
-        total_provinces = len(all_provinces) if all_provinces else 1
+        # Total provinces is the STATIC world size.  The territories
+        # collection only contains CLAIMED provinces, so counting it
+        # made a fresh world "1 province total" and the first player to
+        # claim land (Cyprus, 1/1) instantly "won" Conquest victory +
+        # the 5,000-gold Victorious achievement.
+        from bot.regions import ALL_PROVINCES
+        total_provinces = len(ALL_PROVINCES)
         # civ already fetched above; get_player_territories would
         # re-read the same doc.
         owned = set(civ.get("owned_territories") or [])
@@ -2058,7 +2062,8 @@ class Database:
                 "target_policies": config.VICTORY["industrial_policies"],
             },
             "conquest": {
-                "completed": len(owned) == total_provinces,
+                "completed": total_provinces > 0
+                and len(owned) >= total_provinces,
                 "owned": len(owned),
                 "total": total_provinces,
             },
@@ -2108,6 +2113,32 @@ class Database:
             results["united_nations"] = True
 
         return results if results else None
+
+    def revoke_false_victory(self, user_id: str) -> bool:
+        """Clear a victory_achieved flag that cannot be real.
+
+        The pre-fix conquest bug flagged brand-new civs as winners.
+        Only revokes when NO victory condition is met AND the civ is
+        nowhere near any of them (tiny territory + modest gold), so a
+        legitimate winner whose stats later dipped keeps the flag.
+        Does not touch achievements/gold already granted.
+        """
+        civ = self.get_civilization(user_id)
+        if not civ or not civ.get("victory_achieved"):
+            return False
+        if self.check_victory(user_id):
+            return False
+        owned = len(civ.get("owned_territories") or [])
+        gold = (civ.get("resources") or {}).get("gold", 0) or 0
+        if owned >= config.VICTORY["domination_min_territories"]:
+            return False
+        if gold >= config.VICTORY["economic_gold"] // 100:
+            return False
+        self.update_civilization(user_id, {"victory_achieved": False})
+        logger.warning(
+            "Revoked false victory_achieved for %s (owned=%s gold=%s)",
+            user_id, owned, gold)
+        return True
 
     # -------------------- TRANSACTIONAL TRADE --------------------
     def execute_trade(self, trade_id, proposer_id, target_id,

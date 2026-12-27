@@ -245,10 +245,10 @@ def test_victory_progress_single_alliance_query(db, fake_client):
     progress = db.get_victory_progress("1")
     assert progress["diplomatic"]["alliances"] == 1
     assert progress["diplomatic"]["score"] == 2
-    # civ doc + territories stream + ONE alliances stream
-    # (was: civ doc x2 + territories + alliances x2)
+    # civ doc + ONE alliances stream (territories stream removed:
+    # world size is the static province list, not claimed provinces)
     assert fake_client.doc_reads == 1
-    assert fake_client.reads == 2
+    assert fake_client.reads == 1
 
 
 # ---------------------------------------------------------------- cache correctness

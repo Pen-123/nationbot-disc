@@ -94,6 +94,15 @@ class WarBot(commands.Bot):
         # Per-server Rust/Python engine toggle (/rust, /py; admins).
         self.engine_router = EngineRouter(self)
 
+        @self.before_invoke
+        async def _perf_before(ctx):
+            import time as _time
+            ctx._perf_started = _time.monotonic()
+            client = getattr(self.db, "client", None)
+            ctx._perf_trips = (client.stats().get("trips", 0)
+                               if client is not None
+                               and hasattr(client, "stats") else 0)
+
     async def _auto_sync_commands(self):
         do_sync = os.getenv("AUTO_SYNC_COMMANDS", "false").lower() in {"1", "true", "yes", "on"}
         if not do_sync:
@@ -336,6 +345,23 @@ class WarBot(commands.Bot):
 
     async def on_command_completion(self, ctx):
         self._note_author_identity(getattr(ctx, "author", None))
+        # Perf visibility in Render logs: wall time + DB round trips.
+        try:
+            import time as _time
+            started = getattr(ctx, "_perf_started", None)
+            if started is not None and ctx.command is not None:
+                stats = {}
+                client = getattr(self.db, "client", None)
+                if client is not None and hasattr(client, "stats"):
+                    stats = client.stats()
+                trips = stats.get("trips", 0) - getattr(
+                    ctx, "_perf_trips", stats.get("trips", 0))
+                logger.info(
+                    "cmd .%s took %dms db_trips=%d",
+                    ctx.command.qualified_name,
+                    int((_time.monotonic() - started) * 1000), trips)
+        except Exception:
+            logger.debug("cmd timing log failed", exc_info=True)
 
     async def on_app_command_completion(self, interaction, command):
         self._note_author_identity(getattr(interaction, "user", None))
@@ -379,7 +405,7 @@ class WarBot(commands.Bot):
                 import time
                 user_id = str(message.author.id)
                 now = time.monotonic()
-                if now - self._last_victory_check.get(user_id, 0.0) >= 60.0:
+                if now - self._last_victory_check.get(user_id, 0.0) >= 180.0:
                     self._last_victory_check[user_id] = now
                     await self.check_victory(user_id, message)
             except Exception as e:
@@ -479,6 +505,9 @@ class WarBot(commands.Bot):
             return
 
         if civ.get("victory_achieved", False):
+            # Self-heal the pre-fix false-conquest flag (fresh civs
+            # flagged as winners); no-op for real winners.
+            await self.adb.revoke_false_victory(user_id)
             return
 
         result = await self.adb.check_victory(user_id)

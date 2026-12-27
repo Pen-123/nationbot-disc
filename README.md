@@ -40,6 +40,7 @@ Environment variables (see `.env.example`):
 | `DATABASE_PATH` | no (`warbot.db`) | Legacy local path kept for compatibility |
 | `MAP_CACHE_TTL` | no (300) | Seconds to cache the dashboard map PNG |
 | `BULK_CACHE_TTL` | no (120) | Seconds to cache bulk civ/territory reads (writes invalidate) |
+- `NATIONBOT_DOC_CACHE` — in-process DB doc cache for the Turso/SQLite shim (`1` default on, `0` off).
 | `STATS_CACHE_TTL` | no (300) | Seconds to cache dashboard stats |
 | `HOME_CACHE_TTL` | no (120) | Seconds to cache the dashboard homepage bundle |
 | `MAP_POLYGONS_PATH` | no | Override path for `data/map_polygons.json` |

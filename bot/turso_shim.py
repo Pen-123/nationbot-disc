@@ -9,10 +9,12 @@ that slice on top of a single SQL table::
               PRIMARY KEY (collection, id))
 
 ``data`` is the document encoded as JSON.  Subcollections are encoded in
-the collection path, e.g. ``civilizations/{uid}/cooldowns``.  Queries scan
-one collection and filter/sort in Python, which is fine at NationBot's
-scale (hundreds of documents per collection, and the bulk-read cache sits
-in front of the hot paths).
+the collection path, e.g. ``civilizations/{uid}/cooldowns``.  Queries scan one collection and filter/sort in Python, which is fine
+at NationBot's scale.  A write-through in-process doc/scan cache sits
+in front (single-instance deployment; TTL backstop), transactions are
+buffered and flushed as BEGIN + one batched pipeline, and the Turso
+transport reuses one keepalive HTTP session — a warm command costs
+0-2 HTTP round trips instead of one fresh-TLS request per statement.
 
 Two transports share one SQL execution core:
 
@@ -361,19 +363,23 @@ class _SqliteTransport:
             except sqlite3.Error:
                 logger.warning("Could not enable WAL for %s", self.path)
 
+    trips = 0  # statement count (local: no HTTP, kept for stats parity)
+
     def execute(self, sql, params=(), session=None):
+        self.trips += 1
         cursor = self._conn.execute(sql, tuple(params))
         return [tuple(row) for row in cursor.fetchall()]
 
-    def begin(self):
+    def execute_txn(self, statements):
+        """Run [(sql, params), ...] atomically (BEGIN IMMEDIATE..COMMIT)."""
         self.execute("BEGIN IMMEDIATE")
-        return True  # session marker; the connection itself is the session
-
-    def commit(self, session):
+        try:
+            for sql, params in statements:
+                self.execute(sql, params)
+        except BaseException:
+            self.execute("ROLLBACK")
+            raise
         self.execute("COMMIT")
-
-    def rollback(self, session):
-        self.execute("ROLLBACK")
 
     def close(self):
         self._conn.close()
@@ -436,16 +442,34 @@ class _TursoTransport:
     COMMIT / ROLLBACK act on one server-side connection.
     """
 
-    def __init__(self, url, token=None, transport=None, timeout=30.0):
+    def __init__(self, url, token=None, transport=None, timeout=15.0):
         self.base_url = _normalize_turso_base(url)
         self._token = token
+        self._injected = transport is not None
         self._transport = transport or self._requests_transport
         self._timeout = timeout
+        self._http = None  # lazy requests.Session (keepalive pool)
+        self.trips = 0     # HTTP pipeline round trips (perf stats)
 
     def _requests_transport(self, method, url, headers, payload):
-        import requests  # lazy: sqlite-only installs need not have it
-        return requests.request(method, url, headers=headers, json=payload,
-                                timeout=self._timeout)
+        # One pooled Session for the process: requests.request() opened a
+        # fresh TCP+TLS connection per statement, which on Render->Turso
+        # cost more than the query itself.  Connect-only retries are safe
+        # (request never reached the server); read retries are not.
+        if self._http is None:
+            import requests  # lazy: sqlite-only installs need not have it
+            from requests.adapters import HTTPAdapter
+            from requests.packages.urllib3.util.retry import Retry
+            session = requests.Session()
+            adapter = HTTPAdapter(
+                pool_connections=4, pool_maxsize=8,
+                max_retries=Retry(total=2, connect=2, read=0,
+                                  backoff_factor=0.2))
+            session.mount("https://", adapter)
+            session.mount("http://", adapter)
+            self._http = session
+        return self._http.request(method, url, headers=headers,
+                                  json=payload, timeout=self._timeout)
 
     def _pipeline(self, requests_list, session=None):
         base = (session or {}).get("base_url") or self.base_url
@@ -454,6 +478,7 @@ class _TursoTransport:
             headers["Authorization"] = f"Bearer {self._token}"
         payload = {"baton": (session or {}).get("baton"),
                    "requests": requests_list}
+        self.trips += 1
         response = self._transport(
             "POST", base + "/v2/pipeline", headers, payload)
         if hasattr(response, "raise_for_status"):
@@ -485,31 +510,114 @@ class _TursoTransport:
         return [tuple(_hrana_value(cell) for cell in row)
                 for row in result.get("rows", [])]
 
-    def begin(self):
+    def execute_txn(self, statements):
+        """Run [(sql, params), ...] atomically in 2 HTTP trips total:
+        BEGIN IMMEDIATE (keeps the baton session), then every statement
+        + COMMIT + close in ONE pipeline request.  Previously each
+        statement, COMMIT and close was its own request (5+ trips for a
+        single doc update)."""
         session = {"baton": None, "base_url": None}
         self.execute("BEGIN IMMEDIATE", session=session)
-        return session
-
-    def commit(self, session):
+        requests_list = []
+        for sql, params in statements:
+            stmt = {"sql": sql}
+            if params:
+                stmt["args"] = [_hrana_arg(p) for p in params]
+            requests_list.append({"type": "execute", "stmt": stmt})
+        requests_list.append(
+            {"type": "execute", "stmt": {"sql": "COMMIT"}})
+        requests_list.append({"type": "close"})
         try:
-            self.execute("COMMIT", session=session)
-        finally:
-            self._close(session)
-
-    def rollback(self, session):
-        try:
-            self.execute("ROLLBACK", session=session)
-        finally:
-            self._close(session)
-
-    def _close(self, session):
-        try:
-            self._pipeline([{"type": "close"}], session)
-        except Exception:
-            logger.debug("Turso session close failed", exc_info=True)
+            self._pipeline(requests_list, session)
+        except BaseException:
+            try:  # best effort: don't leave the session in a txn
+                self._pipeline(
+                    [{"type": "execute", "stmt": {"sql": "ROLLBACK"}},
+                     {"type": "close"}], session)
+            except Exception:
+                logger.debug("Turso rollback failed", exc_info=True)
+            raise
 
     def close(self):
-        pass  # stateless HTTP; sessions close themselves
+        if self._http is not None:
+            self._http.close()
+            self._http = None
+
+
+# ────────────────────────────────────────────────────────────────
+# DOC/SCAN CACHE (write-through, single-instance)
+# ────────────────────────────────────────────────────────────────
+# Render runs ONE bot instance (+ dashboard thread, possibly its own
+# Database/client in the same process), so an in-process cache shared by
+# clients pointing at the same database is coherent: every write through
+# any of them updates/invalidates it.  TTLs only bound staleness from a
+# hypothetical external writer.  NATIONBOT_DOC_CACHE=0 disables.
+
+_DOC_TTL = 30.0
+_NEG_TTL = 10.0
+_SCAN_TTL = 20.0
+
+
+class _DocCache:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._docs = {}   # (collection, id) -> (ts, data|None)
+        self._scans = {}  # collection -> (ts, [(id, data)])
+
+    def get_doc(self, collection, doc_id):
+        """(hit, data) — data None means known-missing."""
+        with self._lock:
+            entry = self._docs.get((collection, doc_id))
+            if entry is None:
+                return False, None
+            ts, data = entry
+            ttl = _DOC_TTL if data is not None else _NEG_TTL
+            if time.monotonic() - ts >= ttl:
+                return False, None
+            return True, copy.deepcopy(data)
+
+    def put_doc(self, collection, doc_id, data):
+        with self._lock:
+            self._docs[(collection, doc_id)] = (
+                time.monotonic(), copy.deepcopy(data))
+            self._scans.pop(collection, None)
+
+    def get_scan(self, collection):
+        with self._lock:
+            entry = self._scans.get(collection)
+            if entry is None or time.monotonic() - entry[0] >= _SCAN_TTL:
+                return None
+            return [(i, copy.deepcopy(d)) for i, d in entry[1]]
+
+    def put_scan(self, collection, docs):
+        with self._lock:
+            self._scans[collection] = (
+                time.monotonic(),
+                [(i, copy.deepcopy(d)) for i, d in docs])
+            for doc_id, data in docs:
+                self._docs[(collection, doc_id)] = (
+                    time.monotonic(), copy.deepcopy(data))
+
+    def clear(self):
+        with self._lock:
+            self._docs.clear()
+            self._scans.clear()
+
+
+_SHARED_CACHES = {}
+_SHARED_CACHES_LOCK = threading.Lock()
+
+
+def _cache_for(key):
+    if os.getenv("NATIONBOT_DOC_CACHE") == "0":
+        return None
+    if key is None:
+        return _DocCache()  # private cache (tests / :memory:)
+    with _SHARED_CACHES_LOCK:
+        cache = _SHARED_CACHES.get(key)
+        if cache is None:
+            cache = _SHARED_CACHES[key] = _DocCache()
+        return cache
 
 
 # ────────────────────────────────────────────────────────────────
@@ -521,19 +629,30 @@ class _BaseClient:
 
     Thread-safety: one re-entrant lock per client serializes every
     operation, and ``run_transaction`` holds it for the whole callback,
-    so the dashboard thread and bot threads can never interleave a
-    read-modify-write.  (Cross-process safety comes from the database
-    itself: BEGIN IMMEDIATE + WAL/busy_timeout, or Turso's writer lock.)
+    so bot/dashboard threads can never interleave a read-modify-write.
+
+    Transactions/batches are BUFFERED: reads resolve from the pending
+    overlay, then the doc cache, then one fetch; writes accumulate and
+    flush as BEGIN + one batched pipeline (2 HTTP trips on Turso,
+    however many docs).  A single-doc update is one upsert statement.
+    Atomicity vs other processes still comes from BEGIN IMMEDIATE at
+    flush; the read-modify-write window is safe in-process because the
+    client lock is held throughout.
     """
 
-    def __init__(self, transport):
+    def __init__(self, transport, cache_key=None):
         self._transport = transport
         self._lock = threading.RLock()
         self._local = threading.local()
         self._schema_ready = False
+        self._cache = _cache_for(cache_key)
         # Counters mirroring the test fake (stream reads, doc writes).
         self.reads = 0
         self.writes = 0
+
+    def stats(self):
+        return {"trips": getattr(self._transport, "trips", 0),
+                "reads": self.reads, "writes": self.writes}
 
     # -- plumbing ---------------------------------------------------
     def _ensure_schema(self):
@@ -544,125 +663,171 @@ class _BaseClient:
     def _active_txn(self):
         return getattr(self._local, "txn", None)
 
-    def _session(self):
-        txn = self._active_txn()
-        if txn is not None:
-            return txn._session
-        return getattr(self._local, "atomic_session", None)
+    def _pending(self):
+        """Buffered writes {(collection, id): data|None} or None."""
+        return getattr(self._local, "pending", None)
 
-    def _begin(self):
-        # BEGIN IMMEDIATE can still lose a cross-process race; retry
-        # briefly on lock contention instead of failing the operation.
-        delay = 0.05
-        for attempt in range(6):
-            try:
-                return self._transport.begin()
-            except Exception as exc:
-                msg = str(exc).lower()
-                if attempt == 5 or ("lock" not in msg and "busy" not in msg):
-                    raise
-                time.sleep(delay)
-                delay *= 2
-
-    def _atomic(self, fn):
-        """Run ``fn(session)`` in a transaction unless already in one."""
-        with self._lock:
-            self._ensure_schema()
-            session = self._session()
-            if session is not None:
-                # Inside run_transaction / a batch / another atomic op on
-                # this thread: join it instead of nesting BEGIN.
-                return fn(session)
-            session = self._begin()
-            self._local.atomic_session = session
-            try:
-                result = fn(session)
-            except BaseException:
-                self._local.atomic_session = None
-                try:
-                    self._transport.rollback(session)
-                except Exception:
-                    logger.warning("Rollback failed", exc_info=True)
-                raise
-            self._local.atomic_session = None
-            self._transport.commit(session)
-            return result
-
-    def _read_doc(self, collection, doc_id, session):
+    def _read_doc(self, collection, doc_id):
+        pending = self._pending()
+        if pending is not None and (collection, doc_id) in pending:
+            return copy.deepcopy(pending[(collection, doc_id)])
+        if self._cache is not None:
+            hit, data = self._cache.get_doc(collection, doc_id)
+            if hit:
+                return data
         rows = self._transport.execute(
             "SELECT data FROM documents WHERE collection = ? AND id = ?",
-            (collection, doc_id), session=session)
-        return _decode_doc(rows[0][0]) if rows else None
+            (collection, doc_id))
+        data = _decode_doc(rows[0][0]) if rows else None
+        if self._cache is not None:
+            self._cache.put_doc(collection, doc_id, data)
+        return data
 
-    def _write_doc(self, collection, doc_id, data, session):
-        self._transport.execute(
-            _UPSERT, (collection, doc_id, _encode_doc(data)), session=session)
+    def _write_doc(self, collection, doc_id, data):
         self.writes += 1
+        pending = self._pending()
+        if pending is not None:
+            pending[(collection, doc_id)] = copy.deepcopy(data)
+            return
+        self._transport.execute(
+            _UPSERT, (collection, doc_id, _encode_doc(data)))
+        if self._cache is not None:
+            self._cache.put_doc(collection, doc_id, data)
 
-    def _delete_doc(self, collection, doc_id, session):
+    def _delete_doc(self, collection, doc_id):
+        self.writes += 1
+        pending = self._pending()
+        if pending is not None:
+            pending[(collection, doc_id)] = None
+            return
         self._transport.execute(
             "DELETE FROM documents WHERE collection = ? AND id = ?",
-            (collection, doc_id), session=session)
-        self.writes += 1
+            (collection, doc_id))
+        if self._cache is not None:
+            self._cache.put_doc(collection, doc_id, None)
 
-    def _scan(self, collection, session):
+    def _scan(self, collection):
+        pending = self._pending()
+        touched = pending is not None and any(
+            c == collection for c, _ in pending)
+        if not touched and self._cache is not None:
+            cached = self._cache.get_scan(collection)
+            if cached is not None:
+                return cached
         rows = self._transport.execute(
             "SELECT id, data FROM documents WHERE collection = ? ORDER BY id",
-            (collection,), session=session)
-        return [(row[0], _decode_doc(row[1])) for row in rows]
+            (collection,))
+        docs = [(row[0], _decode_doc(row[1])) for row in rows]
+        if touched:
+            by_id = dict(docs)
+            for (c, doc_id), data in pending.items():
+                if c != collection:
+                    continue
+                if data is None:
+                    by_id.pop(doc_id, None)
+                else:
+                    by_id[doc_id] = copy.deepcopy(data)
+            return sorted(by_id.items())
+        if self._cache is not None:
+            self._cache.put_scan(collection, docs)
+        return docs
 
-    # -- document operations (session=None => one-shot / autocommit) --
+    def _flush_pending(self, pending):
+        """Persist buffered writes atomically; update cache on success."""
+        if not pending:
+            return
+        statements = []
+        for (collection, doc_id), data in pending.items():
+            if data is None:
+                statements.append((
+                    "DELETE FROM documents WHERE collection = ? AND id = ?",
+                    (collection, doc_id)))
+            else:
+                statements.append((
+                    _UPSERT, (collection, doc_id, _encode_doc(data))))
+        if len(statements) == 1:
+            self._transport.execute(*statements[0])
+        else:
+            # BEGIN can lose a cross-process race; retry briefly.
+            delay = 0.05
+            for attempt in range(6):
+                try:
+                    self._transport.execute_txn(statements)
+                    break
+                except Exception as exc:
+                    msg = str(exc).lower()
+                    if attempt == 5 or ("lock" not in msg
+                                        and "busy" not in msg):
+                        raise
+                    time.sleep(delay)
+                    delay *= 2
+        if self._cache is not None:
+            for (collection, doc_id), data in pending.items():
+                self._cache.put_doc(collection, doc_id, data)
+
+    def _buffered(self, fn):
+        """Run fn() with writes buffered, flush atomically at the end.
+        Joins an enclosing buffer (transaction/batch) on this thread."""
+        with self._lock:
+            self._ensure_schema()
+            if self._pending() is not None:
+                return fn()
+            pending = {}
+            self._local.pending = pending
+            try:
+                result = fn()
+            except BaseException:
+                self._local.pending = None
+                raise
+            self._local.pending = None
+            self._flush_pending(pending)
+            return result
+
+    # -- document operations -----------------------------------------
     def _get(self, ref):
         with self._lock:
             self._ensure_schema()
-            data = self._read_doc(ref.collection_name, ref.id, self._session())
+            data = self._read_doc(ref.collection_name, ref.id)
         return DocumentSnapshot(ref, data)
 
     def _set(self, ref, data, merge=False):
         if not isinstance(data, dict):
             raise TypeError("Document data must be a dict")
-        if not merge and not _contains_sentinel(data):
-            # Single upsert statement: atomic without a transaction.
-            with self._lock:
-                self._ensure_schema()
+        with self._lock:
+            self._ensure_schema()
+            if not merge and not _contains_sentinel(data):
                 self._write_doc(ref.collection_name, ref.id,
-                                copy.deepcopy(data), self._session())
-            return
-
-        def apply(session):
-            existing = self._read_doc(ref.collection_name, ref.id, session)
+                                copy.deepcopy(data))
+                return
+            existing = self._read_doc(ref.collection_name, ref.id)
             if merge:
                 new = _merge_into(copy.deepcopy(existing) or {}, data)
             else:
                 new = _resolve_against(data, existing)
-            self._write_doc(ref.collection_name, ref.id, new, session)
-
-        self._atomic(apply)
+            self._write_doc(ref.collection_name, ref.id, new)
 
     def _update(self, ref, data):
         if not isinstance(data, dict) or not data:
             raise ValueError("update() requires a non-empty dict")
-
-        def apply(session):
-            existing = self._read_doc(ref.collection_name, ref.id, session)
+        with self._lock:
+            self._ensure_schema()
+            existing = self._read_doc(ref.collection_name, ref.id)
             if existing is None:
                 raise DocumentNotFound(
                     f"No document to update: {ref.collection_name}/{ref.id}")
             self._write_doc(ref.collection_name, ref.id,
-                            _apply_update(existing, data), session)
-
-        self._atomic(apply)
+                            _apply_update(existing, data))
 
     def _delete(self, ref):
         with self._lock:
             self._ensure_schema()
-            self._delete_doc(ref.collection_name, ref.id, self._session())
+            self._delete_doc(ref.collection_name, ref.id)
 
     def _stream(self, query):
         with self._lock:
             self._ensure_schema()
             self.reads += 1
-            docs = self._scan(query.collection_name, self._session())
+            docs = self._scan(query.collection_name)
         for field, op, value in query._filters:
             docs = [(i, d) for i, d in docs
                     if _matches(_field_value(d, field), op, value)]
@@ -692,19 +857,17 @@ class _BaseClient:
         return WriteBatch(self)
 
     def transaction(self):
-        """Manual transaction: BEGINs lazily on first use; call
-        ``commit()``/``rollback()`` (or use as a context manager).
+        """Manual buffered transaction: writes flush atomically on
+        ``commit()`` (or context-manager exit); ``rollback()`` discards.
         Prefer :meth:`run_transaction`, which ``Database`` uses."""
         return Transaction(self)
 
     def run_transaction(self, fn):
-        """Run ``fn(txn)`` atomically; roll back if it raises.
+        """Run ``fn(txn)`` atomically; discard writes if it raises.
 
         Reads via ``ref.get(transaction=txn)`` (or plain ``ref.get()`` on
         the same thread) see the transaction's own writes.  Nested
-        ``run_transaction`` on the same thread raises ``RuntimeError`` --
-        audited callers never nest, and silently joining would break the
-        inner callback's rollback expectations.
+        ``run_transaction`` on the same thread raises ``RuntimeError``.
         """
         with self._lock:
             if self._active_txn() is not None:
@@ -738,7 +901,12 @@ class SqliteFirestoreClient(_BaseClient):
     """Firestore shim on a local SQLite file (or ``:memory:``)."""
 
     def __init__(self, path=":memory:"):
-        super().__init__(_SqliteTransport(path))
+        # Shared cache only for real files (bot+dashboard same process);
+        # :memory: databases are per-client by definition.
+        key = None
+        if str(path) != ":memory:" and not str(path).startswith("file:"):
+            key = ("sqlite", os.path.abspath(str(path)))
+        super().__init__(_SqliteTransport(path), cache_key=key)
         self.path = str(path)
 
 
@@ -751,8 +919,13 @@ class TursoFirestoreClient(_BaseClient):
     ``.raise_for_status()``.  Defaults to ``requests``.
     """
 
-    def __init__(self, url, token=None, transport=None, timeout=30.0):
-        super().__init__(_TursoTransport(url, token, transport, timeout))
+    def __init__(self, url, token=None, transport=None, timeout=15.0):
+        transport_obj = _TursoTransport(url, token, transport, timeout)
+        # Injected transports (tests) get a private cache; the real
+        # transport shares one per database URL across bot/dashboard.
+        key = None if transport is not None else (
+            "turso", transport_obj.base_url)
+        super().__init__(transport_obj, cache_key=key)
         self.url = self._transport.base_url
 
 
@@ -904,7 +1077,8 @@ class CollectionReference(Query):
 # ────────────────────────────────────────────────────────────────
 
 class WriteBatch:
-    """Queued writes applied atomically on ``commit()``."""
+    """Queued writes applied atomically on ``commit()`` (buffered:
+    computed against cache/pending, flushed in one batched pipeline)."""
 
     def __init__(self, client):
         self._client = client
@@ -933,53 +1107,53 @@ class WriteBatch:
         ops, self._ops = self._ops, []
         if not ops:
             return
-        # _atomic joins an enclosing transaction on this thread, else
-        # wraps the whole batch in BEGIN IMMEDIATE … COMMIT.
-        def apply(_session):
+        # _buffered joins an enclosing transaction on this thread, else
+        # flushes the whole batch atomically.  A failing op (e.g. update
+        # of a missing doc) raises before anything is written.
+        def apply():
             for op in ops:
                 op()
-        self._client._atomic(apply)
+        self._client._buffered(apply)
 
 
 class Transaction:
-    """One atomic unit.  Writes go to the database immediately inside
-    BEGIN IMMEDIATE, so reads see this transaction's own writes and an
-    exception rolls everything back."""
+    """Buffered atomic unit: writes accumulate in the client's pending
+    overlay (reads see them) and flush on commit; rollback discards.
+    ``run_transaction`` holds the client lock for the whole callback, so
+    read-modify-write cannot interleave in-process."""
 
     def __init__(self, client):
         self._client = client
-        self._session = None
+        self._pending = None
         self._done = False
 
     def _begin(self):
-        if self._session is None and not self._done:
-            self._session = self._client._begin()
+        if self._pending is None and not self._done:
+            self._pending = {}
+            self._client._local.pending = self._pending
 
     def _commit(self):
-        if self._session is not None:
-            session, self._session = self._session, None
+        if self._pending is not None:
+            pending, self._pending = self._pending, None
             self._done = True
-            self._client._transport.commit(session)
+            if self._client._pending() is pending:
+                self._client._local.pending = None
+            self._client._flush_pending(pending)
 
     def _rollback_quietly(self):
-        if self._session is not None:
-            session, self._session = self._session, None
+        if self._pending is not None:
+            pending, self._pending = self._pending, None
             self._done = True
-            try:
-                self._client._transport.rollback(session)
-            except Exception:
-                logger.warning("Transaction rollback failed", exc_info=True)
+            if self._client._pending() is pending:
+                self._client._local.pending = None
 
     def _ensure_active(self, ref=None):
         if self._done:
             raise RuntimeError("Transaction already committed/rolled back")
         if ref is not None and ref._client is not self._client:
             raise ValueError("Document reference belongs to another client")
-        # Manual transactions (client.transaction()) begin lazily and
-        # register as this thread's active txn so plain ref operations
-        # and _atomic join them instead of opening a second BEGIN.
         with self._client._lock:
-            if self._session is None:
+            if self._pending is None:
                 self._client._ensure_schema()
                 self._begin()
                 if self._client._active_txn() is None:
@@ -988,8 +1162,7 @@ class Transaction:
     def get(self, ref):
         self._ensure_active(ref)
         with self._client._lock:
-            data = self._client._read_doc(
-                ref.collection_name, ref.id, self._session)
+            data = self._client._read_doc(ref.collection_name, ref.id)
         return DocumentSnapshot(ref, data)
 
     def set(self, ref, data, merge=False):

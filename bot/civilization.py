@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 class CivilizationManager:
-    CIV_CACHE_TTL = 5.0  # seconds
+    CIV_CACHE_TTL = 15.0  # seconds (writes invalidate instantly)
 
     def __init__(self, db: Database):
         self.db = db
