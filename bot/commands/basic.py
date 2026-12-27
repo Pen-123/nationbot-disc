@@ -200,7 +200,7 @@ HELP_CATEGORIES = {
         "siege": "Lay siege to an enemy (5min cooldown)",
         "stealthbattle": "Spy-based stealth attack (3min cooldown)",
         "wars": "Your wars, war score, peace/tribute buttons",
-        "warpreview": "Animated GIF of any war (picker + test war): .warpreview [war name|war id|nation|@player|test]",
+        "warpreview": "Animated GIF of any war incl. civil wars: .warpreview [name|id|nation|@player|test|civiltest]",
         "warname": "Rename your active war (principals/admins)",
         "lastbattle": "Battle report image of your last battle",
         "peace": "Offer plain peace (buttons/DM; terms via .wars/.peacedraft)",

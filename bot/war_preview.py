@@ -913,6 +913,38 @@ def render_war_preview_gif(data, progress=None):
     else:
         sweep_overlays, sweep_edges, eff_at, sweep_steps = [], [], \
             (lambda fx, fy: 1.0), 0
+    # Civil-war outbreak: rebel tint spreads from the rebel heartland
+    # outward over the opening frames (government colour covers rebel
+    # land, retreating from the deepest rebel provinces first).
+    outbreak_covers = []
+    if data.get("civil"):
+        small = (width // 2, HEIGHT // 2)
+        rebel_small = scene["side_masks"][1].resize(
+            small, Image.NEAREST)
+        rp = rebel_small.load()
+        depth = scene["dist"][0]  # distance to government land
+        max_depth = 1.0
+        for y in range(small[1]):
+            for x in range(small[0]):
+                if rp[x, y]:
+                    max_depth = max(max_depth, depth[y][x])
+        gov_color = _participant_color(participants[0][0], 0)
+        for step in range(9):
+            frac = step / 8
+            alpha_small = Image.new("L", small, 0)
+            ap = alpha_small.load()
+            threshold = (1.0 - frac) * max_depth
+            for y in range(small[1]):
+                for x in range(small[0]):
+                    if rp[x, y] and depth[y][x] < threshold:
+                        ap[x, y] = 235
+            cover = Image.new("RGBA", (width, HEIGHT),
+                              gov_color + (255,))
+            cover.putalpha(alpha_small.resize(
+                (width, HEIGHT), Image.BICUBIC).filter(
+                ImageFilter.GaussianBlur(2)))
+            outbreak_covers.append(cover)
+
     # Marker flow targets: winner pours into loser land, loser
     # retreats deep and thins as the fluid front passes it.
     for marker in markers:
@@ -992,7 +1024,19 @@ def render_war_preview_gif(data, progress=None):
     side_labels = [" + ".join(str(p.get("name") or "Unknown")
                               for p in participants[i])
                    for i in (0, 1)]
-    if outcome["kind"] == "peace":
+    if data.get("civil") and winner is not None:
+        nation = data.get("nation_name") or names[0]
+        if winner == 0:
+            headline = "REUNIFIED" + ("?" if outcome["projected"]
+                                      else "")
+            subline = f"{nation} is whole again"
+        else:
+            headline = f"{names[1]} WIN" + (
+                "?" if outcome["projected"] else "")
+            subline = f"{names[1]} is born"
+        if outcome["projected"]:
+            subline += " (projected, war ongoing)"
+    elif outcome["kind"] == "peace":
         headline = "PEACE"
         subline = f"{data.get('war_name') or 'The War'} ends in peace"
     elif outcome["projected"]:
@@ -1106,6 +1150,10 @@ def render_war_preview_gif(data, progress=None):
         elif outcome["kind"] == "peace" and sweep_t > 0:
             momentum = _lerp(momentum, 0.0, _ease(sweep_t))
         img = static.copy()
+        if outbreak_covers and t < 0.16:
+            k = min(8, int(round((t / 0.16) * 8)))
+            if k < 8:
+                img.alpha_composite(outbreak_covers[k])
 
         # Fluid sweep: crossfade precomputed SDF steps.
         if sweep_overlays and advance > 0:
@@ -1175,6 +1223,8 @@ def render_war_preview_gif(data, progress=None):
             y += math.cos(frame_no * 0.27 + marker["phase"]) * \
                 marker["wander"] * 0.7
             alpha = 1.0
+            if data.get("civil") and side_index == 1 and t < 0.16:
+                alpha = min(1.0, t / 0.16 + 0.15)
             if winner is not None and side_index == loser:
                 # Pocket collapse: markers vanish as front passes.
                 alpha = max(0.0, min(
@@ -1260,7 +1310,19 @@ def render_war_preview_gif(data, progress=None):
         draw = ImageDraw.Draw(img, "RGBA")
 
         # Phase label + footer score bar.
-        if t < 0.06:
+        if data.get("civil"):
+            if t < 0.16:
+                phase_label = "Outbreak - the nation splits"
+            elif t < 0.44:
+                phase_label = "Battles"
+            elif t < 0.80:
+                phase_label = "Decisive offensive"
+            elif t < 0.86:
+                phase_label = ("Reunification" if winner == 0
+                               else "The old order falls")
+            else:
+                phase_label = ""
+        elif t < 0.06:
             phase_label = "Declaration"
         elif t < 0.44:
             phase_label = "Battles"
@@ -1330,8 +1392,95 @@ def render_war_preview_gif(data, progress=None):
 
 # ---- data assembly (sync; call via asyncio.to_thread) -----------------
 
+def _rebel_flag_b64(gov_flag_b64):
+    """Rebel flag variant: the government flag drowned in crimson
+    with a black diagonal, or crimson/black bands if none."""
+    img = None
+    if gov_flag_b64:
+        try:
+            img = Image.open(BytesIO(base64.b64decode(
+                gov_flag_b64))).convert("RGB").resize((180, 120))
+            img = Image.blend(
+                img, Image.new("RGB", (180, 120), (160, 30, 35)),
+                0.55)
+        except Exception:
+            img = None
+    if img is None:
+        img = Image.new("RGB", (180, 120), (160, 30, 35))
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([0, 80, 180, 120], fill=(25, 25, 30))
+        draw.ellipse([65, 25, 115, 75], fill=(245, 197, 66),
+                     outline=(255, 255, 255), width=4)
+    draw = ImageDraw.Draw(img)
+    draw.line([(0, 120), (180, 0)], fill=(15, 15, 20), width=16)
+    buf = BytesIO()
+    img.save(buf, "PNG")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def _assemble_civil_preview_data(db, war):
+    """Renderer input for a civil war: government (attacker) vs
+    rebel faction (defender), provinces = the initial split so the
+    full arc animates even after reunification/secession."""
+    from bot import civil_war as cw_mod
+    civil = war.get("civil") or {}
+    uid = str(war.get("attacker_id"))
+    civ = db.get_civilization(uid) or {}
+    nation = civil.get("nation_name") or civ.get("name") or "Unknown"
+    rebel = civil.get("rebel_name") or cw_mod.rebel_name(nation)
+    gov_provinces = (civil.get("initial_loyalist_territories")
+                     or civil.get("loyalist_territories") or [])
+    rebel_provinces = (civil.get("initial_rebel_territories")
+                       or civil.get("rebel_territories") or [])
+    log = list(war.get("battles_log") or [])
+    gov_wins = int(civil.get("player_wins") or 0) or sum(
+        1 for b in log if b.get("outcome") == "attacker")
+    rebel_wins = int(civil.get("rebel_wins") or 0) or sum(
+        1 for b in log if b.get("outcome") == "defender")
+    try:
+        from bot import war_names
+        war_name = war_names.war_display_name(db, war)
+    except Exception:
+        war_name = war.get("war_name")
+    return {
+        "war_id": str(war.get("id")),
+        "war_name": war_name,
+        "result": war.get("result"),
+        "declared_at": war.get("declared_at"),
+        "ended_at": war.get("ended_at"),
+        "battles": len(log) or gov_wins + rebel_wins,
+        "battles_log": log,
+        "civil": True,
+        "nation_name": nation,
+        "sides": [
+            {"points": gov_wins, "losses_inflicted": 0,
+             "principal": {
+                 "id": uid, "name": nation,
+                 "username": civ.get("discord_username"),
+                 "color": civ.get("map_color"),
+                 "flag_image_b64": civ.get("flag_image_b64"),
+                 "soldiers": int((civ.get("military") or {})
+                                 .get("soldiers") or 0),
+                 "provinces": list(gov_provinces)},
+             "members": []},
+            {"points": rebel_wins, "losses_inflicted": 0,
+             "principal": {
+                 "id": cw_mod.rebel_id(uid), "name": rebel,
+                 "color": civil.get("rebel_color")
+                 or cw_mod.rebel_color(civ.get("map_color")),
+                 "flag_image_b64": _rebel_flag_b64(
+                     civ.get("flag_image_b64")),
+                 "soldiers": int(civil.get("rebel_strength") or 0),
+                 "provinces": list(rebel_provinces)},
+             "members": []}],
+    }
+
+
 def assemble_preview_data(db, war):
     """Build renderer input for one war doc (with id)."""
+    from bot import civil_war as _cw_mod
+    if _cw_mod.is_civil_war(war):
+        return _assemble_civil_preview_data(db, war)
     from bot import coalition as coal
     from bot import war_score
     coalitions = coal.active_coalitions(db, war.get("id")) \
@@ -1398,7 +1547,14 @@ def assemble_preview_data(db, war):
 
 
 def list_wars(db, limit=25):
-    """All wars for the picker: ongoing first, then recent finished."""
+    """All wars for the picker: ongoing first, then recent finished.
+    Civil wars included (mirrored into wars; active ones started
+    before mirroring are backfilled here)."""
+    try:
+        from bot import civil_war as _cw_mod
+        _cw_mod.ensure_civil_mirrors(db)
+    except Exception:
+        logger.exception("civil mirror backfill in list_wars failed")
     wars = []
     try:
         for doc in db.client.collection("wars").stream():
@@ -1484,5 +1640,61 @@ def demo_war_data():
                       (237, 41, 57)]),
                  "soldiers": 8300,
                  "provinces": ["France", "Spain", "Portugal"]},
+             "members": []}],
+    }
+
+
+def demo_civil_war_data():
+    """Seeded demo civil war for the picker (never written to the
+    DB): Concrete Republic splits, government reunifies it."""
+    gov_flag = _demo_flag(
+        [(90, 90, 95), (150, 150, 155), (60, 60, 65)],
+        (245, 197, 66))
+    return {
+        "war_id": "demo-civil", "result": "attacker",
+        "war_name": "The Concrete Civil War",
+        "declared_at": "2026-12-05T00:00:00+00:00",
+        "ended_at": "2026-12-24T00:00:00+00:00", "battles": 7,
+        "civil": True, "nation_name": "Concrete Republic",
+        "battles_log": [
+            {"attacker_id": "demo-gov",
+             "defender_id": "rebels:demo-gov",
+             "outcome": "defender"},
+            {"attacker_id": "demo-gov",
+             "defender_id": "rebels:demo-gov",
+             "outcome": "defender"},
+            {"attacker_id": "demo-gov",
+             "defender_id": "rebels:demo-gov",
+             "outcome": "attacker"},
+            {"attacker_id": "demo-gov",
+             "defender_id": "rebels:demo-gov",
+             "outcome": "attacker"},
+            {"attacker_id": "demo-gov",
+             "defender_id": "rebels:demo-gov",
+             "outcome": "defender"},
+            {"attacker_id": "demo-gov",
+             "defender_id": "rebels:demo-gov",
+             "outcome": "attacker"},
+            {"attacker_id": "demo-gov",
+             "defender_id": "rebels:demo-gov",
+             "outcome": "attacker"}],
+        "sides": [
+            {"points": 34, "losses_inflicted": 41200,
+             "principal": {
+                 "id": "demo-gov", "name": "Concrete Republic",
+                 "color": "#7b2ff7",
+                 "flag_image_b64": gov_flag,
+                 "soldiers": 68500,
+                 "provinces": ["Germany", "Belgium", "Denmark"]},
+             "members": []},
+            {"points": 21, "losses_inflicted": 28700,
+             "principal": {
+                 "id": "rebels:demo-gov",
+                 "name": "Free Concrete Rebels",
+                 "color": "#c0392b",
+                 "flag_image_b64": _rebel_flag_b64(gov_flag),
+                 "soldiers": 6400,
+                 "provinces": ["Poland", "Czechia",
+                               "Netherlands"]},
              "members": []}],
     }

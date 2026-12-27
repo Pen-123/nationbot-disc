@@ -223,6 +223,20 @@ def _participant_count(db, war, coalitions=None):
 def _name_fields(db, war, prior_wars, name_cache, provinces_by_owner,
                  coalitions=None):
     attacker_id = str(war.get("attacker_id"))
+    if war.get("war_type") == "civil" or war.get("type") == "civil" \
+            or str(war.get("defender_id") or "").startswith(
+                "rebels:"):
+        from bot.civil_war import civil_war_name
+        nation = (war.get("civil") or {}).get("nation_name") \
+            or _civ_name(db, attacker_id, name_cache)
+        prior = sum(1 for w in prior_wars
+                    if (w.get("war_type") == "civil"
+                        or str(w.get("defender_id") or "")
+                        .startswith("rebels:"))
+                    and str(w.get("attacker_id")) == attacker_id)
+        return {"war_name": civil_war_name(nation, prior),
+                "war_name_kind": "civil", "war_region": None,
+                "war_name_auto": True}
     defender_id = str(war.get("defender_id"))
     provinces = (provinces_by_owner.get(attacker_id, [])
                  + provinces_by_owner.get(defender_id, []))
@@ -300,6 +314,8 @@ def maybe_upgrade_for_coalition(db, war_id):
                None)
     if not war or not war.get("war_name_auto", True):
         return (war or {}).get("war_name")
+    if war.get("war_name_kind") == "civil":
+        return war.get("war_name")
     if war.get("war_name_kind") == "regional":
         return war.get("war_name")
     prior = [w for w in wars if str(w.get("id")) != str(war_id)]

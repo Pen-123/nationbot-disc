@@ -289,6 +289,9 @@ def joinable_wars(db, user_id, civ=None):
     coalitions = active_coalitions(db)
     out = []
     for war in _ongoing_wars(db):
+        if war.get("war_type") == "civil" or \
+                str(war.get("defender_id") or "").startswith("rebels:"):
+            continue  # nobody piles into a civil war
         sides = war_sides(war, coalitions)
         participants = [uid for side in sides.values() for uid in side]
         if user_id in participants:
@@ -332,6 +335,9 @@ def join_coalition(db, user_id, war_id, principal_id):
             return {"status": "error", "reason": "war_over"}
         war = war_doc.to_dict() or {}
         war["id"] = str(war_id)
+        if war.get("war_type") == "civil" or str(
+                war.get("defender_id") or "").startswith("rebels:"):
+            return {"status": "error", "reason": "civil_war"}
         principals = {str(war.get("attacker_id")),
                       str(war.get("defender_id"))}
         if principal_id not in principals:

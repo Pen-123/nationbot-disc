@@ -1768,6 +1768,8 @@ class DiplomacyCommands(commands.Cog):
                 "war_over": "❌ That war just ended — nothing to join.",
                 "already_in": "❌ You're already in this war.",
                 "already_principal": "❌ That's your own war already.",
+                "civil_war": ("🏴 That's a civil war — outsiders "
+                              "can't pile in."),
                 "rejoin_cooldown": (
                     f"⌛ You left this coalition recently — you can "
                     f"rejoin {coal.REJOIN_COOLDOWN_HOURS}h after "

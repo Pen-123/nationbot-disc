@@ -1557,6 +1557,12 @@ class Database:
                 if resolve_names:
                     for side in ("attacker", "defender"):
                         uid = data.get(f"{side}_id", "")
+                        if side == "defender" and str(uid).startswith(
+                                "rebels:"):
+                            data[f"{side}_name"] = (
+                                (data.get("civil") or {})
+                                .get("rebel_name") or "Rebels")
+                            continue
                         if uid not in name_cache:
                             civ = self.get_civilization(uid)
                             name_cache[uid] = civ["name"] if civ else "Unknown"

@@ -248,6 +248,17 @@ class CivilizationManager:
                 "rebel_wins": 0,
             }
 
+            # Mirror into the wars collection (picker/.wars/naming);
+            # best-effort, never blocks the mechanic.
+            try:
+                from bot import civil_war as _cw_mirror
+                war_id = _cw_mirror.start_mirror(
+                    self.db, user_id, civ, cw_state)
+                if war_id:
+                    cw_state["war_id"] = war_id
+            except Exception:
+                logger.exception("civil war mirror hook failed")
+
             self.db.update_civilization(user_id, {
                 "civil_war": cw_state,
                 "last_civil_war_at": iso_utc(),
@@ -328,6 +339,13 @@ class CivilizationManager:
 
                 self.db.update_civilization(user_id, {"civil_war": cw})
                 self._invalidate_civ(user_id)
+                try:
+                    from bot import civil_war as _cw_mirror
+                    _cw_mirror.update_mirror(
+                        self.db, user_id, civ, cw,
+                        battle_outcome="attacker")
+                except Exception:
+                    logger.exception("civil war mirror hook failed")
 
                 # Restore territory ownership in Firestore
                 self.db.conquer_territory(user_id, None, target)
@@ -371,6 +389,13 @@ class CivilizationManager:
 
                 self.db.update_civilization(user_id, {"civil_war": cw})
                 self._invalidate_civ(user_id)
+                try:
+                    from bot import civil_war as _cw_mirror
+                    _cw_mirror.update_mirror(
+                        self.db, user_id, civ, cw,
+                        battle_outcome="defender")
+                except Exception:
+                    logger.exception("civil war mirror hook failed")
                 self.update_military(user_id, {"soldiers": -losses})
                 self.update_population(user_id, {"happiness": -5})
 
@@ -417,6 +442,12 @@ class CivilizationManager:
                 self.update_population(user_id, {"happiness": -25})
                 msg = "The rebellion succeeded. Rebel territories are lost."
 
+            try:
+                from bot import civil_war as _cw_mirror
+                _cw_mirror.end_mirror(self.db, user_id, civ, cw,
+                                      victory)
+            except Exception:
+                logger.exception("civil war mirror hook failed")
             self.db.update_civilization(user_id, {"civil_war": None})
             self._invalidate_civ(user_id)
 

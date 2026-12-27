@@ -94,7 +94,8 @@ class WarsView(AuthorOnlyView):
                 ])
             select.callback = self._on_select
             self.add_item(select)
-        if not wars:
+        if not wars or all(w.get("civil") for w in wars):
+            # No peace offers to rebels — civil wars end by .reclaim.
             self.remove_item(self.offer_button)
             self.remove_item(self.tribute_button)
             self.remove_item(self.white_button)
@@ -113,8 +114,14 @@ class WarsView(AuthorOnlyView):
                 "🕊️ You already sent an offer from this menu — run "
                 "`.wars` again for a fresh one.", ephemeral=True)
             return
-        self.offer_sent = True
         war = self.wars[self.selected]
+        if war.get("civil"):
+            await interaction.response.send_message(
+                "🏴 No negotiating with rebels — reclaim your "
+                "territories with `.reclaim` (status: `.civilwar`).",
+                ephemeral=True)
+            return
+        self.offer_sent = True
         await self.cog.send_peace_offer(
             interaction, war, kind, self.amount_override)
 
@@ -193,8 +200,38 @@ class WarDepthCog(commands.Cog):
                            if my_principal == str(war.get("attacker_id"))
                            else str(war.get("attacker_id")))
             sides = coal.war_sides(war, coalitions)
-            opponent_civ = self.db.get_civilization(opponent_id) or {}
+            from bot import civil_war as _cw_mod
+            is_civil = _cw_mod.is_civil_war(war)
+            opponent_civ = {} if is_civil else \
+                self.db.get_civilization(opponent_id) or {}
             my_civ = self.db.get_civilization(user_id) or {}
+            if is_civil:
+                civil = war.get("civil") or {}
+                gov_wins = int(civil.get("player_wins") or 0)
+                rebel_wins = int(civil.get("rebel_wins") or 0)
+                rows.append({
+                    "war": war, "civil": True,
+                    "opponent_id": opponent_id,
+                    "opponent_name": civil.get("rebel_name")
+                    or _cw_mod.rebel_name(
+                        civil.get("nation_name")
+                        or my_civ.get("name")),
+                    "opponent_username": None,
+                    "my_name": my_civ.get("name") or "Unknown",
+                    "score": {"battles": gov_wins + rebel_wins},
+                    "score_text": f"{gov_wins}–{rebel_wins}",
+                    "lead": gov_wins - rebel_wins,
+                    "suggested_tribute": 0,
+                    "suggested_goodwill": 0,
+                    "is_principal": True,
+                    "my_side_size": 1, "opp_side_size": 1,
+                    "coalition_members": [],
+                    "rebel_territories":
+                        civil.get("rebel_territories") or [],
+                    "rebel_strength":
+                        civil.get("rebel_strength") or 0,
+                })
+                continue
             score = war_score.war_score_for(self.db, war)
             points = (score or {}).get("points") or {}
             my_points = sum(points.get(uid, 0)
@@ -294,6 +331,20 @@ class WarDepthCog(commands.Cog):
                     + ("" if row.get("is_principal") else
                        " — you joined as co-belligerent; separate "
                        "peace is `.coalition leave`"))
+            if row.get("civil"):
+                embed.add_field(
+                    name=(f"🏴 {row['war'].get('war_name') or 'The Civil War'}"
+                          f" — vs {vs_name} (Civil War)"),
+                    value=(f"Battle wins: **{row['score_text']}** "
+                           f"(you–rebels) · rebels hold "
+                           f"**{len(row.get('rebel_territories') or [])}** "
+                           f"territories, strength "
+                           f"**{row.get('rebel_strength', 0):,}**\n"
+                           f"Fight them with `.reclaim`, status "
+                           f"`.civilwar`, watch: "
+                           f"`.warpreview {row['war'].get('id')}`"),
+                    inline=False)
+                continue
             embed.add_field(
                 name=(f"⚔️ {row['war'].get('war_name') or 'The War'}"
                       f" — vs {vs_name}"),
@@ -454,6 +505,16 @@ class WarDepthCog(commands.Cog):
 
     def _side_names(self, war):
         """[[principal, *coalition member names], [same]] for a war."""
+        from bot import civil_war as _cw_mod
+        if _cw_mod.is_civil_war(war):
+            civil = war.get("civil") or {}
+            civ = self.db.get_civilization(
+                str(war.get("attacker_id"))) or {}
+            nation = civil.get("nation_name") or civ.get("name") \
+                or "Unknown"
+            return [[nation],
+                    [civil.get("rebel_name")
+                     or _cw_mod.rebel_name(nation)]]
         from bot import coalition as coal
         coalitions = coal._all_coalitions(self.db)
         sides = coal.war_sides(war, coalitions)
@@ -471,6 +532,12 @@ class WarDepthCog(commands.Cog):
         from bot import war_names
         status = "🔥" if war.get("result") == "ongoing" else "🏁"
         sides = self._side_names(war)
+        from bot import civil_war as _cw_mod
+        if _cw_mod.is_civil_war(war):
+            return (f"{status} 🏴 "
+                    f"{war_names.war_display_name(self.db, war)}"
+                    f" — {sides[0][0]} vs {sides[1][0]}"
+                    f" · Civil War")
         return (f"{status} {war_names.war_display_name(self.db, war)}"
                 f" — {' + '.join(sides[0])} vs "
                 f"{' + '.join(sides[1])}")
@@ -505,6 +572,11 @@ class WarDepthCog(commands.Cog):
         q = _norm(query)
         named = [w for w in wars
                  if _norm(w.get("war_name")) == q]
+        if not named:
+            named = [w for w in wars
+                     if q and q in str(
+                         (w.get("civil") or {}).get("rebel_name")
+                         or "").lower()]
         if not named:
             named = [w for w in wars
                      if q and q in _norm(w.get("war_name"))]
@@ -550,7 +622,9 @@ class WarDepthCog(commands.Cog):
         from bot import war_preview
         from bot.views import AuthorOnlyView
         user_id = str(user_id or ctx.author.id)
-        if demo:
+        if demo == "civil":
+            data = war_preview.demo_civil_war_data()
+        elif demo:
             data = war_preview.demo_war_data()
         else:
             data = await asyncio.to_thread(
@@ -636,9 +710,18 @@ class WarDepthCog(commands.Cog):
             [sum(int(p.get("soldiers") or 0) for p in
                  [s.get("principal") or {}] +
                  list(s.get("members") or [])) for s in sides])
-        if demo:
+        if demo == "civil":
+            kind = ("🧪 Demo test civil war — seeded example, not "
+                    "a real war, nothing written to the database")
+        elif demo:
             kind = ("🧪 Demo test war — seeded example, not a real "
                     "war, nothing written to the database")
+        elif data.get("civil"):
+            kind = ("🏴 Civil War — "
+                    + ("projected outcome (war ongoing); fight "
+                       "rebels with `.reclaim`"
+                       if outcome["projected"] else
+                       "full-arc replay"))
         elif outcome["projected"]:
             kind = ("🎬 Full-arc projection — recorded battles, "
                     "then projected outcome (war ongoing)")
@@ -655,7 +738,9 @@ class WarDepthCog(commands.Cog):
             f"{side_labels[0]} vs {side_labels[1]} · score "
             f"**{points[0]}-{points[1]}**"
             + f"\n{kind} · war `{data.get('war_id')}` · "
-              f"`.coalition` to join an ally's war")
+              + ("`.civilwar` for status"
+                 if data.get("civil") else
+                 "`.coalition` to join an ally's war"))
         cog = self
 
         class ResultView(AuthorOnlyView):
@@ -705,6 +790,11 @@ class WarDepthCog(commands.Cog):
             value="Concrete Republic + Brickistan vs Napoleonic "
                   "France · seeded demo, not a real war",
             inline=False)
+        embed.add_field(
+            name="🧪 Test Civil War — The Concrete Civil War (demo)",
+            value="Concrete Republic vs Free Concrete Rebels · "
+                  "seeded demo, not a real war",
+            inline=False)
         for war, label in list(zip(wars, labels))[:9]:
             embed.add_field(
                 name=label,
@@ -727,13 +817,24 @@ class WarDepthCog(commands.Cog):
                           "(demo)"[:100],
                     value="demo",
                     description="Seeded demo: Concrete Republic + "
-                                "Brickistan vs Napoleonic France")]
+                                "Brickistan vs Napoleonic France"),
+                    discord.SelectOption(
+                    label="🧪 Test Civil War — The Concrete "
+                          "Civil War (demo)"[:100],
+                    value="demo-civil",
+                    description="Seeded demo: Concrete Republic "
+                                "vs Free Concrete Rebels")]
                 options += [
                     discord.SelectOption(
                         label=label[:100], value=str(i),
                         description=(
-                            "Ongoing" if w.get("result") == "ongoing"
-                            else f"Ended ({w.get('result')})"
+                            ("Civil War · " if (
+                                w.get("war_type") == "civil" or str(
+                                    w.get("defender_id") or "")
+                                .startswith("rebels:")) else "")
+                            + ("Ongoing"
+                               if w.get("result") == "ongoing"
+                               else f"Ended ({w.get('result')})")
                         )[:100])
                     for i, (w, label) in enumerate(
                         zip(wars, labels))]
@@ -754,6 +855,8 @@ class WarDepthCog(commands.Cog):
                 await interaction.response.defer()
                 if value == "demo":
                     await cog._send_warpreview(ctx, demo=True)
+                elif value == "demo-civil":
+                    await cog._send_warpreview(ctx, demo="civil")
                 else:
                     await cog._send_warpreview(
                         ctx, wars[int(value)])
@@ -781,13 +884,19 @@ class WarDepthCog(commands.Cog):
 
     @commands.hybrid_command(name="warpreview")
     @app_commands.describe(
-        query="War ID, nation name, @player, or 'test' for the "
-              "demo war (empty = pick from all wars)")
+        query="War ID, nation name, @player, 'test' or "
+              "'civiltest' for the demo wars (empty = picker)")
     async def warpreview(self, ctx, *, query: Optional[str] = None):
         """Animated GIF preview of any war: flags, map, score."""
         if query and query.strip():
-            if query.strip().lower() in ("test", "demo",
-                                         "test war", "demo war"):
+            lowered = query.strip().lower()
+            if lowered in ("civiltest", "test civil", "civil test",
+                           "demo civil", "test civil war",
+                           "demo civil war"):
+                await self._send_warpreview(ctx, demo="civil")
+                return
+            if lowered in ("test", "demo",
+                           "test war", "demo war"):
                 await self._send_warpreview(ctx, demo=True)
                 return
             war, error = await asyncio.to_thread(
