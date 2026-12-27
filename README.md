@@ -212,6 +212,30 @@ Achievements live in the `achievements` collection, same deal.
   Dashboard `/market` lists current offers read-only. (The old
   black-market info command moved to `.marketinfo`.) Collections:
   `market_listings`, `market_sellers`.
+- `.tactics` — AI tactics **button menu** (also `/tactics`): pick a
+  target (or `.tactics @rival`), then domain (land/sea/air/combined),
+  formation and intensity level from selects; every change
+  recalculates the real simulation live (win %, expected losses,
+  force/tech/superiority/logistics, allocation, risks, AI pick vs
+  yours), with Compare, Recalculate, Launch (confirm step) and
+  Cancel. Text shortcuts still work: `.tactics @rival sea blockade`,
+  `.tactics @rival land pincer`, `.tactics @rival combined echelon 7
+  launch`, `.formations` lists tactics. Formation effects are a
+  modelled layer over the game's combat maths (labelled in output);
+  terrain/coast/morale/weather have no game data and are not invented.
+- **Province campaigns (expansion = hard mode)** — every province
+  needs a DIRECT strategy fitting its geography (land border vs sea
+  link, terrain, capital, fronts, supply) or the attack is blocked
+  before charging, with the needed strategy named. `.tactics` menu
+  gains province + strategy selects; `.campaign <nation>` shows
+  persistent **0/25/50/75/100% capture meters** (collection
+  `province_campaigns`). A won offensive advances at most +25
+  (minimum 4 wins), the 75→100 stage needs a convincing margin or
+  level 7+, defeats regress −10, repeating one strategy lets the
+  defender adapt. Each stage renders a province image with a story
+  beat (foothold → contested → encirclement → fall); when a nation
+  falls — or any time via `.warfilm <nation>` — the whole war
+  renders as an mp4 recap (ffmpeg; GIF fallback).
 - War depth — `.attack` victories/defeats now attach a Pillow battle
   report image and record war score on the war doc (win +8, losses
   inflicted +1/5 capped +6, province +15). `.wars` shows active wars

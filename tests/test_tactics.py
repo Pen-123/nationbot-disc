@@ -78,3 +78,141 @@ def test_tactics_command_registered():
     assert "AI staff preparing offense" in src
     assert "Launching the attack" in src
     assert "rendering" not in src.lower().split("name='tactics'")[1][:4000]
+
+
+def test_parse_tactics_options():
+    from bot.tactics import parse_tactics_options as parse
+    assert parse("")["level"] == 0
+    old = parse("7 launch")
+    assert old["level"] == 7 and old["launch"]
+    sea = parse("sea blockade")
+    assert sea["domain"] == "sea" and sea["formation"] == "blockade"
+    assert parse("land pincer")["formation"] == "pincer"
+    assert parse("air superiority")["formation"] == "superiority"
+    comb = parse("combined echelon 7")
+    assert comb["domain"] == "combined"
+    assert comb["formation"] == "echelon" and comb["level"] == 7
+    kv = parse("formation=taskforce domain=sea")
+    assert kv["formation"] == "taskforce" and kv["domain"] == "sea"
+    assert parse("formations")["list_formations"]
+    assert parse("banana")["error"]
+
+
+def _plan(**kw):
+    base = dict(
+        atk_navy={"destroyer": 6, "aircraft_carrier": 1},
+        def_navy={"frigate": 3},
+        atk_air={"fighter": 3, "bomber": 2, "attacker": 2},
+        def_air={"fighter": 1},
+        atk_tech={"ground_tech": 4, "naval_tech": 3, "air_tech": 3},
+        def_tech={"ground_tech": 1, "naval_tech": 1, "air_tech": 1},
+        attacker_provinces=["Spain"], defender_provinces=["France"])
+    base.update(kw)
+    return plan_offense(civ(soldiers=400), civ(soldiers=200), **base)
+
+
+def test_formation_effects_are_real_and_differ():
+    spear = _plan(domain="land", formation="spearhead")
+    echelon = _plan(domain="land", formation="echelon")
+    attrition = _plan(domain="land", formation="attrition")
+    probs = {p["chosen_formation"]["probability"]
+             for p in (spear, echelon, attrition)}
+    assert len(probs) == 3  # not labels: odds actually move
+    assert (spear["chosen_formation"]["own_loss_units"]
+            > echelon["chosen_formation"]["own_loss_units"]
+            > attrition["chosen_formation"]["own_loss_units"])
+    assert spear["formation_delta"] is not None
+    assert spear["recommended_formation"]["feasible"]
+
+
+def test_pincer_requires_two_fronts():
+    plan = _plan(domain="land", formation="pincer")
+    chosen = plan["chosen_formation"]
+    if len(plan["geography"]["border_pairs"]) < 2:
+        assert not chosen["feasible"]
+        assert "2+ shared border fronts" in chosen["reason"]
+        assert chosen["probability"] is None
+
+
+def test_sea_blockade_and_amphibious():
+    blockade = _plan(domain="sea", formation="blockade")
+    assert blockade["chosen_formation"]["feasible"]
+    assert blockade["chosen_formation"]["probability"] is not None
+    no_ships = plan_offense(civ(soldiers=400), civ(soldiers=200),
+                            domain="sea", formation="blockade",
+                            attacker_provinces=["Spain"],
+                            defender_provinces=["France"])
+    assert not no_ships["chosen_formation"]["feasible"]
+    assert "5+ ships" in no_ships["chosen_formation"]["reason"]
+    landing = _plan(domain="sea", formation="amphibious")
+    assert landing["chosen_formation"]["feasible"]
+    assert "coast" in landing["chosen_formation"]["effects"]
+
+
+def test_air_formations_and_requirements():
+    for key in ("superiority", "bombing", "cas"):
+        plan = _plan(domain="air", formation=key)
+        assert plan["chosen_formation"]["feasible"], key
+    stealth = plan_offense(civ(soldiers=400, spies=5),
+                           civ(soldiers=200), domain="air",
+                           formation="stealth",
+                           atk_air={"fighter": 2},
+                           attacker_provinces=["Spain"],
+                           defender_provinces=["France"])
+    assert stealth["chosen_formation"]["feasible"]
+    no_planes = plan_offense(civ(soldiers=400, spies=0),
+                             civ(soldiers=200), domain="air",
+                             formation="stealth",
+                             attacker_provinces=["Spain"],
+                             defender_provinces=["France"])
+    assert not no_planes["chosen_formation"]["feasible"]
+
+
+def test_domain_formation_mismatch_and_realism():
+    plan = _plan(domain="sea", formation="pincer")
+    assert not plan["chosen_formation"]["feasible"]
+    realism = plan["realism"]
+    for key in ("force_ratio", "naval_superiority",
+                "air_superiority", "logistics", "combined_arms",
+                "readiness"):
+        assert key in realism
+    assert "not modelled" in realism["readiness"]
+
+
+def test_menu_state_transitions_and_permissions():
+    import asyncio
+    from bot.tactics_menu import TacticsMenuView
+
+    def plan_fn(state, refetch):
+        return _plan(domain=state.get("domain"),
+                     formation=state.get("formation"),
+                     level=state.get("level") or None)
+
+    state = {"domain": "land", "formation": "spearhead",
+             "level": 5, "compare": False, "confirming": False}
+    view = TacticsMenuView(
+        111, state, plan_fn(state, False), plan_fn,
+        lambda plan, st: None, lambda i, st, pl: None)
+    # Domain switch drops incompatible formation, recalculates.
+    asyncio.run(view.apply(domain="sea"))
+    assert view.state["domain"] == "sea"
+    assert view.plan["chosen_formation"]["domain"] == "sea"
+    options = view.formation_options()
+    assert options and all(o.value for o in options)
+    asyncio.run(view.apply(formation="blockade", level=7))
+    assert view.plan["chosen_formation"]["key"] == "blockade"
+    assert view.plan["level"] == 7
+    # Only invoker may interact.
+    class FakeUser:
+        id = 999
+    class FakeResponse:
+        async def send_message(self, *a, **kw):
+            self.sent = (a, kw)
+    class FakeInteraction:
+        user = FakeUser()
+        response = FakeResponse()
+    assert asyncio.run(view.interaction_check(FakeInteraction())) \
+        is False
+    # Timeout disables everything.
+    view.disable_all()
+    assert all(item.disabled for item in view.children)

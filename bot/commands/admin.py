@@ -8,6 +8,9 @@ from discord.ext import commands
 from discord import app_commands
 from datetime import datetime, timezone
 
+from bot.slash_commands import (MAX_SLASH_COMMANDS, describe_sync_error,
+                                prune_app_commands)
+
 logger = logging.getLogger(__name__)
 
 # Bot-admin fallback IDs (same pair .fullreset has always accepted).
@@ -106,20 +109,31 @@ class AdminCommands(commands.Cog):
                 await _send("❌ No guild context found. Provide a `guild_id`.")
                 return
 
+        # Enforce Discord's 100 global slash-command limit (safe
+        # cap 95) before syncing; pruned commands keep working via
+        # the '.' prefix.
+        kept, pruned = prune_app_commands(self.bot.tree)
+        budget_note = (
+            f" App-command tree: {len(kept)} top-level slash "
+            f"commands (safe cap {MAX_SLASH_COMMANDS}, Discord "
+            "limit 100)."
+            + (f" Pruned slash-only (still available with '.' "
+               f"prefix): {', '.join(pruned)}." if pruned else ""))
         try:
             if scope == "global":
                 synced = await self.bot.tree.sync()
-                await _send(f"✅ Synced {len(synced)} global slash commands.")
+                await _send(f"✅ Synced {len(synced)} global slash "
+                            f"commands.{budget_note}")
                 return
 
             if scope == "copy_global_to_guild":
                 self.bot.tree.copy_global_to(guild=target_guild)
 
             synced = await self.bot.tree.sync(guild=target_guild)
-            await _send(f"✅ Synced {len(synced)} slash commands to guild `{target_guild.id}` (scope: `{scope}`).")
-        except Exception:
+            await _send(f"✅ Synced {len(synced)} slash commands to guild `{target_guild.id}` (scope: `{scope}`).{budget_note}")
+        except Exception as e:
             logger.exception("Slash command sync failed")
-            await _send("❌ Sync failed. Check the bot logs for details.")
+            await _send(f"❌ {describe_sync_error(e)}{budget_note}")
 
     @commands.hybrid_command(name='exportdb')
     async def export_database(self, ctx):

@@ -47,6 +47,8 @@ from bot.engine import EngineRouter
 from bot.events import EventManager
 from bot.identity import UsernameRefresher, author_names
 from bot.utils import describe_app_command_error, describe_command_error
+from bot.slash_commands import (MAX_SLASH_COMMANDS, describe_sync_error,
+                                prune_app_commands)
 from bot import config
 
 # Configure logging
@@ -108,6 +110,17 @@ class WarBot(commands.Bot):
                                and hasattr(client, "stats") else 0)
 
     async def _auto_sync_commands(self):
+        # Budget guard runs even when auto-sync is off, so the tree
+        # an admin later syncs with .sync is already within Discord's
+        # 100 global slash-command limit (cap 95). Prefix commands
+        # are never pruned.
+        _kept, _pruned = prune_app_commands(self.tree)
+        logger.info(
+            "Slash commands: %d top-level app commands "
+            "(safe cap %d, Discord limit 100)%s",
+            len(_kept), MAX_SLASH_COMMANDS,
+            f"; pruned slash-only: {', '.join(_pruned)}"
+            if _pruned else "")
         do_sync = os.getenv("AUTO_SYNC_COMMANDS", "false").lower() in {"1", "true", "yes", "on"}
         if not do_sync:
             logger.warning(
@@ -125,13 +138,16 @@ class WarBot(commands.Bot):
                 synced_guild = await self.tree.sync(guild=guild_obj)
                 logger.info(f"Auto-synced {len(synced_guild)} commands to test guild {test_guild_id}")
             except Exception as e:
-                logger.error(f"Failed guild auto-sync for TEST_GUILD_ID={test_guild_id}: {e}", exc_info=True)
+                logger.error("Failed guild auto-sync for "
+                             "TEST_GUILD_ID=%s: %s", test_guild_id,
+                             describe_sync_error(e), exc_info=True)
 
         try:
             synced_global = await self.tree.sync()
             logger.info(f"Auto-synced {len(synced_global)} global app commands")
         except Exception as e:
-            logger.error(f"Failed global auto-sync: {e}", exc_info=True)
+            logger.error("Failed global auto-sync: %s",
+                         describe_sync_error(e), exc_info=True)
 
     # =================================================================
     # HAPPINESS EFFECTS LOOP
