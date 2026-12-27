@@ -3,6 +3,7 @@ import random
 import re
 import logging
 import asyncio
+import time
 from datetime import timedelta
 from functools import wraps
 from typing import Literal, Optional, Dict, Any
@@ -794,6 +795,7 @@ class MilitaryCommands(commands.Cog):
     @app_commands.describe(target="Civilization leader to attack", level="Attack intensity (1-10)")
     @_user_locked
     async def attack_civilization(self, ctx, target=None, *rest, **_kw):
+        _perf_t0 = time.monotonic()
         # Prefix forms: .attack @user 5 flank |
         # .attack Napoleonic France 5 flank (multi-word nation names
         # arrive as extra args; trailing level/tactic parsed off).
@@ -1011,7 +1013,9 @@ class MilitaryCommands(commands.Cog):
                           "bordering": _bordering,
                           "def_land": _def_land,
                           "history": _history,
-                          "strategy": _camp_strategy}
+                          "strategy": _camp_strategy,
+                          "perf": {"setup_ms": int(
+                              (time.monotonic() - _perf_t0) * 1000)}}
             # Direct-strategy gate: wrong plan for THIS province
             # will not work — blocked before anything is charged.
             if _province and tactic != "air":
@@ -1226,15 +1230,28 @@ class MilitaryCommands(commands.Cog):
                         await self.bot.adb.update_civilization(
                             target_id, {"bot_kills_by": _kills})
                     self._invalidate(user_id, target_id)
+                _camp_task = (
+                    self._campaign_render_task(
+                        _camp_result, _province,
+                        civ.get("name", "Attacker"),
+                        target_civ.get("name", "Defender"),
+                        _camp_strategy)
+                    if _camp_result is not None else None)
+                _t_battle = time.monotonic()
                 await self._process_attack_victory(
                     ctx, user_id, target_id, civ, target_civ,
                     victory_margin, level, tactic_ctx=tactic_ctx)
+                tactic_ctx["perf"]["battle_ms"] = int(
+                    (time.monotonic() - _t_battle) * 1000)
                 if _camp_result is not None:
+                    _t_camp = time.monotonic()
                     await self._send_campaign_render(
                         ctx, _camp_result, _province,
                         civ.get("name", "Attacker"),
                         target_civ.get("name", "Defender"),
-                        _camp_strategy)
+                        _camp_strategy, render_task=_camp_task)
+                    tactic_ctx["perf"]["campaign_ms"] = int(
+                        (time.monotonic() - _t_camp) * 1000)
                 if captured:
                     _left = len([pr for pr in tactic_ctx["def_land"]
                                  if pr not in captured])
@@ -1283,16 +1300,42 @@ class MilitaryCommands(commands.Cog):
                         defender_name=target_civ.get(
                             "name", "Defender"))
                     tactic_ctx["campaign"] = _camp_result
+                _camp_task = (
+                    self._campaign_render_task(
+                        tactic_ctx["campaign"], _province,
+                        civ.get("name", "Attacker"),
+                        target_civ.get("name", "Defender"),
+                        _camp_strategy)
+                    if _province and tactic != "air"
+                    and tactic_ctx.get("campaign") else None)
+                _t_battle = time.monotonic()
                 await self._process_attack_defeat(
                     ctx, user_id, target_id, civ, target_civ,
                     defeat_margin, level, tactic_ctx=tactic_ctx)
-                if _province and tactic != "air" \
-                        and tactic_ctx.get("campaign"):
+                tactic_ctx["perf"]["battle_ms"] = int(
+                    (time.monotonic() - _t_battle) * 1000)
+                if _camp_task is not None:
+                    _t_camp = time.monotonic()
                     await self._send_campaign_render(
                         ctx, tactic_ctx["campaign"], _province,
                         civ.get("name", "Attacker"),
                         target_civ.get("name", "Defender"),
-                        _camp_strategy)
+                        _camp_strategy, render_task=_camp_task)
+                    tactic_ctx["perf"]["campaign_ms"] = int(
+                        (time.monotonic() - _t_camp) * 1000)
+            # Phase breakdown so a slow .attack log paste pinpoints
+            # setup vs battle DB writes vs report render vs Discord
+            # send/upload vs campaign render (db_trips alone didn't).
+            _perf = tactic_ctx.get("perf") or {}
+            logger.info(
+                "cmd.attack phases setup=%dms battle=%dms "
+                "report=%dms send=%dms campaign=%dms total=%dms",
+                _perf.get("setup_ms", -1),
+                _perf.get("battle_ms", -1),
+                _perf.get("report_ms", -1),
+                _perf.get("send_ms", -1),
+                _perf.get("campaign_ms", -1),
+                int((time.monotonic() - _perf_t0) * 1000))
         except Exception as e:
             logger.error(f"Error in attack command: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
@@ -1399,6 +1442,7 @@ class MilitaryCommands(commands.Cog):
                     _d = _rec["delta"]
                     _delta = {"attacker": _d.get(attacker_id, 0),
                               "defender": _d.get(defender_id, 0)}
+                _t_report = time.monotonic()
                 _file = await asyncio.to_thread(
                     battle_report_file,
                     attacker_name=attacker_civ['name'],
@@ -1413,9 +1457,16 @@ class MilitaryCommands(commands.Cog):
                     tactic=(tactic_ctx or {}).get("tactic"),
                     province_captured=", ".join((tactic_ctx or {}).get("captured") or []) or None,
                     war_name=(_rec or {}).get("war_name"))
+                if tactic_ctx is not None:
+                    tactic_ctx.setdefault("perf", {})["report_ms"] = int(
+                        (time.monotonic() - _t_report) * 1000)
                 embed.set_image(url="attachment://battle_report.png")
+                _t_send = time.monotonic()
                 _msg = await ctx.send(embed=embed, file=_file,
                                       view=_again)
+                if tactic_ctx is not None:
+                    tactic_ctx.setdefault("perf", {})["send_ms"] = int(
+                        (time.monotonic() - _t_send) * 1000)
                 if _again is not None:
                     _again.message = _msg
             except Exception:
@@ -1510,6 +1561,7 @@ class MilitaryCommands(commands.Cog):
                     _d = _rec["delta"]
                     _delta = {"attacker": _d.get(attacker_id, 0),
                               "defender": _d.get(defender_id, 0)}
+                _t_report = time.monotonic()
                 _file = await asyncio.to_thread(
                     battle_report_file,
                     attacker_name=attacker_civ['name'],
@@ -1522,9 +1574,16 @@ class MilitaryCommands(commands.Cog):
                     battle_kind="Direct Attack", level=level,
                     tactic=(tactic_ctx or {}).get("tactic"),
                     war_name=(_rec or {}).get("war_name"))
+                if tactic_ctx is not None:
+                    tactic_ctx.setdefault("perf", {})["report_ms"] = int(
+                        (time.monotonic() - _t_report) * 1000)
                 embed.set_image(url="attachment://battle_report.png")
+                _t_send = time.monotonic()
                 _msg = await ctx.send(embed=embed, file=_file,
                                       view=_again)
+                if tactic_ctx is not None:
+                    tactic_ctx.setdefault("perf", {})["send_ms"] = int(
+                        (time.monotonic() - _t_send) * 1000)
                 if _again is not None:
                     _again.message = _msg
             except Exception:
@@ -1681,17 +1740,28 @@ class MilitaryCommands(commands.Cog):
                 "progress") or 0),
         }
 
+    def _campaign_render_task(self, result, province, attacker_name,
+                              defender_name, strategy):
+        """Start the campaign PNG render in a worker thread NOW so
+        it overlaps the battle-report render/upload instead of
+        queueing after it (attack latency on slow hosts)."""
+        from bot import province_campaign as pc
+        return asyncio.create_task(asyncio.to_thread(
+            pc.render_province_png, province, attacker_name,
+            defender_name, result["after"], strategy=strategy,
+            story=result["story"], stage=result["stage_after"]))
+
     async def _send_campaign_render(self, ctx, result, province,
                                     attacker_name, defender_name,
-                                    strategy):
+                                    strategy, render_task=None):
         """Stage render image + story; text fallback on failure."""
-        from bot import province_campaign as pc
         try:
-            png = await asyncio.to_thread(
-                pc.render_province_png, province, attacker_name,
-                defender_name, result["after"], strategy=strategy,
-                story=result["story"],
-                stage=result["stage_after"])
+            if render_task is not None:
+                png = await render_task
+            else:
+                png = await self._campaign_render_task(
+                    result, province, attacker_name, defender_name,
+                    strategy)
             await ctx.send(
                 content=(f"{result['story']}\n"
                          f"Capture meter **{province}**: "
@@ -2578,6 +2648,23 @@ class MilitaryCommands(commands.Cog):
                 return war.get("war_name") or "The War"
         return "The War"
 
+    def _war_points_pair(self, user_id, target_id):
+        """(target_points, user_points) for the pair's ongoing war,
+        or None — feeds bot peace odds (bot_reactions)."""
+        try:
+            for war in self.db.get_wars(status="ongoing",
+                                        resolve_names=False):
+                if {str(war.get("attacker_id")),
+                        str(war.get("defender_id"))} == \
+                        {str(user_id), str(target_id)}:
+                    pts = ((war.get("war_score") or {})
+                           .get("points") or {})
+                    return (pts.get(str(target_id), 0),
+                            pts.get(str(user_id), 0))
+        except Exception:
+            logger.exception("war points lookup failed")
+        return None
+
     async def _decide_peace(self, offer_id, receiver_id, accept):
         """Shared by buttons + .accept_peace. Returns result text.
         Re-reads the offer/war at decision time (stale-button safe)."""
@@ -2672,12 +2759,23 @@ class MilitaryCommands(commands.Cog):
                     "started it can end the whole war. Your "
                     "separate peace is `.coalition leave`.")
                 return
+            from bot import bot_countries as _bc_peace
+            _target_is_bot = _bc_peace.is_bot(target_civ)
             offers = (await self.bot.adb.get_peace_offers(user_id))
+            _pending_bot_offer = None
             for offer in offers:
                 pair = {str(offer.get("offerer_id")),
                         str(offer.get("receiver_id"))}
                 if pair == {user_id, target_id} and not self._offer_expired(offer):
                     if str(offer.get("offerer_id")) == user_id:
+                        if _target_is_bot and not self._offer_has_terms(offer):
+                            # A bot can't answer buttons — and an
+                            # offer left pending by the old
+                            # ProposalView(int('bot:...')) crash
+                            # would block .peace for 24h. Reuse it
+                            # and roll the bot's decision now.
+                            _pending_bot_offer = offer.get("id")
+                            break
                         await ctx.send("⏳ You already have a pending peace offer to them — "
                                        "wait for their answer (expires in 24h).")
                     else:
@@ -2685,9 +2783,29 @@ class MilitaryCommands(commands.Cog):
                                        "`.accept_peace` or the buttons on their offer.")
                     return
 
-            offer_id = (await self.bot.adb.create_peace_offer(user_id, target_id))
+            offer_id = _pending_bot_offer or (
+                await self.bot.adb.create_peace_offer(user_id, target_id))
             if not offer_id:
                 await ctx.send("❌ Sending the peace offer failed — nothing was sent. Try again.")
+                return
+            if _target_is_bot:
+                # Bots decide instantly (same odds/factors as
+                # .simplepeace) — no ProposalView, no DM, no
+                # int('bot:...') crash.
+                from bot import ally_calls as _ac
+                from bot import bot_reactions as _br
+                _points = await asyncio.to_thread(
+                    self._war_points_pair, user_id, target_id)
+                chance, factors = _br.peace_accept_chance(
+                    target_civ, civ, {}, "peace", _points)
+                accept = random.random() < chance
+                text = await self._decide_peace(
+                    offer_id, target_id, accept)
+                await ctx.send(
+                    f"🤖 {_bc_peace.bot_label(target_civ)} "
+                    f"{'accepted' if accept else 'rejected'} your "
+                    f"peace offer (**{chance:.0%}** chance).\n"
+                    f"{_ac.format_factors(factors)}\n{text}")
                 return
             embed = create_embed(
                 "🕊️ Peace Offer",

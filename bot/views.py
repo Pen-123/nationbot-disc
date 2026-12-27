@@ -14,7 +14,12 @@ logger = logging.getLogger(__name__)
 class AuthorOnlyView(discord.ui.View):
     def __init__(self, author_id, timeout=120, deny_message=None):
         super().__init__(timeout=timeout)
-        self.author_id = int(author_id)
+        # Bot-country ids ("bot:british-empire") must never crash a
+        # view constructor — they simply never match a Discord user,
+        # so the buttons stay unusable by anyone (callers should
+        # instant-roll bot decisions instead of building a view).
+        self.author_id = (int(author_id)
+                          if str(author_id).isdigit() else author_id)
         self.message = None  # set by caller after sending
         self.deny_message = deny_message or (
             "This isn't your menu — run the command yourself to get one.")

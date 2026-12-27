@@ -8,6 +8,7 @@ from async code; rendering is CPU work).
 Style mirrors bot/map_render.py: dark-navy title bar (10, 25, 45),
 tab20-ish palette, Pillow's bundled default font via load_default(size=).
 """
+from functools import lru_cache
 from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageFont
@@ -25,6 +26,7 @@ GOLD = (255, 187, 40)
 GREEN = (44, 180, 90)
 
 
+@lru_cache(maxsize=32)
 def _font(size):
     try:
         return ImageFont.load_default(size=size)
@@ -228,7 +230,10 @@ def render_battle_report_png(attacker_name=None, defender_name=None,
                       anchor="mm")
 
     buf = BytesIO()
-    image.save(buf, format="PNG", optimize=True)
+    # No optimize=True: it quadrupled encode time (~145ms vs ~35ms
+    # locally for this 1200x675 image) to save ~2KB — on a throttled
+    # host that was seconds of every .attack. Default compression.
+    image.save(buf, format="PNG")
     return buf.getvalue()
 
 

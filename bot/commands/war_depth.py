@@ -20,6 +20,7 @@ bot/battle_report.py. Coordinator: register WarDepthCog in main.py
 """
 import asyncio
 import logging
+import random
 from typing import Optional
 
 import discord
@@ -764,7 +765,11 @@ class WarDepthCog(commands.Cog):
         result = await asyncio.to_thread(
             war_score.create_peace_offer, self.db, user_id,
             row["opponent_id"], kind, amount)
-        if result.get("status") != "ok":
+        _opponent_is_bot = not str(row["opponent_id"]).isdigit()
+        if result.get("status") != "ok" and not (
+                _opponent_is_bot
+                and result.get("reason") == "duplicate"
+                and result.get("offer_id")):
             text = ERROR_TEXT.get(result.get("reason"), ERROR_TEXT["failed"])
             if result.get("max") is not None:
                 text += (f" (allowed: {war_score.TRIBUTE_MIN:,}–"
@@ -773,6 +778,38 @@ class WarDepthCog(commands.Cog):
             return
 
         offer_id = result["offer_id"]
+        if _opponent_is_bot:
+            # Bot opponent: instant accept/reject roll (same odds
+            # as .simplepeace) instead of ProposalView buttons a
+            # bot can never click — int('bot:...') used to crash
+            # here exactly like .peace. A duplicate pending offer
+            # (e.g. left by that crash) is decided, not blocking.
+            from bot import ally_calls as _ac
+            from bot import bot_countries as _bc
+            from bot import bot_reactions as _br
+            my_civ, opp_civ = await asyncio.gather(
+                asyncio.to_thread(self.db.get_civilization, user_id),
+                asyncio.to_thread(self.db.get_civilization,
+                                  str(row["opponent_id"])))
+            _pts = ((row.get("score") or {}).get("points") or {})
+            _points = (_pts.get(str(row["opponent_id"]), 0),
+                       _pts.get(user_id, 0)) if _pts else None
+            _terms = {"gold": amount} if kind == "tribute" else {}
+            chance, factors = _br.peace_accept_chance(
+                opp_civ or {}, my_civ or {}, _terms, "peace",
+                _points)
+            accept = random.random() < chance
+            text = await self._decide_text(
+                offer_id, row["opponent_id"], accept=accept)
+            terms = offer_terms_text(kind, amount, row["my_name"],
+                                     row["opponent_name"])
+            await interaction.response.send_message(
+                f"🤖 {_bc.bot_label(opp_civ or {})} "
+                f"{'accepted' if accept else 'rejected'} your "
+                f"peace offer (**{chance:.0%}** chance).\n"
+                f"{_ac.format_factors(factors)}\n"
+                f"Terms: {terms}\n{text}")
+            return
         terms = offer_terms_text(kind, amount, row["my_name"],
                                  row["opponent_name"])
         embed = discord.Embed(

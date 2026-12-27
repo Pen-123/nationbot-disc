@@ -460,6 +460,10 @@ def record_offensive(db, attacker_id, defender_id, province, *,
 
 # ---------------- renders + war film ----------------
 
+from functools import lru_cache as _lru_cache
+
+
+@_lru_cache(maxsize=32)
 def _font(size):
     from PIL import ImageFont
     for path in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
