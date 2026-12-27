@@ -142,14 +142,19 @@ HISTORIC_LAND = {
                         "Slovakia", "Croatia", "Slovenia",
                         "Bosnia and Herzegovina"],
     "Polish-Lithuanian Commonwealth": [
-        "Mazovia (Poland)", "Lesser Poland (Poland)",
-        "Lublin (Poland)", "Podlaskie (Poland)",
-        "Subcarpathia (Poland)", "Holy Cross (Poland)",
+        "Masovian Voivodeship (Poland)",
+        "Lesser Poland (Poland)", "Lublin (Poland)",
+        "Podlaskie (Poland)",
+        "Podkarpackie Voivodeship (Poland)",
+        "Świętokrzyskie Voivodeship (Poland)",
         "Łódź (Poland)", "Lubusz (Poland)",
         "Kuyavia-Pomerania (Poland)", "Lithuania", "Ukraine",
         "Belarus", "Latvia"],
-    "Mamluk Sultanate": ["Egypt", "Syria",
-                         "Makkah (Saudi Arabia)"],
+    # Mamluks hold the Levant; Egypt proper belongs to the
+    # Kingdom of Egypt core (below) so "Egypt" is actually in
+    # Egypt on the map (Aahil, 2026-12-27).
+    "Mamluk Sultanate": ["Syria", "Lebanon", "Palestine",
+                         "Jordan", "Makkah (Saudi Arabia)"],
     "Kingdom of Castile": ["Spain", "Sicily (Italy)",
                            "Sardinia (Italy)"],
     "Kingdom of Italy": ["Italy", "Libya", "Eritrea", "Somalia"],
@@ -164,7 +169,7 @@ HISTORIC_LAND = {
     "Kingdom of Cyprus": ["Cyprus", "N. Cyprus"],
     "Duchy of Savoy": ["Piedmont (Italy)", "Aosta Valley (Italy)",
                        "Sardinia (Italy)", "Switzerland"],
-    "Kingdom of Egypt": ["Egypt", "Sudan"],
+    "Kingdom of Egypt": ["Egypt"],
     "Emirate of Nejd": ["Saudi Arabia", "Qatar"],
 }
 
@@ -173,6 +178,84 @@ def historic_provinces(name):
     """Historic land expanded to state provinces."""
     out = []
     for entry in HISTORIC_LAND.get(name) or []:
+        out.extend(states_of(entry) or [entry])
+    return [p for p in dict.fromkeys(out) if p in ALL_PROVINCES]
+
+
+# Core/home land: claimed FIRST for every roster bot (before the
+# HARD->MEDIUM->EASY historic-expansion phase), so a nation's
+# namesake homeland can never be swallowed by a higher-tier
+# empire's historic list.  The bug this fixes: Mamluk (MEDIUM)
+# seeded before Kingdom of Egypt (EASY) and took every Egypt
+# state, leaving "Egypt" stranded in Sudan.  Cores are pairwise
+# disjoint (tested); overlaps live in HISTORIC_LAND expansion.
+CORE_LAND = {
+    "Republic of Venice": ["Veneto (Italy)"],
+    "Republic of Genoa": ["Liguria (Italy)", "Corsica (France)"],
+    "Kingdom of Naples": ["Campania (Italy)", "Calabria (Italy)",
+                          "Apulia (Italy)", "Basilicata (Italy)",
+                          "Abruzzo (Italy)", "Molise (Italy)"],
+    "Emirate of Granada": ["Andalusia (Spain)", "Morocco"],
+    "Kingdom of Cyprus": ["Cyprus", "N. Cyprus"],
+    "Duchy of Savoy": ["Piedmont (Italy)", "Aosta Valley (Italy)",
+                       "Sardinia (Italy)"],
+    "Kingdom of Prussia": ["Brandenburg (Germany)",
+                           "Berlin (Germany)",
+                           "Warmia-Masuria (Poland)",
+                           "Greater Poland (Poland)"],
+    "Austrian Empire": ["Austria", "Hungary", "Czechia",
+                        "Slovakia", "Croatia", "Slovenia",
+                        "Bosnia and Herzegovina"],
+    "Polish-Lithuanian Commonwealth": [
+        "Masovian Voivodeship (Poland)",
+        "Lesser Poland (Poland)", "Lublin (Poland)",
+        "Podlaskie (Poland)",
+        "Podkarpackie Voivodeship (Poland)",
+        "Świętokrzyskie Voivodeship (Poland)",
+        "Łódź (Poland)", "Lubusz (Poland)",
+        "Kuyavia-Pomerania (Poland)"],
+    "Mamluk Sultanate": ["Syria", "Lebanon", "Palestine",
+                         "Jordan"],
+    "Kingdom of Castile": ['Aragón (Spain)', 'Asturias (Spain)', 'Balearic Islands (Spain)', 'Basque Country (Spain)', 'Canary Islands (Spain)', 'Cantabria (Spain)', 'Castile and León (Spain)', 'Castile-La Mancha (Spain)', 'Catalonia (Spain)', 'Ceuta (Spain)', 'Extremadura (Spain)', 'Foral de Navarra (Spain)', 'Galicia (Spain)', 'La Rioja (Spain)', 'Madrid (Spain)', 'Melilla (Spain)', 'Murcia (Spain)', 'Valenciana (Spain)'],
+    "German Empire": ["Bavaria (Germany)", "Saxony (Germany)",
+                      "Baden-Württemberg (Germany)",
+                      "Hesse (Germany)", "Lower Saxony (Germany)",
+                      "North Rhine-Westphalia (Germany)",
+                      "Rhineland-Palatinate (Germany)",
+                      "Thuringia (Germany)",
+                      "Saxony-Anhalt (Germany)",
+                      "Schleswig-Holstein (Germany)",
+                      "Mecklenburg (Germany)", "Saarland (Germany)",
+                      "Hamburg (Germany)", "Bremen (Germany)"],
+    "Napoleonic France": ['Auvergne-Rhône-Alpes (France)', 'Bourgogne-Franche-Comté (France)', 'Brittany (France)', 'Centre-Val de Loire (France)', 'Grand Est (France)', 'Hauts-de-France (France)', 'Normandy (France)', 'Nouvelle-Aquitaine (France)', 'Occitanie (France)', 'Pays de la Loire (France)', "Provence-Alpes-Côte-d'Azur (France)", 'Île-de-France (France)'],
+    "British Empire": ["United Kingdom", "Ireland"],
+    "Ottoman Empire": ["Turkey"],
+    "Soviet Union": ["Russia"],
+    "Kingdom of Italy": ["Lombardy (Italy)",
+                         "Emilia-Romagna (Italy)",
+                         "Friuli (Italy)", "Trentino (Italy)",
+                         "Tuscany (Italy)", "Lazio (Italy)",
+                         "Umbria (Italy)", "Marche (Italy)"],
+    "Qajar Persia": ["Iran"],
+    "Kingdom of Egypt": ["Egypt"],
+    "Emirate of Nejd": ["'Asir (Saudi Arabia)",
+                        "Al-Baha (Saudi Arabia)",
+                        "Al-Jowf (Saudi Arabia)",
+                        "Al-Qassim (Saudi Arabia)",
+                        "East (Saudi Arabia)",
+                        "Ha'il (Saudi Arabia)",
+                        "Jazan (Saudi Arabia)",
+                        "Najran (Saudi Arabia)",
+                        "Northern Borders (Saudi Arabia)",
+                        "Riyadh (Saudi Arabia)",
+                        "Tabuk (Saudi Arabia)"],
+}
+
+
+def core_provinces(name):
+    """Core/home provinces expanded to state provinces."""
+    out = []
+    for entry in CORE_LAND.get(name) or []:
         out.extend(states_of(entry) or [entry])
     return [p for p in dict.fromkeys(out) if p in ALL_PROVINCES]
 
@@ -251,7 +334,11 @@ FLAG_DESIGNS = {
 }
 # v6: British historic land += UAE/Yemen/Oman (live bots claim
 # them on identity refresh if free).
-IDENTITY_VERSION = 7
+# v7: historic capital_province for overextension supply.
+# v8: core-first seeding; live bots repatriate core provinces
+# held by other BOTS (never players) once on identity refresh,
+# so Kingdom of Egypt actually gets Egypt from the Mamluks.
+IDENTITY_VERSION = 8
 
 _RESPAWN_NAMES = [
     "Free City of Hamburg", "Republic of Ragusa", "Kingdom of "
@@ -694,14 +781,25 @@ def seed_bots(db, rng=None, force_count=None):
     seeded = []
     tier_rank = {"hard": 0, "medium": 1, "easy": 2}
     roster = sorted(ROSTER, key=lambda r: tier_rank[r[1]])
-    for name, tier, home, color in roster:
-        if len(existing_bots) + len(seeded) >= target:
-            break
-        if name in existing_names:
-            continue
-        # Historic territory first: every free historic province.
-        provinces = [p for p in historic_provinces(name)
-                     if p not in claimed]
+    to_seed = [r for r in roster if r[0] not in existing_names]
+    to_seed = to_seed[:max(0, target - len(existing_bots))]
+    # Phase 1: every bot's core/home land first (disjoint), so
+    # e.g. Kingdom of Egypt holds Egypt before Mamluk/British
+    # historic expansion can swallow it.  Phase 2 below adds
+    # historic expansion HARD -> MEDIUM -> EASY.
+    allocation = {}
+    for name, _tier, _home, _color in to_seed:
+        core = [p for p in core_provinces(name)
+                if p not in claimed]
+        allocation[name] = core
+        claimed.update(core)
+    for name, tier, home, color in to_seed:
+        # Historic expansion: every remaining free historic
+        # province (core already allocated above).
+        provinces = allocation[name] + [
+            p for p in historic_provinces(name)
+            if p not in claimed]
+        claimed.update(provinces)
         if not provinces:
             provinces = _claim_cluster(
                 home, TIERS[tier]["provinces"], claimed, rng)
@@ -777,7 +875,7 @@ CAPITAL_KEYWORDS = {
     "Ottoman Empire": "Marmara", "Kingdom of Prussia": "Berlin",
     "Austrian Empire": "Vienna", "Kingdom of Italy": "Lazio",
     "Kingdom of Castile": "Madrid", "Qajar Persia": "Tehran",
-    "Mamluk Sultanate": "Cairo", "Kingdom of Egypt": "Cairo",
+    "Mamluk Sultanate": "Syria", "Kingdom of Egypt": "Cairo",
     "Emirate of Nejd": "Riyadh",
     "Polish-Lithuanian Commonwealth": "Masovian",
 }
@@ -946,6 +1044,39 @@ def tick(db, rng=None, now=None, force=False):
             bot["flag_format"] = "png"
             bot["flag_version"] = FLAG_VERSION
             bot["identity_version"] = IDENTITY_VERSION
+            # Core repatriation (v8, once): core provinces held
+            # by another BOT whose own core they are not move
+            # home (Egypt states Mamluk -> Kingdom of Egypt).
+            # Player land is never touched; later conquests of
+            # core land stand (this only runs on version bump).
+            core = core_provinces(bot.get("name"))
+            if core:
+                owned_now = list(
+                    bot.get("owned_territories") or [])
+                for province in core:
+                    holder = by_province.get(province)
+                    if holder is None or holder is bot:
+                        continue
+                    if not is_bot(holder):
+                        continue
+                    if province in core_provinces(
+                            holder.get("name")):
+                        continue
+                    holder["owned_territories"] = [
+                        p for p in
+                        holder.get("owned_territories") or []
+                        if p != province]
+                    touch(holder)
+                    if province not in owned_now:
+                        owned_now.append(province)
+                    by_province[province] = bot
+                    dirty_territories[province] = {
+                        "owner_id": str(bot["user_id"]),
+                        "conquered_at": iso_utc(now),
+                        "previous_owner": str(
+                            holder.get("user_id"))}
+                bot["owned_territories"] = list(
+                    dict.fromkeys(owned_now))
             # Claim free historic territory (never steal land).
             owned = list(bot.get("owned_territories") or [])
             for province in historic_provinces(bot.get("name")):

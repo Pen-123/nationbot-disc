@@ -185,3 +185,54 @@ def test_bots_have_generated_flags_and_extra_count(db):
         assert bot["flag_image_b64"]
         assert bot["flag_format"] == "png"
     assert bc.make_flag_b64("#2E5AAC", "hard")
+
+
+def test_core_land_disjoint_and_egypt_in_egypt(db):
+    seen = {}
+    for name in bc.CORE_LAND:
+        for province in bc.core_provinces(name):
+            assert province not in seen, (province, name)
+            seen[province] = name
+    bc.seed_bots(db, rng=random.Random(1))
+    bots = {b["name"]: b for b in bc.list_bots(db)}
+    egypt = bots["Kingdom of Egypt"]["owned_territories"]
+    # Egypt actually holds Egypt (all 27 states), not Sudan.
+    assert sum(p.endswith("(Egypt)") for p in egypt) == 27
+    assert "Sudan" not in egypt
+    mamluk = bots["Mamluk Sultanate"]["owned_territories"]
+    assert set(mamluk) == {"Syria", "Lebanon", "Palestine",
+                           "Jordan"}
+    # Every bot holds its full core on a fresh world.
+    for name, bot in bots.items():
+        assert set(bc.core_provinces(name)) <= set(
+            bot["owned_territories"]), name
+
+
+def test_identity_v8_repatriates_core_from_bot_not_player(db):
+    bc.seed_bots(db, rng=random.Random(1))
+    bots = {b["name"]: b for b in bc.list_bots(db)}
+    egypt, mamluk = bots["Kingdom of Egypt"], bots["Mamluk Sultanate"]
+    # Simulate the old live world: Mamluk holds Egypt states,
+    # Egypt bot stranded in Sudan, both on identity v7.  A
+    # player holds Cairo — that must never be taken.
+    db.create_civilization("2000", "Playerland")
+    db.update_civilization("2000",
+                           {"owned_territories": ["Cairo (Egypt)"]})
+    egypt_states = [p for p in egypt["owned_territories"]
+                    if p != "Cairo (Egypt)"]
+    db.update_civilization(mamluk["user_id"], {
+        "owned_territories": egypt_states,
+        "identity_version": 7})
+    db.update_civilization(egypt["user_id"], {
+        "owned_territories": ["Sudan"], "identity_version": 7})
+    db.invalidate_bulk_cache()
+    bc.tick(db, rng=random.Random(3))
+    egypt = db.get_civilization(egypt["user_id"])
+    mamluk = db.get_civilization(mamluk["user_id"])
+    assert "Cairo (Egypt)" not in egypt["owned_territories"]
+    assert sum(p.endswith("(Egypt)")
+               for p in egypt["owned_territories"]) == 26
+    assert "Sudan" in egypt["owned_territories"]  # keeps its land
+    assert not any(p.endswith("(Egypt)")
+                   for p in mamluk["owned_territories"])
+    assert egypt["identity_version"] == bc.IDENTITY_VERSION

@@ -102,19 +102,34 @@ def _participant_color(participant, side_index, other=None):
     color = _saturate(_hex_rgb((participant or {}).get("color")) or
                       SIDE_COLORS[side_index % len(SIDE_COLORS)])
     if other is not None:
-        # Participants must be tellable apart: if colours clash,
-        # rotate this side's hue for the render.
+        # Participants must be tellable apart at a glance: two
+        # greens (Italy vs live Egypt) read as one nation.  If
+        # perceptual distance is under 34, rotate hue in steps
+        # and keep the candidate farthest from the other side.
         try:
             from bot.customize import color_distance
             def _hex(rgb):
                 return "#%02x%02x%02x" % rgb
-            if color_distance(_hex(color), _hex(other)) < 18:
-                import colorsys
+            if color_distance(_hex(color), _hex(other)) < 34:
                 h, sat, v = colorsys.rgb_to_hsv(
                     *[c / 255 for c in color])
-                r, g, b = colorsys.hsv_to_rgb(
-                    (h + 0.45) % 1.0, max(sat, 0.65), max(v, 0.75))
-                color = (int(r * 255), int(g * 255), int(b * 255))
+                # Smallest rotation that clears the bar, so the
+                # shifted side stays as close to its real colour
+                # as readability allows.
+                cands = []
+                for step in range(1, 12):
+                    for sign in (1, -1):
+                        r, g, b = colorsys.hsv_to_rgb(
+                            (h + sign * step / 12) % 1.0,
+                            max(sat, 0.70), max(v, 0.78))
+                        cand = (int(r * 255), int(g * 255),
+                                int(b * 255))
+                        cands.append(
+                            (step, color_distance(
+                                _hex(cand), _hex(other)), cand))
+                clear = [c for c in cands if c[1] >= 65]
+                color = (min(clear)[2] if clear
+                         else max(cands, key=lambda c: c[1])[2])
         except Exception:
             pass
     return color
@@ -318,8 +333,41 @@ def _theatre_bbox(entries, battle_names=(), capital_names=()):
                    for foe in by_side[1 - side_index]) <= 7:
                 front.append(entry)
     if not front:
-        # No shared border: theatre is where the two sides come
-        # closest to each other.
+        # No shared border (naval expedition): frame BOTH
+        # homelands — each side's largest contiguous cluster —
+        # not just the closest-approach scrap (Italy vs Egypt
+        # used to crop to Eritrea + Egypt's southern edge, with
+        # Italy itself out of frame).
+        try:
+            from bot.adjacency import neighbors as _nb
+        except Exception:
+            _nb = lambda _n: []
+        homeland = []
+        for side_index in (0, 1):
+            entries_side = by_side[side_index]
+            by_name = {str(e["name"]).strip().casefold(): e
+                       for e in entries_side}
+            seen, clusters = set(), []
+            for entry in entries_side:
+                if id(entry) in seen:
+                    continue
+                cluster, stack = [], [entry]
+                seen.add(id(entry))
+                while stack:
+                    cur = stack.pop()
+                    cluster.append(cur)
+                    for nb in _nb(cur["name"]):
+                        other = by_name.get(
+                            str(nb).strip().casefold())
+                        if other is not None and \
+                                id(other) not in seen:
+                            seen.add(id(other))
+                            stack.append(other)
+                clusters.append(cluster)
+            if clusters:
+                homeland.extend(max(clusters, key=len))
+        if homeland:
+            return _bbox_of(homeland)
         pair = min(((math.hypot(a["centroid"][0] - b["centroid"][0],
                                  a["centroid"][1] - b["centroid"][1]),
                      a, b) for a in by_side[0] for b in by_side[1]),
@@ -615,8 +663,10 @@ def _scene(data, sides, participants):
                 str(participant.get("id"))) or Image.new(
                     "L", (width, height), 0)
             _other = None
-            if side_index == 1 and participants[0]:
-                _other = _participant_color(participants[0][0], 0)
+            if participants[1 - side_index]:
+                _other = _participant_color(
+                    participants[1 - side_index][0],
+                    1 - side_index)
             color = _participant_color(participant, side_index,
                                        other=_other)
             tint = Image.new("RGBA", (width, height), color + (255,))
@@ -691,8 +741,11 @@ def _scene(data, sides, participants):
             (width, height), Image.BICUBIC)
             .filter(ImageFilter.GaussianBlur(3)))
 
-    # Centers + number anchors (inside principal's land, clear of
-    # the front and of header/footer).
+    # Centers + number anchors: INSIDE the principal's own
+    # land (verified against its mask), preferring deep interior
+    # of its largest in-frame landmass.  Bounds are relaxed for
+    # small homelands (Italy sits under the header) — a number
+    # over own land near the header beats one over Libya.
     centers, anchors = {}, {}
     for side_index in (0, 1):
         mask_small = side_masks[side_index].resize(small, Image.NEAREST)
@@ -715,31 +768,69 @@ def _scene(data, sides, participants):
             pdraw.polygon(ring, fill=255)
         pmask_small = pmask.resize(small, Image.NEAREST)
         pp = pmask_small.load()
-        best, best_score = None, -1e18
+        # Interior depth: distance to nearest non-own pixel,
+        # approximated by sampling the enemy-distance field plus
+        # local own-pixel density in a 9x9 half-res window.
+        candidates = []
         for y in range(small[1]):
             for x in range(small[0]):
                 if not pp[x, y]:
                     continue
                 fx, fy = x * 2, y * 2
-                if fy < HEADER_H + 66 or fy > height - FOOTER_H - 58:
+                if fy < HEADER_H - 34 or fy > height - FOOTER_H - 30:
                     continue
-                if fx < 118 or fx > width - 118:
+                if fx < 64 or fx > width - 64:
                     continue
-                score = min(dist[1 - side_index][y][x], 52) * 5.0
-                score -= abs(fx - centers[side_index][0]) * 0.06
-                score -= abs(fy - height * 0.52) * 0.015
-                if score > best_score:
-                    best, best_score = (fx, fy), score
-        anchors[side_index] = best or centers[side_index]
-    # Keep the two numbers from colliding.
-    ax, ay = anchors[0]
-    bx, by = anchors[1]
-    if math.hypot(ax - bx, ay - by) < 215:
-        anchors[0] = (max(118, ax - 70), max(HEADER_H + 70, ay - 56))
-        anchors[1] = (min(width - 118, bx + 70),
-                      min(height - FOOTER_H - 58, by + 56))
+                density = sum(
+                    1 for dy in range(-4, 5) for dx in range(-4, 5)
+                    if 0 <= x + dx < small[0]
+                    and 0 <= y + dy < small[1]
+                    and pp[x + dx, y + dy])
+                score = density * 6.0
+                score += min(dist[1 - side_index][y][x], 40) * 2.0
+                score -= abs(fy - height * 0.52) * 0.02
+                score -= math.hypot(
+                    fx - centers[side_index][0],
+                    fy - centers[side_index][1]) * 0.10
+                candidates.append((score, fx, fy))
+        candidates.sort(reverse=True)
+        chosen = None
+        for _score, fx, fy in candidates:
+            # Keep numbers apart by choosing another own-land
+            # point, never by shoving off territory.
+            if side_index == 1 and 0 in anchors and \
+                    math.hypot(fx - anchors[0][0],
+                               fy - anchors[0][1]) < 190:
+                continue
+            chosen = (fx, fy)
+            break
+        if chosen is None and candidates:
+            chosen = (candidates[0][1], candidates[0][2])
+        anchors[side_index] = chosen or centers[side_index]
+
+    # Shared border?  Front points exist only where dilated
+    # territories meet.  Otherwise this is a naval expedition:
+    # record the closest approach for a dashed route + label so
+    # viewers are not left wondering how Italy fights "Egypt"
+    # across the sea/desert.
+    shared_border = bool(front_points)
+    route = None
+    if not shared_border:
+        sampled = []
+        for side_index in (0, 1):
+            m = side_masks[side_index].resize(small, Image.NEAREST)
+            mp = m.load()
+            pts = [(x * 2, y * 2) for y in range(small[1])
+                   for x in range(small[0]) if mp[x, y]]
+            sampled.append(pts[::max(1, len(pts) // 400)] or pts)
+        if sampled[0] and sampled[1]:
+            route = min(
+                ((a, b) for a in sampled[0] for b in sampled[1]),
+                key=lambda ab: math.hypot(ab[0][0] - ab[1][0],
+                                          ab[0][1] - ab[1][1]))
 
     return {
+        "shared_border": shared_border, "route": route,
         "w": width, "h": height, "zoom": scale,
         "theatre": theatre, "static": img, "side_masks": side_masks,
         "front_glow": glow, "front_core": core,
@@ -1206,7 +1297,7 @@ def render_war_preview_gif(data, progress=None):
             if unit["side"] != loser:
                 continue
             cx, cy = unit["centroid"]
-            if not (0 <= cx < width and HEADER_H <= cy < height - FOOTER_H):
+            if not (0 <= cx < width and HEADER_H + 34 <= cy < height - FOOTER_H):
                 continue
             capture_units.append({
                 "name": unit["name"].split(" (")[0],
@@ -1294,13 +1385,38 @@ def render_war_preview_gif(data, progress=None):
             mchip = _flag_chip(member, side_index, w=24, h=16)
             static.alpha_composite(mchip, (mx, 14))
             mx += 28 if side_index == 0 else -28
+    # Dashed expedition route for no-shared-border wars, baked
+    # into the static map under the header.
+    if not scene.get("shared_border") and scene.get("route"):
+        (rx0, ry0), (rx1, ry1) = scene["route"]
+        rdraw = ImageDraw.Draw(static, "RGBA")
+        mx, my = (rx0 + rx1) / 2, min(ry0, ry1) - 46
+        steps = 42
+        for i in range(steps):
+            if i % 2:
+                continue
+            t0, t1 = i / steps, (i + 1) / steps
+            def _bez(t):
+                return ((1 - t) ** 2 * rx0 + 2 * (1 - t) * t * mx
+                        + t * t * rx1,
+                        (1 - t) ** 2 * ry0 + 2 * (1 - t) * t * my
+                        + t * t * ry1)
+            rdraw.line([_bez(t0), _bez(t1)],
+                       fill=(245, 197, 66, 220), width=3)
+        for ex, ey in ((rx0, ry0), (rx1, ry1)):
+            rdraw.ellipse([ex - 5, ey - 5, ex + 5, ey + 5],
+                          fill=(245, 197, 66, 255),
+                          outline=(8, 10, 16, 255), width=2)
     draw = ImageDraw.Draw(static, "RGBA")
+    # Side names on their own row (left/right, up to 40% each);
+    # war title on the row BELOW, full width — the two can
+    # never collide/truncate into each other.
     for side_index in (0, 1):
         name = _fit(draw, names[side_index], _font(20),
-                    int(width * 0.30))
+                    int(width * 0.40))
         _outlined_text(
             draw,
-            (16 if side_index == 0 else width - 16, 74), name,
+            (16 if side_index == 0 else width - 16, 72), name,
             _font(20), anchor="lm" if side_index == 0 else "rm",
             stroke=3)
         members = participants[side_index][1:]
@@ -1309,15 +1425,16 @@ def render_war_preview_gif(data, progress=None):
                 str(m.get("name") or "Unknown") for m in members)
             _outlined_text(
                 draw,
-                (16 if side_index == 0 else width - 16, 96),
-                _fit(draw, member_line, _font(14), 200), _font(14),
+                (16 if side_index == 0 else width - 16, 92),
+                _fit(draw, member_line, _font(14),
+                     int(width * 0.38)), _font(14),
                 fill=GOLD,
                 anchor="lm" if side_index == 0 else "rm", stroke=2)
-    war_title = _fit(draw, data.get("war_name") or "", _font(21),
-                     int(width * 0.44))
+    war_title = _fit(draw, data.get("war_name") or "", _font(20),
+                     int(width * 0.94))
     if war_title:
-        _outlined_text(draw, (width / 2, 76), war_title, _font(21),
-                       fill=GOLD, stroke=3)
+        _outlined_text(draw, (width / 2, 112), war_title,
+                       _font(20), fill=GOLD, stroke=3)
     vignette = Image.new("L", (width, height), 0)
     vdraw = ImageDraw.Draw(vignette)
     vdraw.ellipse([-width * 0.35, -height * 0.30,
@@ -1348,7 +1465,7 @@ def render_war_preview_gif(data, progress=None):
         subline = f"{data.get('war_name') or 'The War'} ends in peace"
     elif outcome["projected"]:
         headline = f"{names[winner]} WINS?"
-        subline = (f"{data.get('war_name') or 'The War'} — "
+        subline = (f"{data.get('war_name') or 'The War'} - "
                    f"projected outcome, war ongoing")
     else:
         headline = f"{names[winner]} WINS"
@@ -1416,7 +1533,7 @@ def render_war_preview_gif(data, progress=None):
                  for i in (0, 1)]
         if _land[0] and _land[1] and not _adj.borders(
                 _land[0], _land[1]):
-            no_border_suffix = "   ·   no shared border"
+            no_border_suffix = "   ·   naval expedition"
             footer_label += no_border_suffix
     except Exception:
         pass
@@ -1681,15 +1798,25 @@ def render_war_preview_gif(data, progress=None):
             if winner is not None:
                 ox, oy = scene["anchors"][1 - side_index]
                 if side_index == winner:
-                    cx = _lerp(cx, ox, 0.20 * advance)
-                    cy = _lerp(cy, oy, 0.20 * advance)
+                    tx = _lerp(cx, ox, 0.20 * advance)
+                    ty = _lerp(cy, oy, 0.20 * advance)
                 else:
-                    cx = _lerp(cx, cx + (cx - ox) * 0.35, advance)
-                    cy = _lerp(cy, cy + (cy - oy) * 0.35, advance)
-                    cx = max(105, min(width - 105, cx))
-                    cy = max(HEADER_H + 60,
-                             min(height - FOOTER_H - 52, cy))
-            cx = max(132, min(width - 132, cx))
+                    tx = _lerp(cx, cx + (cx - ox) * 0.35, advance)
+                    ty = _lerp(cy, cy + (cy - oy) * 0.35, advance)
+                # Drift only while the point stays on own land;
+                # otherwise hold the verified anchor.
+                own = scene["side_masks"][side_index]
+                steps = 8
+                for k in range(steps, -1, -1):
+                    px = _lerp(cx, tx, k / steps)
+                    py = _lerp(cy, ty, k / steps)
+                    if 0 <= px < width and 0 <= py < height and \
+                            own.getpixel((int(px), int(py))):
+                        cx, cy = px, py
+                        break
+            cx = max(84, min(width - 84, cx))
+            cy = max(HEADER_H - 20,
+                     min(height - FOOTER_H - 36, cy))
             img.alpha_composite(rotated, (int(cx - 140),
                                           int(cy - 42)))
         draw = ImageDraw.Draw(img, "RGBA")
@@ -1719,6 +1846,8 @@ def render_war_preview_gif(data, progress=None):
                 else "Peace"
         else:
             phase_label = ""
+        if phase_label and not scene.get("shared_border"):
+            phase_label += " - naval expedition, no shared border"
         if phase_label:
             _outlined_text(draw, (width / 2, height - FOOTER_H - 24),
                            phase_label, _font(17), fill=GOLD,
@@ -1733,7 +1862,9 @@ def render_war_preview_gif(data, progress=None):
                            participants[0][0], 0) + (255,))
         draw.rectangle([bar_w, strip_y, width, strip_y + 6],
                        fill=_participant_color(
-                           participants[1][0], 1) + (255,))
+                           participants[1][0], 1,
+                           other=_participant_color(
+                               participants[0][0], 0)) + (255,))
         live_label = footer_label
         if winner is not None and t < 0.86:
             live_label = (f"{points[0]} - {points[1]}   ·   "
@@ -1742,6 +1873,12 @@ def render_war_preview_gif(data, progress=None):
                           f"{points[0]} - {points[1]}   ·   "
                           f"{'Projected: ' if outcome['projected'] else ''}"
                           f"{names[winner]} leads") + no_border_suffix
+        if no_border_suffix and draw.textlength(
+                live_label, font=_font(19)) > width - 32:
+            live_label = (f"{points[0]} - {points[1]}   ·   "
+                          f"{names[winner]} leads"
+                          f"{no_border_suffix}"
+                          if winner is not None else live_label)
         label = _fit(draw, live_label, _font(19), width - 32)
         _outlined_text(draw, (width / 2, strip_y + 27), label,
                        _font(19), stroke=3)

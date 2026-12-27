@@ -648,3 +648,16 @@ def test_warpreview_peace_ending_renders():
         result="peace", ended_at="2026-12-25T00:00:00+00:00"))
     img = Image.open(io.BytesIO(gif))
     assert img.n_frames >= 200 and len(gif) < 20 * 1024 * 1024  # Discord 25MB cap
+
+
+def test_warpreview_side_colours_guaranteed_distinct():
+    from bot.customize import color_distance
+    from bot.war_preview import _participant_color
+    italy = _participant_color({"color": "#2E7A5E"}, 0)
+    egypt = _participant_color({"color": "#1F8A70"}, 1,
+                               other=italy)
+    hexes = ["#%02x%02x%02x" % c for c in (italy, egypt)]
+    assert color_distance(*hexes) >= 40
+    # Non-clashing colours are left alone (gold Egypt stays gold).
+    gold = _participant_color({"color": "#D8C078"}, 1, other=italy)
+    assert gold[0] > 180 and gold[1] > 140 and gold[2] < 120
