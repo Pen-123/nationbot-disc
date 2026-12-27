@@ -669,6 +669,10 @@ async def run_discord_bot():
                 with contextlib.suppress(asyncio.CancelledError):
                     await bot.happiness_task
             with contextlib.suppress(Exception):
+                # Flush write-behind dirty docs before shutdown so a
+                # graceful stop loses nothing.
+                await asyncio.to_thread(bot.db.flush_db)
+            with contextlib.suppress(Exception):
                 await bot.close()
         await asyncio.sleep(reconnect_delay)
 

@@ -52,6 +52,7 @@ import sqlite3
 import string
 import threading
 import time
+import uuid
 from datetime import date, datetime, timezone
 
 logger = logging.getLogger(__name__)
@@ -642,9 +643,30 @@ class _TursoTransport:
 # touched (civ, cooldown, prestige, quests, achievements, ...) —
 # sequential round trips that stack up to a minute on a far-region
 # database.  Do NOT run two bot instances against one database.
-_DOC_TTL = 300.0
-_NEG_TTL = 60.0
-_SCAN_TTL = 120.0
+# With prewarm + write-behind the cache is authoritative in-process;
+# TTLs are only a backstop vs an external writer, and the flusher
+# background-refreshes the whole table periodically (off command path),
+# merging around dirty docs.  Stale-while-revalidate in effect.
+_DOC_TTL = 3600.0
+_NEG_TTL = 300.0
+_SCAN_TTL = 3600.0
+_FLUSH_INTERVAL_S = 2.0       # write-behind batching window
+_FLUSH_MAX_DIRTY = 100        # flush early under load
+_REFRESH_INTERVAL_S = 600.0   # background full-table refresh
+_HEARTBEAT_INTERVAL_S = 60.0
+_KNOWN_COLLECTIONS = (
+    "civilizations", "territories", "wars", "alliances", "peace_offers",
+    "trade_requests", "alliance_invitations", "messages", "events",
+    "territory_history", "industrial_revolutions", "unions", "navy",
+    "airforce", "cards", "cooldowns", "daily_quests",
+    "daily_quest_profiles", "achievements", "espionage", "choice_events",
+    "seasons", "season_results", "tutorial_progress", "daily_streaks",
+    "market_listings", "market_sellers", "prestige", "ceasefires",
+    "auctions", "auction_sellers", "extra_economy", "alliance_proposals",
+    "trade_proposals", "military_tech", "training", "borders",
+    "player_countryballs", "active_managers", "union_requests",
+    "annex_requests", "coalitions", "config", "guild_settings",
+)
 
 
 class _DocCache:
@@ -654,11 +676,40 @@ class _DocCache:
         self._scans = {}  # collection -> (ts, [(id, data)])
         self.hits = 0
         self.misses = 0
+        # Write-behind state, shared by every client on this database
+        # so bot+dashboard see unflushed writes and one flusher owns
+        # durability.  dirty: (collection, id) -> data|None (delete).
+        self.dirty = {}
+        self.dirty_since = None
+        self.flush_lock = threading.Lock()
+        self.flusher_started = False
+        self.last_flush_at = None
+        self.last_flush_ms = None
+        self.flush_count = 0
+        self.flush_errors = 0
+        self.prewarmed = False
+        self.prewarm_docs = 0
+        self.prewarm_ms = None
+        self.other_instance_seen = False
 
     def stats(self):
         with self._lock:
+            total = self.hits + self.misses
             return {"docs": len(self._docs), "scans": len(self._scans),
-                    "hits": self.hits, "misses": self.misses}
+                    "hits": self.hits, "misses": self.misses,
+                    "hit_rate": (round(self.hits / total, 3)
+                                 if total else None),
+                    "dirty": len(self.dirty),
+                    "last_flush_ago_s": (
+                        round(time.time() - self.last_flush_at, 1)
+                        if self.last_flush_at else None),
+                    "last_flush_ms": self.last_flush_ms,
+                    "flush_count": self.flush_count,
+                    "flush_errors": self.flush_errors,
+                    "prewarmed": self.prewarmed,
+                    "prewarm_docs": self.prewarm_docs,
+                    "prewarm_ms": self.prewarm_ms,
+                    "other_instance_seen": self.other_instance_seen}
 
     def get_doc(self, collection, doc_id):
         """(hit, data) — data None means known-missing."""
@@ -694,8 +745,20 @@ class _DocCache:
                 time.monotonic(),
                 [(i, copy.deepcopy(d)) for i, d in docs])
             for doc_id, data in docs:
+                if (collection, doc_id) in self.dirty:
+                    continue  # unflushed local write wins over DB row
                 self._docs[(collection, doc_id)] = (
                     time.monotonic(), copy.deepcopy(data))
+
+    def mark_dirty(self, collection, doc_id, data):
+        with self._lock:
+            if not self.dirty:
+                self.dirty_since = time.monotonic()
+            self.dirty[(collection, doc_id)] = copy.deepcopy(data)
+
+    def dirty_snapshot(self):
+        with self._lock:
+            return dict(self.dirty)
 
     def clear(self):
         with self._lock:
@@ -739,12 +802,16 @@ class _BaseClient:
     client lock is held throughout.
     """
 
-    def __init__(self, transport, cache_key=None):
+    def __init__(self, transport, cache_key=None, write_behind=False):
         self._transport = transport
         self._lock = threading.RLock()
         self._local = threading.local()
         self._schema_ready = False
         self._cache = _cache_for(cache_key)
+        # Write-behind needs the shared cache as the authoritative
+        # store; without a cache (NATIONBOT_DOC_CACHE=0) stay sync.
+        self.write_behind = bool(write_behind and self._cache is not None)
+        self._instance_id = uuid.uuid4().hex[:12]
         # Counters mirroring the test fake (stream reads, doc writes).
         self.reads = 0
         self.writes = 0
@@ -757,6 +824,7 @@ class _BaseClient:
             out.update(latency())
         out["cache"] = (self._cache.stats()
                         if self._cache is not None else None)
+        out["write_behind"] = self.write_behind
         return out
 
     def ping(self):
@@ -788,6 +856,9 @@ class _BaseClient:
         if pending is not None and (collection, doc_id) in pending:
             return copy.deepcopy(pending[(collection, doc_id)])
         if self._cache is not None:
+            dirty = self._cache.dirty_snapshot()
+            if (collection, doc_id) in dirty:
+                return copy.deepcopy(dirty[(collection, doc_id)])
             hit, data = self._cache.get_doc(collection, doc_id)
             if hit:
                 return data
@@ -805,6 +876,11 @@ class _BaseClient:
         if pending is not None:
             pending[(collection, doc_id)] = copy.deepcopy(data)
             return
+        if self.write_behind:
+            self._cache.put_doc(collection, doc_id, data)
+            self._cache.mark_dirty(collection, doc_id, data)
+            self._ensure_flusher()
+            return
         self._transport.execute(
             _UPSERT, (collection, doc_id, _encode_doc(data)))
         if self._cache is not None:
@@ -816,6 +892,11 @@ class _BaseClient:
         if pending is not None:
             pending[(collection, doc_id)] = None
             return
+        if self.write_behind:
+            self._cache.put_doc(collection, doc_id, None)
+            self._cache.mark_dirty(collection, doc_id, None)
+            self._ensure_flusher()
+            return
         self._transport.execute(
             "DELETE FROM documents WHERE collection = ? AND id = ?",
             (collection, doc_id))
@@ -824,6 +905,36 @@ class _BaseClient:
 
     def _scan(self, collection):
         pending = self._pending()
+        dirty = (self._cache.dirty_snapshot()
+                 if self._cache is not None else {})
+        if dirty and any(c == collection for c, _ in dirty):
+            # Merge unflushed writes over the cached scan (or DB scan
+            # if uncached) so scans never miss/ resurrect dirty docs.
+            base = None
+            if self._cache is not None:
+                base = self._cache.get_scan(collection)
+            if base is None:
+                rows = self._transport.execute(
+                    "SELECT id, data FROM documents "
+                    "WHERE collection = ? ORDER BY id", (collection,))
+                base = [(r[0], _decode_doc(r[1])) for r in rows]
+            by_id = dict(base)
+            for (c, doc_id), data in dirty.items():
+                if c != collection:
+                    continue
+                if data is None:
+                    by_id.pop(doc_id, None)
+                else:
+                    by_id[doc_id] = copy.deepcopy(data)
+            if pending is not None:
+                for (c, doc_id), data in pending.items():
+                    if c != collection:
+                        continue
+                    if data is None:
+                        by_id.pop(doc_id, None)
+                    else:
+                        by_id[doc_id] = copy.deepcopy(data)
+            return sorted(by_id.items())
         touched = pending is not None and any(
             c == collection for c, _ in pending)
         if not touched and self._cache is not None:
@@ -849,8 +960,19 @@ class _BaseClient:
         return docs
 
     def _flush_pending(self, pending):
-        """Persist buffered writes atomically; update cache on success."""
+        """Persist buffered writes atomically; update cache on success.
+        Write-behind: merge into the shared dirty set + cache and
+        return immediately — the background flusher makes it durable
+        in one batched pipeline.  Atomicity in-process is preserved
+        because the client lock was held for the whole transaction
+        and reads resolve dirty-first."""
         if not pending:
+            return
+        if self.write_behind:
+            for (collection, doc_id), data in pending.items():
+                self._cache.put_doc(collection, doc_id, data)
+                self._cache.mark_dirty(collection, doc_id, data)
+            self._ensure_flusher()
             return
         statements = []
         for (collection, doc_id), data in pending.items():
@@ -898,6 +1020,191 @@ class _BaseClient:
             self._local.pending = None
             self._flush_pending(pending)
             return result
+
+
+    # -- prewarm / write-behind flusher -------------------------------
+    def prewarm(self, force=False):
+        """Load the ENTIRE documents table into cache in one trip.
+
+        At NationBot scale (hundreds of docs) one scan beats dozens of
+        per-collection scans; afterwards every read is a cache hit and
+        commands pay zero DB trips.  Idempotent per shared cache.
+        Returns {docs, collections, ms, trips} or None if no cache."""
+        if self._cache is None:
+            return None
+        if self._cache.prewarmed and not force:
+            return {"docs": self._cache.prewarm_docs, "cached": True}
+        if os.getenv("NATIONBOT_PREWARM") == "0" and not force:
+            return None
+        with self._lock:
+            self._ensure_schema()
+            trips_before = getattr(self._transport, "trips", 0)
+            started = time.monotonic()
+            rows = self._transport.execute(
+                "SELECT collection, id, data FROM documents "
+                "ORDER BY collection, id")
+            by_collection = {}
+            for collection, doc_id, text in rows:
+                by_collection.setdefault(collection, []).append(
+                    (doc_id, _decode_doc(text)))
+            # Dirty (unflushed) docs win: put_scan skips them, and the
+            # scan merge in _scan overlays them.
+            for collection, docs in by_collection.items():
+                self._cache.put_scan(collection, docs)
+            for collection in _KNOWN_COLLECTIONS:
+                if collection not in by_collection:
+                    self._cache.put_scan(collection, [])
+            ms = round((time.monotonic() - started) * 1000, 1)
+            self._cache.prewarmed = True
+            self._cache.prewarm_docs = len(rows)
+            self._cache.prewarm_ms = ms
+            trips = getattr(self._transport, "trips", 0) - trips_before
+            logger.info(
+                "DB prewarm: %d docs / %d collections in %.0fms "
+                "(%d trip%s); cache authoritative, write_behind=%s",
+                len(rows), len(by_collection), ms, trips,
+                "" if trips == 1 else "s", self.write_behind)
+            if self.write_behind:
+                self._ensure_flusher()
+            return {"docs": len(rows),
+                    "collections": len(by_collection),
+                    "ms": ms, "trips": trips}
+
+    def _ensure_flusher(self):
+        cache = self._cache
+        if cache is None or cache.flusher_started:
+            return
+        with cache._lock:
+            if cache.flusher_started:
+                return
+            cache.flusher_started = True
+        thread = threading.Thread(
+            target=self._flusher_loop, name="nationbot-db-flusher",
+            daemon=True)
+        thread.start()
+        import atexit
+        atexit.register(self._flush_quietly)
+
+    def _flush_quietly(self):
+        try:
+            self.flush()
+        except Exception:
+            logger.exception("write-behind flush at exit failed")
+
+    def flush(self):
+        """Force-flush all dirty docs now (1 pipeline trip).
+        Returns number of docs flushed.  Critical ops (fullreset,
+        export, shutdown) call this; normal commands never wait."""
+        cache = self._cache
+        if cache is None:
+            return 0
+        with cache.flush_lock:
+            with cache._lock:
+                snapshot = dict(cache.dirty)
+                cache.dirty.clear()
+                cache.dirty_since = None
+            if not snapshot:
+                return 0
+            started = time.monotonic()
+            try:
+                self._persist(snapshot)
+            except BaseException:
+                # Re-merge for retry; newer dirty writes win.
+                with cache._lock:
+                    for key, data in snapshot.items():
+                        cache.dirty.setdefault(key, data)
+                    if cache.dirty_since is None:
+                        cache.dirty_since = time.monotonic()
+                    cache.flush_errors += 1
+                raise
+            ms = round((time.monotonic() - started) * 1000, 1)
+            with cache._lock:
+                cache.last_flush_at = time.time()
+                cache.last_flush_ms = ms
+                cache.flush_count += 1
+            return len(snapshot)
+
+    def _persist(self, snapshot):
+        statements = []
+        for (collection, doc_id), data in snapshot.items():
+            if data is None:
+                statements.append((
+                    "DELETE FROM documents WHERE collection = ? "
+                    "AND id = ?", (collection, doc_id)))
+            else:
+                statements.append((
+                    _UPSERT, (collection, doc_id, _encode_doc(data))))
+        with self._lock:
+            self._ensure_schema()
+            if len(statements) == 1:
+                self._transport.execute(*statements[0])
+            else:
+                self._transport.execute_txn(statements)
+
+    def _flusher_loop(self):
+        backoff = _FLUSH_INTERVAL_S
+        last_refresh = time.monotonic()
+        last_heartbeat = 0.0
+        while True:
+            time.sleep(0.5)
+            cache = self._cache
+            try:
+                dirty_n = len(cache.dirty)
+                age = (time.monotonic() - cache.dirty_since
+                       if cache.dirty_since else 0)
+                if dirty_n and (age >= _FLUSH_INTERVAL_S
+                                or dirty_n >= _FLUSH_MAX_DIRTY):
+                    n = self.flush()
+                    if n:
+                        logger.debug(
+                            "write-behind flush: %d docs in %sms",
+                            n, cache.last_flush_ms)
+                    backoff = _FLUSH_INTERVAL_S
+                now = time.monotonic()
+                if now - last_heartbeat >= _HEARTBEAT_INTERVAL_S:
+                    last_heartbeat = now
+                    self._heartbeat()
+                if now - last_refresh >= _REFRESH_INTERVAL_S:
+                    last_refresh = now
+                    self.prewarm(force=True)
+            except Exception:
+                logger.exception(
+                    "write-behind flusher error; retrying in %.0fs",
+                    backoff)
+                time.sleep(backoff)
+                backoff = min(backoff * 2, 30.0)
+
+    def _heartbeat(self):
+        """Single-instance guard: stamp config/instance_heartbeat
+        directly (bypassing dirty); warn if another fresh instance
+        is writing the same DB (cache would diverge)."""
+        try:
+            with self._lock:
+                self._ensure_schema()
+                rows = self._transport.execute(
+                    "SELECT data FROM documents WHERE collection = ? "
+                    "AND id = ?", ("config", "instance_heartbeat"))
+                if rows:
+                    other = _decode_doc(rows[0][0]) or {}
+                    if (other.get("instance") != self._instance_id
+                            and time.time() - float(
+                                other.get("ts") or 0) < 120):
+                        if not self._cache.other_instance_seen:
+                            logger.warning(
+                                "SECOND BOT INSTANCE detected on this "
+                                "database (heartbeat %s). Write-behind "
+                                "cache assumes ONE instance — stop the "
+                                "other one or set "
+                                "NATIONBOT_WRITE_BEHIND=0.",
+                                other.get("instance"))
+                        self._cache.other_instance_seen = True
+                self._transport.execute(
+                    _UPSERT, ("config", "instance_heartbeat",
+                              _encode_doc({
+                                  "instance": self._instance_id,
+                                  "ts": time.time()})))
+        except Exception:
+            logger.debug("heartbeat failed", exc_info=True)
 
     # -- document operations -----------------------------------------
     def _get(self, ref):
@@ -1009,6 +1316,10 @@ class _BaseClient:
         self.collection(collection).document(str(doc_id)).set(data)
 
     def close(self):
+        try:
+            self.flush()
+        except Exception:
+            logger.exception("flush on close failed")
         with self._lock:
             self._transport.close()
 
@@ -1035,13 +1346,21 @@ class TursoFirestoreClient(_BaseClient):
     ``.raise_for_status()``.  Defaults to ``requests``.
     """
 
-    def __init__(self, url, token=None, transport=None, timeout=15.0):
+    def __init__(self, url, token=None, transport=None, timeout=15.0,
+                 write_behind=None):
         transport_obj = _TursoTransport(url, token, transport, timeout)
         # Injected transports (tests) get a private cache; the real
         # transport shares one per database URL across bot/dashboard.
         key = None if transport is not None else (
             "turso", transport_obj.base_url)
-        super().__init__(transport_obj, cache_key=key)
+        if write_behind is None:
+            # Default ON for the real remote DB (400-1000ms/trip live);
+            # off for injected test transports unless asked.
+            write_behind = transport is None
+        if os.getenv("NATIONBOT_WRITE_BEHIND") == "0":
+            write_behind = False
+        super().__init__(transport_obj, cache_key=key,
+                         write_behind=write_behind)
         self.url = self._transport.base_url
 
 

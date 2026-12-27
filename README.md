@@ -46,6 +46,8 @@ Environment variables (see `.env.example`):
 | `MAP_CACHE_TTL` | no (300) | Seconds to cache the dashboard map PNG |
 | `BULK_CACHE_TTL` | no (120) | Seconds to cache bulk civ/territory reads (writes invalidate) |
 - `NATIONBOT_DOC_CACHE` — in-process DB doc cache for the Turso/SQLite shim (`1` default on, `0` off).
+- `NATIONBOT_WRITE_BEHIND` — Turso writes reply from cache and flush batched every ~2s (`1` default on, `0` = synchronous writes). Crash loses ≤~2s of writes; graceful stop flushes. Requires ONE bot instance.
+- `NATIONBOT_PREWARM` — load whole DB into cache at boot in one trip (`1` default on, `0` off).
 | `STATS_CACHE_TTL` | no (300) | Seconds to cache dashboard stats |
 | `HOME_CACHE_TTL` | no (120) | Seconds to cache the dashboard homepage bundle |
 | `MAP_POLYGONS_PATH` | no | Override path for `data/map_polygons.json` |
@@ -72,9 +74,14 @@ intents enabled in the Discord Developer Portal.
    cooldowns, and break the in-process cache's coherence.
 5. CPU/RAM are rarely the bottleneck: command latency is
    DB round-trip latency × round-trip count. Pick a Turso database
-   region **near the host's region**. Diagnose with `.dbping` in
-   Discord (backend, host, 1-trip ms, cache/trip stats) and the
-   startup log line `DB startup: backend=… first_trip=…ms`;
+   region **near the host's region** (live example: X Systems AWS EU
+   host + Turso ap-south-1 Mumbai = 400–1000 ms/trip; EU DB should
+   be <50 ms — move guide: [docs/TURSO_REGION_MOVE.md](docs/TURSO_REGION_MOVE.md),
+   copy tool: `tools/copy_turso_db.py`). Prewarm + write-behind mask
+   far-region latency meanwhile: warm commands pay 0 DB trips.
+   Diagnose with `.dbping` in Discord (backend, host, 1-trip ms,
+   cache/write-behind/prewarm stats) and the startup log lines
+   `DB prewarm: …` / `DB startup: backend=… first_trip=…ms`;
    per-command `cmd .x took Nms db_trips=N` is also logged.
 
 ## Database backend: Firestore (default) or Turso

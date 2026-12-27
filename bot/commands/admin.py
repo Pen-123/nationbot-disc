@@ -135,6 +135,10 @@ class AdminCommands(commands.Cog):
         if not await self._guard_admin(ctx, "exportdb"):
             return
         try:
+            await asyncio.to_thread(self.bot.db.flush_db)
+        except Exception:
+            logger.exception("exportdb pre-flush failed")
+        try:
             db_path = self.bot.db.db_path
             if not os.path.exists(db_path):
                 await ctx.send(
@@ -275,7 +279,19 @@ class AdminCommands(commands.Cog):
             f"errors: {stats.get('errors')}",
             f"Cache: {cache.get('docs')} docs / "
             f"{cache.get('scans')} scans · "
-            f"hits {cache.get('hits')} / misses {cache.get('misses')}",
+            f"hits {cache.get('hits')} / misses {cache.get('misses')} "
+            f"({cache.get('hit_rate')})",
+            f"Write-behind: {stats.get('write_behind')} · "
+            f"pending dirty: {cache.get('dirty')} · "
+            f"last flush {cache.get('last_flush_ms')} ms, "
+            f"{cache.get('last_flush_ago_s')}s ago · "
+            f"flushes {cache.get('flush_count')} "
+            f"(errors {cache.get('flush_errors')})",
+            f"Prewarm: {cache.get('prewarmed')} · "
+            f"{cache.get('prewarm_docs')} docs in "
+            f"{cache.get('prewarm_ms')} ms"
+            + (" · ⚠️ SECOND INSTANCE SEEN"
+               if cache.get('other_instance_seen') else ""),
         ]
         if last:
             lines.append(

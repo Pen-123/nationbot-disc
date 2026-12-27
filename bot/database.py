@@ -127,6 +127,16 @@ class Database:
             # _run_transaction already prefers client.run_transaction.
             self.client = make_client_from_env()
             logger.info(f"Database backend: {backend_from_env()} (Firestore shim)")
+            # Prewarm the whole DB into cache in ONE trip at boot:
+            # live Turso trips cost 400-1000ms (EU host -> Mumbai DB),
+            # so commands must never wait on a cold read.  Shared
+            # cache makes repeat Database() constructions no-ops.
+            try:
+                if hasattr(self.client, "prewarm"):
+                    self.client.prewarm()
+            except Exception:
+                logger.exception(
+                    "DB prewarm failed; cache will warm lazily")
         else:
             if not _init_firebase():
                 raise RuntimeError("Firebase initialisation failed. Check credentials.")
@@ -258,6 +268,13 @@ class Database:
     def close_connections(self):
         pass
 
+    def flush_db(self) -> int:
+        """Force write-behind dirty docs to the backend now.
+        Critical ops (fullreset/export/shutdown) call this; normal
+        commands reply from cache and never wait.  Returns count."""
+        flush = getattr(self.client, "flush", None)
+        return flush() if callable(flush) else 0
+
     def full_reset(self) -> bool:
         """Delete all persistent game data for a new season."""
         collections = [
@@ -279,6 +296,7 @@ class Database:
             # preference (/rust vs /py) is server config, not game data.
         ]
         try:
+            self.flush_db()  # no unflushed writes resurrect after wipe
             for collection_name in collections:
                 while True:
                     docs = list(self.client.collection(collection_name).limit(450).stream())
@@ -290,6 +308,7 @@ class Database:
                     batch.commit()
                     if len(docs) < 450:
                         break
+            self.flush_db()  # wipe must be durable before we report it
             self.invalidate_bulk_cache()
             self._notify_civ_write(None)
             logger.warning("FULL NEW-SEASON RESET completed")
