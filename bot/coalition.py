@@ -403,10 +403,18 @@ def join_coalition(db, user_id, war_id, principal_id):
                 "enemy_id": enemy}
 
     try:
-        return db._run_transaction(_txn)
+        result = db._run_transaction(_txn)
     except Exception:
         logger.exception("join_coalition failed")
         return {"status": "error", "reason": "failed"}
+    if result.get("status") == "ok":
+        try:
+            from bot import war_names
+            result["war_name"] = war_names.maybe_upgrade_for_coalition(
+                db, war_id)
+        except Exception:
+            logger.exception("war name upgrade on coalition join failed")
+    return result
 
 
 def leave_coalition(db, user_id, coalition_doc_id=None):

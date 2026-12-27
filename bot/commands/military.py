@@ -557,17 +557,21 @@ class MilitaryCommands(commands.Cog):
                                              require_war=False):
                 return
 
-            if not (await self.bot.adb.declare_war(user_id, target_id, "declared")):
+            war_id = await self.bot.adb.declare_war(
+                user_id, target_id, "declared")
+            if not war_id:
                 await ctx.send("❌ Declaring war failed — no war was started. Try again.")
                 return
+            war_doc = await self.bot.adb.get_war(war_id) or {}
+            war_name = war_doc.get("war_name") or "The War"
             (await self.bot.adb.log_event(user_id, "war_declaration", "War Declared",
                               f"{civ['name']} has declared war on {target_civ['name']}!"))
 
-            embed = create_embed("⚔️ War Declared!", f"**{self._nation(civ, ctx.author)}** has officially declared war on **{self._nation(target_civ, target)}**!", guilded.Color.red())
+            embed = create_embed(f"⚔️ {war_name}!", f"**{self._nation(civ, ctx.author)}** has officially declared war on **{self._nation(target_civ, target)}** — historians will call it **{war_name}**. Watch it with `.warpreview {war_name}`.", guilded.Color.red())
             embed.add_field(name="Next Steps", value="You can now use `.attack <target> <level>` (1-10).", inline=False)
             await ctx.send(embed=embed)
             try:
-                await ctx.send(f"{target.mention} ⚔️ **WAR DECLARED!** {civ['name']} (led by {ctx.author.display_name}) has declared war on your civilization!")
+                await ctx.send(f"{target.mention} ⚔️ **{war_name.upper()}!** {civ['name']} (led by {ctx.author.display_name}) has declared war on your civilization!")
             except Exception:
                 await ctx.send(f"⚔️ **WAR DECLARED!** {civ['name']} (led by {ctx.author.display_name}) has declared war on **{target_civ['name']}**!")
         except Exception as e:
@@ -1239,6 +1243,16 @@ class MilitaryCommands(commands.Cog):
         return bool(offered and utcnow() - offered
                     > timedelta(hours=PEACE_OFFER_TTL_HOURS))
 
+    def _war_name_for_pair(self, user_a, user_b):
+        from bot import war_names
+        for war in war_names.ensure_war_names(self.db):
+            if {str(war.get("attacker_id")),
+                    str(war.get("defender_id"))} == \
+                    {str(user_a), str(user_b)} and \
+                    war.get("result") == "ongoing":
+                return war.get("war_name") or "The War"
+        return "The War"
+
     async def _decide_peace(self, offer_id, receiver_id, accept):
         """Shared by buttons + .accept_peace. Returns result text.
         Re-reads the offer/war at decision time (stale-button safe)."""
@@ -1264,6 +1278,8 @@ class MilitaryCommands(commands.Cog):
                                        offerer_id):
             await self.bot.adb.update_peace_offer(offer_id, "expired")
             return "❌ You're no longer at war with them — nothing changed."
+        war_name = await asyncio.to_thread(
+            self._war_name_for_pair, receiver_id, offerer_id)
         if not await self.bot.adb.end_war(receiver_id, offerer_id, "peace"):
             return "❌ Ending the war failed — the offer stays open. Try again."
         await self.bot.adb.update_peace_offer(offer_id, "accepted")
@@ -1278,7 +1294,8 @@ class MilitaryCommands(commands.Cog):
         await self.bot.adb.log_event(
             offerer_id, "peace_accepted", "Peace Accepted",
             f"Peace accepted by {(civ or {}).get('name')}")
-        return (f"🕊️ **Peace achieved!** **{(civ or {}).get('name')}** and "
+        return (f"🕊️ **Peace achieved!** **{war_name}** is over — "
+                f"**{(civ or {}).get('name')}** and "
                 f"**{(offerer_civ or {}).get('name')}** are no longer at "
                 f"war. Both nations gain +15 happiness.")
 

@@ -120,7 +120,7 @@ def test_declare_attack_peace_end_to_end(world, fake_client, monkeypatch):
 
     ctx = FakeCtx(alice)
     run(cog.declare_war.callback(cog, ctx, bob))
-    assert "War Declared" in text_of(ctx)
+    assert "The Testland-Other War" in text_of(ctx)
     assert "Other Empire (@bob)" in text_of(ctx)
     wars = [w for w in fake_client.data["wars"].values()
             if w["result"] == "ongoing"]

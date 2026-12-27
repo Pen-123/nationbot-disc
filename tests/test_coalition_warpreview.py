@@ -321,6 +321,7 @@ def test_full_reset_wipes_coalitions():
 def _preview_data(**overrides):
     data = {
         "war_id": "w1", "result": "ongoing",
+        "war_name": "The First European War",
         "declared_at": "2026-12-20T00:00:00+00:00", "battles": 2,
         "battles_log": [
             {"attacker_id": "111", "defender_id": "222",
@@ -362,7 +363,7 @@ def test_warpreview_gif_valid_frames_size():
     assert gif[:6] in (b"GIF89a", b"GIF87a")
     assert len(gif) < 8 * 1024 * 1024
     img = Image.open(io.BytesIO(gif))
-    assert img.size == (576, 720)
+    assert img.height == 720 and 540 <= img.width <= 684
     assert img.n_frames >= 100
     # Frames actually change (animation, not a static image).
     img.seek(2)
@@ -381,7 +382,8 @@ def test_warpreview_fallbacks_no_flag_no_territory_no_log():
         side["members"] = []
     gif = war_preview.render_war_preview_gif(data)
     img = Image.open(io.BytesIO(gif))
-    assert img.size == (576, 720) and img.n_frames >= 24
+    assert img.height == 720 and 540 <= img.width <= 684
+    assert img.n_frames >= 24
 
 
 def test_warpreview_command_picker_direct_and_cooldown():
@@ -400,7 +402,7 @@ def test_warpreview_command_picker_direct_and_cooldown():
         await cog.warpreview.callback(cog, ctx)
         embed = ctx.sent[-1]["embed"]
         assert "War Preview" in embed.title
-        assert any("Testland vs Other Empire" in f.name
+        assert any("The First European War" in f.name and "Testland + Thirdland vs Other Empire" in f.name
                    for f in embed.fields)
         view = ctx.sent[-1]["view"]
         select = next(c for c in view.children
@@ -452,5 +454,89 @@ def test_wars_shows_coalition_for_member():
         assert "Coalition war: 2 vs 1" in values
         assert ".coalition leave" in values
         assert ".warpreview w1" in values
+
+    _run(scenario())
+
+
+# ---------------------------------------------------------------- war names
+
+def test_war_name_pair_and_short_names():
+    from bot.war_names import generate_war_name, short_name
+    assert short_name("Concrete Republic") == "Concrete"
+    assert short_name("Napoleonic France") == "French"
+    assert short_name("British Empire") == "British"
+    name, kind, _region = generate_war_name(
+        "Concrete Republic", "Napoleonic France",
+        attacker_id="1", defender_id="2",
+        provinces=["Germany", "France"])
+    assert name == "The Concrete-French War" and kind == "pair"
+
+
+def test_war_name_coalition_regional_ordinal():
+    from bot.war_names import generate_war_name
+    prior = [{"attacker_id": "9", "defender_id": "8",
+              "war_name_kind": "regional", "war_region": "Europe"}]
+    name, kind, region = generate_war_name(
+        "Concrete Republic", "Napoleonic France",
+        attacker_id="1", defender_id="2", participant_count=3,
+        provinces=["Germany", "Italy", "France", "Spain"],
+        prior_wars=prior)
+    assert name == "The Second European War"
+    assert kind == "regional" and region == "Europe"
+
+
+def test_war_name_repeat_pair_ordinal_and_long_names():
+    from bot.war_names import generate_war_name
+    prior = [{"attacker_id": "2", "defender_id": "1",
+              "war_name_kind": "pair"}]
+    name, _kind, _r = generate_war_name(
+        "The Extremely Long Named Republic of Concrete",
+        "Napoleonic France", attacker_id="1", defender_id="2",
+        prior_wars=prior)
+    assert name.startswith("The Second ") and name.endswith(" War")
+    assert len(name) <= 64
+
+
+def test_war_name_backfill_and_coalition_upgrade():
+    client, db, bot = _world()
+    # Old doc w1 has no war_name; backfill names it (coalition of
+    # Thirdland makes it regional once joined).
+    from bot import war_names
+    wars = war_names.ensure_war_names(db)
+    assert wars[0]["war_name"] == "The Testland-Other War"
+    assert client.data["wars"]["w1"]["war_name"] == \
+        "The Testland-Other War"
+    result = coal.join_coalition(db, "333", "w1", "111")
+    assert result["status"] == "ok"
+    assert result["war_name"] == "The First European War"
+    assert client.data["wars"]["w1"]["war_name"] == \
+        "The First European War"
+
+
+def test_warpreview_search_by_war_name_and_picker_label():
+    client, db, bot = _world()
+    coal.join_coalition(db, "333", "w1", "111")
+    cog = WarDepthCog(bot)
+    war, error = cog._resolve_war("First European War")
+    assert error is None and war["id"] == "w1"
+    label = cog._war_label(war)
+    assert "The First European War" in label
+    assert "Testland + Thirdland" in label
+
+
+def test_declare_war_stores_name_and_warname_rename():
+    client, db, bot = _world(war=False)
+    war_id = db.declare_war("111", "222", "declared")
+    doc = client.data["wars"][war_id]
+    assert doc["war_name"] == "The Testland-Other War"
+    cog = WarDepthCog(bot)
+
+    async def scenario():
+        ctx = FakeCtx(Member(111, "alice"))
+        await cog.warname.callback(cog, ctx, name="The Great War")
+        assert "The Great War" in _last(ctx)
+        assert client.data["wars"][war_id]["war_name"] == \
+            "The Great War"
+        assert client.data["wars"][war_id]["war_name_auto"] is False
 
     _run(scenario())

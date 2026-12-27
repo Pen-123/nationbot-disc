@@ -1,13 +1,15 @@
 """Animated war preview GIF renderer (.warpreview).
 
 Style: full-bleed region-cropped map animation in the spirit of
-classic map-war timelapses — translucent territory tint creeping
-smoothly across the front, dozens of small flag unit markers gliding
-along the frontline, huge outlined troop numbers ticking down, and a
-bold date counter at the top. Recreated independently with
-NationBot's own committed map polygons (data/map_polygons.json),
-each nation's map_color tint and flag_image_b64 markers; no external
-assets.
+classic map-war timelapses — saturated territory tint with the
+nation's flag tiled through it, a frontline that follows the real
+shared border between the two sides, dozens of small flag unit
+markers scattered organically inside each side's territory along
+that front and gliding as momentum shifts, huge outlined troop
+numbers ticking down inside home territory, and a bold date
+counter at the top. Recreated independently with NationBot's own
+committed map polygons (data/map_polygons.json), each nation's
+map_color and flag_image_b64; no external assets.
 
 Pillow-only. Input is a plain dict from assemble_preview_data() so
 the renderer is unit-testable without a database:
@@ -18,16 +20,14 @@ the renderer is unit-testable without a database:
      participant = {id, name, color, flag_image_b64, soldiers,
                     provinces}}
 
-Output: looping GIF, 576x720, 16fps, ~7.5s, palette-quantized.
-Smoothness comes from easing/tweening every element between war
-states: territory tint alpha cross-fades province-by-province in
-distance order (creep, not popping), markers glide on eased paths,
-troop numbers and the date counter tick continuously. When the war
-has a recorded battles_log the front momentum follows the real
-battle sequence; otherwise it is a stylised live-state preview and
-the caption (command layer) says so.
+Output: looping GIF, height 720, width fitted to the war region
+(540-684), 18fps, ~6s, palette-quantized. When the war has a
+recorded battles_log the front momentum follows the real battle
+sequence; otherwise it is a stylised live-state preview and the
+caption (command layer) says so.
 """
 import base64
+import colorsys
 import hashlib
 import logging
 import math
@@ -35,19 +35,18 @@ import random
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 logger = logging.getLogger(__name__)
 
-WIDTH, HEIGHT = 576, 720
-FPS = 16
-FRAMES = 120                     # 7.5s at 16fps
+HEIGHT = 720
+MIN_WIDTH, MAX_WIDTH = 540, 684
+FPS = 18
+FRAMES = 108                     # 6s at 18fps
 FRAME_MS = round(1000 / FPS)
+HEADER_H = 112
+FOOTER_H = 48
 
-BG = (16, 22, 34)
-OCEAN = (38, 66, 98)
-LAND = (104, 112, 104)           # muted neutral land
-BORDER = (150, 160, 150)
 TEXT = (245, 247, 250)
 GOLD = (245, 197, 66)
 SIDE_COLORS = [(214, 69, 65), (66, 120, 214)]
@@ -80,9 +79,18 @@ def _flag_image(participant):
         return None
 
 
+def _saturate(color):
+    r, g, b = (c / 255 for c in color)
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    s = min(1.0, s * 1.3 + 0.10)
+    v = max(0.42, min(0.92, v * 1.08))
+    r, g, b = colorsys.hsv_to_rgb(h, s, v)
+    return (int(r * 255), int(g * 255), int(b * 255))
+
+
 def _participant_color(participant, side_index):
-    return _hex_rgb((participant or {}).get("color")) or \
-        SIDE_COLORS[side_index % len(SIDE_COLORS)]
+    return _saturate(_hex_rgb((participant or {}).get("color")) or
+                     SIDE_COLORS[side_index % len(SIDE_COLORS)])
 
 
 def _cover(img, width, height):
@@ -97,7 +105,7 @@ def _cover(img, width, height):
 
 def _ease(t):
     t = max(0.0, min(1.0, t))
-    return t * t * (3 - 2 * t)          # smoothstep
+    return t * t * (3 - 2 * t)
 
 
 def _lerp(a, b, t):
@@ -119,25 +127,103 @@ def _fit(draw, text, font, max_width):
     return text + "…"
 
 
-# ---- map layers ---------------------------------------------------------
+def _flag_chip(participant, side_index, w=19, h=13):
+    color = _participant_color(participant, side_index)
+    chip = Image.new("RGBA", (w, h), color + (255,))
+    flag = _flag_image(participant)
+    if flag is not None:
+        chip.alpha_composite(_cover(flag, w, h))
+    else:
+        draw = ImageDraw.Draw(chip)
+        initial = (str(participant.get("name") or "?").strip()[:1]
+                   or "?").upper()
+        draw.text((w / 2, h / 2), initial, fill=(255, 255, 255),
+                  font=_font(max(8, h - 4)), anchor="mm")
+    draw = ImageDraw.Draw(chip)
+    draw.rectangle([0, 0, w - 1, h - 1], outline=(8, 10, 16, 255),
+                   width=1)
+    return chip
 
-def _map_layers(data):
-    """(neutral_base, provinces, centers)
 
-    provinces: [{side, participant, rings, centroid, dist}] in canvas
-    pixels, cropped to the involved region. centers[side] is the mean
-    province centroid of that side."""
+# ---- geometry -----------------------------------------------------------
+
+def _distance_field(mask_small):
+    """Chamfer distance (in small-grid px) to the nearest set pixel."""
+    w, h = mask_small.size
+    px = mask_small.load()
+    cap = 90.0
+    dist = [[0.0 if px[x, y] else cap for x in range(w)]
+            for y in range(h)]
+    diag = 1.4142
+    for y in range(h):
+        row = dist[y]
+        above = dist[y - 1] if y else None
+        for x in range(w):
+            d = row[x]
+            if d == 0.0:
+                continue
+            if x and row[x - 1] + 1 < d:
+                d = row[x - 1] + 1
+            if above is not None:
+                if above[x] + 1 < d:
+                    d = above[x] + 1
+                if x and above[x - 1] + diag < d:
+                    d = above[x - 1] + diag
+                if x + 1 < w and above[x + 1] + diag < d:
+                    d = above[x + 1] + diag
+            row[x] = d
+    for y in range(h - 1, -1, -1):
+        row = dist[y]
+        below = dist[y + 1] if y + 1 < h else None
+        for x in range(w - 1, -1, -1):
+            d = row[x]
+            if d == 0.0:
+                continue
+            if x + 1 < w and row[x + 1] + 1 < d:
+                d = row[x + 1] + 1
+            if below is not None:
+                if below[x] + 1 < d:
+                    d = below[x] + 1
+                if x and below[x - 1] + diag < d:
+                    d = below[x - 1] + diag
+                if x + 1 < w and below[x + 1] + diag < d:
+                    d = below[x + 1] + diag
+            row[x] = d
+    return dist
+
+
+def _noise_overlay(w, h, seed, strength=26):
+    rng = random.Random(seed)
+    small = Image.new("L", (max(8, w // 5), max(8, h // 5)))
+    small.putdata([rng.randrange(256)
+                   for _ in range(small.width * small.height)])
+    noise = small.resize((w, h), Image.BICUBIC) \
+        .filter(ImageFilter.GaussianBlur(2))
+    alpha = noise.point(
+        lambda v: min(strength, abs(v - 128) * strength // 72))
+    black = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    black.putalpha(alpha)
+    white = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    white.putalpha(noise.point(
+        lambda v: min(strength // 2, max(0, v - 150) // 4)))
+    black.alpha_composite(white)
+    return black
+
+
+def _scene(data, sides, participants):
+    """Static scene + geometry for one war.
+
+    Returns dict: w, static (RGBA), side_masks, front_points,
+    dist (half-res distance to each side), anchors (number label
+    points), centers, creep_alpha (per winner side)."""
     try:
         from bot.map_render import _load_projected, _normalize
         countries = _load_projected()
     except Exception:
         countries = []
     owner = {}
-    for side_index, side in enumerate(data.get("sides") or []):
-        for participant in [side.get("principal")] + \
-                list(side.get("members") or []):
-            if not participant:
-                continue
+    for side_index in (0, 1):
+        for participant in participants[side_index]:
             for province in participant.get("provinces") or []:
                 owner[_normalize(province)] = (side_index, participant)
     aliases = {"united states of america": "united states",
@@ -150,172 +236,336 @@ def _map_layers(data):
         key = _normalize(name)
         return owner.get(key) or owner.get(aliases.get(key, ""))
 
-    involved_pts = []
+    # Tight crop around involved provinces (largest ring each, so
+    # overseas scraps don't blow the frame out to the world).
+    involved = []
     for name, rings in countries:
-        if owner_for(name) is not None and rings:
-            # Largest ring only: overseas territories must not blow
-            # the crop out to the whole world.
-            biggest = max(rings, key=lambda r: (
-                (max(p[0] for p in r[0]) - min(p[0] for p in r[0]))
-                * (max(p[1] for p in r[0]) - min(p[1] for p in r[0]))))
-            involved_pts.extend(biggest[0])
-    if involved_pts:
-        xs = [p[0] for p in involved_pts]
-        ys = [p[1] for p in involved_pts]
-        pad_x = max(50, (max(xs) - min(xs)) * 0.30)
-        pad_y = max(50, (max(ys) - min(ys)) * 0.30)
-        vx0, vx1 = max(0, min(xs) - pad_x), min(1600, max(xs) + pad_x)
-        vy0, vy1 = max(0, min(ys) - pad_y), min(1000, max(ys) + pad_y)
+        if owner_for(name) is None or not rings:
+            continue
+        biggest = max(rings, key=lambda r: (
+            (max(p[0] for p in r[0]) - min(p[0] for p in r[0]))
+            * (max(p[1] for p in r[0]) - min(p[1] for p in r[0]))))
+        involved.extend(biggest[0])
+    if involved:
+        xs = [p[0] for p in involved]
+        ys = [p[1] for p in involved]
+        bw, bh = max(xs) - min(xs), max(ys) - min(ys)
+        cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        aspect = max(0.74, min(0.95, (bw * 1.10) / max(1, bh * 1.10)))
+        width = int(round(HEIGHT * aspect)) // 2 * 2
+        width = max(MIN_WIDTH, min(MAX_WIDTH, width))
+        view_h = max(bh * 1.12, bw * 1.12 / (width / HEIGHT))
+        view_w = view_h * width / HEIGHT
+        vx0, vy0 = cx - view_w / 2, cy - view_h / 2
+        # Bias the crop so header/footer bands eat ocean/neutral
+        # land rather than the war itself where possible.
+        vy0 -= view_h * 0.03
     else:
-        vx0, vy0, vx1, vy1 = 0, 0, 1600, 1000
-    aspect = WIDTH / HEIGHT
-    if (vx1 - vx0) / max(1, vy1 - vy0) < aspect:
-        need = (vy1 - vy0) * aspect - (vx1 - vx0)
-        vx0 -= need / 2
-        vx1 += need / 2
-    else:
-        need = (vx1 - vx0) / aspect - (vy1 - vy0)
-        vy0 -= need / 2
-        vy1 += need / 2
-    scale = WIDTH / max(1, vx1 - vx0)
+        width = 576
+        vx0, vy0, view_w = 0, 40, 1600
+        view_h = view_w * HEIGHT / width
+    scale = width / view_w
 
     def tx(point):
         return ((point[0] - vx0) * scale, (point[1] - vy0) * scale)
 
-    base = Image.new("RGB", (WIDTH, HEIGHT), OCEAN)
-    draw = ImageDraw.Draw(base, "RGBA")
-    # Subtle texture: soft darker/lighter blotches (deterministic).
-    rng = random.Random(1940)
-    for _ in range(90):
-        cx, cy = rng.uniform(0, WIDTH), rng.uniform(0, HEIGHT)
-        r = rng.uniform(24, 90)
-        shade = rng.choice([(255, 255, 255, 7), (0, 0, 0, 10)])
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=shade)
-    base = base.filter(ImageFilter.GaussianBlur(6))
-    draw = ImageDraw.Draw(base, "RGBA")
+    # Ocean: vertical gradient + texture.
+    ocean = Image.new("RGB", (1, HEIGHT))
+    for y in range(HEIGHT):
+        f = y / HEIGHT
+        ocean.putpixel((0, y), (int(_lerp(30, 14, f)),
+                                int(_lerp(58, 30, f)),
+                                int(_lerp(92, 52, f))))
+    img = ocean.resize((width, HEIGHT)).convert("RGBA")
+    img.alpha_composite(_noise_overlay(width, HEIGHT, 7, 18))
 
-    provinces = []
+    land_mask = Image.new("L", (width, HEIGHT), 0)
+    land_draw = ImageDraw.Draw(land_mask)
+    side_masks = [Image.new("L", (width, HEIGHT), 0) for _ in (0, 1)]
+    side_draws = [ImageDraw.Draw(m) for m in side_masks]
+    participant_rings = {}
+    draw = ImageDraw.Draw(img, "RGBA")
     for name, rings in countries:
         found = owner_for(name)
-        drawn_rings = []
-        for points, centroid in rings:
+        shade_seed = int(hashlib.md5(name.encode()).hexdigest()[:4], 16)
+        shade = (shade_seed % 17) - 8
+        land = (98 + shade, 106 + shade, 90 + shade)
+        for points, _centroid in rings:
             pts = [tx(p) for p in points]
-            if max(p[0] for p in pts) < -20 or \
-                    min(p[0] for p in pts) > WIDTH + 20 or \
-                    max(p[1] for p in pts) < -20 or \
-                    min(p[1] for p in pts) > HEIGHT + 20:
+            if max(p[0] for p in pts) < -30 or \
+                    min(p[0] for p in pts) > width + 30 or \
+                    max(p[1] for p in pts) < -30 or \
+                    min(p[1] for p in pts) > HEIGHT + 30:
                 continue
-            draw.polygon(pts, fill=LAND, outline=BORDER, width=1)
-            drawn_rings.append(pts)
-        if found is not None and drawn_rings:
-            all_pts = [pt for ring in drawn_rings for pt in ring]
-            centroid = (sum(p[0] for p in all_pts) / len(all_pts),
-                        sum(p[1] for p in all_pts) / len(all_pts))
-            provinces.append({
-                "side": found[0], "participant": found[1],
-                "rings": drawn_rings, "centroid": centroid})
-    centers = {}
+            draw.polygon(pts, fill=land + (255,))
+            land_draw.polygon(pts, fill=255)
+            if found is not None:
+                side_draws[found[0]].polygon(pts, fill=255)
+                key = str(found[1].get("id"))
+                participant_rings.setdefault(key, []).append(pts)
+    # Land texture, masked to land.
+    texture = _noise_overlay(width, HEIGHT, 19, 20)
+    texture.putalpha(ImageChops.multiply(
+        texture.getchannel("A"), land_mask))
+    img.alpha_composite(texture)
+
+    # Territory: saturated colour, flag tiled through it, borders.
     for side_index in (0, 1):
-        pts = [p["centroid"] for p in provinces
-               if p["side"] == side_index]
+        for participant in participants[side_index]:
+            rings = participant_rings.get(str(participant.get("id")))
+            if not rings:
+                continue
+            mask = Image.new("L", (width, HEIGHT), 0)
+            mask_draw = ImageDraw.Draw(mask)
+            for ring in rings:
+                mask_draw.polygon(ring, fill=255)
+            color = _participant_color(participant, side_index)
+            tint = Image.new("RGBA", (width, HEIGHT), color + (255,))
+            tint.putalpha(mask.point(lambda v: 208 if v else 0))
+            img.alpha_composite(tint)
+            flag = _flag_image(participant)
+            if flag is not None:
+                tile_w, tile_h = 132, 88
+                tile = _cover(flag, tile_w, tile_h)
+                pattern = Image.new("RGBA", (width, HEIGHT),
+                                    (0, 0, 0, 0))
+                for ty in range(-tile_h, HEIGHT, tile_h):
+                    offset = tile_w // 2 if (ty // tile_h) % 2 else 0
+                    for txx in range(-tile_w + offset, width, tile_w):
+                        pattern.alpha_composite(tile, (txx, ty))
+                pattern.putalpha(ImageChops.multiply(
+                    mask, Image.new("L", (width, HEIGHT), 46)))
+                img.alpha_composite(pattern)
+            edge = ImageChops.subtract(
+                mask, mask.filter(ImageFilter.MinFilter(3)))
+            edge_img = Image.new("RGBA", (width, HEIGHT),
+                                 (255, 255, 255, 0))
+            edge_img.putalpha(edge.point(lambda v: 110 if v else 0))
+            img.alpha_composite(edge_img)
+    # Country borders + coastline.
+    draw = ImageDraw.Draw(img, "RGBA")
+    for name, rings in countries:
+        for points, _centroid in rings:
+            pts = [tx(p) for p in points]
+            if max(p[0] for p in pts) < -30 or \
+                    min(p[0] for p in pts) > width + 30 or \
+                    max(p[1] for p in pts) < -30 or \
+                    min(p[1] for p in pts) > HEIGHT + 30:
+                continue
+            draw.line(pts + [pts[0]], fill=(20, 26, 22, 70), width=1)
+    coast = ImageChops.subtract(
+        land_mask.filter(ImageFilter.MaxFilter(3)), land_mask)
+    coast_img = Image.new("RGBA", (width, HEIGHT), (8, 16, 28, 0))
+    coast_img.putalpha(coast.point(lambda v: 150 if v else 0))
+    img.alpha_composite(coast_img)
+
+    # Frontline: where the two sides' (slightly dilated) territories
+    # meet — the real shared border, gaps bridged.
+    dil_a = side_masks[0].filter(ImageFilter.MaxFilter(7))
+    dil_b = side_masks[1].filter(ImageFilter.MaxFilter(7))
+    front_band = ImageChops.multiply(dil_a, dil_b)
+    front_band = ImageChops.multiply(front_band, land_mask)
+    front_core = ImageChops.multiply(
+        side_masks[0].filter(ImageFilter.MaxFilter(5)),
+        side_masks[1].filter(ImageFilter.MaxFilter(5)))
+    front_core = ImageChops.multiply(front_core, land_mask)
+    glow = Image.new("RGBA", (width, HEIGHT), (255, 96, 48, 0))
+    glow.putalpha(front_band.point(lambda v: 155 if v else 0))
+    glow = glow.filter(ImageFilter.GaussianBlur(7))
+    core = Image.new("RGBA", (width, HEIGHT), (255, 214, 150, 0))
+    core.putalpha(front_core.point(lambda v: 170 if v else 0))
+    front_points = [(x, y) for y in range(0, HEIGHT, 3)
+                    for x in range(0, width, 3)
+                    if front_core.getpixel((x, y))]
+
+    # Half-res distance fields for markers / creep / anchors.
+    small = (width // 2, HEIGHT // 2)
+    dist = []
+    for side_index in (0, 1):
+        mask_small = side_masks[side_index].resize(
+            small, Image.NEAREST)
+        dist.append(_distance_field(mask_small))
+
+    # Creep alpha per winner: how deep into the loser's land the
+    # winner's tint washes as momentum builds (distance falloff).
+    creep_alpha = []
+    for winner in (0, 1):
+        loser_mask = side_masks[1 - winner].resize(small, Image.NEAREST)
+        lp = loser_mask.load()
+        alpha_small = Image.new("L", small, 0)
+        ap = alpha_small.load()
+        band = 34.0                      # half-res px (~68 full px)
+        for y in range(small[1]):
+            for x in range(small[0]):
+                if lp[x, y]:
+                    d = dist[winner][y][x]
+                    if d < band:
+                        f = 1 - d / band
+                        ap[x, y] = int(175 * f * f)
+        creep_alpha.append(alpha_small.resize(
+            (width, HEIGHT), Image.BICUBIC)
+            .filter(ImageFilter.GaussianBlur(3)))
+
+    # Centers + number anchors (inside principal's land, clear of
+    # the front and of header/footer).
+    centers, anchors = {}, {}
+    for side_index in (0, 1):
+        mask_small = side_masks[side_index].resize(small, Image.NEAREST)
+        mp = mask_small.load()
+        pts = [(x * 2, y * 2) for y in range(small[1])
+               for x in range(small[0]) if mp[x, y]]
         if pts:
             centers[side_index] = (
                 sum(p[0] for p in pts) / len(pts),
                 sum(p[1] for p in pts) / len(pts))
-    if 0 not in centers:
-        centers[0] = (WIDTH * 0.30, HEIGHT * 0.46)
-    if 1 not in centers:
-        centers[1] = (WIDTH * 0.70, HEIGHT * 0.46)
-    # Distance of each province from the front midpoint, for the
-    # creep ordering (near-front provinces change first).
-    mid = ((centers[0][0] + centers[1][0]) / 2,
-           (centers[0][1] + centers[1][1]) / 2)
-    for province in provinces:
-        cx, cy = province["centroid"]
-        province["dist"] = math.hypot(cx - mid[0], cy - mid[1])
-    return base, provinces, centers
-
-
-def _tint_layer(provinces, side_index, participants):
-    """RGBA layer: side's territory in translucent colour with flag
-    fill clipped in where a flag exists."""
-    layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(layer, "RGBA")
-    for province in provinces:
-        if province["side"] != side_index:
-            continue
-        color = _participant_color(province["participant"], side_index)
-        for ring in province["rings"]:
-            draw.polygon(ring, fill=color + (150,),
-                         outline=(255, 255, 255, 90), width=1)
-    # Flag fill over each participant's provinces (masked).
-    for participant in participants:
-        flag = _flag_image(participant)
-        if flag is None:
-            continue
-        rings = [ring for p in provinces
-                 if p["side"] == side_index
-                 and str(p["participant"].get("id"))
-                 == str(participant.get("id"))
-                 for ring in p["rings"]]
-        if not rings:
-            continue
-        pts = [pt for ring in rings for pt in ring]
-        x0 = max(0, int(min(p[0] for p in pts)))
-        y0 = max(0, int(min(p[1] for p in pts)))
-        x1 = min(WIDTH, int(max(p[0] for p in pts)) + 1)
-        y1 = min(HEIGHT, int(max(p[1] for p in pts)) + 1)
-        if x1 <= x0 or y1 <= y0:
-            continue
-        mask = Image.new("L", (x1 - x0, y1 - y0), 0)
-        mask_draw = ImageDraw.Draw(mask)
+        else:
+            centers[side_index] = (width * (0.3 if side_index == 0
+                                            else 0.7), HEIGHT * 0.46)
+        principal = participants[side_index][0] \
+            if participants[side_index] else {}
+        rings = participant_rings.get(str(principal.get("id"))) or []
+        pmask = Image.new("L", (width, HEIGHT), 0)
+        pdraw = ImageDraw.Draw(pmask)
         for ring in rings:
-            mask_draw.polygon([(x - x0, y - y0) for x, y in ring],
-                              fill=150)
-        tile = _cover(flag, x1 - x0, y1 - y0)
-        tile.putalpha(mask)
-        layer.alpha_composite(tile, (x0, y0))
-    return layer
+            pdraw.polygon(ring, fill=255)
+        pmask_small = pmask.resize(small, Image.NEAREST)
+        pp = pmask_small.load()
+        best, best_score = None, -1e18
+        for y in range(small[1]):
+            for x in range(small[0]):
+                if not pp[x, y]:
+                    continue
+                fx, fy = x * 2, y * 2
+                if fy < HEADER_H + 66 or fy > HEIGHT - FOOTER_H - 58:
+                    continue
+                if fx < 118 or fx > width - 118:
+                    continue
+                score = min(dist[1 - side_index][y][x], 52) * 5.0
+                score -= abs(fx - centers[side_index][0]) * 0.06
+                score -= abs(fy - HEIGHT * 0.52) * 0.015
+                if score > best_score:
+                    best, best_score = (fx, fy), score
+        anchors[side_index] = best or centers[side_index]
+    # Keep the two numbers from colliding.
+    ax, ay = anchors[0]
+    bx, by = anchors[1]
+    if math.hypot(ax - bx, ay - by) < 215:
+        anchors[0] = (max(118, ax - 70), max(HEADER_H + 70, ay - 56))
+        anchors[1] = (min(width - 118, bx + 70),
+                      min(HEIGHT - FOOTER_H - 58, by + 56))
+
+    return {
+        "w": width, "static": img, "side_masks": side_masks,
+        "front_glow": glow, "front_core": core,
+        "front_points": front_points, "dist": dist,
+        "creep_alpha": creep_alpha, "centers": centers,
+        "anchors": anchors,
+    }
 
 
-def _province_alpha_mask(provinces, side_index, progress, advancing):
-    """Per-province alpha mask for the creep: provinces nearest the
-    front fade in first as `progress` goes 0->1 (smooth alpha, no
-    popping). advancing=True: tint appears; False: tint recedes."""
-    mask = Image.new("L", (WIDTH, HEIGHT), 0)
-    draw = ImageDraw.Draw(mask)
-    own = [p for p in provinces if p["side"] == side_index]
-    if not own:
-        return mask.point(lambda _v: 255)
-    dists = sorted(p["dist"] for p in own)
-    lo, hi = dists[0], dists[-1] or 1
-    for province in own:
-        rank = 0.0 if hi == lo else \
-            (province["dist"] - lo) / max(1, hi - lo)
-        # Near-front (rank 0) changes first.
-        local = _ease((progress * 1.35 - rank * 0.35))
-        alpha = int(255 * (local if advancing else 1 - local * 0.55))
-        for ring in province["rings"]:
-            draw.polygon(ring, fill=max(0, min(255, alpha)))
-    return mask.filter(ImageFilter.GaussianBlur(3))
+def _gradient(dist, side_index, fx, fy):
+    """Unit vector pointing deeper into side_index's territory."""
+    small_h = len(dist[0])
+    small_w = len(dist[0][0])
+    x = max(1, min(small_w - 2, int(fx // 2)))
+    y = max(1, min(small_h - 2, int(fy // 2)))
+    # Signed field: positive deep in side 0, negative deep in side 1.
+    def s(xx, yy):
+        return dist[1][yy][xx] - dist[0][yy][xx]
+    gx = s(x + 1, y) - s(x - 1, y)
+    gy = s(x, y + 1) - s(x, y - 1)
+    if side_index == 1:
+        gx, gy = -gx, -gy
+    length = math.hypot(gx, gy)
+    if length < 1e-6:
+        return (1.0 if side_index == 0 else -1.0, 0.0)
+    return (gx / length, gy / length)
 
 
-def _flag_chip(participant, side_index, w=30, h=20):
-    color = _participant_color(participant, side_index)
-    chip = Image.new("RGBA", (w, h), color + (255,))
-    flag = _flag_image(participant)
-    if flag is not None:
-        chip.alpha_composite(_cover(flag, w, h))
-    else:
-        draw = ImageDraw.Draw(chip)
-        initial = (str(participant.get("name") or "?").strip()[:1]
-                   or "?").upper()
-        draw.text((w / 2, h / 2), initial, fill=(255, 255, 255),
-                  font=_font(13), anchor="mm")
-    draw = ImageDraw.Draw(chip)
-    draw.rectangle([0, 0, w - 1, h - 1], outline=(10, 12, 18, 255),
-                   width=1)
-    return chip
+def _markers(scene, participants, soldiers_now, seed):
+    """Flag unit markers scattered inside own territory near the
+    front (distance-band rejection sampling, min separation)."""
+    rng = random.Random(seed)
+    width = scene["w"]
+    dist = scene["dist"]
+    small_w, small_h = width // 2, HEIGHT // 2
+    total_soldiers = max(1, sum(soldiers_now))
+    markers = []
+    for side_index in (0, 1):
+        share = math.sqrt(soldiers_now[side_index] / total_soldiers)
+        count = int(round(max(13, min(30, 40 * share))))
+        own_mask = scene["side_masks"][side_index]
+        candidates = []
+        for y in range(small_h):
+            for x in range(small_w):
+                d = dist[1 - side_index][y][x]
+                if 2.5 <= d <= 17:
+                    # Densest a little behind the border itself.
+                    weight = 1.0 - abs(d - 7.5) / 14.0
+                    candidates.append((rng.random() ** (1 / max(
+                        0.15, weight)), x * 2, y * 2))
+        candidates.sort(reverse=True)
+        placed = []
+        grid = {}
+        cell = 19
+        for _key, fx, fy in candidates:
+            if len(placed) >= count:
+                break
+            jx = fx + rng.uniform(-5, 5)
+            jy = fy + rng.uniform(-5, 5)
+            if jy < HEADER_H + 16 or jy > HEIGHT - FOOTER_H - 14:
+                continue
+            if not (8 <= jx < width - 8):
+                continue
+            if not own_mask.getpixel((int(jx), int(jy))):
+                continue
+            gx, gy = int(jx // cell), int(jy // cell)
+            clash = False
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for px, py in grid.get((gx + dx, gy + dy), []):
+                        if math.hypot(px - jx, py - jy) < 17:
+                            clash = True
+            if clash:
+                continue
+            grid.setdefault((gx, gy), []).append((jx, jy))
+            placed.append((jx, jy))
+        if not placed:      # no territory / not adjacent: cluster
+            cx, cy = scene["centers"][side_index]
+            for _ in range(count):
+                placed.append((cx + rng.uniform(-70, 70),
+                               cy + rng.uniform(-70, 70)))
+        # Participant mix weighted by soldiers, shuffled organically.
+        pool = []
+        for participant in participants[side_index]:
+            weight = max(1, int(participant.get("soldiers") or 0))
+            pool.extend([participant] * max(
+                1, round(24 * weight /
+                         max(1, soldiers_now[side_index]))))
+        rng.shuffle(pool)
+        for i, (jx, jy) in enumerate(placed):
+            participant = pool[i % len(pool)] if pool else {}
+            grad = _gradient(dist, side_index, jx, jy)
+            depth = rng.uniform(20, 52)
+            own = scene["side_masks"][side_index]
+            while depth > 4:
+                sx = jx + grad[0] * depth
+                sy = jy + grad[1] * depth
+                if 0 <= sx < width and 0 <= sy < HEIGHT and \
+                        own.getpixel((int(sx), int(sy))):
+                    break
+                depth *= 0.55
+            markers.append({
+                "side": side_index,
+                "chip": _flag_chip(participant, side_index),
+                "anchor": (jx, jy), "grad": grad,
+                "start": (jx + grad[0] * depth + rng.uniform(-14, 14),
+                          jy + grad[1] * depth + rng.uniform(-14, 14)),
+                "phase": rng.uniform(0, math.pi * 2),
+                "lag": rng.uniform(0, 0.3),
+                "wander": rng.uniform(1.0, 2.6),
+            })
+    return markers
 
 
 def _parse_date(value):
@@ -364,6 +614,19 @@ def _sample_series(values, t):
                  _ease(pos - index))
 
 
+def _glow_sprite(size=72):
+    sprite = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(sprite)
+    steps = 24
+    for i in range(steps, 0, -1):
+        r = size / 2 * i / steps
+        alpha = int(150 * (1 - i / steps) ** 1.6)
+        draw.ellipse([size / 2 - r, size / 2 - r,
+                      size / 2 + r, size / 2 + r],
+                     fill=(255, 176, 84, alpha))
+    return sprite.filter(ImageFilter.GaussianBlur(3))
+
+
 def render_war_preview_gif(data):
     """Animated GIF bytes for one war (see module docstring)."""
     sides = list(data.get("sides") or [])
@@ -372,22 +635,18 @@ def render_war_preview_gif(data):
                                                  "soldiers": 0,
                                                  "provinces": []},
                       "members": []})
-    base, provinces, centers = _map_layers(data)
     participants = []
     for side in sides:
         participants.append(
             [side.get("principal") or {}] +
             list(side.get("members") or []))
-    tint_layers = [_tint_layer(provinces, i, participants[i])
-                   for i in (0, 1)]
+    scene = _scene(data, sides, participants)
+    width = scene["w"]
     names = [str((s.get("principal") or {}).get("name") or "Unknown")
              for s in sides]
     points = [int(s.get("points") or 0) for s in sides]
     soldiers_now = [sum(int(p.get("soldiers") or 0)
                         for p in participants[i]) for i in (0, 1)]
-    # Start-of-war strength: current + casualties inflicted on them
-    # (real, from war score) when recorded; else a modest stylised
-    # build-up so numbers still tick (caption labels the preview).
     soldiers_start = []
     for i in (0, 1):
         inflicted_on_me = int(sides[1 - i].get("losses_inflicted")
@@ -407,255 +666,226 @@ def render_war_preview_gif(data):
     total_days = max(1, (ended - declared).days) if declared else \
         max(7, int(data.get("battles") or 0) * 3)
 
-    # Unit markers: deterministic cluster per side along the front.
     seed = int(hashlib.md5(
         str(data.get("war_id") or "war").encode()).hexdigest()[:8], 16)
-    rng = random.Random(seed)
-    mid = ((centers[0][0] + centers[1][0]) / 2,
-           (centers[0][1] + centers[1][1]) / 2)
-    axis = (centers[1][0] - centers[0][0],
-            centers[1][1] - centers[0][1])
-    axis_len = max(1.0, math.hypot(*axis))
-    axis = (axis[0] / axis_len, axis[1] / axis_len)
-    perp = (-axis[1], axis[0])
-    markers = []
-    for side_index in (0, 1):
-        pool = participants[side_index]
-        for i in range(16):
-            participant = pool[i % len(pool)]
-            along = rng.uniform(-135, 135)
-            depth = rng.uniform(6, 46)
-            markers.append({
-                "side": side_index,
-                "chip": _flag_chip(participant, side_index),
-                "along": along, "depth": depth,
-                "phase": rng.uniform(0, math.pi * 2),
-                "lag": rng.uniform(0, 0.25),
-            })
+    markers = _markers(scene, participants, soldiers_now, seed)
+    rng = random.Random(seed + 5)
+    front_points = scene["front_points"]
+    flash_points = []
+    if front_points:
+        for _ in range(4):
+            flash_points.append(front_points[
+                rng.randrange(len(front_points))])
+    glow_sprite = _glow_sprite()
 
-    mask_cache = {}
+    # Static header/footer bands + names/flags, baked once.
+    static = scene["static"]
+    band = Image.new("RGBA", (width, HEIGHT), (0, 0, 0, 0))
+    bdraw = ImageDraw.Draw(band)
+    for y in range(HEADER_H + 26):
+        alpha = int(190 * max(0.0, 1 - y / (HEADER_H + 26)))
+        bdraw.line([(0, y), (width, y)], fill=(8, 12, 22, alpha))
+    for y in range(FOOTER_H + 18):
+        alpha = int(200 * (y / (FOOTER_H + 18)))
+        bdraw.line([(0, HEIGHT - FOOTER_H - 18 + y),
+                    (width, HEIGHT - FOOTER_H - 18 + y)],
+                   fill=(8, 12, 22, alpha))
+    static.alpha_composite(band)
+    for side_index in (0, 1):
+        chip = _flag_chip(participants[side_index][0], side_index,
+                          w=66, h=44)
+        x = 16 if side_index == 0 else width - 16 - chip.width
+        shadow = Image.new("RGBA", (chip.width + 6, chip.height + 6),
+                           (0, 0, 0, 120))
+        static.alpha_composite(shadow, (x - 3, 11))
+        static.alpha_composite(chip, (x, 14))
+        # Coalition member flags, small, beside the principal's.
+        mx = x + chip.width + 6 if side_index == 0 else x - 30
+        for member in participants[side_index][1:4]:
+            mchip = _flag_chip(member, side_index, w=24, h=16)
+            static.alpha_composite(mchip, (mx, 14))
+            mx += 28 if side_index == 0 else -28
+    draw = ImageDraw.Draw(static, "RGBA")
+    for side_index in (0, 1):
+        name = _fit(draw, names[side_index], _font(20), 185)
+        _outlined_text(
+            draw,
+            (16 if side_index == 0 else width - 16, 74), name,
+            _font(20), anchor="lm" if side_index == 0 else "rm",
+            stroke=3)
+        members = participants[side_index][1:]
+        if members:
+            member_line = "+ " + ", ".join(
+                str(m.get("name") or "Unknown") for m in members)
+            _outlined_text(
+                draw,
+                (16 if side_index == 0 else width - 16, 96),
+                _fit(draw, member_line, _font(14), 200), _font(14),
+                fill=GOLD,
+                anchor="lm" if side_index == 0 else "rm", stroke=2)
+    war_title = _fit(draw, data.get("war_name") or "", _font(21),
+                     int(width * 0.56))
+    if war_title:
+        _outlined_text(draw, (width / 2, 76), war_title, _font(21),
+                       fill=GOLD, stroke=3)
+    # Vignette, baked into a per-frame overlay.
+    vignette = Image.new("L", (width, HEIGHT), 0)
+    vdraw = ImageDraw.Draw(vignette)
+    vdraw.ellipse([-width * 0.35, -HEIGHT * 0.30,
+                   width * 1.35, HEIGHT * 1.30], fill=255)
+    vignette = vignette.filter(ImageFilter.GaussianBlur(90))
+    vignette_img = Image.new("RGBA", (width, HEIGHT), (4, 6, 12, 0))
+    vignette_img.putalpha(vignette.point(lambda v: 255 - v)
+                          .point(lambda v: int(v * 0.42)))
+
+    if points[0] > points[1]:
+        verdict = f"{names[0]} leads"
+    elif points[1] > points[0]:
+        verdict = f"{names[1]} leads"
+    else:
+        verdict = "Dead even"
+    if data.get("result") not in (None, "ongoing"):
+        verdict = "War over"
+    footer_label = f"{points[0]} - {points[1]}   ·   {verdict}"
+
     frames = []
     for frame_no in range(FRAMES):
         t = frame_no / (FRAMES - 1)
-        # Timeline: fade-in, main sweep, hold, fade-out.
-        sweep = _ease(min(1, max(0, (t - 0.04) / 0.86)))
+        sweep = _ease(min(1, max(0, (t - 0.03) / 0.88)))
         momentum = _sample_series(momentum_values, sweep)
-        img = base.convert("RGBA")
-        # Territory tint creep: leading side's tint strengthens and
-        # creeps over near-front enemy provinces; trailing side
-        # recedes slightly. Alpha morph, never popping.
-        for side_index in (0, 1):
-            lead = momentum if side_index == 0 else -momentum
-            progress = 0.45 + 0.55 * sweep
-            mask_key = (side_index, round(progress, 2),
-                        lead >= -0.05)
-            mask = mask_cache.get(mask_key)
-            if mask is None:
-                mask = _province_alpha_mask(
-                    provinces, side_index, progress,
-                    advancing=lead >= -0.05)
-                mask_cache[mask_key] = mask
-            layer = tint_layers[side_index].copy()
-            alpha = layer.getchannel("A")
-            # Combine layer alpha with creep mask.
-            combined = Image.composite(
-                alpha, Image.new("L", (WIDTH, HEIGHT), 0), mask)
-            if lead < -0.05:
-                combined = combined.point(
-                    lambda v: int(v * (1 + lead * 0.45)))
-            layer.putalpha(combined)
-            img.alpha_composite(layer)
-        # Advance overlay: winner tint creeping onto near-front
-        # enemy provinces as momentum builds.
-        if abs(momentum) > 0.08:
+        img = static.copy()
+
+        # Winner's tint washing into loser land near the front.
+        if abs(momentum) > 0.04:
             winner = 0 if momentum > 0 else 1
-            loser = 1 - winner
-            overlay = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
-            odraw = ImageDraw.Draw(overlay, "RGBA")
-            color = _participant_color(
-                sides[winner].get("principal"), winner)
-            enemy_provinces = sorted(
-                (p for p in provinces if p["side"] == loser),
-                key=lambda p: p["dist"])
-            for rank, province in enumerate(enemy_provinces):
-                frac = rank / max(1, len(enemy_provinces))
-                local = _ease(abs(momentum) * 1.2 - frac * 0.7)
-                if local <= 0:
-                    continue
-                for ring in province["rings"]:
-                    odraw.polygon(
-                        ring, fill=color + (int(120 * local),))
-            img.alpha_composite(
-                overlay.filter(ImageFilter.GaussianBlur(2)))
-        draw = ImageDraw.Draw(img, "RGBA")
+            level = min(1.0, abs(momentum) * 1.25) * \
+                (0.35 + 0.65 * sweep)
+            overlay = Image.new(
+                "RGBA", (width, HEIGHT),
+                _participant_color(participants[winner][0], winner)
+                + (255,))
+            overlay.putalpha(scene["creep_alpha"][winner].point(
+                lambda v, lv=level: int(v * lv)))
+            img.alpha_composite(overlay)
 
-        # Frontline glow shifting with momentum.
-        front_offset = momentum * axis_len * 0.16
-        front_mid = (mid[0] + axis[0] * front_offset,
-                     mid[1] + axis[1] * front_offset)
-        front_a = (front_mid[0] + perp[0] * 175,
-                   front_mid[1] + perp[1] * 175)
-        front_b = (front_mid[0] - perp[0] * 175,
-                   front_mid[1] - perp[1] * 175)
-        for seg in range(24):
-            f0, f1 = seg / 24, (seg + 1) / 24
-            fade = math.sin(math.pi * (f0 + f1) / 2)
-            p0 = (front_a[0] + (front_b[0] - front_a[0]) * f0,
-                  front_a[1] + (front_b[1] - front_a[1]) * f0)
-            p1 = (front_a[0] + (front_b[0] - front_a[0]) * f1,
-                  front_a[1] + (front_b[1] - front_a[1]) * f1)
-            draw.line([p0, p1],
-                      fill=(255, 90, 60, int(70 * fade)), width=9)
-            draw.line([p0, p1],
-                      fill=(255, 170, 90, int(170 * fade)), width=2)
+        # Frontline glow (pulsing) + crisp core.
+        pulse = 0.72 + 0.28 * math.sin(frame_no * 0.35)
+        glow = scene["front_glow"].copy()
+        glow.putalpha(glow.getchannel("A").point(
+            lambda v, p=pulse: int(v * p)))
+        img.alpha_composite(glow)
+        img.alpha_composite(scene["front_core"])
 
-        # Flag unit markers gliding to/ along the front.
+        # Soft battle glows at points on the real front.
+        if flash_points and 0.06 < sweep < 0.97:
+            for k, (fx, fy) in enumerate(flash_points):
+                phase = (sweep * 5 + k / len(flash_points)) % 1
+                if phase < 0.4:
+                    strength = math.sin(math.pi * phase / 0.4)
+                    size = int(44 + 40 * strength)
+                    sprite = glow_sprite.resize((size, size),
+                                                Image.BICUBIC)
+                    sprite.putalpha(sprite.getchannel("A").point(
+                        lambda v, s=strength: int(v * s)))
+                    img.alpha_composite(
+                        sprite, (int(fx - size / 2),
+                                 int(fy - size / 2)))
+
+        # Flag unit markers: glide from home depth to the front,
+        # pushed/retreated by momentum, gentle wander.
         for marker in markers:
             side_index = marker["side"]
-            sign = 1 if side_index == 0 else -1
-            local = _ease(min(1, max(0, sweep * 1.2 - marker["lag"])))
-            # Start clustered near own center, end along the front
-            # (pushed by momentum: winners advance, losers retreat).
-            start = (centers[side_index][0]
-                     + perp[0] * marker["along"] * 0.35
-                     + axis[0] * sign * -30,
-                     centers[side_index][1]
-                     + perp[1] * marker["along"] * 0.35
-                     + axis[1] * sign * -30)
-            push = (momentum if side_index == 0 else -momentum) * 46
-            end = (front_mid[0] + perp[0] * marker["along"]
-                   - axis[0] * sign * marker["depth"]
-                   + axis[0] * sign * push,
-                   front_mid[1] + perp[1] * marker["along"]
-                   - axis[1] * sign * marker["depth"]
-                   + axis[1] * sign * push)
-            bob = math.sin(frame_no * 0.55 + marker["phase"]) * 2.2
-            x = _lerp(start[0], end[0], local)
-            y = _lerp(start[1], end[1], local) + bob
+            local = _ease(min(1, max(
+                0, sweep * 1.25 - marker["lag"])))
+            advance = (momentum if side_index == 0 else -momentum)
+            ax, ay = marker["anchor"]
+            gx, gy = marker["grad"]
+            tx_ = ax - gx * advance * 13
+            ty_ = ay - gy * advance * 13
+            x = _lerp(marker["start"][0], tx_, local) + \
+                math.sin(frame_no * 0.32 + marker["phase"]) * \
+                marker["wander"]
+            y = _lerp(marker["start"][1], ty_, local) + \
+                math.cos(frame_no * 0.27 + marker["phase"]) * \
+                marker["wander"] * 0.7
             chip = marker["chip"]
+            shadow = Image.new("RGBA", (chip.width, chip.height),
+                               (0, 0, 0, 110))
+            img.alpha_composite(
+                shadow, (int(x - chip.width / 2) + 2,
+                         int(y - chip.height / 2) + 3))
             img.alpha_composite(
                 chip, (int(x - chip.width / 2),
                        int(y - chip.height / 2)))
         draw = ImageDraw.Draw(img, "RGBA")
 
-        # Battle flashes at the front during the sweep.
-        if 0.08 < sweep < 0.96:
-            for k in range(3):
-                phase = (sweep * 6 + k / 3) % 1
-                if phase < 0.35:
-                    along = -150 + 150 * k + \
-                        40 * math.sin(frame_no * 0.3 + k)
-                    fx = front_mid[0] + perp[0] * along
-                    fy = front_mid[1] + perp[1] * along
-                    radius = 8 + 26 * (phase / 0.35)
-                    alpha = int(220 * (1 - phase / 0.35))
-                    for i in range(8):
-                        angle = i * math.pi / 4 + frame_no * 0.05
-                        r = radius * (1 if i % 2 == 0 else 0.55)
-                        draw.line(
-                            [(fx, fy),
-                             (fx + r * math.cos(angle),
-                              fy + r * math.sin(angle))],
-                            fill=(255, 170, 40, alpha), width=3)
-                    draw.ellipse(
-                        [fx - 5, fy - 5, fx + 5, fy + 5],
-                        fill=(255, 225, 140, alpha))
-
-        # Date counter (bold, outlined, top center).
+        # Date counter, top center.
         if declared:
-            current = declared + timedelta(
-                days=total_days * sweep)
+            current = declared + timedelta(days=total_days * sweep)
             date_text = current.strftime("%Y/%m/%d")
         else:
             date_text = f"DAY {1 + int(total_days * sweep)}"
-        _outlined_text(draw, (WIDTH / 2, 44), date_text, _font(44),
+        _outlined_text(draw, (width / 2, 38), date_text, _font(40),
                        stroke=5)
-        # Nation names + flags top corners.
-        for side_index in (0, 1):
-            chip = _flag_chip(sides[side_index].get("principal") or {},
-                              side_index, w=54, h=36)
-            x = 14 if side_index == 0 else WIDTH - 14 - chip.width
-            img.alpha_composite(chip, (x, 14))
-            draw = ImageDraw.Draw(img, "RGBA")
-            name = _fit(draw, names[side_index], _font(19), 190)
-            _outlined_text(
-                draw,
-                (14 if side_index == 0 else WIDTH - 14, 66), name,
-                _font(19), anchor="lm" if side_index == 0 else "rm",
-                stroke=3)
-            members = sides[side_index].get("members") or []
-            if members:
-                _outlined_text(
-                    draw,
-                    (14 if side_index == 0 else WIDTH - 14, 88),
-                    f"+{len(members)} coalition", _font(13),
-                    fill=GOLD,
-                    anchor="lm" if side_index == 0 else "rm",
-                    stroke=2)
 
-        # Huge ticking troop numbers near each side, slight rotation.
+        # Ticking troop numbers inside home territory.
         for side_index in (0, 1):
             value = int(round(_lerp(soldiers_start[side_index],
                                     soldiers_now[side_index],
                                     sweep)))
-            # Deterministic small jitter so digits feel alive.
             value += int(3 * math.sin(frame_no * 1.7 + side_index * 2))
             text = f"{max(0, value):,}"
-            layer = Image.new("RGBA", (300, 84), (0, 0, 0, 0))
+            font_size = 40
+            while font_size > 24 and \
+                    draw.textlength(text, font=_font(font_size)) > 225:
+                font_size -= 2
+            layer = Image.new("RGBA", (260, 76), (0, 0, 0, 0))
             ldraw = ImageDraw.Draw(layer)
-            _outlined_text(ldraw, (150, 42), text, _font(46), stroke=5)
+            _outlined_text(ldraw, (130, 30), text, _font(font_size),
+                           stroke=5)
+            side_label = " + ".join(
+                str(p.get("name") or "Unknown")
+                for p in participants[side_index])
+            label = _fit(ldraw, side_label, _font(14), 240)
+            _outlined_text(ldraw, (130, 62), label, _font(15),
+                           fill=GOLD, stroke=3)
             rotated = layer.rotate(
-                5 if side_index == 0 else -5, resample=Image.BICUBIC,
-                center=(150, 42))
-            cx = centers[side_index][0]
-            cy = max(120, min(HEIGHT - 150,
-                              centers[side_index][1] - 96))
-            img.alpha_composite(rotated,
-                                (int(cx - 150), int(cy - 42)))
+                3 if side_index == 0 else -3, resample=Image.BICUBIC,
+                center=(130, 38))
+            cx, cy = scene["anchors"][side_index]
+            img.alpha_composite(rotated, (int(cx - 130),
+                                          int(cy - 38)))
         draw = ImageDraw.Draw(img, "RGBA")
 
-        # Bottom score strip.
-        strip_y = HEIGHT - 46
-        draw.rectangle([0, strip_y, WIDTH, HEIGHT],
-                       fill=(10, 14, 24, 215))
+        # Footer score bar + fitted label.
+        strip_y = HEIGHT - FOOTER_H
         total_points = max(1, points[0] + points[1])
         share = 0.5 + ((points[0] / total_points if sum(points)
                         else 0.5) - 0.5) * sweep
-        bar_w = int(WIDTH * share)
-        draw.rectangle([0, strip_y, bar_w, strip_y + 7],
+        bar_w = int(width * share)
+        draw.rectangle([0, strip_y, bar_w, strip_y + 6],
                        fill=_participant_color(
-                           sides[0].get("principal"), 0) + (255,))
-        draw.rectangle([bar_w, strip_y, WIDTH, strip_y + 7],
+                           participants[0][0], 0) + (255,))
+        draw.rectangle([bar_w, strip_y, width, strip_y + 6],
                        fill=_participant_color(
-                           sides[1].get("principal"), 1) + (255,))
-        if points[0] > points[1]:
-            verdict = f"{names[0]} winning"
-        elif points[1] > points[0]:
-            verdict = f"{names[1]} winning"
-        else:
-            verdict = "Dead even"
-        if data.get("result") not in (None, "ongoing"):
-            verdict = f"War over ({data.get('result')})"
-        label = _fit(draw,
-                     f"{names[0]} {points[0]} - {points[1]} "
-                     f"{names[1]}  ·  {verdict}",
-                     _font(17), WIDTH - 24)
-        draw.text((WIDTH / 2, strip_y + 26), label, fill=TEXT,
-                  font=_font(17), anchor="mm")
+                           participants[1][0], 1) + (255,))
+        label = _fit(draw, footer_label, _font(19), width - 32)
+        _outlined_text(draw, (width / 2, strip_y + 27), label,
+                       _font(19), stroke=3)
 
-        # Fade in/out.
+        img.alpha_composite(vignette_img)
         fade = 1.0
-        if frame_no < 8:
-            fade = frame_no / 8
-        elif frame_no >= FRAMES - 8:
-            fade = (FRAMES - 1 - frame_no) / 8
+        if frame_no < 7:
+            fade = frame_no / 7
+        elif frame_no >= FRAMES - 7:
+            fade = (FRAMES - 1 - frame_no) / 7
         frame = img.convert("RGB")
         if fade < 1.0:
             frame = Image.blend(
-                Image.new("RGB", (WIDTH, HEIGHT), (0, 0, 0)),
+                Image.new("RGB", (width, HEIGHT), (0, 0, 0)),
                 frame, max(0.0, fade))
         frames.append(frame.quantize(
-            colors=128, method=Image.Quantize.MEDIANCUT))
+            colors=96, method=Image.Quantize.MEDIANCUT))
 
     buf = BytesIO()
     frames[0].save(buf, format="GIF", save_all=True,
@@ -714,8 +944,14 @@ def assemble_preview_data(db, war):
             "losses_inflicted": sum(int(inflicted.get(uid) or 0)
                                     for uid in participants),
         })
+    try:
+        from bot import war_names
+        war_name = war_names.war_display_name(db, war)
+    except Exception:
+        war_name = war.get("war_name")
     return {
         "war_id": str(war.get("id")),
+        "war_name": war_name,
         "result": war.get("result"),
         "declared_at": war.get("declared_at"),
         "ended_at": war.get("ended_at"),
@@ -739,6 +975,11 @@ def list_wars(db, limit=25):
         logger.exception("war list scan failed")
     wars.sort(key=lambda w: (w.get("result") != "ongoing",
                              _neg_iso(w.get("declared_at"))))
+    try:
+        from bot import war_names
+        war_names.ensure_war_names(db, wars)
+    except Exception:
+        logger.exception("war name backfill in list_wars failed")
     return wars[:limit]
 
 

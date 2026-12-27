@@ -1165,6 +1165,8 @@ class Database:
                         continue
                 data["id"] = doc.id
                 result.append(data)
+            from bot import war_names
+            war_names.ensure_war_names(self, result)
             return result
         except Exception as e:
             logger.error(f"get_alliance_proposals_for_user error: {e}")
@@ -1495,6 +1497,9 @@ class Database:
     # -------------------- WARS --------------------
     def declare_war(self, attacker_id: str, defender_id: str, war_type: str = "standard") -> Optional[str]:
         try:
+            from bot import war_names
+            fields = war_names.name_new_war(
+                self, attacker_id, defender_id)
             doc_ref = self.client.collection("wars").document()
             doc_ref.set({
                 "attacker_id": attacker_id,
@@ -1503,11 +1508,38 @@ class Database:
                 "declared_at": _utc_now_iso(),
                 "ended_at": None,
                 "result": "ongoing",
+                **fields,
             })
             return doc_ref.id
         except Exception as e:
             logger.error(f"declare_war error: {e}")
             return None
+
+    def get_war(self, war_id: str) -> Optional[Dict]:
+        try:
+            doc = self.client.collection("wars").document(
+                str(war_id)).get()
+            if not doc.exists:
+                return None
+            data = doc.to_dict() or {}
+            data["id"] = doc.id
+            from bot import war_names
+            war_names.ensure_war_names(self, [data])
+            return data
+        except Exception as e:
+            logger.error(f"get_war error: {e}")
+            return None
+
+    def rename_war(self, war_id: str, name: str) -> bool:
+        try:
+            self.client.collection("wars").document(
+                str(war_id)).update({
+                    "war_name": name, "war_name_kind": "custom",
+                    "war_name_auto": False})
+            return True
+        except Exception as e:
+            logger.error(f"rename_war error: {e}")
+            return False
 
     def get_wars(self, user_id: str = None, status: str = "ongoing",
                  resolve_names: bool = True) -> List[Dict]:

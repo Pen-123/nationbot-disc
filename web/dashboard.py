@@ -622,9 +622,14 @@ def _ownership_payload():
     try:
         from bot import coalition as _coal
         if db is not None:
+            from bot import war_names as _wn
+            _war_names = {str(w.get("id")): w.get("war_name")
+                          for w in _wn.ensure_war_names(db)}
             for coal in _coal.active_coalitions(db):
                 coalitions.append({
                     "war_id": coal.get("war_id"),
+                    "war_name": _war_names.get(
+                        str(coal.get("war_id"))),
                     "side_principal_id": coal.get("side_principal_id"),
                     "enemy_principal_id": coal.get(
                         "enemy_principal_id"),

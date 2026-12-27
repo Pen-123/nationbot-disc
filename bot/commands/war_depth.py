@@ -183,6 +183,8 @@ class WarDepthCog(commands.Cog):
         for war in coal._ongoing_wars(self.db):
             if coal.side_principal(war, coalitions, user_id):
                 my_wars.append(war)
+        from bot import war_names
+        war_names.ensure_war_names(self.db, my_wars)
         rows = []
         for war in my_wars[:MAX_WARS_SHOWN]:
             my_principal = coal.side_principal(war, coalitions, user_id)
@@ -292,7 +294,8 @@ class WarDepthCog(commands.Cog):
                        " — you joined as co-belligerent; separate "
                        "peace is `.coalition leave`"))
             embed.add_field(
-                name=f"vs {vs_name}",
+                name=(f"⚔️ {row['war'].get('war_name') or 'The War'}"
+                      f" — vs {vs_name}"),
                 value=(f"{score_line} — {verdict}{coalition_line}\n"
                        f"Suggested tribute: "
                        f"**{row['suggested_tribute']:,} gold** · "
@@ -448,13 +451,28 @@ class WarDepthCog(commands.Cog):
     # ----------------------------------------------------- .warpreview
     WARPREVIEW_COOLDOWN_SECONDS = 30
 
+    def _side_names(self, war):
+        """[[principal, *coalition member names], [same]] for a war."""
+        from bot import coalition as coal
+        coalitions = coal._all_coalitions(self.db)
+        sides = coal.war_sides(war, coalitions)
+        out = []
+        for principal in (str(war.get("attacker_id")),
+                          str(war.get("defender_id"))):
+            names = []
+            for uid in sides.get(principal, [principal]):
+                civ = self.db.get_civilization(uid) or {}
+                names.append(civ.get("name") or "Unknown")
+            out.append(names)
+        return out
+
     def _war_label(self, war):
-        def name(uid):
-            civ = self.db.get_civilization(str(uid)) or {}
-            return civ.get("name") or "Unknown"
+        from bot import war_names
         status = "🔥" if war.get("result") == "ongoing" else "🏁"
-        return (f"{status} {name(war.get('attacker_id'))} vs "
-                f"{name(war.get('defender_id'))}")
+        sides = self._side_names(war)
+        return (f"{status} {war_names.war_display_name(self.db, war)}"
+                f" — {' + '.join(sides[0])} vs "
+                f"{' + '.join(sides[1])}")
 
     def _resolve_war(self, query):
         """Sync: war doc by id, nation name, or participant mention/id.
@@ -479,6 +497,24 @@ class WarDepthCog(commands.Cog):
                     return war, None
             return None, (f"❌ <@{uid}> isn't in any war I can find. "
                           f"`.warpreview` lists all wars.")
+        # War name (exact/partial, "The" optional).
+        def _norm(text):
+            text = str(text or "").strip().lower()
+            return text[4:] if text.startswith("the ") else text
+        q = _norm(query)
+        named = [w for w in wars
+                 if _norm(w.get("war_name")) == q]
+        if not named:
+            named = [w for w in wars
+                     if q and q in _norm(w.get("war_name"))]
+        if len(named) == 1:
+            return named[0], None
+        if len(named) > 1:
+            names = ", ".join(f"**{w.get('war_name')}**"
+                              for w in named[:5])
+            return None, (f"❌ Several wars match **{query}**: "
+                          f"{names}. Use the exact war name, a war "
+                          f"ID from `.warpreview`, or `@player`.")
         # Nation name (exact, then unique partial).
         civs = self.db.get_all_civilizations() or []
         exact = [c for c in civs
@@ -531,12 +567,14 @@ class WarDepthCog(commands.Cog):
         names = [str((s.get("principal") or {}).get("name")
                      or "Unknown") for s in sides]
         points = [int(s.get("points") or 0) for s in sides]
+        side_labels = []
+        for side in sides:
+            participants = [side.get("principal") or {}] + \
+                list(side.get("members") or [])
+            side_labels.append(" + ".join(
+                str(p.get("name") or "Unknown")
+                for p in participants))
         coalition_bits = []
-        for side, name in zip(sides, names):
-            members = side.get("members") or []
-            if members:
-                coalition_bits.append(
-                    f"{name} + {len(members)} coalition")
         if data.get("battles_log"):
             kind = (f"🎬 Battle replay — "
                     f"{len(data['battles_log'])} recorded battle(s)")
@@ -544,10 +582,9 @@ class WarDepthCog(commands.Cog):
             kind = "🎬 Live preview — current state, no recorded " \
                    "battles yet"
         caption = (
-            f"⚔️ **{names[0]} vs {names[1]}** — score "
-            f"**{points[0]}–{points[1]}**"
-            + (f" · {' · '.join(coalition_bits)}"
-               if coalition_bits else "")
+            f"⚔️ **{data.get('war_name') or 'The War'}** — "
+            f"{side_labels[0]} vs {side_labels[1]} · score "
+            f"**{points[0]}-{points[1]}**"
             + f"\n{kind} · war `{data.get('war_id')}` · "
               f"`.coalition` to join an ally's war")
         file = discord.File(_io.BytesIO(gif),
@@ -624,6 +661,50 @@ class WarDepthCog(commands.Cog):
 
         view = WarPickView()
         view.message = await self._respond(ctx, embed=embed, view=view)
+
+    @commands.hybrid_command(name="warname")
+    @app_commands.describe(
+        name="New name for your active war (principals/admins only)")
+    async def warname(self, ctx, *, name: Optional[str] = None):
+        """Rename your active war (war principals or bot admins)."""
+        from bot import war_names
+        from bot.commands.admin import is_bot_admin
+        user_id = str(ctx.author.id)
+        wars = await asyncio.to_thread(
+            war_names.ensure_war_names, self.db)
+        mine = [w for w in wars if w.get("result") == "ongoing"
+                and user_id in (str(w.get("attacker_id")),
+                                str(w.get("defender_id")))]
+        if not mine and await is_bot_admin(self.bot, ctx.author):
+            mine = [w for w in wars if w.get("result") == "ongoing"]
+        if not mine:
+            await self._respond(
+                ctx, content="❌ You're not a principal in any "
+                             "active war, so there's no war to "
+                             "rename. `.wars` lists your wars.")
+            return
+        war = mine[-1]
+        if not name or not name.strip():
+            await self._respond(
+                ctx, content=f"⚔️ Your war is **{war.get('war_name')}**"
+                             f". Rename it with `.warname <name>` "
+                             f"(max 64 characters).")
+            return
+        name = name.strip()
+        if len(name) > 64 or any(ord(ch) < 32 for ch in name):
+            await self._respond(
+                ctx, content="❌ War names must be 64 characters or "
+                             "fewer, with no control characters.")
+            return
+        if not await asyncio.to_thread(
+                self.db.rename_war, war.get("id"), name):
+            await self._respond(
+                ctx, content="❌ Renaming failed — try again.")
+            return
+        await self._respond(
+            ctx, content=f"⚔️ **{war.get('war_name')}** is now "
+                         f"**{name}**.")
+
 
 async def setup(bot):
     await bot.add_cog(WarDepthCog(bot))

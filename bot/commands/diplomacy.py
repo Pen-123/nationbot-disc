@@ -1441,6 +1441,15 @@ class DiplomacyCommands(commands.Cog):
                     return ("❌ Couldn't start the ceasefire — the "
                             "offer stays open, try again.")
             else:
+                from bot import war_names as _wn
+                _wars = await asyncio.to_thread(
+                    _wn.ensure_war_names, self.db)
+                war_name = next(
+                    (w.get("war_name") for w in _wars
+                     if {str(w.get("attacker_id")),
+                         str(w.get("defender_id"))} ==
+                     {str(offerer_id), str(user_id)}
+                     and w.get("result") == "ongoing"), "The War")
                 await self.bot.adb.end_war(offerer_id, str(user_id),
                                            "peace")
                 war_ended = True
@@ -1465,7 +1474,8 @@ class DiplomacyCommands(commands.Cog):
             if transferred:
                 lines.append("Annexed: " + ", ".join(transferred))
             if war_ended:
-                lines.append("⚔️ **War ended** — permanent peace.")
+                lines.append(f"⚔️ **{war_name} ended** — permanent "
+                             f"peace.")
             else:
                 lines.append(
                     f"⏳ Ceasefire for **{ceasefire_hours}h** — the "
@@ -1771,8 +1781,10 @@ class DiplomacyCommands(commands.Cog):
         side_size = entry["side_size"] + 1
         buff = int(round(coal.buff_for_side_size(side_size) * 100))
         verb = "formed" if result.get("created") else "joined"
+        war_name = result.get("war_name") or "the war"
         text = (f"⚔️ **Coalition {verb}!** {self._label(civ)} now "
-                f"fights beside {ally_name} against {enemy_name}. "
+                f"fights beside {ally_name} against {enemy_name} "
+                f"in **{war_name}**. "
                 f"Side: {side_size} nation(s) → **+{buff}% "
                 f"coordination** on `.attack`. Attack the enemy with "
                 f"`.attack <@{entry['enemy_id']}>`; your battles "
