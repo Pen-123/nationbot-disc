@@ -738,39 +738,269 @@ class UnionCommands(commands.Cog):
             f"{fate} You're **{restore_name(civ)}** again.")
 
 
+    # ------------------------------------------------------------------
+    # Annex proposals: .annex / .acceptannex / .declineannex
+    # Same standard as .unite: target-only Accept/Decline buttons +
+    # ping + DM attempt, 24h expiry, no-arg accept/decline (latest
+    # pending), duplicate guard, and a stale-state recheck on accept
+    # (territory still the target's, both civs still exist, target
+    # not now in a union). Only the province transfers — no
+    # resources, population or military move with it.
+    # ------------------------------------------------------------------
+    ANNEX_REQUEST_TTL_HOURS = 24
+
+    def _pending_annex_requests(self):
+        try:
+            docs = self.db.client.collection("annex_requests").stream()
+            return [(snap.id, snap.to_dict() or {}) for snap in docs
+                    if (snap.to_dict() or {}).get("status") == "pending"]
+        except Exception:
+            logger.exception("annex request scan failed")
+            return []
+
+    def _annex_expired(self, req):
+        try:
+            created = datetime.fromisoformat(req.get("created_at") or "")
+        except ValueError:
+            return False
+        age = datetime.now(timezone.utc).replace(tzinfo=None) - created
+        return age.total_seconds() > self.ANNEX_REQUEST_TTL_HOURS * 3600
+
+    async def _find_annex_request(self, ctx, request_id, verb):
+        """Resolve by id, or the caller's latest pending request."""
+        uid = str(ctx.author.id)
+        pending = await asyncio.to_thread(self._pending_annex_requests)
+        if request_id:
+            for rid, req in pending:
+                if rid == request_id:
+                    if req.get("target_id") != uid:
+                        await ctx.send("❌ That annex request isn't "
+                                       "addressed to you.")
+                        return None, None
+                    return rid, req
+            await ctx.send("❌ Annex request not found (it may have "
+                           "expired or already been answered).")
+            return None, None
+        mine = [(rid, req) for rid, req in pending
+                if req.get("target_id") == uid
+                and not self._annex_expired(req)]
+        if not mine:
+            await ctx.send(f"❌ You have no pending annex request "
+                           f"to {verb}.")
+            return None, None
+        if len(mine) > 1:
+            lines = "\n".join(
+                f"• `{rid}` — **{req.get('territory')}** to "
+                f"<@{req.get('requester_id')}>" for rid, req in mine)
+            await ctx.send(
+                f"You have {len(mine)} pending annex requests:\n"
+                f"{lines}\nUse `.{verb}annex <request id>`.")
+            return None, None
+        return mine[0]
+
+    async def _accept_annex(self, request_id, actor_id):
+        """Returns (ok, message). Shared by command + buttons."""
+        uid = str(actor_id)
+        ref = await asyncio.to_thread(
+            self._proposal, "annex_requests", request_id)
+        snap = ref.get()
+        if not snap.exists:
+            return False, "❌ Annex request not found."
+        req = snap.to_dict() or {}
+        if req.get("status") != "pending":
+            return False, "❌ That annex request was already answered."
+        if req.get("target_id") != uid:
+            return False, "❌ That annex request isn't addressed to you."
+        if self._annex_expired(req):
+            ref.update({"status": "expired", "resolved_at": now_iso()})
+            return False, ("⌛ That annex request expired (24h limit). "
+                           "Ask them to send a new `.annex`.")
+        territory = req.get("territory")
+        requester = str(req.get("requester_id"))
+        # Stale-state recheck: everything the proposal assumed must
+        # still hold, or nothing moves.
+        owner = await self.bot.adb.get_territory_owner(territory)
+        if str(owner) != uid:
+            ref.update({"status": "expired", "resolved_at": now_iso()})
+            return False, (f"❌ You no longer own **{territory}**, so "
+                           "the request expired. Nothing changed.")
+        civ_req = await asyncio.to_thread(self._civ, requester)
+        civ_tgt = await asyncio.to_thread(self._civ, uid)
+        if not civ_req or not civ_tgt:
+            ref.update({"status": "expired", "resolved_at": now_iso()})
+            return False, "❌ One of you no longer has a civilization."
+        tgt_members = ((civ_tgt.get("union") or {}).get("members")) or []
+        if len(tgt_members) >= 2:
+            ref.update({"status": "expired", "resolved_at": now_iso()})
+            return False, ("❌ You're in a union now — one member "
+                           "can't give away union territory. "
+                           "Nothing changed.")
+        req_members = ((civ_req.get("union") or {}).get("members")) or []
+        if uid in [str(m) for m in req_members]:
+            ref.update({"status": "expired", "resolved_at": now_iso()})
+            return False, ("❌ You're in the same union now — the "
+                           "territory is already shared.")
+        if not await self.bot.adb.conquer_territory(
+                requester, uid, territory):
+            return False, ("❌ The territory transfer failed. "
+                           "Nothing was changed.")
+
+        def _sync_land():
+            # conquer_territory moves ownership but not the cached
+            # territory.land_size display totals.
+            for who in (requester, uid):
+                members = self._members(who)
+                total = sum(self._own_land(m)
+                            for m in (members if len(members) >= 2
+                                      else [who]))
+                self._ref(who).update(
+                    {"territory.land_size": int(total),
+                     "last_active": now_iso()})
+            self._invalidate([requester, uid])
+            self.db.invalidate_bulk_cache("territories")
+
+        await asyncio.to_thread(_sync_land)
+        ref.update({"status": "accepted", "resolved_at": now_iso()})
+        return True, (f"🗺️ **{territory}** has been peacefully "
+                      f"annexed by **{civ_req.get('name', 'Unknown')}** "
+                      f"(<@{requester}>) from "
+                      f"**{civ_tgt.get('name', 'Unknown')}**. Only the "
+                      "province transferred — no resources, population "
+                      "or military moved.")
+
+    async def _decline_annex(self, request_id, actor_id):
+        uid = str(actor_id)
+        ref = await asyncio.to_thread(
+            self._proposal, "annex_requests", request_id)
+        snap = ref.get()
+        if not snap.exists:
+            return False, "❌ Annex request not found."
+        req = snap.to_dict() or {}
+        if req.get("status") != "pending":
+            return False, "❌ That annex request was already answered."
+        if req.get("target_id") != uid:
+            return False, "❌ That annex request isn't addressed to you."
+        if self._annex_expired(req):
+            ref.update({"status": "expired", "resolved_at": now_iso()})
+            return False, "⌛ That annex request had already expired."
+        ref.update({"status": "declined", "resolved_at": now_iso()})
+        return True, (f"❌ Annexation of **{req.get('territory')}** "
+                      "declined. Nothing changed.")
+
     @commands.command(name="annex")
-    async def annex(self,ctx,*,country:str=None):
-        if not country:return await ctx.send("❌ Usage: `.annex <country>`")
-        uid=str(ctx.author.id)
-        if not (await asyncio.to_thread(self._civ, uid)):return await ctx.send("❌ You need an active civilization.")
-        q=country.strip().lower();province=next((p for p in PROVINCE_TO_SUBREGION if p.lower()==q),None) or next((p for p in PROVINCE_TO_SUBREGION if q in p.lower()),None)
-        if not province:return await ctx.send("❌ That country/province doesn't exist.")
-        owner=(await self.bot.adb.get_territory_owner(province));members=(await asyncio.to_thread(self._members, uid))
-        if not owner:return await ctx.send("❌ Nobody currently owns that territory.")
-        if str(owner)==uid or str(owner) in members:return await ctx.send("❌ You already own that territory.")
-        req_id=await self.bot.adb.create_document("annex_requests",{"requester_id":uid,"target_id":str(owner),"territory":province,"status":"pending","created_at":now_iso()});target=await asyncio.to_thread(self._civ,owner) or {};await ctx.send(f"📜 **Annexation request:** {ctx.author.mention} wants **{province}** from **{target.get('name','Unknown')}**.\n<@{owner}>, accept with `.acceptannex {req_id}` or decline with `.declineannex {req_id}`.")
+    @commands.cooldown(1, 10, commands.BucketType.user)
+    async def annex(self, ctx, *, country: str = None):
+        """Propose peacefully annexing another player's province."""
+        if not country or not country.strip():
+            return await ctx.send(
+                "❌ Usage: `.annex <province>` — e.g. `.annex Spain`. "
+                "The owner gets Accept/Decline buttons; only the "
+                "province transfers.")
+        uid = str(ctx.author.id)
+        civ = await asyncio.to_thread(self._civ, uid)
+        if not civ:
+            return await ctx.send(
+                "❌ You need a civilization first! Use `.start <name>`.")
+        q = country.strip().lower()
+        province = next((p for p in PROVINCE_TO_SUBREGION
+                         if p.lower() == q), None)
+        if province is None:
+            matches = [p for p in PROVINCE_TO_SUBREGION
+                       if q in p.lower()]
+            if len(matches) == 1:
+                province = matches[0]
+            elif len(matches) > 1:
+                return await ctx.send(
+                    "❌ Ambiguous province — did you mean "
+                    + ", ".join(f"**{m}**" for m in matches[:6])
+                    + "? Use the full name, e.g. `.annex Spain`.")
+        if not province:
+            return await ctx.send(
+                f"❌ No province called **{country.strip()}**. "
+                "Check `.map` / `.territories` for exact names.")
+        owner = await self.bot.adb.get_territory_owner(province)
+        if not owner:
+            return await ctx.send(
+                f"❌ Nobody owns **{province}** — claim it with "
+                "`.expand` instead of annexing.")
+        owner = str(owner)
+        members = await asyncio.to_thread(self._members, uid)
+        if owner == uid or owner in members:
+            return await ctx.send(
+                f"❌ **{province}** is already yours"
+                + (" (shared with your union)." if owner != uid else "."))
+        target_civ = await asyncio.to_thread(self._civ, owner)
+        if not target_civ:
+            return await ctx.send(
+                f"❌ The owner of **{province}** no longer has a "
+                "civilization.")
+        tgt_members = ((target_civ.get("union") or {})
+                       .get("members")) or []
+        if len(tgt_members) >= 2:
+            return await ctx.send(
+                f"❌ **{province}** belongs to the union "
+                f"**{target_civ.get('name', 'Unknown')}** — one member "
+                "can't give away union territory.")
+        pending = await asyncio.to_thread(self._pending_annex_requests)
+        for _rid, req in pending:
+            if (req.get("requester_id") == uid
+                    and req.get("territory") == province
+                    and not self._annex_expired(req)):
+                return await ctx.send(
+                    f"⏳ You already have a pending annex request for "
+                    f"**{province}** — it expires in 24h if unanswered.")
+        req_id = await self.bot.adb.create_document("annex_requests", {
+            "requester_id": uid, "target_id": owner,
+            "territory": province, "status": "pending",
+            "created_at": now_iso()})
+        area = PROVINCE_AREAS.get(province, 1000)
+        embed = discord.Embed(
+            title=f"📜 Annexation proposal: {province}",
+            description=(
+                f"{ctx.author.mention} (**{civ.get('name')}**) asks "
+                f"<@{owner}> (**{target_civ.get('name', 'Unknown')}**) "
+                f"to peacefully hand over **{province}** "
+                f"({area:,} km²).\n\n"
+                "Accepting transfers **only the province** — no "
+                "resources, population or military move with it. "
+                "Declining changes nothing.\n"
+                f"<@{owner}>, use the buttons below or "
+                "`.acceptannex` / `.declineannex`. "
+                "Expires in 24 hours."),
+            color=0x2f9e44)
+        view = AnnexProposalView(self, req_id, owner)
+        view.message = await ctx.send(
+            f"<@{owner}> — annexation proposal!", embed=embed, view=view)
+        try:
+            user = self.bot.get_user(int(owner)) or \
+                await self.bot.fetch_user(int(owner))
+            await user.send(
+                f"📜 **{civ.get('name')}** proposed annexing your "
+                f"province **{province}** in "
+                f"{getattr(ctx.guild, 'name', 'the server')}. "
+                "Accept with `.acceptannex` there (expires in 24h).")
+        except Exception:
+            pass  # DMs closed: the channel ping above still lands.
 
     @commands.command(name="acceptannex")
-    async def accept_annex(self,ctx,request_id:str=None):
-        if not request_id:return await ctx.send("❌ Usage: `.acceptannex <request id>`")
-        uid=str(ctx.author.id);ref=(await asyncio.to_thread(self._proposal, "annex_requests", request_id));snap=ref.get()
-        if not snap.exists:return await ctx.send("❌ Annex request not found.")
-        req=snap.to_dict()
-        if req.get("status")!="pending" or req.get("target_id")!=uid:return await ctx.send("❌ This annex request is not waiting for you.")
-        territory=req.get("territory")
-        if (await self.bot.adb.get_territory_owner(territory))!=uid:ref.update({"status":"expired","resolved_at":now_iso()});return await ctx.send("❌ You no longer own that territory, so the request expired.")
-        requester=req["requester_id"]
-        if not (await asyncio.to_thread(self._civ, requester)) or not (await self.bot.adb.conquer_territory(requester,uid,territory)):return await ctx.send("❌ The territory transfer failed. Nothing was changed.")
-        ref.update({"status":"accepted","resolved_at":now_iso()});await ctx.send(f"🗺️ **{territory}** has been peacefully annexed by <@{requester}>.")
+    async def accept_annex(self, ctx, request_id: str = None):
+        """Accept an annex request (latest pending one if no id)."""
+        rid, _req = await self._find_annex_request(
+            ctx, request_id, "accept")
+        if rid is None:
+            return
+        _ok, message = await self._accept_annex(rid, ctx.author.id)
+        await ctx.send(message)
 
     @commands.command(name="declineannex")
-    async def decline_annex(self,ctx,request_id:str=None):
-        if not request_id:return await ctx.send("❌ Usage: `.declineannex <request id>`")
-        ref=(await asyncio.to_thread(self._proposal, "annex_requests", request_id));snap=ref.get()
-        if not snap.exists:return await ctx.send("❌ Annex request not found.")
-        req=snap.to_dict()
-        if req.get("status")!="pending" or req.get("target_id")!=str(ctx.author.id):return await ctx.send("❌ This annex request is not waiting for you.")
-        ref.update({"status":"declined","resolved_at":now_iso()});await ctx.send("❌ Annexation request declined.")
+    async def decline_annex(self, ctx, request_id: str = None):
+        """Decline an annex request (latest pending one if no id)."""
+        rid, _req = await self._find_annex_request(
+            ctx, request_id, "decline")
+        if rid is None:
+            return
+        _ok, message = await self._decline_annex(rid, ctx.author.id)
+        await ctx.send(message)
 
 class UnionProposalView(discord.ui.View):
     """Accept/Decline buttons on a .unite proposal (target only)."""
@@ -801,6 +1031,51 @@ class UnionProposalView(discord.ui.View):
 
     @discord.ui.button(label="Accept union", style=discord.ButtonStyle.success,
                        emoji="🤝")
+    async def accept_button(self, interaction, button):
+        await self._resolve(interaction, True)
+
+    @discord.ui.button(label="Decline", style=discord.ButtonStyle.danger,
+                       emoji="✖️")
+    async def decline_button(self, interaction, button):
+        await self._resolve(interaction, False)
+
+
+
+class AnnexProposalView(discord.ui.View):
+    """Accept/Decline buttons on an .annex proposal (target only)."""
+
+    def __init__(self, cog, request_id, target_id):
+        super().__init__(timeout=24 * 3600)
+        self.cog = cog
+        self.request_id = request_id
+        self.target_id = str(target_id)
+        self.message = None
+        self.decided = False
+
+    async def _resolve(self, interaction, accept):
+        if str(interaction.user.id) != self.target_id:
+            await interaction.response.send_message(
+                "❌ This annex proposal isn't for you.", ephemeral=True)
+            return
+        if self.decided:
+            await interaction.response.send_message(
+                "Already decided.", ephemeral=True)
+            return
+        self.decided = True
+        if accept:
+            _ok, message = await self.cog._accept_annex(
+                self.request_id, interaction.user.id)
+        else:
+            _ok, message = await self.cog._decline_annex(
+                self.request_id, interaction.user.id)
+        for item in self.children:
+            item.disabled = True
+        await interaction.response.edit_message(view=self)
+        await interaction.followup.send(message)
+        self.stop()
+
+    @discord.ui.button(label="Accept annexation",
+                       style=discord.ButtonStyle.success, emoji="🗺️")
     async def accept_button(self, interaction, button):
         await self._resolve(interaction, True)
 

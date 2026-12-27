@@ -47,7 +47,8 @@ PAGE_SIZE = 5
 
 ERROR_TEXT = {
     "bad_resource": "🛒 You can list **food**, **wood** or **stone** "
-                    "(gold is the currency).",
+                    "(gold is the currency). Example: "
+                    "`.market list wood 200 400`.",
     "bad_amount": f"🛒 Amount must be {MIN_AMOUNT}–"
                   f"{format_number(MAX_AMOUNT)} units.",
     "bad_price": f"🛒 Price is the **total** gold for the lot: at least "
@@ -58,7 +59,9 @@ ERROR_TEXT = {
     "listing_cap": f"🛒 You already have {MAX_ACTIVE_LISTINGS} active "
                    f"listings (the cap). Cancel or sell one first — "
                    f"`.market mine`.",
-    "not_found": "🛒 No listing with that ID. Browse with `.market`.",
+    "not_found": "🛒 No listing with that ID — check for typos, or "
+                 "browse and use the select + Buy button with "
+                 "`.market` (no ID copying needed).",
     "already_closed": "🛒 That listing is already closed (sold, "
                       "cancelled or expired). You were **not** charged.",
     "expired": "🛒 That listing had expired — the goods went back to "
@@ -104,6 +107,11 @@ class BrowseView(discord.ui.View):
         self.listings = listings
         self.page = 0
         self.selected_id = listings[0]["id"] if listings else None
+        # Selection is per viewer: one player's select must not change
+        # what another player's Buy button purchases. Buy uses the
+        # clicker's own selection, defaulting to the first listing.
+        self.selections = {}
+        self._buying = set()
         self.message = None
         self._rebuild()
 
@@ -119,7 +127,9 @@ class BrowseView(discord.ui.View):
         embed = create_embed(
             "🛒 Player Marketplace",
             "Pick a listing, hit **Buy** — anyone can buy, "
-            f"{int(TAX_RATE * 100)}% tax is burned on each sale.\n"
+            f"{int(TAX_RATE * 100)}% tax is burned on each sale. "
+            "Your selection is private to you; Buy purchases what "
+            "*you* selected (the ▶ listing if you haven't).\n"
             "Sell with `.market list <food|wood|stone> <amount> "
             "<total price>` · yours: `.market mine`",
             discord.Color.gold())
@@ -177,10 +187,16 @@ class BrowseView(discord.ui.View):
         return True
 
     async def _on_select(self, interaction):
-        self.selected_id = interaction.data["values"][0]
-        self._rebuild()
-        await interaction.response.edit_message(
-            embed=self.embed(), view=self)
+        listing_id = interaction.data["values"][0]
+        self.selected_id = listing_id
+        self.selections[interaction.user.id] = listing_id
+        listing = next((l for l in self.listings
+                        if l["id"] == listing_id), None)
+        label = _listing_line(listing) if listing else f"`{listing_id}`"
+        await interaction.response.send_message(
+            f"Selected: {label}\nHit **Buy selected** to buy it — "
+            f"only your selection counts for your Buy button.",
+            ephemeral=True)
 
     async def _on_prev(self, interaction):
         if not await self._author_only(interaction):
@@ -203,18 +219,33 @@ class BrowseView(discord.ui.View):
             embed=self.embed(), view=self)
 
     async def _on_buy(self, interaction):
-        if not self.selected_id:
+        listing_id = self.selections.get(
+            interaction.user.id,
+            self.listings[0]["id"] if self.listings else None)
+        if not listing_id:
             await interaction.response.send_message(
-                "Nothing selected.", ephemeral=True)
+                "Nothing for sale right now.", ephemeral=True)
             return
-        await interaction.response.defer(ephemeral=True)
-        result = await self.cog.execute_buy(
-            str(interaction.user.id), self.selected_id)
+        if interaction.user.id in self._buying:
+            await interaction.response.send_message(
+                "⏳ Your buy is already going through…",
+                ephemeral=True)
+            return
+        self._buying.add(interaction.user.id)
+        try:
+            await interaction.response.defer(ephemeral=True)
+            result = await self.cog.execute_buy(
+                str(interaction.user.id), listing_id)
+        finally:
+            self._buying.discard(interaction.user.id)
         await interaction.followup.send(
             embed=self.cog.result_embed(result, "buy"), ephemeral=True)
         if result["status"] == "ok":
             await self.cog.announce_sale(result, interaction.channel)
             self.listings = await self.cog.fetch_listings()
+            self.selections = {
+                uid: lid for uid, lid in self.selections.items()
+                if any(l["id"] == lid for l in self.listings)}
             self.page = min(self.page, self.pages - 1)
             page = self.page_listings()
             self.selected_id = page[0]["id"] if page else None
@@ -243,6 +274,7 @@ class MineView(AuthorOnlyView):
         self.cog = cog
         self.listings = listings
         self.selected_id = listings[0]["id"] if listings else None
+        self._cancelling = False
         self._rebuild()
 
     def embed(self):
@@ -288,9 +320,18 @@ class MineView(AuthorOnlyView):
             embed=self.embed(), view=self)
 
     async def _on_cancel(self, interaction):
-        await interaction.response.defer(ephemeral=True)
-        result = await self.cog.execute_cancel(
-            str(interaction.user.id), self.selected_id)
+        if self._cancelling or not self.selected_id:
+            await interaction.response.send_message(
+                "⏳ Already cancelling…" if self._cancelling
+                else "Nothing selected.", ephemeral=True)
+            return
+        self._cancelling = True
+        try:
+            await interaction.response.defer(ephemeral=True)
+            result = await self.cog.execute_cancel(
+                str(interaction.user.id), self.selected_id)
+        finally:
+            self._cancelling = False
         await interaction.followup.send(
             embed=self.cog.result_embed(result, "cancel"), ephemeral=True)
         if result["status"] == "ok":
@@ -396,7 +437,8 @@ class MarketCog(commands.Cog):
                     f"are in escrow. Listing `{listing['id']}`.{when}\n"
                     f"You'll receive "
                     f"{format_number(listing['price'] - market.tax_for(listing['price']))}"
-                    f" gold after the {int(TAX_RATE * 100)}% tax.")
+                    f" gold after the {int(TAX_RATE * 100)}% tax. "
+                    f"Manage it in `.market mine`.")
         elif action == "buy":
             text = (f"Bought {emoji} **{format_number(listing['amount'])} "
                     f"{listing['resource']}** from "
@@ -460,8 +502,15 @@ class MarketCog(commands.Cog):
         app_commands.Choice(name="food", value="food"),
         app_commands.Choice(name="wood", value="wood"),
         app_commands.Choice(name="stone", value="stone")])
-    async def market_list(self, ctx, resource: str, amount: int,
-                          price: int):
+    async def market_list(self, ctx, resource: str = None,
+                          amount: int = None, price: int = None):
+        if resource is None or amount is None or price is None:
+            await ctx.send(
+                "❌ Usage: `.market list <food|wood|stone> <amount> "
+                "<total price>` — e.g. `.market list wood 200 400` "
+                "lists 200 wood for 400 gold total. Goods are "
+                "escrowed until sold, cancelled or expired.")
+            return
         result = await self.execute_create(
             str(ctx.author.id), resource, amount, price)
         await ctx.send(embed=self.result_embed(result, "list"))
@@ -469,7 +518,13 @@ class MarketCog(commands.Cog):
     @market_group.command(name="buy",
                           description="Buy a listing by ID")
     @app_commands.describe(listing_id="ID shown on the market board")
-    async def market_buy(self, ctx, listing_id: str):
+    async def market_buy(self, ctx, listing_id: str = None):
+        if not listing_id:
+            await ctx.send(
+                "❌ Usage: `.market buy <listing_id>` — or just run "
+                "`.market` and use the select + **Buy** button (no "
+                "ID copying needed).")
+            return
         result = await self.execute_buy(str(ctx.author.id), listing_id)
         await ctx.send(embed=self.result_embed(result, "buy"))
         if result["status"] == "ok":
@@ -478,7 +533,13 @@ class MarketCog(commands.Cog):
     @market_group.command(name="cancel",
                           description="Cancel your listing (escrow refund)")
     @app_commands.describe(listing_id="Your listing's ID")
-    async def market_cancel(self, ctx, listing_id: str):
+    async def market_cancel(self, ctx, listing_id: str = None):
+        if not listing_id:
+            await ctx.send(
+                "❌ Usage: `.market cancel <listing_id>` — or run "
+                "`.market mine` and use the Cancel button. Escrowed "
+                "goods are refunded in full.")
+            return
         result = await self.execute_cancel(str(ctx.author.id), listing_id)
         await ctx.send(embed=self.result_embed(result, "cancel"))
 

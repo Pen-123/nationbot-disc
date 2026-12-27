@@ -132,6 +132,7 @@ class TutorialView(AuthorOnlyView):
         super().__init__(author_id, timeout=300)
         self.cog = cog
         self.focus = focus
+        self._skip_armed = False
 
     async def _refresh(self, interaction, note=None, auto_focus=False):
         embed, focus, done = await self.cog.tutorial_payload(
@@ -163,6 +164,18 @@ class TutorialView(AuthorOnlyView):
                        style=discord.ButtonStyle.secondary, emoji="⏭️")
     async def skip_button(self, interaction: discord.Interaction,
                           button: discord.ui.Button):
+        # Skipping forfeits unclaimed rewards permanently: arm first.
+        if not self._skip_armed:
+            self._skip_armed = True
+            button.label = "Really skip? Rewards forfeited"
+            button.style = discord.ButtonStyle.danger
+            await interaction.response.edit_message(view=self)
+            await interaction.followup.send(
+                "⚠️ Skipping forfeits all unclaimed tutorial rewards "
+                "for good. Press **Really skip?** to confirm, or "
+                "claim first with **Claim rewards**.",
+                ephemeral=True)
+            return
         await interaction.response.defer()
         result = await self.cog.skip(str(interaction.user.id))
         await self._refresh(interaction, note=result)
@@ -172,11 +185,19 @@ class DailyClaimView(AuthorOnlyView):
     def __init__(self, cog, author_id):
         super().__init__(author_id, timeout=300)
         self.cog = cog
+        self.decided = False
 
     @discord.ui.button(label="Claim daily reward",
                        style=discord.ButtonStyle.success, emoji="🎁")
     async def claim_button(self, interaction: discord.Interaction,
                            button: discord.ui.Button):
+        if self.decided:
+            await interaction.response.send_message(
+                "Already claimed today — come back after 00:00 UTC.",
+                ephemeral=True)
+            return
+        self.decided = True
+        self.disable_all()
         await interaction.response.defer()
         text, profile = await self.cog.claim(str(interaction.user.id))
         self.disable_all()
@@ -249,6 +270,11 @@ class TutorialCog(commands.Cog):
         async with _user_lock(self.bot, user_id):
             result = await asyncio.to_thread(
                 tutorial_core.claim_tutorial, self.db, user_id)
+        if result["status"] == "claimed":
+            manager = getattr(self.bot, "civ_manager", None)
+            if manager is not None:
+                manager._invalidate_civ(user_id)
+            self.db.invalidate_bulk_cache("civilizations")
         if result["status"] == "no_civ":
             return NO_CIV
         if result["status"] == "skipped":
@@ -262,6 +288,12 @@ class TutorialCog(commands.Cog):
                 f"+🪙 {result['gold']:,} gold")
 
     async def skip(self, user_id):
+        # Guard: skipping before .start would write a skipped
+        # progress doc and forfeit rewards for a civ that doesn't
+        # exist yet.
+        if not await self.bot.aciv.get_civilization(user_id):
+            return ("🎓 No civilization yet — `.start <name>` first, "
+                    "then `.tutorial` (nothing was skipped).")
         async with _user_lock(self.bot, user_id):
             result = await asyncio.to_thread(
                 tutorial_core.skip_tutorial, self.db, user_id)
@@ -285,6 +317,11 @@ class TutorialCog(commands.Cog):
     async def tutorial(self, ctx, action: Optional[str] = None):
         user_id = str(ctx.author.id)
         action = (action or "").strip().lower()
+        if action not in ("", "claim", "skip"):
+            await ctx.send(
+                "❌ Usage: `.tutorial`, `.tutorial claim` or "
+                "`.tutorial skip` (skip forfeits unclaimed rewards).")
+            return
         if action == "skip":
             await ctx.send(await self.skip(user_id))
             return
@@ -323,6 +360,10 @@ class DailyCog(commands.Cog):
             return ("✅ Already claimed today — your "
                     f"{result['streak']}-day streak is safe until "
                     "00:00 UTC tomorrow."), profile
+        manager = getattr(self.bot, "civ_manager", None)
+        if manager is not None:
+            manager._invalidate_civ(user_id)
+        self.db.invalidate_bulk_cache("civilizations")
         return (f"🎁 **Daily reward claimed:** +🪙 {result['gold']:,} gold\n"
                 f"🔥 {result['streak']}-day streak "
                 f"(cycle day {result['cycle_day']}/7, "
@@ -341,7 +382,13 @@ class DailyCog(commands.Cog):
         if not civ:
             await ctx.send(NO_CIV + " Your streak won't be consumed.")
             return
-        if (action or "").strip().lower() == "claim":
+        action = (action or "").strip().lower()
+        if action not in ("", "claim"):
+            await ctx.send(
+                "❌ Usage: `.daily` to view the calendar, or "
+                "`.daily claim` to claim today's reward.")
+            return
+        if action == "claim":
             text, profile = await self.claim(user_id)
             await ctx.send(embed=daily_embed(profile, _today(), text))
             return

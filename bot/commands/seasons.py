@@ -94,20 +94,37 @@ def claim_result_text(result):
                 "didn't gain power, so there's no reward. "
                 "Grow this week and take the podium!")
     if status == "week_not_ended":
-        return f"⏳ Season {week} is still running — claim after it ends."
+        return (f"⏳ Season {week} is still running — rewards unlock "
+                "when the week ends (Monday 00:00 UTC). Check "
+                "`.season` for the standings.")
+    if status == "no_civilization":
+        return ("❌ You need a civilization first! Use "
+                "`.start <name>`, then grow it during a season week "
+                "to compete for top-3 rewards.")
+    rank = result.get("rank")
+    placed = f" You placed #{rank}." if rank else ""
     return (f"🏁 Season {week} rewards went to the top 3 by power "
-            "gained. Check `.season` for this week's race!")
+            f"gained.{placed} No reward to claim — check `.season` "
+            "for this week's race!")
 
 
 class SeasonClaimView(AuthorOnlyView):
     def __init__(self, cog, author_id):
         super().__init__(author_id, timeout=180)
         self.cog = cog
+        self.decided = False
 
     @discord.ui.button(label="Claim last season's reward",
                        style=discord.ButtonStyle.success, emoji="🏆")
     async def claim_button(self, interaction: discord.Interaction,
                            button: discord.ui.Button):
+        if self.decided:
+            await interaction.response.send_message(
+                "Already checked — `.seasonclaim` won't pay twice.",
+                ephemeral=True)
+            return
+        self.decided = True
+        self.disable_all()
         await interaction.response.defer()
         text = await self.cog.claim_text(str(interaction.user.id))
         self.disable_all()
@@ -128,6 +145,7 @@ class SeasonsCog(commands.Cog):
             civ_manager = getattr(self.bot, "civ_manager", None)
             if civ_manager is not None:
                 civ_manager._invalidate_civ(user_id)
+            self.db.invalidate_bulk_cache("civilizations")
         return claim_result_text(result)
 
     @commands.hybrid_command(

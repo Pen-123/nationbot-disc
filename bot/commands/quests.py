@@ -6,7 +6,7 @@ land in Firestore via an atomic Increment, off the event loop.
 """
 import asyncio
 import logging
-from datetime import timezone, datetime
+from datetime import timezone, datetime, timedelta
 
 import discord
 from discord.ext import commands
@@ -44,11 +44,19 @@ class QuestClaimView(AuthorOnlyView):
     def __init__(self, cog, author_id):
         super().__init__(author_id, timeout=180)
         self.cog = cog
+        self.decided = False
 
     @discord.ui.button(label="Claim rewards", style=discord.ButtonStyle.success,
                        emoji="🎁")
     async def claim_button(self, interaction: discord.Interaction,
                            button: discord.ui.Button):
+        if self.decided:
+            await interaction.response.send_message(
+                "Already claimed — check `.quests` for what's left.",
+                ephemeral=True)
+            return
+        self.decided = True
+        self.disable_all()
         await interaction.response.defer()
         text = await self.cog.claim_text(str(interaction.user.id))
         self.disable_all()
@@ -112,10 +120,14 @@ class QuestsCog(commands.Cog):
                 inline=False,
             )
         streak = int((profile or {}).get("streak", 0))
+        reset = datetime(day.year, day.month, day.day,
+                         tzinfo=timezone.utc) + timedelta(days=1)
+        footer = f"Resets <t:{int(reset.timestamp())}:R> (00:00 UTC)"
         if streak:
-            embed.set_footer(
-                text=f"🔥 Claim streak: {streak} day(s) — first claim each "
-                     f"day pays a streak bonus (up to 350 gold).")
+            footer += (f" · 🔥 Claim streak: {streak} day(s) — first "
+                       f"claim each day pays a streak bonus "
+                       f"(up to 350 gold)")
+        embed.set_footer(text=footer)
         return embed
 
     async def claim_text(self, user_id):
@@ -126,8 +138,35 @@ class QuestsCog(commands.Cog):
         if result is None:
             return "❌ You need a civilization first! Use `.start <name>`"
         if not result["claimed"]:
+            # Distinguish "already claimed" from "not done yet" so a
+            # double claim reads as confirmation, not failure.
+            _day, _quests, state, _profile = \
+                await self._state_and_quests(user_id)
+            claimed = set(state.get("claimed") or [])
+            counters = state.get("counters") or {}
+            done = [q for q in quests
+                    if quest_progress(q, counters) >= q["target"]]
+            if done and all(q["id"] in claimed for q in done):
+                left = len(quests) - len(claimed)
+                return ("✅ Already claimed today's completed quest(s) "
+                        "— No completed quests left to claim, and no "
+                        "double reward. "
+                        + (f"{left} quest(s) still in progress; "
+                           "see `.quests`." if left else
+                           "All of today's quests are done — new "
+                           "ones at 00:00 UTC."))
+            progress = ", ".join(
+                f"{q['title']} {quest_progress(q, counters)}/"
+                f"{q['target']}" for q in quests
+                if q["id"] not in claimed)
             return ("📜 No completed quests to claim yet — "
-                    "check `.quests` for today's list.")
+                    f"progress: {progress}. Quests complete as you "
+                    "play; see `.quests`.")
+        # Rewards landed in the civ doc: drop cached copies.
+        manager = getattr(self.bot, "civ_manager", None)
+        if manager is not None:
+            manager._invalidate_civ(user_id)
+        self.db.invalidate_bulk_cache("civilizations")
         titles = {q["id"]: q["title"] for q in quests}
         lines = [f"🎁 **Claimed {len(result['claimed'])} quest(s):** "
                  + ", ".join(titles.get(q, q) for q in result["claimed"]),

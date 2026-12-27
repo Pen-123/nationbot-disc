@@ -38,10 +38,12 @@ def achievements_embed(civ_name, rows, unlocked_count):
             if row["unlocked"]:
                 lines.append(f"✅ **{ach['title']}** — {ach['description']}")
             else:
+                pct = (min(100, row['value'] * 100 // ach['target'])
+                       if ach['target'] else 0)
                 lines.append(
                     f"🔒 **{ach['title']}** — {ach['description']} "
-                    f"({row['value']:,}/{ach['target']:,}) "
-                    f"· +{ach['reward_gold']:,} gold")
+                    f"({row['value']:,}/{ach['target']:,}, {pct}%) "
+                    f"· +{ach['reward_gold']:,} gold on unlock")
         embed.add_field(name=category, value="\n".join(lines), inline=False)
     embed.set_footer(text="Unlocks are checked automatically · "
                           "title shows on .status")
@@ -70,6 +72,7 @@ class AchievementsCog(commands.Cog):
             granted = await self.bot.adb.unlock_achievements(user_id, newly)
             if granted:
                 self.bot.civ_manager._invalidate_civ(user_id)
+                self.db.invalidate_bulk_cache("civilizations")
                 # Rows already mark candidates unlocked; if the txn
                 # granted fewer (race), display is still correct.
         return granted, rows, civ

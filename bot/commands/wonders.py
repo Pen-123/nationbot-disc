@@ -102,17 +102,20 @@ class WondersCog(commands.Cog):
             return False, (f"✅ You already own the {wonder['emoji']} "
                            f"**{wonder['name']}**!")
         members = ((civ.get("union") or {}).get("members")) or []
+        before = dict((civ.get("resources") or {}))
         if len(members) >= 2:
             # Union shared bookkeeping goes through civ_manager hooks;
             # a single-doc transaction would corrupt shared totals
             # (same trade-off as the store purchase path).
             merged = await self.bot.aciv.get_civilization(user_id)
+            before = dict(((merged or {}).get("resources") or {}))
             if wonder["id"] in owned_ids(merged):
                 return False, (f"✅ Your union already owns the "
                                f"{wonder['emoji']} **{wonder['name']}**!")
             if not await self.bot.aciv.spend_resources(
                     user_id, wonder["cost"]):
-                return False, self._cannot_afford(wonder)
+                return False, self._cannot_afford(
+                    wonder, (merged or {}).get("resources"))
             await self.bot.adb.update_civilization(
                 user_id, {"wonders": owned_ids(civ) + [wonder["id"]]})
         else:
@@ -131,8 +134,10 @@ class WondersCog(commands.Cog):
                 if reason == "no_civilization":
                     return False, ("❌ You need to start a civilization "
                                    "first! Use `.start <name>`")
-                return False, self._cannot_afford(wonder)
+                return False, self._cannot_afford(
+                    wonder, (civ or {}).get("resources"))
         self.civ_manager._invalidate_civ(user_id)
+        self.db.invalidate_bulk_cache("civilizations")
         await self.bot.adb.log_event(
             user_id, "wonder_built", "Wonder Built",
             f"Built the {wonder['name']}")
@@ -143,7 +148,8 @@ class WondersCog(commands.Cog):
             name="Cost paid",
             value="\n".join(
                 f"{RESOURCE_ICONS.get(r, '📦')} {format_number(amt)} "
-                f"{r.capitalize()}"
+                f"{r.capitalize()}: {before.get(r, 0):,} → "
+                f"{before.get(r, 0) - amt:,}"
                 for r, amt in wonder["cost"].items()),
             inline=True)
         embed.add_field(name="Buff", value=buff_text(wonder["buff"]),
@@ -151,9 +157,18 @@ class WondersCog(commands.Cog):
         return True, embed
 
     @staticmethod
-    def _cannot_afford(wonder):
+    def _cannot_afford(wonder, resources=None):
+        missing = ""
+        if resources is not None:
+            parts = [f"{amt - resources.get(r, 0):,} more {r} "
+                     f"(have {resources.get(r, 0):,}, need {amt:,})"
+                     for r, amt in wonder["cost"].items()
+                     if resources.get(r, 0) < amt]
+            if parts:
+                missing = " — need " + ", ".join(parts)
         return (f"❌ Cannot afford the {wonder['emoji']} "
-                f"**{wonder['name']}**! Requires: {cost_text(wonder)}")
+                f"**{wonder['name']}**! Requires: {cost_text(wonder)}"
+                f"{missing}. Nothing was charged.")
 
     # ---------- command ----------
     @commands.hybrid_command(name="wonders")
@@ -204,6 +219,7 @@ class WondersView(AuthorOnlyView):
         super().__init__(author_id, timeout=180)
         self.cog = cog
         self.selected = None
+        self.decided = False
         owned = set(owned_ids(civ))
         options = []
         for wonder in WONDERS:
@@ -214,7 +230,8 @@ class WondersView(AuthorOnlyView):
                 label=wonder["name"], value=wonder["id"],
                 emoji=wonder["emoji"],
                 description=(
-                    f"{progress['pct']}% affordable — "
+                    f"{progress['pct']}% affordable · "
+                    f"{cost_text(wonder)} — "
                     f"{buff_text(wonder['buff'])}")[:100]))
         self.wonder_select.options = options
         self.build_button.disabled = True
@@ -235,6 +252,13 @@ class WondersView(AuthorOnlyView):
             await interaction.response.send_message(
                 "Pick a wonder first.", ephemeral=True)
             return
+        if self.decided:
+            await interaction.response.send_message(
+                "Already decided — run `.wonders` again.",
+                ephemeral=True)
+            return
+        self.decided = True
+        self.disable_all()
         await interaction.response.defer()
         ok, result = await self.cog.build_wonder(
             str(interaction.user.id), self.selected)

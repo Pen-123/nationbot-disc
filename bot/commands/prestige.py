@@ -134,6 +134,7 @@ class PrestigeCog(commands.Cog):
                                "to complete it (no double grant).")
             return False, "❌ Prestige failed. Please try again."
         self.civ_manager._invalidate_civ(user_id)
+        self.db.invalidate_bulk_cache()
         await self.bot.adb.log_event(
             user_id, "prestige", "Prestiged",
             f"+{result['points']} prestige points "

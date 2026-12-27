@@ -74,6 +74,10 @@ class EventsCog(commands.Cog):
             return
 
         # offered or resumed: present buttons with the time left.
+        if status == "resumed":
+            prefix += ("📰 Your pending event is still waiting — "
+                       "only you can choose, and the default outcome "
+                       "applies if time runs out.\n\n")
         event, instance_id = result["event"], result["instance_id"]
         timeout = CHOICE_EVENT_TIMEOUT_SECONDS
         expires_at = result.get("expires_at")

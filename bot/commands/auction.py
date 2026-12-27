@@ -33,6 +33,7 @@ from bot.auction import (DEFAULT_HOURS, MAX_ACTIVE_AUCTIONS, MAX_HOURS,
 from bot.market import (MAX_AMOUNT, MIN_AMOUNT, SELLABLE, TAX_RATE,
                         _parse_iso)
 from bot.utils import create_embed, format_number
+from bot.views import AuthorOnlyView
 
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 5
@@ -53,7 +54,12 @@ ERROR_TEXT = {
     "auction_cap": f"🔨 You already have {MAX_ACTIVE_AUCTIONS} active "
                    f"auctions (the cap). Wait for one to end or cancel "
                    f"a bid-less one — `.auction mine`.",
-    "not_found": "🔨 No auction with that ID. Browse with `.auction`.",
+    "not_found": "🔨 No auction with that ID — check for typos, or "
+                 "browse and bid with the buttons via `.auction` "
+                 "(no ID copying needed).",
+    "stale_price": "🔨 The price moved since that button was shown "
+                   "— you were **not** charged. Check the current "
+                   "bid and click again if you still want it.",
     "already_closed": "🔨 That auction is already closed. You were "
                       "**not** charged.",
     "ended": "🔨 That auction had ended — it has been settled. You "
@@ -129,25 +135,32 @@ class BidButtons:
         min_btn = discord.ui.Button(
             label=f"Bid {format_number(minimum)}",
             style=discord.ButtonStyle.success, emoji="🔨")
-        min_btn.callback = self._make_bid_callback("min")
+        min_btn.callback = self._make_bid_callback(
+            "min", a["id"], minimum)
         self.add_item(min_btn)
         if plus10 > minimum:
             plus_btn = discord.ui.Button(
                 label=f"Bid {format_number(plus10)} (+10%)",
                 style=discord.ButtonStyle.primary)
-            plus_btn.callback = self._make_bid_callback("plus10")
+            plus_btn.callback = self._make_bid_callback(
+                "plus10", a["id"], plus10)
             self.add_item(plus_btn)
         if a.get("buyout_price"):
             buy_btn = discord.ui.Button(
                 label=f"Buyout {format_number(a['buyout_price'])}",
                 style=discord.ButtonStyle.danger, emoji="⚡")
-            buy_btn.callback = self._make_bid_callback("buyout")
+            buy_btn.callback = self._make_bid_callback(
+                "buyout", a["id"], a["buyout_price"])
             self.add_item(buy_btn)
 
-    def _make_bid_callback(self, mode):
+    def _make_bid_callback(self, mode, auction_id, labelled_amount):
+        # Capture id + labelled amount: the shared board's detail can
+        # be switched by another viewer, and a queued click must never
+        # bid on a different auction or above the amount on the button.
         async def _callback(interaction):
             await self.cog.handle_bid_button(
-                interaction, self.auction_id, mode, view=self)
+                interaction, auction_id, mode, view=self,
+                labelled_amount=labelled_amount)
         return _callback
 
 
@@ -346,6 +359,104 @@ class BrowseView(BidButtons, discord.ui.View):
             try:
                 await self.message.edit(view=self)
             except discord.HTTPException:
+                pass
+
+
+
+class MineView(AuthorOnlyView):
+    """Own selling auctions with select + Cancel (author only).
+    Cancelling only works before any bid; the core rejects otherwise
+    with a clean message and refunds escrow on success."""
+
+    def __init__(self, cog, author_id, mine):
+        super().__init__(author_id, timeout=300)
+        self.cog = cog
+        self.mine = mine
+        selling = mine.get("selling") or []
+        self.selected_id = selling[0]["id"] if selling else None
+        self._cancelling = False
+        self._rebuild()
+
+    def embed(self):
+        mine = self.mine
+        embed = create_embed(
+            "🔨 Your Auctions",
+            f"{len(mine['selling'])}/{MAX_ACTIVE_AUCTIONS} selling · "
+            f"{len(mine['winning'])} currently winning.",
+            discord.Color.gold())
+        for a in mine["selling"]:
+            embed.add_field(name=f"🏷️ Selling `{a['id']}`",
+                            value=_auction_line(a), inline=False)
+        for a in mine["winning"]:
+            embed.add_field(name=f"👑 Winning `{a['id']}`",
+                            value=_auction_line(a), inline=False)
+        if not mine["selling"] and not mine["winning"]:
+            embed.add_field(
+                name="Nothing here",
+                value="Start one: `.auction create wood 200 300` · "
+                      "bid with `.auction`",
+                inline=False)
+        elif mine["selling"]:
+            embed.set_footer(
+                text="Select a selling auction below to cancel it "
+                     "(only before any bid; escrow refunded).")
+        return embed
+
+    def _rebuild(self):
+        self.clear_items()
+        selling = self.mine.get("selling") or []
+        if selling:
+            select = discord.ui.Select(
+                placeholder="Choose your auction to cancel…",
+                options=[discord.SelectOption(
+                    label=(f"{a['amount']} {a['resource']} — "
+                           f"{a.get('current_bid') or a['starting_price']}"
+                           f" gold")[:100],
+                    value=a["id"],
+                    default=a["id"] == self.selected_id)
+                    for a in selling[:25]])
+            select.callback = self._on_select
+            self.add_item(select)
+            cancel = discord.ui.Button(label="Cancel selected",
+                                       style=discord.ButtonStyle.danger,
+                                       emoji="↩️")
+            cancel.callback = self._on_cancel
+            self.add_item(cancel)
+
+    async def _on_select(self, interaction):
+        self.selected_id = interaction.data["values"][0]
+        self._rebuild()
+        await interaction.response.edit_message(
+            embed=self.embed(), view=self)
+
+    async def _on_cancel(self, interaction):
+        if self._cancelling or not self.selected_id:
+            await interaction.response.send_message(
+                "⏳ Already cancelling…" if self._cancelling
+                else "Nothing selected.", ephemeral=True)
+            return
+        self._cancelling = True
+        try:
+            await interaction.response.defer(ephemeral=True)
+            result = await self.cog.execute_cancel(
+                str(interaction.user.id), self.selected_id)
+        finally:
+            self._cancelling = False
+        await interaction.followup.send(
+            embed=self.cog.result_embed(result, "cancel"),
+            ephemeral=True)
+        if result.get("settlement"):
+            await self.cog.announce_settlement(result["settlement"])
+        if result["status"] == "ok":
+            self.mine = await self.cog.fetch_mine(
+                str(interaction.user.id))
+            selling = self.mine.get("selling") or []
+            self.selected_id = selling[0]["id"] if selling else None
+            self._rebuild()
+            try:
+                await interaction.message.edit(
+                    embed=self.embed(), view=self)
+            except (discord.HTTPException, AttributeError):
                 pass
 
 
@@ -600,7 +711,7 @@ class AuctionCog(commands.Cog):
         await self.refresh_announcement(result["auction"])
 
     async def handle_bid_button(self, interaction, auction_id, mode,
-                                view=None):
+                                view=None, labelled_amount=None):
         await interaction.response.defer(ephemeral=True)
         fresh = await self.fetch_detail(auction_id)
         if fresh is None or fresh.get("status") != "active":
@@ -615,6 +726,15 @@ class AuctionCog(commands.Cog):
                          math.ceil(current * 1.10))
         else:
             amount = auction.next_min_bid(fresh)
+        if labelled_amount is not None and amount > labelled_amount:
+            await interaction.followup.send(
+                ERROR_TEXT["stale_price"] + f" Next minimum is now "
+                f"**{format_number(auction.next_min_bid(fresh))} "
+                f"gold**.", ephemeral=True)
+            if view is not None and hasattr(view, "refresh_after_bid"):
+                await view.refresh_after_bid(
+                    interaction, {"auction": fresh})
+            return
         result = await self.execute_bid(
             str(interaction.user.id), auction_id, amount)
         await interaction.followup.send(
@@ -744,10 +864,18 @@ class AuctionCog(commands.Cog):
         app_commands.Choice(name="food", value="food"),
         app_commands.Choice(name="wood", value="wood"),
         app_commands.Choice(name="stone", value="stone")])
-    async def auction_create(self, ctx, resource: str, amount: int,
-                             starting_price: int,
+    async def auction_create(self, ctx, resource: str = None,
+                             amount: int = None,
+                             starting_price: int = None,
                              hours: int = DEFAULT_HOURS,
                              buyout: Optional[int] = None):
+        if resource is None or amount is None or starting_price is None:
+            await ctx.send(
+                "❌ Usage: `.auction create <food|wood|stone> <amount> "
+                "<starting price> [hours] [buyout]` — e.g. "
+                "`.auction create wood 200 300 24 800`. Goods are "
+                "escrowed until sold or returned.")
+            return
         channel_id = getattr(ctx.channel, "id", None)
         guild_id = getattr(getattr(ctx, "guild", None), "id", None)
         result = await self.execute_create(
@@ -770,7 +898,15 @@ class AuctionCog(commands.Cog):
                            description="Bid on an auction by ID")
     @app_commands.describe(auction_id="ID shown on the auction board",
                            amount="Your bid in gold (escrowed)")
-    async def auction_bid(self, ctx, auction_id: str, amount: int):
+    async def auction_bid(self, ctx, auction_id: str = None,
+                          amount: int = None):
+        if not auction_id or amount is None:
+            await ctx.send(
+                "❌ Usage: `.auction bid <auction_id> <amount>` — or "
+                "run `.auction`, select one, and use the Bid buttons "
+                "(no ID copying needed). Bids escrow gold; outbid = "
+                "instant refund.")
+            return
         result = await self.execute_bid(
             str(ctx.author.id), auction_id, amount)
         await ctx.send(embed=self.result_embed(result, "bid"))
@@ -779,7 +915,13 @@ class AuctionCog(commands.Cog):
     @auction_group.command(name="cancel",
                            description="Cancel your bid-less auction")
     @app_commands.describe(auction_id="Your auction's ID")
-    async def auction_cancel(self, ctx, auction_id: str):
+    async def auction_cancel(self, ctx, auction_id: str = None):
+        if not auction_id:
+            await ctx.send(
+                "❌ Usage: `.auction cancel <auction_id>` — or run "
+                "`.auction mine` and use the Cancel button (seller "
+                "only, before any bid; escrow refunded).")
+            return
         result = await self.execute_cancel(str(ctx.author.id), auction_id)
         await ctx.send(embed=self.result_embed(result, "cancel"))
         if result.get("settlement"):
@@ -790,24 +932,9 @@ class AuctionCog(commands.Cog):
                                        "winning")
     async def auction_mine(self, ctx):
         mine = await self.fetch_mine(str(ctx.author.id))
-        embed = create_embed(
-            "🔨 Your Auctions",
-            f"{len(mine['selling'])}/{MAX_ACTIVE_AUCTIONS} selling · "
-            f"{len(mine['winning'])} currently winning.",
-            discord.Color.gold())
-        for a in mine["selling"]:
-            embed.add_field(name=f"🏷️ Selling `{a['id']}`",
-                            value=_auction_line(a), inline=False)
-        for a in mine["winning"]:
-            embed.add_field(name=f"👑 Winning `{a['id']}`",
-                            value=_auction_line(a), inline=False)
-        if not mine["selling"] and not mine["winning"]:
-            embed.add_field(
-                name="Nothing here",
-                value="Start one: `.auction create wood 200 300` · "
-                      "bid with `.auction`",
-                inline=False)
-        await ctx.send(embed=embed)
+        view = MineView(self, ctx.author.id, mine)
+        msg = await ctx.send(embed=view.embed(), view=view)
+        view.message = msg
 
     @auction_group.command(name="help",
                            description="How auctions work")

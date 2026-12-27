@@ -264,6 +264,31 @@ class EspionageCog(commands.Cog):
         return str(matches[0]["user_id"]), matches[0], None
 
     async def _menu_or_run(self, ctx, target_id, target_name, operation):
+        # Upfront guards so the button menu never opens for an
+        # operation that can only fail (core re-checks at execution;
+        # no gold is charged on any of these).
+        attacker_id = str(ctx.author.id)
+        if attacker_id == str(target_id):
+            await ctx.send(ERROR_TEXT["self_target"])
+            return
+        attacker_civ = await self.bot.aciv.get_civilization(attacker_id)
+        if not attacker_civ:
+            await ctx.send(ERROR_TEXT["no_attacker_civ"])
+            return
+        target_civ = await self.bot.aciv.get_civilization(
+            str(target_id))
+        if not target_civ:
+            await ctx.send(ERROR_TEXT["no_target_civ"])
+            return
+        atk_members = {str(m) for m in
+                       ((attacker_civ.get("union") or {})
+                        .get("members") or [])}
+        tgt_members = {str(m) for m in
+                       ((target_civ.get("union") or {})
+                        .get("members") or [])}
+        if len(atk_members) >= 2 and atk_members & tgt_members:
+            await ctx.send(ERROR_TEXT["same_union"])
+            return
         if operation:
             embed = await self.run_operation(
                 str(ctx.author.id), target_id, operation,
@@ -279,7 +304,8 @@ class EspionageCog(commands.Cog):
                         f"({s['cost_gold']}g, {s['min_spies']}+ spies) — "
                         f"{s['blurb']}" for s in OPS.values())
             + "\nGetting caught names you to the target and costs a spy "
-              "+ fine.",
+              "+ fine. Buttons expire in 2 minutes; nothing is "
+              "charged until you pick an operation.",
             discord.Color.purple())
         msg = await ctx.send(embed=embed, view=view)
         view.message = msg
@@ -301,8 +327,13 @@ class EspionageCog(commands.Cog):
         if target is None:
             await ctx.send(embed=self._usage_embed())
             return
+        if getattr(target, "bot", False):
+            await ctx.send("🕵️ Bots don't run civilizations — "
+                           "pick a player, e.g. `.spy @player steal`.")
+            return
         if operation and normalize_op(operation) is None:
-            await ctx.send(ERROR_TEXT["bad_op"])
+            await ctx.send(ERROR_TEXT["bad_op"]
+                           + " Example: `.spy @player steal`.")
             return
         target_civ = await self.bot.aciv.get_civilization(str(target.id))
         if not target_civ:

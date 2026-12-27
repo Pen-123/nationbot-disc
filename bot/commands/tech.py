@@ -58,7 +58,9 @@ class TechCog(commands.Cog):
                 value=f"{tech_tree.tier_line(current)}\n"
                       f"{track['blurb']}\n{nxt}",
                 inline=False)
-        embed.set_footer(text="General tech: .buytech · branch tech: "
+        embed.set_footer(text="Select a track + Research below "
+                              "(`.techtree ground` just preselects it) · "
+                              "general tech: .buytech · branch tech: "
                               ".tech <branch> · same prices here")
         return embed
 
@@ -105,13 +107,22 @@ class TechCog(commands.Cog):
             if not result["ok"]:
                 return False, self._reason_text(track, result)
         self.civ_manager._invalidate_civ(user_id)
+        self.db.invalidate_bulk_cache("civilizations")
+        gold_before = (civ.get("resources") or {}).get("gold", 0)
         embed = create_embed(
             f"{track['emoji']} {track['name']} level "
             f"{target_level} researched!",
             track["blurb"], discord.Color.green())
-        embed.add_field(name="Cost paid",
-                        value=f"🪙 {format_number(track['cost'])} gold",
-                        inline=True)
+        embed.add_field(
+            name="Level",
+            value=f"{current} → {target_level} / {tech_tree.MAX_LEVEL}",
+            inline=True)
+        embed.add_field(
+            name="Cost paid",
+            value=f"🪙 {format_number(track['cost'])} gold "
+                  f"({gold_before:,} → "
+                  f"{gold_before - track['cost']:,})",
+            inline=True)
         embed.add_field(name="Progress",
                         value=tech_tree.tier_line(target_level),
                         inline=False)
@@ -132,7 +143,8 @@ class TechCog(commands.Cog):
         if not await self.bot.aciv.spend_resources(
                 user_id, {"gold": track["cost"]}):
             return False, (f"❌ Not enough gold! Need "
-                           f"{format_number(track['cost'])} gold.")
+                           f"{format_number(track['cost'])} gold. "
+                           f"Nothing was charged.")
         if track["field"]:
             await asyncio.to_thread(
                 self.db.update_military_tech, user_id,
@@ -146,8 +158,12 @@ class TechCog(commands.Cog):
     def _reason_text(track, result):
         reason = result.get("reason")
         if reason == "insufficient":
+            have = result.get("gold")
+            have_text = (f" You have {format_number(have)}."
+                         if have is not None else "")
             return (f"❌ Not enough gold! Need "
-                    f"{format_number(result['cost'])} gold.")
+                    f"{format_number(result['cost'])} gold.{have_text} "
+                    f"Nothing was charged.")
         if reason == "already":
             return (f"✅ {track['emoji']} **{track['name']}** level "
                     f"{result['level']} is already researched — "
@@ -193,6 +209,7 @@ class TechView(AuthorOnlyView):
         self.cog = cog
         self.levels = levels
         self.selected = preselect
+        self.decided = False
         options = []
         for track in tech_tree.TRACKS:
             current = levels[track["id"]]
@@ -237,6 +254,13 @@ class TechView(AuthorOnlyView):
             await interaction.response.send_message(
                 "Pick a tech track first.", ephemeral=True)
             return
+        if self.decided:
+            await interaction.response.send_message(
+                "Already researched from this menu — run `.techtree` "
+                "again for the next level.", ephemeral=True)
+            return
+        self.decided = True
+        self.disable_all()
         target = self.levels[self.selected] + 1
         await interaction.response.defer()
         ok, result = await self.cog.research(
