@@ -495,7 +495,7 @@ def _draw_hoi4_label(image, name, geom):
                  int(geom["cy"] - rotated.height / 2)), rotated)
     return True
 
-MAP_MODES = ("colors", "flags")
+MAP_MODES = ("colors", "flags", "pact")
 
 
 def normalize_map_mode(mode):
@@ -506,6 +506,8 @@ def normalize_map_mode(mode):
         return "flags"
     if text in ("colors", "color", "colour", "colours"):
         return "colors"
+    if text in ("pact", "pacts", "faction", "factions"):
+        return "pact"
     return None
 
 
@@ -571,10 +573,14 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
     legend_flags = {}
     for map_id, info in ownership.items():
         try:
+            pact = info.get("pact") or {}
+            flag_src = dict(info, map_color=info.get("color")
+                            or info.get("map_color"))
+            if mode in ("flags", "pact") and pact.get("flag_image_b64"):
+                # Faction flag flies for every member in flags mode.
+                flag_src["flag_image_b64"] = pact["flag_image_b64"]
             legend_flags[map_id] = flag_image(
-                dict(info, map_color=info.get("color")
-                     or info.get("map_color")),
-                fallback=True).convert("RGBA")
+                flag_src, fallback=True).convert("RGBA")
         except Exception:
             logger.warning("Flag fallback failed for %s", map_id)
     # province name -> (map_id, is_rebel)
@@ -612,6 +618,15 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
         else:
             map_id, is_rebel = owner
             fill = _darker(colors[map_id]) if is_rebel else colors[map_id]
+            if mode == "pact" and not is_rebel:
+                pact = ownership[map_id].get("pact") or {}
+                pact_rgb = hex_to_rgb(pact.get("color"))
+                if pact_rgb:
+                    fill = pact_rgb
+                else:
+                    # Non-members muted so factions pop.
+                    fill = tuple(int(c * 0.35 + 150 * 0.65)
+                                 for c in fill)
             if not is_rebel:
                 owned_rings.setdefault(map_id, []).extend(
                     points for points, _c in rings)
@@ -637,6 +652,19 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
             for points, _centroid in rings:
                 draw.polygon(points, outline=_darker(base), width=1)
 
+    if mode == "pact":
+        # Member borders stay visible inside the unified faction
+        # colour (province outlines darker than the pact fill).
+        for name, rings in countries:
+            owner = owner_for(name)
+            if owner is None:
+                continue
+            map_id, is_rebel = owner
+            pact = ownership[map_id].get("pact") or {}
+            base = hex_to_rgb(pact.get("color")) or colors[map_id]
+            for points, _centroid in rings:
+                draw.polygon(points, outline=_darker(base), width=1)
+
     # Viewing player's territory: gold outline on top.
     if highlight_id is not None:
         for name, rings in countries:
@@ -655,9 +683,33 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
     # (never over another nation/sea — Ottoman label no longer
     # crosses Egypt). Biggest nations first; labels that would
     # collide with an already-drawn bigger one are skipped.
-    label_order = sorted(
-        owned_rings.items(),
-        key=lambda kv: -len(ownership[kv[0]].get("provinces") or []))
+    if mode == "pact":
+        # One label per faction across its combined land; members
+        # get no individual label, non-members keep theirs.
+        pact_rings, pact_provinces = {}, {}
+        label_items = []
+        for map_id, rings in owned_rings.items():
+            pact = ownership[map_id].get("pact") or {}
+            if pact.get("name"):
+                pact_rings.setdefault(pact["name"], []).extend(rings)
+                pact_provinces[pact["name"]] = pact_provinces.get(
+                    pact["name"], 0) + len(
+                    ownership[map_id].get("provinces") or [])
+            else:
+                label_items.append((map_id, rings))
+        for pact_name, rings in pact_rings.items():
+            label_items.append((f"pact:{pact_name}", rings))
+        label_order = sorted(
+            label_items,
+            key=lambda kv: -(
+                pact_provinces.get(kv[0][5:], 0)
+                if kv[0].startswith("pact:")
+                else len(ownership[kv[0]].get("provinces") or [])))
+    else:
+        pact_provinces = {}
+        label_order = sorted(
+            owned_rings.items(),
+            key=lambda kv: -len(ownership[kv[0]].get("provinces") or []))
     drawn_labels = []  # (cx, cy, half_len, half_h, angle_rad)
 
     def _seg_dist(p, a, b):
@@ -686,7 +738,8 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
         return False
 
     for map_id, rings in label_order:
-        name = ownership[map_id].get("name") or map_id
+        name = (map_id[5:] if map_id.startswith("pact:")
+                else ownership[map_id].get("name") or map_id)
         try:
             for geom in label_geometries(rings, name=name):
                 if _collides(geom):
@@ -704,20 +757,42 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
     title_font = _font(34)
     draw.rectangle([0, 0, WIDTH, TITLE_H], fill=(24, 34, 46, 215))
     draw.text((22, TITLE_H / 2),
-              "NationBot World Map" + (" - Flags" if mode == "flags" else ""),
+              "NationBot World Map" + (
+                  " - Flags" if mode == "flags"
+                  else " - Pacts" if mode == "pact" else ""),
               fill=(255, 255, 255), font=title_font, anchor="lm")
 
     # Legend
     legend = []
+    if mode == "pact":
+        seen_pacts = {}
+        for map_id, info in ownership.items():
+            pact = info.get("pact") or {}
+            if pact.get("name"):
+                entry = seen_pacts.setdefault(pact["name"], {
+                    "color": hex_to_rgb(pact.get("color"))
+                    or colors[map_id], "count": 0,
+                    "flag": legend_flags.get(map_id)})
+                entry["count"] += len(info.get("provinces") or [])
+        for pact_name, entry in sorted(
+                seen_pacts.items(), key=lambda kv: -kv[1]["count"]):
+            legend.append((entry["color"],
+                           f"{pact_name} · {entry['count']}",
+                           entry["flag"]))
     for map_id, info in sorted(
             ownership.items(),
             key=lambda kv: -len(kv[1].get("provinces") or [])):
+        if mode == "pact" and (info.get("pact") or {}).get("name"):
+            continue  # covered by the faction legend entry
         name = str(info.get("name") or map_id)[:30]
         count = len(info.get("provinces") or [])
+        pact_tag = ((info.get("pact") or {}).get("name"))
         # "Loyalists" only makes sense opposite a Rebels entry.
         label = (f"{name} - Loyalists · {count}"
                  if info.get("rebel_provinces")
                  else f"{name} · {count}")
+        if pact_tag and mode != "pact":
+            label += f" [{pact_tag}]"
         legend.append((colors[map_id], label,
                        legend_flags.get(map_id)))
         if info.get("rebel_provinces"):

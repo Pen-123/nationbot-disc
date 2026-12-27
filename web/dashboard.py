@@ -539,6 +539,11 @@ def _ownership():
         _log_db_error("ownership lookup", e)
         return {}
     civ_by_id = {str(c.get("user_id")): c for c in civs if c.get("user_id")}
+    try:
+        from bot import pacts as _pacts
+        pact_by_member = _pacts.pact_info_by_member(db) if db else {}
+    except Exception:
+        pact_by_member = {}
     ownership = {}
     # Legacy subdivided-country docs expand to their states;
     # explicit state docs win over the parent doc.
@@ -592,6 +597,7 @@ def _ownership():
             "owner_usernames": member_usernames,
             "provinces": [], "rebel_provinces": [],
             "color": None, "flag_image_b64": None, "flag_format": None,
+            "pact": pact_by_member.get(owner_id),
         })
         if civ:
             if not info["color"] and civ.get("map_color"):
@@ -765,7 +771,13 @@ def _ownership_payload():
             "owner_display_name": info.get("owner_display_name"),
             "owner_usernames": info.get("owner_usernames") or [],
             "color": colors[map_id],
-            "flag": flag_data_uri(info),
+            "flag": flag_data_uri(
+                dict(info, flag_image_b64=(
+                    (info.get("pact") or {}).get("flag_image_b64")
+                    or info.get("flag_image_b64")))),
+            "pact": ({"name": info["pact"].get("name"),
+                      "color": info["pact"].get("color")}
+                     if info.get("pact") else None),
             "province_count": len(info["provinces"]),
             "provinces": sorted(info["provinces"]),
             "stats": owner_stats.get(map_id) or {},
@@ -776,6 +788,8 @@ def _ownership_payload():
                 "owner_username": info.get("owner_username"),
                 "owner_usernames": info.get("owner_usernames") or [],
                 "slug": info["slug"], "color": colors[map_id],
+                "pact_name": (info.get("pact") or {}).get("name"),
+                "pact_color": (info.get("pact") or {}).get("color"),
                 "flag_owner": map_id,  # generated fallback flag always exists
                 "rebel": str(province).casefold() in rebels,
             }

@@ -35,7 +35,8 @@ SLASH_PRIORITY = (
     # Military / war.
     "wars", "warpreview", "lastbattle", "warname",
     # Diplomacy essentials.
-    "ally", "acceptally", "rejectally", "break", "trade",
+    "ally", "allies", "acceptally", "rejectally", "break",
+    "leavealliance", "pact", "trade",
     "accepttrade", "rejecttrade", "send", "mail", "inbox",
     "ceasefire", "acceptpeace", "rejectpeace", "peaceinfo",
     "coalition",

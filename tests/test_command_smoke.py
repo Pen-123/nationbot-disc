@@ -187,8 +187,8 @@ def test_every_command_callback_smoke(tmp_path, monkeypatch):
     bot, _client, cogs = _make_world(tmp_path)
     commands = _all_commands(cogs)
     top_level = [c for c in commands if " " not in c[2]]
-    assert len(top_level) == 212, (
-        f"expected 212 top-level commands, found {len(top_level)}; "
+    assert len(top_level) == 214, (
+        f"expected 214 top-level commands, found {len(top_level)}; "
         "update this count deliberately when adding/removing commands")
     assert len(commands) > len(top_level)  # group subcommands included
 

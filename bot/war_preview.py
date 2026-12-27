@@ -99,6 +99,9 @@ def _saturate(color):
 
 
 def _participant_color(participant, side_index, other=None):
+    assigned = (participant or {}).get("_render_color")
+    if assigned:
+        return tuple(assigned)
     color = _saturate(_hex_rgb((participant or {}).get("color")) or
                       SIDE_COLORS[side_index % len(SIDE_COLORS)])
     if other is not None:
@@ -133,6 +136,60 @@ def _participant_color(participant, side_index, other=None):
         except Exception:
             pass
     return color
+
+
+def assign_participant_colors(participants):
+    """Give EVERY participant (principals + coalition members) a
+    colour perceptually distinct from every other participant in
+    the war — own side included. Principals keep their real colour
+    first; anyone too close (ΔE < 50) rotates hue the smallest
+    amount that clears the bar vs ALL already-assigned colours.
+    Stored as participant["_render_color"]; side grouping is shown
+    by header side + legend chips, not by sharing a tint."""
+    try:
+        from bot.customize import color_distance
+    except Exception:
+        return
+    def _hex(rgb):
+        return "#%02x%02x%02x" % rgb
+    order = []
+    for side_index in (0, 1):
+        if participants[side_index]:
+            order.append((side_index, participants[side_index][0]))
+    depth = 1
+    while any(depth < len(participants[i]) for i in (0, 1)):
+        for side_index in (0, 1):
+            if depth < len(participants[side_index]):
+                order.append((side_index,
+                              participants[side_index][depth]))
+        depth += 1
+    assigned = []
+    for side_index, participant in order:
+        base = _saturate(
+            _hex_rgb(participant.get("color"))
+            or SIDE_COLORS[side_index % len(SIDE_COLORS)])
+        def min_dist(rgb):
+            return min((color_distance(_hex(rgb), _hex(other))
+                        for other in assigned), default=999)
+        color = base
+        if min_dist(base) < 50:
+            h, sat, v = colorsys.rgb_to_hsv(
+                *[c / 255 for c in base])
+            cands = []
+            for step in range(1, 25):
+                for sign in (1, -1):
+                    for s2, v2 in ((max(sat, 0.70), max(v, 0.78)),
+                                   (0.55, 0.62), (0.85, 0.55)):
+                        r, g, b = colorsys.hsv_to_rgb(
+                            (h + sign * step / 24) % 1.0, s2, v2)
+                        cand = (int(r * 255), int(g * 255),
+                                int(b * 255))
+                        cands.append((step, min_dist(cand), cand))
+            clear = [c for c in cands if c[1] >= 50]
+            color = (min(clear)[2] if clear
+                     else max(cands, key=lambda c: c[1])[2])
+        participant["_render_color"] = color
+        assigned.append(color)
 
 
 def _cover(img, width, height):
@@ -197,6 +254,8 @@ def _flag_chip(participant, side_index, w=20, h=14):
         draw.ellipse([w / 2 - r, h / 2 - r, w / 2 + r, h / 2 + r],
                      fill=(245, 242, 234, 255))
     draw = ImageDraw.Draw(chip)
+    draw.rectangle([0, 0, w - 1, h - 1],
+                   outline=color + (255,), width=2)
     draw.rectangle([0, 0, w - 1, h - 1], outline=(8, 10, 16, 255),
                    width=1)
     return chip
@@ -679,7 +738,7 @@ def _scene(data, sides, participants):
                 # Mask to own territory at faint texture strength.
                 pa = pattern.getchannel("A")
                 pattern.putalpha(ImageChops.multiply(
-                    pa, mask.point(lambda v: int(v * 18 / 255))))
+                    pa, mask.point(lambda v: int(v * 52 / 255))))
                 img.alpha_composite(pattern)
             edge = ImageChops.subtract(
                 mask, mask.filter(ImageFilter.MinFilter(3)))
@@ -1368,6 +1427,7 @@ def render_war_preview_gif(data, progress=None):
         participants.append(
             [side.get("principal") or {}] +
             list(side.get("members") or []))
+    assign_participant_colors(participants)
     scene = _scene(data, sides, participants)
     width, height = scene["w"], scene["h"]
     names = [str((s.get("principal") or {}).get("name") or "Unknown")
@@ -1630,15 +1690,28 @@ def render_war_preview_gif(data, progress=None):
             stroke=3)
         members = participants[side_index][1:]
         if members:
-            member_line = "+ " + ", ".join(
-                str(m.get("name") or "Unknown") for m in members)
-            _outlined_text(
-                draw,
-                (16 if side_index == 0 else width - 16, 92),
-                _fit(draw, member_line, _font(14),
-                     int(width * 0.38)), _font(14),
-                fill=GOLD,
-                anchor="lm" if side_index == 0 else "rm", stroke=2)
+            # Each member name in ITS map colour (legend), so the
+            # header grouping reads side -> nations -> colours.
+            segments = [("+ ", GOLD)]
+            for i, m in enumerate(members):
+                if i:
+                    segments.append((", ", GOLD))
+                segments.append((
+                    str(m.get("name") or "Unknown"),
+                    _participant_color(m, side_index)))
+            font = _font(14)
+            total = sum(draw.textlength(t, font=font)
+                        for t, _c in segments)
+            max_w = int(width * 0.38)
+            while total > max_w and len(segments) > 1:
+                segments.pop()
+                total = sum(draw.textlength(t, font=font)
+                            for t, _c in segments)
+            x = 16 if side_index == 0 else width - 16 - total
+            for text, colour in segments:
+                _outlined_text(draw, (x, 92), text, font,
+                               fill=colour, anchor="lm", stroke=2)
+                x += draw.textlength(text, font=font)
     war_title = _fit(draw, data.get("war_name") or "", _font(20),
                      int(width * 0.94))
     if war_title:
@@ -2383,13 +2456,22 @@ def assemble_preview_data(db, war):
     points = score.get("points") or {}
     inflicted = score.get("losses_inflicted") or {}
 
+    try:
+        from bot import pacts as _pacts
+        _pact_by_member = _pacts.pact_info_by_member(db)
+    except Exception:
+        _pact_by_member = {}
+
     def participant(uid):
         civ = db.get_civilization(uid) or {}
+        pact = _pact_by_member.get(str(uid)) or {}
         return {
             "id": str(uid),
             "name": civ.get("name") or "Unknown",
             "username": civ.get("discord_username"),
-            "color": civ.get("map_color"),
+            # Pact-mates render in the faction colour family.
+            "color": pact.get("color") or civ.get("map_color"),
+            "pact": pact.get("name"),
             "flag_image_b64": civ.get("flag_image_b64"),
             "soldiers": int((civ.get("military") or {})
                             .get("soldiers") or 0),

@@ -61,6 +61,7 @@ canvas#world-map.dragging{cursor:grabbing}
 <div class="toolbar">
   <button id="mode-colors" class="active">🎨 Colors</button>
   <button id="mode-flags">🏳️ Flags</button>
+  <button id="mode-pact">🛡️ Pacts</button>
   <span class="spacer"></span>
   <span id="live-note"></span>
   <button id="zoom-out" title="Zoom out">−</button>
@@ -502,7 +503,10 @@ function render() {
   for (const p of provinces) {
     const info = ownerInfoFor(p.name);
     ctx.globalAlpha = info && info.rebel ? 0.55 : 1;
-    ctx.fillStyle = info ? info.color : UNOWNED;
+    ctx.fillStyle = !info ? UNOWNED
+      : mode === "pact"
+        ? (info.pact_color || "#9aa5b1")  // faction colour / muted
+        : info.color;
     ctx.fill(p.path);
   }
   ctx.globalAlpha = 1;
@@ -587,11 +591,19 @@ function drawLabels(px, dpr) {
   const drawn = [];
   const sorted = [...OWNERS].sort(
     (a, b) => b.province_count - a.province_count);
+  const pactLabeled = new Set();
   for (const owner of sorted) {
+    // Pact view: one faction label (on its biggest member),
+    // member nation labels hidden.
+    if (mode === "pact" && owner.pact) {
+      if (pactLabeled.has(owner.pact.name)) continue;
+      pactLabeled.add(owner.pact.name);
+    }
     const all = ownerClusters.get(String(owner.id)) || [];
     const clusters = all.filter((cl, i) =>
       i === 0 || cl.area >= 0.22 * (all[0] ? all[0].area : 0)).slice(0, 3);
-    const name = String(owner.name || "").toUpperCase();
+    const name = String(mode === "pact" && owner.pact
+      ? owner.pact.name : owner.name || "").toUpperCase();
     if (!name) continue;
     for (const cl of clusters) {
       const g = cl.label;
@@ -838,6 +850,8 @@ function renderLegend() {
       row.children[1].appendChild(link);
       row.children[1].appendChild(document.createTextNode(who));
     } else row.children[1].textContent = owner.name + who;
+    if (owner.pact) row.children[1].appendChild(
+      document.createTextNode(` [${owner.pact.name}]`));
     row.addEventListener("click", () => selectNation(owner.id, true));
     legend.appendChild(row);
   }
@@ -961,10 +975,12 @@ function setMode(next) {
   mode = next;
   document.getElementById("mode-colors").classList.toggle("active", mode === "colors");
   document.getElementById("mode-flags").classList.toggle("active", mode === "flags");
+  document.getElementById("mode-pact").classList.toggle("active", mode === "pact");
   render();
 }
 document.getElementById("mode-colors").addEventListener("click", () => setMode("colors"));
 document.getElementById("mode-flags").addEventListener("click", () => setMode("flags"));
+document.getElementById("mode-pact").addEventListener("click", () => setMode("pact"));
 
 // ---- live refresh ----
 async function refreshLive(manual) {

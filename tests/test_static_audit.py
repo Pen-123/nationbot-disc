@@ -37,6 +37,7 @@ KNOWN_COLLECTIONS = {
     "trade_proposals", "trade_requests", "training", "tutorial_progress",
     "unions", "union_requests", "annex_requests", "wars",
     "civilizations", "guild_settings", "province_campaigns",
+    "pacts", "pact_invites",
 }
 
 

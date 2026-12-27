@@ -607,10 +607,13 @@ class WarDepthCog(commands.Cog):
                       f"`.warpreview` lists every war to pick from.")
 
     def _estimate_render_seconds(self):
+        # Displayed estimate floor/default is ~1 minute (Aahil's
+        # call): the rolling average may push it higher on a slow
+        # host, but it never shows less than ~60s.
         times = getattr(self, "_warpreview_render_times", [])
         if times:
-            return max(2, round(sum(times) / len(times)))
-        return 10  # measured ~9s for 216 frames on shared CPU
+            return max(60, round(sum(times) / len(times)))
+        return 60
 
     async def _send_warpreview(self, ctx, war=None, demo=False,
                                force=False, user_id=None):

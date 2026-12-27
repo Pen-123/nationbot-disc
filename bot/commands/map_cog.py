@@ -56,6 +56,11 @@ class MapCog(commands.Cog):
         except Exception:
             civs = []
         civ_by_id = {str(c.get("user_id")): c for c in civs if c.get("user_id")}
+        try:
+            from bot import pacts as _pacts
+            pact_by_member = _pacts.pact_info_by_member(self.db)
+        except Exception:
+            pact_by_member = {}
 
         ownership = {}
         for province_name, data in territories.items():
@@ -76,7 +81,8 @@ class MapCog(commands.Cog):
 
             info = ownership.setdefault(
                 map_id, {"provinces": [], "name": name, "rebel_provinces": [],
-                         "color": None, "flag_image_b64": None}
+                         "color": None, "flag_image_b64": None,
+                         "pact": pact_by_member.get(owner_id)}
             )
             # Customization: first member with a colour/flag wins
             # (union members share one map identity).
@@ -121,17 +127,18 @@ class MapCog(commands.Cog):
 
     @commands.hybrid_command(name="map")
     @app_commands.describe(
-        mode="colors (solid fills) or flags (flag clipped into territory)")
+        mode="colors, flags (clipped into territory) or pact (faction colours)")
     @app_commands.choices(mode=[
         app_commands.Choice(name="colors", value="colors"),
         app_commands.Choice(name="flags", value="flags"),
+        app_commands.Choice(name="pact", value="pact"),
     ])
     async def show_map(self, ctx, mode: str = None):
         chosen = normalize_map_mode(mode) if mode else "colors"
         if mode and chosen is None:
             await ctx.send(
-                "🗺️ Usage: `.map`, `.map colors` or `.map flags` "
-                "(or use the 🏳️ Flags / 🎨 Colors button under the map).")
+                "🗺️ Usage: `.map`, `.map colors`, `.map flags` or "
+                "`.map pact` (or use the toggle button under the map).")
             return
         if not map_data_available():
             await ctx.send(
@@ -157,9 +164,9 @@ class MapCog(commands.Cog):
         view = MapRefreshView(self, ctx.author.id, mode=chosen)
         view.message = await ctx.send(
             f"🗺️ Here's the current world map "
-            f"({'🏳️ flags' if chosen == 'flags' else '🎨 colors'}) — "
+            f"({'🏳️ flags' if chosen == 'flags' else '🛡️ pacts' if chosen == 'pact' else '🎨 colors'}) — "
             f"{nations} nation(s) holding {provinces} province(s). "
-            f"Toggle flags/colors or Refresh below.",
+            f"Toggle mode or Refresh below.",
             file=discord.File(BytesIO(png_bytes), filename="world_map.png"),
             view=view,
         )
@@ -198,20 +205,21 @@ class MapRefreshView(AuthorOnlyView):
                 label="Interactive Map", emoji="🌐",
                 style=discord.ButtonStyle.link, url=url))
 
+    _NEXT = {"colors": ("flags", "Flags", "🏳️"),
+             "flags": ("pact", "Pacts", "🛡️"),
+             "pact": ("colors", "Colors", "🎨")}
+
     def _sync_toggle(self):
-        if self.mode == "flags":
-            self.toggle_button.label = "Colors"
-            self.toggle_button.emoji = "🎨"
-        else:
-            self.toggle_button.label = "Flags"
-            self.toggle_button.emoji = "🏳️"
+        _next, label, emoji = self._NEXT[self.mode]
+        self.toggle_button.label = label
+        self.toggle_button.emoji = emoji
 
     async def _rerender(self, interaction):
         png_bytes = await self.cog.render_current_map(
             force=True, highlight_id=interaction.user.id, mode=self.mode)
         await interaction.edit_original_response(
             content=("🗺️ Here's the current world map "
-                     f"({'🏳️ flags' if self.mode == 'flags' else '🎨 colors'}):"),
+                     f"({'🏳️ flags' if self.mode == 'flags' else '🛡️ pacts' if self.mode == 'pact' else '🎨 colors'}):"),
             attachments=[discord.File(BytesIO(png_bytes),
                                       filename="world_map.png")],
             view=self,
@@ -241,7 +249,7 @@ class MapRefreshView(AuthorOnlyView):
                        emoji="🏳️")
     async def toggle_button(self, interaction: discord.Interaction,
                             button: discord.ui.Button):
-        self.mode = "colors" if self.mode == "flags" else "flags"
+        self.mode = self._NEXT[self.mode][0]
         self._sync_toggle()
         await interaction.response.defer()
         try:
@@ -249,5 +257,5 @@ class MapRefreshView(AuthorOnlyView):
         except Exception:
             logger.exception("map mode toggle failed")
             await interaction.followup.send(
-                "❌ Toggle failed — try `.map flags` / `.map colors`.",
+                "❌ Toggle failed — try `.map flags` / `.map pact`.",
                 ephemeral=True)

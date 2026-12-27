@@ -306,6 +306,7 @@ class Database:
             "training", "borders", "player_countryballs",
             "active_managers", "union_requests", "annex_requests",
             "coalitions", "coalition_calls", "province_campaigns",
+            "pacts", "pact_invites",
             # "config" deliberately kept: testing-mode flags, not game data.
             # "guild_settings" deliberately kept: per-server engine
             # preference (/rust vs /py) is server config, not game data.
@@ -659,18 +660,27 @@ class Database:
             logger.error(f"delete_document {collection}/{doc_id} error: {e}")
             return False
 
-    def find_alliance_for_user(self, user_id):
-        """First alliance containing user_id, as dict with id, or None."""
+    def find_alliances_for_user(self, user_id):
+        """ALL alliances/pacts containing user_id (HOI4-style: a
+        nation may hold many bilateral pacts plus group alliances).
+        Each entry is a dict with id. Existing docs unchanged."""
+        out = []
         try:
             for doc in (self.client.collection("alliances")
                         .where("members", "array_contains", str(user_id))
                         .stream()):
                 data = doc.to_dict() or {}
                 data["id"] = doc.id
-                return data
+                out.append(data)
         except Exception as e:
-            logger.error(f"find_alliance_for_user error: {e}")
-        return None
+            logger.error(f"find_alliances_for_user error: {e}")
+        return out
+
+    def find_alliance_for_user(self, user_id):
+        """First alliance containing user_id, as dict with id, or None.
+        Kept for legacy callers; prefer find_alliances_for_user."""
+        alliances = self.find_alliances_for_user(user_id)
+        return alliances[0] if alliances else None
 
     def leave_alliance(self, alliance_id, user_id):
         """Remove user from alliance; deletes it if <=2 members remain.

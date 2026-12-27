@@ -124,12 +124,15 @@ def test_map_view_toggle_and_link_button(monkeypatch):
     assert labels == ["Refresh map", "Flags"]  # no link when unknown
     view.mode = "flags"
     view._sync_toggle()
+    assert view.toggle_button.label == "Pacts"  # colors->flags->pact
+    view.mode = "pact"
+    view._sync_toggle()
     assert view.toggle_button.label == "Colors"
     monkeypatch.setenv("DASHBOARD_URL", "https://example.com/")
     assert dashboard_map_url() == "https://example.com/map"
     view = MapRefreshView(None, 123, mode="flags")
     assert [b.label for b in view.children] == [
-        "Refresh map", "Colors", "Interactive Map"]
+        "Refresh map", "Pacts", "Interactive Map"]
 
 
 # ---- dashboard URL: env > Cloudflare tunnel ----

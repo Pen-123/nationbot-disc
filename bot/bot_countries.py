@@ -993,12 +993,13 @@ def tick(db, rng=None, now=None, force=False):
     # war unprompted (once per war).
     ally_map = {}
     try:
-        for doc in db.client.collection("alliances").stream():
-            members = [str(m) for m in
-                       (doc.to_dict() or {}).get("members") or []]
-            for m in members:
-                ally_map.setdefault(m, set()).update(
-                    x for x in members if x != m)
+        for _coll in ("alliances", "pacts"):
+            for doc in db.client.collection(_coll).stream():
+                members = [str(m) for m in
+                           (doc.to_dict() or {}).get("members") or []]
+                for m in members:
+                    ally_map.setdefault(m, set()).update(
+                        x for x in members if x != m)
     except Exception:
         logger.exception("bot tick: alliances read failed")
     coalition_members = {}  # war_id -> {principal_id: [member_ids]}

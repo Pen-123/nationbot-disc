@@ -94,13 +94,14 @@ def test_ally_button_accept_wrong_clicker_and_duplicate_guard():
         alliance = db.find_alliance_for_user("111")
         assert alliance["name"] == "Iron Pact"
         assert sorted(alliance["members"]) == ["111", "222"]
-        # Already allied / already in an alliance guards.
+        # Already-allied pair guard; but allying a THIRD nation is
+        # fine now (multiple bilateral alliances, HOI4-style).
         await cog.propose_alliance.callback(
             cog, ctx_a, b, alliance_name="Again")
         assert "already in an alliance together" in _last(ctx_a)
         await cog.propose_alliance.callback(
             cog, ctx_a, Member(333, "carol"), alliance_name="Third")
-        assert "already in the" in _last(ctx_a)
+        assert "already in the" not in str(ctx_a.sent[-1])
         # Break dissolves a 2-member alliance and pings the other side.
         await cog.break_alliance.callback(cog, ctx_a)
         assert "dissolved" in ctx_a.sent[-2]["embed"].description

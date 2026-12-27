@@ -112,10 +112,32 @@ def alliance_member_ids(db, user_id):
     return allies
 
 
+def alliances_for(db, user_id):
+    """Every alliance/pact doc containing user_id (bilateral pacts
+    and group alliances alike), each as dict with id."""
+    user_id = str(user_id)
+    out = []
+    try:
+        for doc in db.client.collection("alliances").where(
+                "members", "array_contains", user_id).stream():
+            data = doc.to_dict() or {}
+            data["id"] = doc.id
+            out.append(data)
+    except Exception:
+        logger.exception("alliances scan failed for %s", user_id)
+    return out
+
+
 def ally_ids(db, user_id, civ=None):
-    """Alliance members + union partners (excl. self)."""
+    """Members of ALL your alliances/pacts + union partners
+    (excl. self) — multiple bilateral alliances union together."""
     user_id = str(user_id)
     allies = alliance_member_ids(db, user_id)
+    try:
+        from bot import pacts as _pacts
+        allies |= _pacts.pact_member_ids(db, user_id)
+    except Exception:
+        logger.exception("pact ally scan failed for %s", user_id)
     if civ is None:
         try:
             civ = db.get_civilization(user_id)
