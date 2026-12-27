@@ -4,7 +4,6 @@ import discord as guilded
 from discord.ext import commands
 from discord import app_commands
 import logging
-from typing import Optional
 from bot.utils import format_number, create_embed
 from bot.views import ConfirmView
 
@@ -113,6 +112,15 @@ class HyperItemCommands(commands.Cog):
     async def _target_civ(self, ctx, civ, target, verb):
         """Resolve + guard a target. Returns target civ or None."""
         user_id = str(ctx.author.id)
+        from bot import bot_reactions as _br
+        resolved = await asyncio.to_thread(
+            _br.resolve_target_arg, self.db, target)
+        if resolved is None:
+            await ctx.send(
+                "❌ No civilization by that name — check `.bots` / "
+                "`.leaderboard`. Item not consumed.")
+            return None
+        target = resolved
         target_id = str(target.id)
         if target_id == user_id:
             await ctx.send(f"❌ You cannot {verb} yourself!")
@@ -126,6 +134,8 @@ class HyperItemCommands(commands.Cog):
                 "if you really mean it.")
             return None
         target_civ = await self.bot.aciv.get_civilization(target_id)
+        if target_civ is not None:
+            target_civ = dict(target_civ, user_id=target_id)
         if not target_civ:
             await ctx.send(
                 f"❌ {getattr(target, 'mention', 'That user')} doesn't "
@@ -158,6 +168,17 @@ class HyperItemCommands(commands.Cog):
         self.civ_manager._invalidate_civ(str(user_id))
         if hasattr(self.db, "invalidate_bulk_cache"):
             self.db.invalidate_bulk_cache("civilizations")
+
+    async def _bot_react(self, ctx, target_civ, kind):
+        from bot import bot_countries as _bc
+        from bot import bot_reactions as _br
+        if not _bc.is_bot(target_civ):
+            return
+        warning = await asyncio.to_thread(
+            _br.provoke, self.db, str(target_civ.get("user_id")),
+            target_civ, str(ctx.author.id), kind)
+        if warning:
+            await ctx.send(warning)
 
     def _check_defenses(self, target_id: str, attack_type: str):
         if self._has_hyperitem(target_id, "Mirror"):
@@ -220,7 +241,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     @commands.command(name='sacrifice')
     @app_commands.describe(target="Target civilization leader")
-    async def mutual_destruction(self, ctx, target: Optional[guilded.Member] = None):
+    async def mutual_destruction(self, ctx, *, target: str = None):
         if not target:
             await ctx.send("💀 **MUTUAL DESTRUCTION**\nUsage: `.sacrifice @user` "
                            "(e.g. `.sacrifice @rival`)\nRequires: Sacrifice HyperItem\n"
@@ -232,10 +253,10 @@ class HyperItemCommands(commands.Cog):
             return
         if not await self._require_item(ctx, civ, "Sacrifice"):
             return
-        target_id = str(target.id)
         target_civ = await self._target_civ(ctx, civ, target, "sacrifice with")
         if not target_civ:
             return
+        target_id = str(target_civ.get('user_id'))
 
         def check(m):
             return m.author.id == ctx.author.id and m.channel.id == ctx.channel.id
@@ -343,7 +364,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     @commands.command(name='nuke')
     @app_commands.describe(target="Target civilization leader")
-    async def nuclear_strike(self, ctx, target: Optional[guilded.Member] = None):
+    async def nuclear_strike(self, ctx, *, target: str = None):
         if not target:
             await ctx.send("☢️ **Nuclear Strike**\nUsage: `.nuke @user` (e.g. `.nuke @rival`)\n"
                            "Requires: Nuclear Warhead HyperItem. Devastates 40-70% of "
@@ -355,10 +376,10 @@ class HyperItemCommands(commands.Cog):
             return
         if not await self._require_item(ctx, civ, "Nuclear Warhead"):
             return
-        target_id = str(target.id)
         target_civ = await self._target_civ(ctx, civ, target, "nuke")
         if not target_civ:
             return
+        target_id = str(target_civ.get('user_id'))
         if not await self._confirm(
                 ctx, "☢️ Confirm nuclear strike",
                 f"**{civ['name']}** → **{target_civ['name']}** "
@@ -418,6 +439,7 @@ class HyperItemCommands(commands.Cog):
         embed.add_field(name="Resources Destroyed", value=destruction_text, inline=True)
         embed.add_field(name="☢️ Fallout", value="Massive happiness loss, increased hunger", inline=False)
         await ctx.send(embed=embed)
+        await self._bot_react(ctx, target_civ, "nuke")
         (await self.bot.adb.log_event(user_id, "nuclear_attack", "Nuclear Strike", f"Nuked {target_civ['name']}"))
         (await self.bot.adb.log_event(target_id, "nuclear_victim", "Nuclear Attack Victim", f"Devastated by {civ['name']}"))
 
@@ -426,7 +448,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     @commands.command(name='obliterate')
     @app_commands.describe(target="Target civilization leader")
-    async def obliterate_civilization(self, ctx, target: Optional[guilded.Member] = None):
+    async def obliterate_civilization(self, ctx, *, target: str = None):
         """
         HyperLaser obliteration.
 
@@ -447,10 +469,10 @@ class HyperItemCommands(commands.Cog):
             return
         if not await self._require_item(ctx, civ, "HyperLaser"):
             return
-        target_id = str(target.id)
         target_civ = await self._target_civ(ctx, civ, target, "obliterate")
         if not target_civ:
             return
+        target_id = str(target_civ.get('user_id'))
         if not await self._confirm(
                 ctx, "💥 Confirm HyperLaser obliteration",
                 f"**{civ['name']}** → **{target_civ['name']}**.\n"
@@ -661,7 +683,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     @commands.command(name='propaganda')
     @app_commands.describe(target="Target civilization leader")
-    async def propaganda_campaign(self, ctx, target: Optional[guilded.Member] = None):
+    async def propaganda_campaign(self, ctx, *, target: str = None):
         if not target:
             await ctx.send("📢 **Propaganda Campaign**\nUsage: `.propaganda @user` "
                            "(e.g. `.propaganda @rival`)\nRequires: Propaganda Kit. "
@@ -673,13 +695,25 @@ class HyperItemCommands(commands.Cog):
             return
         if not await self._require_item(ctx, civ, "Propaganda Kit"):
             return
-        target_id = str(target.id)
         target_civ = await self._target_civ(ctx, civ, target, "run propaganda on")
         if not target_civ:
             return
+        target_id = str(target_civ.get('user_id'))
         if target_civ['military']['soldiers'] <= 0:
             await ctx.send(f"❌ **{target_civ['name']}** has no soldiers to "
                            "sway. Item not consumed.")
+            return
+        # Per-target cooldown: no farming the same nation daily.
+        from bot.utils import parse_iso_utc, utcnow
+        _cd = ((civ.get('propaganda_cooldowns') or {})
+               .get(target_id))
+        _until = parse_iso_utc(_cd or "")
+        if _until and _until > utcnow():
+            await ctx.send(
+                f"⌛ **{target_civ['name']}** is inoculated against "
+                f"your propaganda for "
+                f"{(_until - utcnow()).total_seconds() / 3600:.1f}h "
+                f"more. Item not consumed.")
             return
         low = max(1, int(target_civ['military']['soldiers'] * 0.15))
         high = max(low, int(target_civ['military']['soldiers'] * 0.35))
@@ -707,8 +741,37 @@ class HyperItemCommands(commands.Cog):
             await self._block_with_shield(ctx, target_id, target_civ, civ, "propaganda campaign")
             return
 
+        from bot import bot_countries as _bc
+        from bot import bot_reactions as _br
+        from datetime import timedelta as _td
+        from bot.utils import iso_utc as _iso, utcnow as _now
+        _cds = dict(civ.get('propaganda_cooldowns') or {})
+        _cds[target_id] = _iso(_now() + _td(hours=12))
+        await self.bot.adb.update_civilization(
+            user_id, {"propaganda_cooldowns": _cds})
+        if _bc.is_bot(target_civ):
+            _backfire = {"easy": 0.10, "medium": 0.20,
+                         "hard": 0.35}[_bc.tier_of(target_civ)]
+            if random.random() < _backfire:
+                _lost = max(1, int(civ['military']['soldiers']
+                                   * random.uniform(0.05, 0.15)))
+                await self.bot.aciv.update_military(
+                    user_id, {"soldiers": -_lost})
+                await self.bot.aciv.update_military(
+                    target_id, {"soldiers": _lost})
+                await ctx.send(
+                    f"📢 **PROPAGANDA BACKFIRED!** "
+                    f"**{target_civ['name']}**'s counter-propaganda "
+                    f"turned {_lost} of YOUR soldiers. "
+                    f"({_backfire:.0%} backfire vs "
+                    f"{_bc.tier_of(target_civ).upper()} bots)")
+                await self._bot_react(ctx, target_civ, "propaganda")
+                return
         target_soldiers = target_civ['military']['soldiers']
-        soldiers_stolen = max(1, int(target_soldiers * random.uniform(0.15, 0.35)))
+        soldiers_stolen = max(1, int(target_soldiers * random.uniform(0.15, 0.35)
+                                     * _br.farm_factor(
+                                         target_civ, user_id,
+                                         "propaganda")))
         propaganda_modifier = (await self.bot.aciv.get_ideology_modifier(user_id, "propaganda_success"))
         # Cap at what they actually have (theocracy 1.15x could
         # otherwise mint soldiers out of thin air).
@@ -724,6 +787,10 @@ class HyperItemCommands(commands.Cog):
         embed.add_field(name="Defectors", value=f"⚔️ {format_number(soldiers_stolen)} soldiers joined you!", inline=True)
         embed.add_field(name="Target", value=f"**{target_civ['name']}** lost {format_number(soldiers_stolen)} soldiers", inline=True)
         await ctx.send(embed=embed)
+        await asyncio.to_thread(
+            _br.record_farm, self.db, target_id, user_id,
+            "propaganda")
+        await self._bot_react(ctx, target_civ, "propaganda")
         try:
             t = await self.bot.fetch_user(int(target_id))
             await t.send(f"📢 **Propaganda Attack!** {civ['name']} convinced {soldiers_stolen} of your soldiers to defect!")
@@ -859,7 +926,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     @commands.command(name='superspy')
     @app_commands.describe(target="Target civilization leader")
-    async def super_spy_mission(self, ctx, target: Optional[guilded.Member] = None):
+    async def super_spy_mission(self, ctx, *, target: str = None):
         if not target:
             await ctx.send("🕵️ **Elite Spy Mission**\nUsage: `.superspy @user` "
                            "(e.g. `.superspy @rival`)\nRequires: Spy Network. "
@@ -871,10 +938,10 @@ class HyperItemCommands(commands.Cog):
             return
         if not await self._require_item(ctx, civ, "Spy Network"):
             return
-        target_id = str(target.id)
         target_civ = await self._target_civ(ctx, civ, target, "spy on")
         if not target_civ:
             return
+        target_id = str(target_civ.get('user_id'))
         if not await self._confirm(
                 ctx, "🕵️ Confirm elite spy mission",
                 f"**{civ['name']}** → **{target_civ['name']}**.\n"
@@ -898,14 +965,22 @@ class HyperItemCommands(commands.Cog):
             await self._block_with_shield(ctx, target_id, target_civ, civ, "super spy mission")
             return
 
-        if random.random() < 0.9:
+        from bot import bot_countries as _bc2
+        _detect = ({"easy": 0.10, "medium": 0.20, "hard": 0.35}
+                   [_bc2.tier_of(target_civ)]
+                   if _bc2.is_bot(target_civ) else 0.10)
+        if random.random() >= _detect:
             effects = []
             if random.random() < 0.7 and target_civ['military']['tech_level'] > 1:
                 tech_stolen = 1
                 (await self.bot.aciv.update_military(user_id, {"tech_level": tech_stolen}))
                 (await self.bot.aciv.update_military(target_id, {"tech_level": -tech_stolen}))
                 effects.append(f"🔬 Stole {tech_stolen} tech level")
-            stolen_gold = int(target_civ['resources']['gold'] * random.uniform(0.15, 0.30))
+            from bot import bot_reactions as _br2
+            stolen_gold = int(target_civ['resources']['gold']
+                              * random.uniform(0.15, 0.30)
+                              * _br2.farm_factor(target_civ, user_id,
+                                                 "superspy"))
             if stolen_gold > 0:
                 (await self.bot.aciv.update_resources(user_id, {"gold": stolen_gold}))
                 (await self.bot.aciv.update_resources(target_id, {"gold": -stolen_gold}))
@@ -955,7 +1030,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     @commands.command(name='backstab')
     @app_commands.describe(target="Target civilization leader")
-    async def assassination_attempt(self, ctx, target: Optional[guilded.Member] = None):
+    async def assassination_attempt(self, ctx, *, target: str = None):
         """Dagger assassination. MUCH stronger when target is your ally — this is a betrayal weapon.
 
         Allied target: 60% gold stolen, happiness forced to 0.
@@ -972,10 +1047,10 @@ class HyperItemCommands(commands.Cog):
             return
         if not await self._require_item(ctx, civ, "Dagger"):
             return
-        target_id = str(target.id)
         target_civ = await self._target_civ(ctx, civ, target, "stab")
         if not target_civ:
             return
+        target_id = str(target_civ.get('user_id'))
         is_allied_pre = (await asyncio.to_thread(self._is_allied, user_id, target_id))
         gold_pct_pre = 0.60 if is_allied_pre else 0.10
         if not await self._confirm(
@@ -1089,6 +1164,7 @@ class HyperItemCommands(commands.Cog):
                                  guilded.Color.red())
             embed.add_field(name="Consequences", value="International outrage! (-15 happiness)", inline=False)
             await ctx.send(embed=embed)
+            await self._bot_react(ctx, target_civ, "assassination")
             try:
                 t = await self.bot.fetch_user(int(target_id))
                 await t.send(f"🗡️ **Assassination Attempt!** {civ['name']} tried to assassinate your leaders but failed!")
@@ -1100,7 +1176,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     @commands.command(name='bomb')
     @app_commands.describe(target="Target civilization leader")
-    async def missile_strike(self, ctx, target: Optional[guilded.Member] = None):
+    async def missile_strike(self, ctx, *, target: str = None):
         if not target:
             await ctx.send("🚀 **Missile Strike**\nUsage: `.bomb @user` (e.g. `.bomb @rival`)\n"
                            "Requires: Missiles. Kills 10-25% citizens, 20-40% soldiers, "
@@ -1112,10 +1188,10 @@ class HyperItemCommands(commands.Cog):
             return
         if not await self._require_item(ctx, civ, "Missiles"):
             return
-        target_id = str(target.id)
         target_civ = await self._target_civ(ctx, civ, target, "bomb")
         if not target_civ:
             return
+        target_id = str(target_civ.get('user_id'))
         if not await self._confirm(
                 ctx, "🚀 Confirm missile strike",
                 f"**{civ['name']}** → **{target_civ['name']}** "
@@ -1168,6 +1244,7 @@ class HyperItemCommands(commands.Cog):
         destruction_text = "\n".join([f"{'🪙' if r == 'gold' else '🪨' if r == 'stone' else '🪵'} {format_number(a)} {r.capitalize()}" for r, a in resource_damage.items() if a > 0])
         embed.add_field(name="Infrastructure Destroyed", value=destruction_text, inline=True)
         await ctx.send(embed=embed)
+        await self._bot_react(ctx, target_civ, "missile")
         try:
             t = await self.bot.fetch_user(int(target_id))
             await t.send(f"🚀 **Missile Attack!** Your civilization has been bombed by {civ['name']}!")
@@ -1232,7 +1309,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     @commands.command(name='fakeflag')
     @app_commands.describe(target="@user to frame, or 'status' / 'clear'")
-    async def decoy_banner(self, ctx, target=None):
+    async def decoy_banner(self, ctx, *, target: str = None):
         """Decoy Banner: frame another nation for your next attack.
 
         `.fakeflag @user` sets it (consumes the item),
@@ -1275,12 +1352,10 @@ class HyperItemCommands(commands.Cog):
             return
 
         # Resolve @mention / raw ID / Member object.
-        target_id = None
-        if isinstance(target, str):
-            digits = "".join(ch for ch in target if ch.isdigit())
-            target_id = digits or None
-        else:
-            target_id = str(getattr(target, "id", "") or "") or None
+        from bot import bot_reactions as _br
+        resolved = await asyncio.to_thread(
+            _br.resolve_target_arg, self.db, target)
+        target_id = str(resolved.id) if resolved else None
         if not target_id:
             await ctx.send("🎭 Usage: `.fakeflag @user`, `.fakeflag status`, "
                            "or `.fakeflag clear`.")

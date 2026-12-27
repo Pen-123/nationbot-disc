@@ -999,6 +999,25 @@ class UnionCommands(commands.Cog):
             "requester_id": uid, "target_id": owner,
             "territory": province, "status": "pending",
             "created_at": now_iso()})
+        from bot import bot_countries as _bc
+        if _bc.is_bot(target_civ):
+            import random as _random
+            _tier = _bc.tier_of(target_civ)
+            _core = province in _bc.core_provinces(
+                target_civ.get("name"))
+            _chance = 0.0 if _core else {
+                "easy": 0.15, "medium": 0.07, "hard": 0.02}[_tier]
+            _accept = _random.random() < _chance
+            _ok, _msg = await (self._accept_annex(req_id, owner)
+                               if _accept else
+                               self._decline_annex(req_id, owner))
+            return await ctx.send(
+                f"🤖 {_bc.bot_label(target_civ)} "
+                f"{'accepted' if _accept else 'rejected'} your "
+                f"annexation of **{province}** "
+                f"(**{_chance:.0%}** chance"
+                + (", core homeland — never given away" if _core
+                   else "") + f").\n{_msg}")
         area = PROVINCE_AREAS.get(province, 1000)
         embed = discord.Embed(
             title=f"📜 Annexation proposal: {province}",

@@ -221,7 +221,7 @@ def test_peace_flow_end_to_end_with_terms():
         db.update_document("peace_offers", offer_id,
                            {"expires_at": "2999-01-01T00:00:00"})
         # Duplicate offer between the pair is blocked.
-        await cog.simple_peace.callback(cog, ctx_a, b)
+        await cog.simple_peace.callback(cog, ctx_a, target=b)
         assert "already a pending" in _last(ctx_a)
         # Accept without ID: pays exactly the terms, war ends.
         await cog.accept_peace.callback(cog, ctx_b)
@@ -233,7 +233,7 @@ def test_peace_flow_end_to_end_with_terms():
         assert "isn't waiting for you" in _last(ctx_b)
         assert (_res(client, 111), _res(client, 222)) == (5400, 2600)
         # Not at war anymore.
-        await cog.simple_peace.callback(cog, ctx_a, b)
+        await cog.simple_peace.callback(cog, ctx_a, target=b)
         assert "not at war" in _last(ctx_a)
 
     asyncio.run(run())
@@ -246,7 +246,7 @@ def test_simplepeace_button_and_unaffordable_terms_keep_offer():
 
     async def run():
         ctx_a, ctx_b = FakeCtx(a), FakeCtx(b)
-        await cog.simple_peace.callback(cog, ctx_a, b)
+        await cog.simple_peace.callback(cog, ctx_a, target=b)
         view = ctx_a.sent[-1]["view"]
         assert view is not None and b.dms
         target = FakeInteraction(b)

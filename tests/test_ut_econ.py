@@ -195,11 +195,11 @@ def test_rob_self_guard_and_no_civ_target(tmp_path):
 
     async def run():
         ctx = _ctx()
-        await cog.rob.callback(cog, ctx, Member(111))
+        await cog.rob.callback(cog, ctx, target=Member(111))
         assert "can't rob yourself" in _text(ctx)
         assert _gold(client) == 5000
         ctx = _ctx()
-        await cog.rob.callback(cog, ctx, Member(999, "Ghost"))
+        await cog.rob.callback(cog, ctx, target=Member(999, "Ghost"))
         assert "doesn't have a civilization" in _text(ctx)
         assert _gold(client) == 5000
 

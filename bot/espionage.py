@@ -135,6 +135,11 @@ def success_chance(op, attacker, target, attacker_ground_tech=1,
     bonus = max(0.0, min(0.12, bonus))
 
     chance = spec["base_chance"] + spy_term + tech_term + power_term + bonus
+    # Bot counter-intelligence by tier: HARD empires catch spies.
+    if (target or {}).get("is_bot"):
+        _tier = str((target or {}).get("bot_tier") or "medium").lower()
+        chance -= {"easy": 0.0, "medium": 0.07,
+                   "hard": 0.15}.get(_tier, 0.07)
     ideology = (attacker or {}).get("ideology")
     modifier = (config.IDEOLOGY_MODIFIERS.get(ideology) or {}).get("spy_success")
     if modifier:
@@ -460,4 +465,15 @@ def execute_operation(db, attacker_id, target_id, op, now=None, rng=None):
     result = db._run_transaction(_txn)
     if result.get("status") in ("ok", "caught"):
         db.invalidate_bulk_cache("civilizations")
+    if result.get("status") == "caught":
+        try:
+            from bot import bot_reactions as _br
+            _target = db.get_civilization(target_id) or {}
+            _warning = _br.provoke(
+                db, target_id, _target, attacker_id,
+                f"spy:{op}", rng=rng)
+            if _warning:
+                result["bot_warning"] = _warning
+        except Exception:
+            pass
     return result

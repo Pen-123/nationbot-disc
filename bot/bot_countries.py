@@ -1338,8 +1338,11 @@ def tick(db, rng=None, now=None, force=False):
             dirty_wars[war["id"]] = war
             if event:
                 events.append(event)
-        # Declare new wars (easy bots never attack players first).
-        if at_war_with or rng.random() >= 1 - (1 - tier["aggression"] - 0.04) ** due[str(bot["user_id"])]:
+        # Declare new wars (easy bots never attack players first,
+        # unless settling a grudge against a provoker).
+        _grudge_ready = bool(bot.get("grudge_target")) and str(
+            bot.get("grudge_target")) in neighbours
+        if at_war_with or (not _grudge_ready and rng.random() >= 1 - (1 - tier["aggression"] - 0.04) ** due[str(bot["user_id"])]):
             continue
         candidates = []
         for other in neighbours.values():
@@ -1354,9 +1357,27 @@ def tick(db, rng=None, now=None, force=False):
                 if gold >= 5000 and _strength(bot) \
                         > _strength(other) * 1.5:
                     candidates.append(other)
+        _grudge = bot.get("grudge_target")
+        _grudge_civ = by_id.get(str(_grudge)) if _grudge else None
+        if _grudge_civ is not None and str(
+                _grudge_civ["user_id"]) in neighbours and str(
+                _grudge_civ["user_id"]) not in ally_map.get(
+                str(bot["user_id"]), ()):
+            candidates = [_grudge_civ]
         if not candidates:
             continue
         target = rng.choice(candidates)
+        # Spy before declaring: intel event, clears the grudge.
+        if rng.random() < 0.5:
+            events.append(
+                f"🕵️ {bot_label(bot)}'s spies were spotted "
+                f"scouting **{target.get('name')}** before the "
+                f"declaration.")
+        if bot.get("grudge_target") == str(target["user_id"]):
+            bot["grudge_target"] = None
+            events.append(
+                f"😤 {bot_label(bot)} settles its grudge against "
+                f"**{target.get('name')}** with war!")
         pair = frozenset((str(bot["user_id"]), str(target["user_id"])))
         if pair in war_pairs:
             continue
@@ -1389,6 +1410,64 @@ def tick(db, rng=None, now=None, force=False):
                 f"First battle next tick — recruit or ally up!")
             target["bot_war_warning_at"] = iso_utc(now)
             touch(target)
+
+    # --- bots use player systems: propaganda / black market ----
+    _BM_POOL = [("Lucky Charm", 22), ("Propaganda Kit", 22),
+                ("Mercenary Contract", 20), ("Spy Network", 18),
+                ("Mirror", 10), ("Anti-Nuke Shield", 10),
+                ("Missiles", 12), ("Dagger", 12)]
+    for bot in bots:
+        if str(bot["user_id"]) not in due:
+            continue
+        if not (bot.get("owned_territories") or []):
+            continue
+        tier_key = tier_of(bot)
+        resources = bot.setdefault("resources", {})
+        gold = resources.get("gold", 0) or 0
+        # Black market: rich bots rarely buy a HyperItem (same
+        # 20%-of-peak fee rule, min 1000). Mirror/Shield then
+        # work via the existing _check_defenses path.
+        _bm_chance = {"easy": 0.01, "medium": 0.03,
+                      "hard": 0.05}[tier_key]
+        if gold >= 5000 and rng.random() < _bm_chance * due[str(bot["user_id"])]:
+            peak = max(gold, bot.get("black_market_peak_gold", 0) or 0)
+            fee = max(1000, int(peak * 0.20))
+            if gold >= fee:
+                resources["gold"] = gold - fee
+                bot["black_market_peak_gold"] = peak
+                item = rng.choices(
+                    [n for n, _w in _BM_POOL],
+                    weights=[w for _n, w in _BM_POOL])[0]
+                bot["hyper_items"] = list(
+                    bot.get("hyper_items") or []) + [item]
+                touch(bot)
+                events.append(
+                    f"🕴️ {bot_label(bot)} bought a **{item}** on "
+                    f"the black market.")
+                gold = resources["gold"]
+        # Propaganda vs a rival neighbour: small defection steal.
+        _prop_chance = {"easy": 0.02, "medium": 0.04,
+                        "hard": 0.06}[tier_key]
+        if rng.random() < _prop_chance * due[str(bot["user_id"])]:
+            rivals = [o for o in _neighbours_of(bot, by_province).values()
+                      if str(o["user_id"]) not in ally_map.get(
+                          str(bot["user_id"]), ())
+                      and ((o.get("military") or {}).get(
+                          "soldiers", 0) or 0) >= 20]
+            if rivals:
+                rival = rng.choice(rivals)
+                r_mil = rival.setdefault("military", {})
+                stolen = max(1, int((r_mil.get("soldiers", 0) or 0)
+                                    * rng.uniform(0.03, 0.08)))
+                r_mil["soldiers"] = max(
+                    0, (r_mil.get("soldiers", 0) or 0) - stolen)
+                b_mil = bot.setdefault("military", {})
+                b_mil["soldiers"] = (b_mil.get("soldiers", 0) or 0) + stolen
+                touch(bot); touch(rival)
+                events.append(
+                    f"📢 {bot_label(bot)}'s propaganda swayed "
+                    f"**{stolen}** soldiers from "
+                    f"**{rival.get('name')}**.")
 
     # --- respawn wiped bots ----------------------------------------
     for bot in bots:

@@ -652,9 +652,18 @@ class DiplomacyCommands(commands.Cog):
                            amount="Amount")
     @app_commands.choices(resource_type=[
         app_commands.Choice(name=r, value=r) for r in RESOURCES])
-    async def send_resources(self, ctx, target: Optional[discord.Member] = None,
+    async def send_resources(self, ctx, target=None,
                              resource_type: Optional[str] = None,
-                             amount: Optional[int] = None):
+                             amount=None, *, rest: Optional[str] = None):
+        # Multi-word nation names: .send Kingdom of Prussia gold 500
+        _words = (" ".join(str(x) for x in
+                           (target, resource_type, amount, rest)
+                           if x is not None).split()
+                  if isinstance(target, str) else [])
+        if len(_words) >= 3 and _words[-2].lower() in RESOURCES \
+                and _words[-1].lstrip("-").isdigit():
+            target = " ".join(_words[:-2])
+            resource_type, amount = _words[-2], int(_words[-1])
         if not target or not resource_type or amount is None:
             await self._respond(
                 ctx, content="📦 **Resource Transfer**\n"
@@ -1007,8 +1016,21 @@ class DiplomacyCommands(commands.Cog):
     @app_commands.describe(target="Recipient",
                            message="Diplomatic message")
     async def send_diplomatic_message(
-            self, ctx, target: Optional[discord.Member] = None,
+            self, ctx, target=None,
             *, message: Optional[str] = None):
+        if isinstance(target, str) and message:
+            # .mail Kingdom of Prussia hello there
+            _words = f"{target} {message}".split()
+            for _cut in range(len(_words) - 1, 0, -1):
+                _cand = " ".join(_words[:_cut])
+                _tid, _civ = await asyncio.to_thread(
+                    __import__("bot.bot_countries",
+                               fromlist=["x"]).resolve_target,
+                    self.db, _cand)
+                if _tid and (_civ or {}).get("name", "").lower() \
+                        == _cand.lower():
+                    target, message = _cand, " ".join(_words[_cut:])
+                    break
         if not target or not (message or "").strip():
             await self._respond(
                 ctx, content="📜 **Mail**\n"
@@ -1022,7 +1044,16 @@ class DiplomacyCommands(commands.Cog):
                 ctx, content=f"❌ Message too long ({len(message)} "
                              "chars) — max 500.")
             return
-        user_id, target_id = str(ctx.author.id), str(target.id)
+        from bot import bot_reactions as _br
+        _resolved = await asyncio.to_thread(
+            _br.resolve_target_arg, self.db, target)
+        if _resolved is None:
+            await self._respond(
+                ctx, content="❌ No civilization by that name.")
+            return
+        if isinstance(target, str):
+            target = _resolved
+        user_id, target_id = str(ctx.author.id), str(_resolved.id)
         if target_id == user_id:
             await self._respond(
                 ctx, content="❌ You can't mail yourself.")
@@ -1197,7 +1228,14 @@ class DiplomacyCommands(commands.Cog):
                                      offer_type, terms, title):
         """Create + announce a peace/ceasefire proposal with buttons,
         ping and DM. Returns offer_id or None (message sent)."""
-        user_id, target_id = str(ctx.author.id), str(target.id)
+        from bot import bot_reactions as _br
+        _resolved = await asyncio.to_thread(
+            _br.resolve_target_arg, self.db, target)
+        if isinstance(target, str) and _resolved:
+            target = _resolved
+        user_id = str(ctx.author.id)
+        target_id = str(getattr(_resolved, "id", None)
+                        or getattr(target, "id", target))
         if await self._pending_peace_between(user_id, target_id):
             await self._respond(
                 ctx, content="⏳ There's already a pending peace/"
@@ -1219,6 +1257,39 @@ class DiplomacyCommands(commands.Cog):
             {"expires_at": iso_utc(
                 utcnow() + timedelta(hours=PROPOSAL_TTL_HOURS))})
         summary = self._format_terms(terms, offer_type)
+        from bot import bot_countries as _bc
+        if _bc.is_bot(target_civ):
+            from bot import ally_calls as _ac
+            from bot import bot_reactions as _br2
+            # War score for the pair, if recorded.
+            _points = None
+            try:
+                for _doc in self.db.client.collection("wars").where(
+                        "result", "==", "ongoing").stream():
+                    _w = _doc.to_dict() or {}
+                    if {str(_w.get("attacker_id")),
+                            str(_w.get("defender_id"))} == \
+                            {user_id, target_id}:
+                        _pts = ((_w.get("war_score") or {})
+                                .get("points") or {})
+                        _points = (_pts.get(target_id, 0),
+                                   _pts.get(user_id, 0))
+                        break
+            except Exception:
+                pass
+            chance, factors = _br2.peace_accept_chance(
+                target_civ, civ, terms, offer_type, _points)
+            accept = random.random() < chance
+            text = await self._peace_decision_text(
+                target_id, offer_id, accept)
+            await self._respond(
+                ctx, content=f"🤖 {_bc.bot_label(target_civ)} "
+                             f"{'accepted' if accept else 'rejected'} "
+                             f"your {offer_type} offer "
+                             f"(**{chance:.0%}** chance).\n"
+                             f"{_ac.format_factors(factors)}\n"
+                             f"Terms: {summary}\n{text}")
+            return offer_id
         embed = discord.Embed(
             title=title,
             description=(f"{self._label(civ, ctx.author)} → "
@@ -1272,7 +1343,7 @@ class DiplomacyCommands(commands.Cog):
     @commands.hybrid_command(name='simplepeace', aliases=['sp'])
     @commands.cooldown(1, 10, commands.BucketType.user)
     @app_commands.describe(target="Civilization leader to offer peace to")
-    async def simple_peace(self, ctx, target: Optional[discord.Member] = None):
+    async def simple_peace(self, ctx, *, target: str = None):
         """Simple permanent peace — no terms."""
         if not target:
             await self._respond(
@@ -1297,8 +1368,14 @@ class DiplomacyCommands(commands.Cog):
     @commands.cooldown(1, 10, commands.BucketType.user)
     @app_commands.describe(target="Civilization leader",
                            hours="Duration in hours (1-720)")
-    async def ceasefire(self, ctx, target: Optional[discord.Member] = None,
-                        hours: int = None):
+    async def ceasefire(self, ctx, target=None, hours=None,
+                        *, rest: Optional[str] = None):
+        _words = (" ".join(str(x) for x in (target, hours, rest)
+                           if x is not None).split()
+                  if isinstance(target, str) else [])
+        if len(_words) >= 2 and _words[-1].lstrip("-").isdigit():
+            target = " ".join(_words[:-1])
+            hours = int(_words[-1])
         if not target or hours is None:
             await self._respond(
                 ctx, content="⏳ **Ceasefire**\n"
@@ -1331,7 +1408,7 @@ class DiplomacyCommands(commands.Cog):
     @commands.hybrid_command(name='peacedraft')
     @commands.cooldown(1, 30, commands.BucketType.user)
     @app_commands.describe(target="Civilization leader to negotiate with")
-    async def peace_draft(self, ctx, target: Optional[discord.Member] = None):
+    async def peace_draft(self, ctx, *, target: str = None):
         """Interactive peace deal drafting — annex territories, demand
         resources, set ceasefire time."""
         if not target:

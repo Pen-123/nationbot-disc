@@ -194,14 +194,14 @@ def test_nuke_without_item_and_self_guard_consume_nothing():
 
     async def scenario():
         ctx = FakeCtx(FakeUser(111, "Tester"))  # no Nuclear Warhead
-        await cog.nuclear_strike.callback(cog, ctx, FakeUser(222, "Other"))
+        await cog.nuclear_strike.callback(cog, ctx, target=FakeUser(222, "Other"))
         assert "don't have a **Nuclear Warhead**" in _last(ctx)
         assert ".blackmarket" in _last(ctx)
 
         _reseed(client, bot, 111, "Testland",
                  hyper_items=["Nuclear Warhead"])
         ctx = FakeCtx(FakeUser(111, "Tester"))
-        await cog.nuclear_strike.callback(cog, ctx, FakeUser(111, "Tester"))
+        await cog.nuclear_strike.callback(cog, ctx, target=FakeUser(111, "Tester"))
         assert "cannot nuke yourself" in _last(ctx)
         assert db.get_civilization("111")["hyper_items"] == ["Nuclear Warhead"]
 
@@ -210,7 +210,7 @@ def test_nuke_without_item_and_self_guard_consume_nothing():
                  union={"id": "u1", "members": ["111", "222"],
                         "name": "Testland"})
         ctx = FakeCtx(FakeUser(111, "Tester"))
-        await cog.nuclear_strike.callback(cog, ctx, FakeUser(222, "Other"))
+        await cog.nuclear_strike.callback(cog, ctx, target=FakeUser(222, "Other"))
         assert "union partner" in _last(ctx)
         assert db.get_civilization("111")["hyper_items"] == ["Nuclear Warhead"]
     run(scenario())
@@ -223,13 +223,13 @@ def test_nuke_cancel_keeps_warhead_confirm_consumes(monkeypatch):
 
     monkeypatch.setattr(hyper_mod, "ConfirmView", _confirm(False))
     ctx = FakeCtx(FakeUser(111, "Tester"))
-    run(cog.nuclear_strike.callback(cog, ctx, FakeUser(222, "Other")))
+    run(cog.nuclear_strike.callback(cog, ctx, target=FakeUser(222, "Other")))
     assert "not consumed" in _last(ctx)
     assert db.get_civilization("111")["hyper_items"] == ["Nuclear Warhead"]
 
     monkeypatch.setattr(hyper_mod, "ConfirmView", _confirm(True))
     ctx = FakeCtx(FakeUser(111, "Tester"))
-    run(cog.nuclear_strike.callback(cog, ctx, FakeUser(222, "Other")))
+    run(cog.nuclear_strike.callback(cog, ctx, target=FakeUser(222, "Other")))
     assert db.get_civilization("111")["hyper_items"] == []
     assert db.get_civilization("222")["population"]["citizens"] < 1000
 
@@ -251,7 +251,7 @@ def test_hyperitem_no_waste_guards():
         _reseed(client, bot, 111, "Testland", hyper_items=["Propaganda Kit"])
         _reseed(client, bot, 222, "Other Empire", soldiers=0)
         ctx = FakeCtx(FakeUser(111, "Tester"))
-        await cog.propaganda_campaign.callback(cog, ctx, FakeUser(222))
+        await cog.propaganda_campaign.callback(cog, ctx, target=FakeUser(222))
         assert "no soldiers" in _last(ctx)
         assert db.get_civilization("111")["hyper_items"] == ["Propaganda Kit"]
 
@@ -270,15 +270,15 @@ def test_fakeflag_and_glitch_status_clear_no_double_consume():
 
     async def scenario():
         ctx = FakeCtx(FakeUser(111, "Tester"))
-        await cog.decoy_banner.callback(cog, ctx, "status")
+        await cog.decoy_banner.callback(cog, ctx, target="status")
         assert "No decoy banner set" in _last(ctx)
 
-        await cog.decoy_banner.callback(cog, ctx, FakeUser(222, "Other"))
+        await cog.decoy_banner.callback(cog, ctx, target=FakeUser(222, "Other"))
         assert db.get_civilization("111")["hyper_items"] == ["Corrupted"]
         ctx2 = FakeCtx(FakeUser(111, "Tester"))
-        await cog.decoy_banner.callback(cog, ctx2, "status")
+        await cog.decoy_banner.callback(cog, ctx2, target="status")
         assert "Other Empire" in _last(ctx2)
-        await cog.decoy_banner.callback(cog, ctx2, "clear")
+        await cog.decoy_banner.callback(cog, ctx2, target="clear")
         assert "cleared" in _last(ctx2)
         assert not (db.get_civilization("111").get("hyperitem_flags")
                     or {}).get("decoy_banner_attacker")

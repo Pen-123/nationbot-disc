@@ -129,7 +129,9 @@ class EspionageCog(commands.Cog):
                 f"−{penalty['spies']} spy. Op cost "
                 f"{format_number(result['cost'])} gold also paid.\n"
                 f"**{target_name}** has been told it was you. "
-                f"Cooldown vs them: {result['cooldown_minutes']}m.",
+                f"Cooldown vs them: {result['cooldown_minutes']}m."
+                + (f"\n{result['bot_warning']}"
+                   if result.get("bot_warning") else ""),
                 discord.Color.red())
         lines = [f"{spec['emoji']} **{spec['label']}** against "
                  f"**{target_name}** succeeded undetected "

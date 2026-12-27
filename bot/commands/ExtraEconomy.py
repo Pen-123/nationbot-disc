@@ -21,7 +21,6 @@ from collections import Counter
 from threading import Lock
 from typing import Dict, Any, Optional, List
 
-import discord
 from discord import app_commands
 from discord.ext import commands
 
@@ -408,6 +407,34 @@ class EconomyCog(commands.Cog):
                 f"is shared, so you can't {verb} them.")
             return False
         return True
+
+    async def _resolve_civ_target(self, ctx, target, verb):
+        from bot import bot_reactions as _br
+        db = self.manager.db or getattr(self.bot, 'db', None)
+        resolved = await asyncio.to_thread(
+            _br.resolve_target_arg, db, target)
+        if resolved is None:
+            await ctx.send(
+                "❌ No civilization by that name — check `.bots` / "
+                "`.leaderboard`.")
+            return None
+        return resolved
+
+    async def _bot_react(self, ctx, target, kind):
+        from bot import bot_countries as _bc
+        from bot import bot_reactions as _br
+        civ = getattr(target, 'civ', None)
+        if not civ or not _bc.is_bot(civ):
+            return
+        db = self.manager.db or getattr(self.bot, 'db', None)
+        await asyncio.to_thread(
+            _br.record_farm, db, str(target.id),
+            str(ctx.author.id), kind)
+        warning = await asyncio.to_thread(
+            _br.provoke, db, str(target.id), civ,
+            str(ctx.author.id), kind)
+        if warning:
+            await ctx.send(warning)
 
     def _seize(self, target_id, max_amount):
         """Take up to max_amount, partial if the target has less.
@@ -940,7 +967,7 @@ class EconomyCog(commands.Cog):
     @commands.command()
     @app_commands.describe(target="Target user")
     @_locked
-    async def arrest(self, ctx, target: Optional[discord.Member] = None):
+    async def arrest(self, ctx, *, target: str = None):
         cmd = "arrest"
         uid = str(ctx.author.id)
         try:
@@ -948,6 +975,10 @@ class EconomyCog(commands.Cog):
                 return
             if target is None:
                 await ctx.send("🚓 **Arrest** — police only; seize up to 200 gold from a player.\nUsage: `.arrest @user` (e.g. `.arrest @rival`)")
+                return
+            target = await self._resolve_civ_target(
+                ctx, target, "arrest")
+            if target is None:
                 return
             if not await self._guard_target(ctx, target, "arrest"):
                 return
@@ -964,8 +995,13 @@ class EconomyCog(commands.Cog):
             before = self.manager.get_gold(uid)
             target_before = self.manager.get_gold(target_id)
             if random.random() < config.EXTRACONOMY["arrest_success_chance"]:
+                from bot import bot_reactions as _br
+                _factor = _br.farm_factor(
+                    getattr(target, 'civ', None), uid, "arrest")
                 seized = self._seize(
-                    target_id, config.EXTRACONOMY["arrest_seize_amount"])
+                    target_id, max(1, int(
+                        config.EXTRACONOMY["arrest_seize_amount"]
+                        * _factor)))
                 self._set_last(cmd, uid)
                 if seized > 0:
                     if not self.manager.add_gold(uid, seized):
@@ -979,6 +1015,7 @@ class EconomyCog(commands.Cog):
                 # Resolved attempt: cooldown applies (no free re-rolls).
                 self._set_last(cmd, uid)
                 await ctx.send(f"❌ Arrest failed — {target.mention} got away. No gold changed.")
+            await self._bot_react(ctx, target, "arrest")
         except Exception:
             logger.exception("arrest failed")
             await ctx.send("❌ Arrest failed due to an error. No cooldown applied.")
@@ -986,7 +1023,7 @@ class EconomyCog(commands.Cog):
     @commands.command()
     @app_commands.describe(target="Target user")
     @_locked
-    async def rob(self, ctx, target: Optional[discord.Member] = None):
+    async def rob(self, ctx, *, target: str = None):
         cmd = "rob"
         uid = str(ctx.author.id)
         try:
@@ -994,6 +1031,10 @@ class EconomyCog(commands.Cog):
                 return
             if target is None:
                 await ctx.send("💸 **Rob** — steal 100-300 gold from a player (50% success; legit job holders can't rob).\nUsage: `.rob @user` (e.g. `.rob @rival`)")
+                return
+            target = await self._resolve_civ_target(
+                ctx, target, "rob")
+            if target is None:
                 return
             if not await self._guard_target(ctx, target, "rob"):
                 return
@@ -1013,6 +1054,9 @@ class EconomyCog(commands.Cog):
             target_before = self.manager.get_gold(target_id)
             if random.random() < config.EXTRACONOMY["rob_success_chance"]:
                 wanted = random.randint(config.EXTRACONOMY["rob_stolen_min"], config.EXTRACONOMY["rob_stolen_max"])
+                from bot import bot_reactions as _br
+                wanted = max(1, int(wanted * _br.farm_factor(
+                    getattr(target, 'civ', None), uid, "rob")))
                 stolen = self._seize(target_id, wanted)
                 self._set_last(cmd, uid)
                 if stolen > 0:
@@ -1028,6 +1072,7 @@ class EconomyCog(commands.Cog):
                 # until the 50% roll succeeds).
                 self._set_last(cmd, uid)
                 await ctx.send(f"❌ Robbery failed — {target.mention} fought you off. No gold changed.")
+            await self._bot_react(ctx, target, "rob")
         except Exception:
             logger.exception("rob failed")
             await ctx.send("❌ Rob failed due to an error. No cooldown applied.")

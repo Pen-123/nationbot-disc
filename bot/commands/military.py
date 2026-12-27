@@ -2123,7 +2123,13 @@ class MilitaryCommands(commands.Cog):
     @commands.command(name='stealthbattle')
     @app_commands.describe(target="Civilization leader to target")
     @_user_locked
-    async def stealth_battle(self, ctx, target: Optional[guilded.Member] = None):
+    async def stealth_battle(self, ctx, *, target: str = None):
+        if isinstance(target, str) and target.strip():
+            _resolved, _tid = await self._resolve_target(target)
+            if _resolved is None:
+                await ctx.send('❌ No civilization by that name — check `.bots`.')
+                return
+            target = _resolved
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("stealthbattle", 4) * 60
@@ -2240,7 +2246,13 @@ class MilitaryCommands(commands.Cog):
     @commands.command(name='siege')
     @app_commands.describe(target="Civilization leader to siege")
     @_user_locked
-    async def siege_city(self, ctx, target: Optional[guilded.Member] = None):
+    async def siege_city(self, ctx, *, target: str = None):
+        if isinstance(target, str) and target.strip():
+            _resolved, _tid = await self._resolve_target(target)
+            if _resolved is None:
+                await ctx.send('❌ No civilization by that name — check `.bots`.')
+                return
+            target = _resolved
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("siege", 10) * 60
@@ -2468,7 +2480,13 @@ class MilitaryCommands(commands.Cog):
     @commands.command(name='peace')
     @app_commands.describe(target="Civilization leader to offer peace to")
     @_user_locked
-    async def make_peace(self, ctx, target: Optional[guilded.Member] = None):
+    async def make_peace(self, ctx, *, target: str = None):
+        if isinstance(target, str) and target.strip():
+            _resolved, _tid = await self._resolve_target(target)
+            if _resolved is None:
+                await ctx.send('❌ No civilization by that name — check `.bots`.')
+                return
+            target = _resolved
         try:
             if not target:
                 await ctx.send("🕊️ **Peace Offering**\nUsage: `.peace @user` — e.g. `.peace @rival`\n"
@@ -2561,7 +2579,13 @@ class MilitaryCommands(commands.Cog):
     @commands.command(name='accept_peace')
     @app_commands.describe(target="Who offered peace (optional — defaults to your latest incoming offer)")
     @_user_locked
-    async def accept_peace(self, ctx, target: Optional[guilded.Member] = None):
+    async def accept_peace(self, ctx, *, target: str = None):
+        if isinstance(target, str) and target.strip():
+            _resolved, _tid = await self._resolve_target(target)
+            if _resolved is None:
+                await ctx.send('❌ No civilization by that name — check `.bots`.')
+                return
+            target = _resolved
         try:
             user_id = str(ctx.author.id)
             if not await self.check_civil_war_and_proceed(ctx, user_id):
@@ -3290,7 +3314,13 @@ class MilitaryCommands(commands.Cog):
     @commands.command(name='navalattack')
     @app_commands.describe(target="Civilization leader")
     @_user_locked
-    async def naval_attack(self, ctx, target: Optional[guilded.Member] = None):
+    async def naval_attack(self, ctx, *, target: str = None):
+        if isinstance(target, str) and target.strip():
+            _resolved, _tid = await self._resolve_target(target)
+            if _resolved is None:
+                await ctx.send('❌ No civilization by that name — check `.bots`.')
+                return
+            target = _resolved
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("navalattack", 3) * 60
@@ -3410,7 +3440,13 @@ class MilitaryCommands(commands.Cog):
     @commands.command(name='airattack')
     @app_commands.describe(target="Civilization leader")
     @_user_locked
-    async def air_attack(self, ctx, target: Optional[guilded.Member] = None):
+    async def air_attack(self, ctx, *, target: str = None):
+        if isinstance(target, str) and target.strip():
+            _resolved, _tid = await self._resolve_target(target)
+            if _resolved is None:
+                await ctx.send('❌ No civilization by that name — check `.bots`.')
+                return
+            target = _resolved
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("airattack", 3) * 60
@@ -3494,7 +3530,13 @@ class MilitaryCommands(commands.Cog):
     @commands.command(name='navalblockade')
     @app_commands.describe(target="Civilization leader")
     @_user_locked
-    async def naval_blockade(self, ctx, target: Optional[guilded.Member] = None):
+    async def naval_blockade(self, ctx, *, target: str = None):
+        if isinstance(target, str) and target.strip():
+            _resolved, _tid = await self._resolve_target(target)
+            if _resolved is None:
+                await ctx.send('❌ No civilization by that name — check `.bots`.')
+                return
+            target = _resolved
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("navalblockade", 20) * 60
