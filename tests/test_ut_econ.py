@@ -2,7 +2,7 @@
 
 Simulated Discord (fake ctx/author) against the fake Firestore:
 gather/work + cooldown, buytech/slots insufficient-funds no-charge,
-rob self-guard, setbalance admin gate, industrial prerequisite +
+rob self-guard, industrial prerequisite +
 build, countryballs activate usage, sell not-owned.
 """
 import asyncio
@@ -202,26 +202,6 @@ def test_rob_self_guard_and_no_civ_target(tmp_path):
         await cog.rob.callback(cog, ctx, Member(999, "Ghost"))
         assert "doesn't have a civilization" in _text(ctx)
         assert _gold(client) == 5000
-
-    asyncio.run(run())
-
-
-def test_setbalance_non_admin_rejected_admin_works(tmp_path, monkeypatch):
-    client, db, bot = _world()
-    cog = _extra(bot, db, tmp_path)
-    monkeypatch.setenv("ADMIN_ALLOWED_IDS", "424242")
-
-    async def run():
-        ctx = _ctx()  # 111 is not an admin
-        await cog.setbalance.callback(cog, ctx, 999999)
-        assert "admin-only" in _text(ctx)
-        assert _gold(client) == 5000
-        # Admin (own civ seeded) can set, with before -> after.
-        make_civ(client, 424242, "Adminland", gold=10)
-        ctx = _ctx(424242)
-        await cog.setbalance.callback(cog, ctx, 7777)
-        assert "10 → 7,777" in _text(ctx)
-        assert _gold(client, 424242) == 7777
 
     asyncio.run(run())
 

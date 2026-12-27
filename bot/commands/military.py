@@ -964,7 +964,7 @@ class MilitaryCommands(commands.Cog):
     # AI TACTICS — simulated offense preparation
     # =================================================================
 
-    @commands.command(name='tactics', aliases=['offense', 'planattack'])
+    @commands.hybrid_command(name='tactics', aliases=['offense', 'planattack'])
     @app_commands.describe(
         target="Civilization leader to plan against",
         level="Land attack level to simulate (1-10, default: AI picks)",

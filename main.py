@@ -106,7 +106,11 @@ class WarBot(commands.Bot):
     async def _auto_sync_commands(self):
         do_sync = os.getenv("AUTO_SYNC_COMMANDS", "false").lower() in {"1", "true", "yes", "on"}
         if not do_sync:
-            logger.info("AUTO_SYNC_COMMANDS disabled; skipping startup command sync")
+            logger.warning(
+                "AUTO_SYNC_COMMANDS disabled; slash commands (e.g. "
+                "/ping, /tactics) will NOT appear/update until an "
+                "admin runs .sync or AUTO_SYNC_COMMANDS=true is set. "
+                "Prefix commands (.ping, .tactics) work regardless.")
             return
 
         test_guild_id = os.getenv("TEST_GUILD_ID")
@@ -245,9 +249,9 @@ class WarBot(commands.Bot):
                 len(_prefix), _aliases, len(self.tree.get_commands()))
             if not os.getenv("ADMIN_ALLOWED_IDS"):
                 logger.warning(
-                    "ADMIN_ALLOWED_IDS is NOT set — .setbalance falls "
-                    "back to the hardcoded admin ID list in "
-                    "ExtraEconomy.py. Set ADMIN_ALLOWED_IDS in the "
+                    "ADMIN_ALLOWED_IDS is NOT set — admin commands "
+                    "fall back to the hardcoded admin ID list in "
+                    "bot/commands/admin.py. Set ADMIN_ALLOWED_IDS in the "
                     "environment to your Discord user ID(s) "
                     "(comma-separated) to control who is admin.")
             await self._auto_sync_commands()

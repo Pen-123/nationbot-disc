@@ -46,7 +46,7 @@ Environment variables (see `.env.example`):
 | `MAP_POLYGONS_PATH` | no | Override path for `data/map_polygons.json` |
 | `AUTO_SYNC_COMMANDS` / `TEST_GUILD_ID` | no | Sync slash commands at startup |
 | `WEBSITE_URL` | no | Public dashboard base URL for `.overview` links |
-| `ADMIN_ALLOWED_IDS` | **recommended** | Comma-separated Discord IDs allowed `.setbalance`; if unset a hardcoded fallback list is used and a loud startup warning is logged — set it |
+| `ADMIN_ALLOWED_IDS` | recommended | Comma-separated Discord IDs allowed admin commands; if unset a hardcoded fallback list is used |
 | `GROQ_API_KEY`, `OPENROUTER`, `OPENAI_API_KEY` | no | Optional AI-flavoured commands |
 
 Note: the bot needs the **message content** and **server members** privileged

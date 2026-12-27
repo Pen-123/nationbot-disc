@@ -1,4 +1,6 @@
 import random
+import time
+import math
 import discord
 import os
 import aiohttp
@@ -113,6 +115,7 @@ HELP_CATEGORIES = {
         "overview": "Public AI country overview page link for your nation",
         "victory": "Your progress toward each victory condition",
         "warhelp": "This help menu: .warhelp [category] (alias: .commands)",
+        "ping": "Latency check: gateway, REST, DB + event-loop lag (host vs code verdict)",
         "help": "Default discord.py help",
         "updates": "Roadmap and update log",
         "sv": "Start a saved AI chat (no 30-min timeout; in-memory only)",
@@ -344,11 +347,44 @@ HELP_CATEGORIES = {
         "exportdb": "DM yourself the legacy local DB file (bot admin only)",
         "alliancecheck": "Check if two users share an alliance (bot admin only)",
         "fullreset": "New-season wipe of ALL game data (bot admin; button + typed confirm)",
-        "setbalance": "Set your civ gold (ADMIN_ALLOWED_IDS only)",
         "rust": "Toggle experimental Rust mode for this server (server admin; /rust status for anyone)",
         "py": "Switch this server back to Python engine (server admin only)",
     }},
 }
+
+_PROCESS_START = time.monotonic()
+
+
+def _ms(seconds):
+    return None if seconds is None else max(0.0, seconds * 1000)
+
+
+def ping_verdict(gateway_ms, rest_ms, db_ms, lag_ms):
+    """Host vs DB vs code verdict from ping timings (ms, None=unknown)."""
+    if lag_ms is not None and lag_ms > 200:
+        return ("🐌 **Code/event-loop:** loop lag is high — something "
+                "is blocking the event loop (sync DB/render/AI work).")
+    if db_ms is not None and db_ms > 800:
+        return ("🗄️ **Database/host:** DB read is slow while the loop "
+                "is fine — database or host network to it.")
+    if (gateway_ms is not None and gateway_ms > 300) or \
+            (rest_ms is not None and rest_ms > 800):
+        return ("🌐 **Host/network:** Discord gateway/REST is slow "
+                "while DB + loop are fine — host region/network or "
+                "Discord itself.")
+    if lag_ms is not None and lag_ms > 50:
+        return "⚠️ **Code:** mild event-loop lag — watch for blocking work."
+    if db_ms is not None and db_ms > 300:
+        return "⚠️ **Database:** DB read is sluggish, everything else fine."
+    return ("✅ **Bot looks fine:** gateway, REST, DB and loop all "
+            "healthy — slowness is elsewhere (specific command, "
+            "Discord client, or a transient spike).")
+
+
+def _fmt_ms(value):
+    return "n/a" if value is None else f"{value:.0f}ms"
+
+
 
 class BasicCommands(commands.Cog):
     def __init__(self, bot):
@@ -1209,6 +1245,72 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             f"{base_url}/{slug}\n"
             f"Anyone with the link can view the AI-generated country overview."
         )
+
+
+    # PING — host vs code diagnosis
+    @commands.hybrid_command(name='ping')
+    @commands.cooldown(1, 5, commands.BucketType.user)
+    async def ping(self, ctx):
+        """Latency breakdown: gateway / REST / DB / event-loop lag."""
+        t0 = time.monotonic()
+        msg = await ctx.send("🏓 Pinging…")
+        rest_ms = _ms(time.monotonic() - t0)
+
+        async def _db_probe():
+            start = time.monotonic()
+            try:
+                adb = getattr(self.bot, "adb", None)
+                if adb is not None:
+                    await asyncio.wait_for(
+                        adb.get_civilization(str(ctx.author.id)),
+                        timeout=5)
+                else:
+                    await asyncio.wait_for(asyncio.to_thread(
+                        self.db.get_civilization, str(ctx.author.id)),
+                        timeout=5)
+            except Exception:
+                return None
+            return _ms(time.monotonic() - start)
+
+        async def _lag_probe():
+            start = time.monotonic()
+            await asyncio.sleep(0.1)
+            return max(0.0, (time.monotonic() - start - 0.1) * 1000)
+
+        db_ms, lag_ms = await asyncio.gather(_db_probe(), _lag_probe())
+        latency = getattr(self.bot, "latency", None)
+        gateway_ms = (_ms(latency) if latency is not None
+                      and math.isfinite(latency) else None)
+        uptime = int(time.monotonic() - _PROCESS_START)
+        extra = f"uptime {uptime // 3600}h {(uptime % 3600) // 60}m"
+        try:
+            load = os.getloadavg()[0]
+            extra += f" · load {load:.2f}"
+        except (OSError, AttributeError):
+            pass
+        try:
+            import resource
+            rss_mb = resource.getrusage(
+                resource.RUSAGE_SELF).ru_maxrss / 1024
+            extra += f" · RSS {rss_mb:.0f}MB"
+        except Exception:
+            pass
+        verdict = ping_verdict(gateway_ms, rest_ms, db_ms, lag_ms)
+        text = (
+            "🏓 **Pong!**\n"
+            f"🌐 Gateway (websocket): **{_fmt_ms(gateway_ms)}**\n"
+            f"📨 REST round-trip (send): **{_fmt_ms(rest_ms)}**\n"
+            f"🗄️ Database read: **{_fmt_ms(db_ms)}**\n"
+            f"🔁 Event-loop lag: **{_fmt_ms(lag_ms)}**\n"
+            f"🖥️ Process: {extra}\n"
+            f"{verdict}")
+        try:
+            t1 = time.monotonic()
+            await msg.edit(content=text)
+            edit_ms = _ms(time.monotonic() - t1)
+            await msg.edit(content=text + f"\n📨 REST edit: **{_fmt_ms(edit_ms)}**")
+        except Exception:
+            await ctx.send(text)
 
     # WARHELP
     # =================================================================

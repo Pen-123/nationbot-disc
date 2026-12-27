@@ -1086,38 +1086,6 @@ class EconomyCog(commands.Cog):
             logger.exception("code failed")
             await ctx.send("❌ Code command failed. No cooldown applied.")
 
-    @commands.command()
-    @_locked
-    async def setbalance(self, ctx, amount: Optional[int] = None):
-        uid = str(ctx.author.id)
-        try:
-            # Admin-only. Fallback IDs kept as-is (parent/Aahil owns
-            # the ADMIN_ALLOWED_IDS env); entries are stripped so
-            # "id1, id2" in the env parses as intended.
-            allowed_ids = [x.strip() for x in os.getenv(
-                "ADMIN_ALLOWED_IDS", "mpGYeq9d,mL2MM1N4").split(",")
-                if x.strip()]
-            if str(ctx.author.id) not in allowed_ids:
-                await ctx.send("❌ `.setbalance` is admin-only (ADMIN_ALLOWED_IDS).")
-                return
-            if amount is None:
-                await ctx.send("🛡️ Usage: `.setbalance <amount>` (e.g. `.setbalance 10000`) — sets your own civ gold. Admin only.")
-                return
-            if amount < 0:
-                await ctx.send(f"❌ Amount must be non-negative (you tried {amount:,}). Nothing changed.")
-                return
-            if not await self.require_civ(ctx):
-                return
-            before = self.manager.get_gold(uid)
-            if not self.manager.set_gold(uid, int(amount)):
-                await ctx.send("❌ Failed to set balance. Try again.")
-                return
-            logger.info("setbalance by admin %s: %s -> %s", uid, before, amount)
-            await ctx.send(f"✅ Civ gold set.\n{self._bal(uid, before)}")
-        except Exception:
-            logger.exception("setbalance failed")
-            await ctx.send("❌ Failed to set balance. No cooldown applied.")
-
 
 async def setup(bot: commands.Bot, db: Optional[Any] = None, storage_dir: str = "."):
     cog = EconomyCog(bot, db=db, storage_dir=storage_dir)
