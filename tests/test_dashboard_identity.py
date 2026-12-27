@@ -248,3 +248,45 @@ def test_refresher_no_civ_bot_and_failures_never_raise():
 
     refresher = UsernameRefresher(ExplodingDB(), clock=lambda: 0.0)
     assert refresher.maybe_refresh(_author()) is False
+
+
+def test_map_page_hoi4_panel_and_toggle(dash):
+    dashboard, client = dash
+    html = client.get("/map").get_data(as_text=True)
+    for marker in ('id="mode-flags"', 'id="mode-colors"', 'id="panel"',
+                   "nation-label", "textPath", "refreshLive",
+                   "zoomAt", "pinchDist"):
+        assert marker in html, marker
+
+
+def test_ownership_payload_includes_panel_stats(dash, fake_client):
+    dashboard, client = dash
+    fake_client.seed("navy", "111", {"frigate": 3, "destroyer": 1})
+    fake_client.seed("airforce", "111", {"fighter": 5})
+    payload = client.get("/api/ownership").get_json()
+    owner = next(o for o in payload["owners"] if o["name"] == "Testland")
+    stats = owner["stats"]
+    assert stats["population"] == 1000
+    assert stats["soldiers"] == 100
+    assert stats["gold"] == 5000
+    assert stats["happiness"] == 80
+    assert stats["navy"] == 4
+    assert stats["airforce"] == 5
+    assert stats["is_bot"] is False
+
+
+def test_map_png_flags_mode(dash):
+    dashboard, client = dash
+    colors = client.get("/map.png").data
+    flags = client.get("/map.png?mode=flags").data
+    assert colors[:8] == b"\x89PNG\r\n\x1a\n"
+    assert flags[:8] == b"\x89PNG\r\n\x1a\n"
+    assert flags != colors
+
+
+def test_dashboard_is_read_only(dash):
+    dashboard, client = dash
+    assert client.post("/map").status_code == 405
+    assert client.put("/api/ownership").status_code == 405
+    assert client.delete("/").status_code == 405
+    assert client.get("/map").status_code == 200

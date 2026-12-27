@@ -40,7 +40,7 @@ Environment variables (see `.env.example`):
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | firestore only | Raw service-account JSON (best for hosted deploys) |
 | `FIREBASE_SERVICE_ACCOUNT_PATH` | one of the three | Path to a service-account JSON file |
 | `GOOGLE_APPLICATION_CREDENTIALS` | one of the three | Standard GCP credentials path |
-| `PORT` | no (5000) | Dashboard port |
+| `PORT` / `SERVER_PORT` | no (5000) | Dashboard port (`PORT` wins; Pterodactyl/X Systems injects `SERVER_PORT`) |
 | `FLASK_SECRET_KEY` | recommended | Stable Flask secret; random per-process key if unset |
 | `DATABASE_PATH` | no (`warbot.db`) | Legacy local path kept for compatibility |
 | `MAP_CACHE_TTL` | no (300) | Seconds to cache the dashboard map PNG |
@@ -52,7 +52,10 @@ Environment variables (see `.env.example`):
 | `HOME_CACHE_TTL` | no (120) | Seconds to cache the dashboard homepage bundle |
 | `MAP_POLYGONS_PATH` | no | Override path for `data/map_polygons.json` |
 | `AUTO_SYNC_COMMANDS` / `TEST_GUILD_ID` | no | Sync slash commands at startup |
-| `WEBSITE_URL` | no | Public dashboard base URL for `.overview` links |
+| `WEBSITE_URL` | no | Public dashboard base URL for `.overview` + `.map` links (else tunnel URL) |
+| `DASHBOARD_URL` | no | Public dashboard base URL for the `.map` 🌐 button; wins over the tunnel. X Systems example: `DASHBOARD_URL=http://195.123.189.238:25638` with `PORT=25638` (or the injected `SERVER_PORT`) |
+| `NATIONBOT_CACHE_DIR` | no | Cache dir for the pinned cloudflared binary |
+| `NATIONBOT_TUNNEL` | no (on) | Cloudflare quick tunnel for the dashboard when no `DASHBOARD_URL`/`WEBSITE_URL` is set — pinned, SHA256-verified cloudflared, `https://*.trycloudflare.com` URL (changes per restart, button stays current). `0` disables; download/tunnel failure just hides the button |
 | `ADMIN_ALLOWED_IDS` | recommended | Comma-separated Discord IDs allowed admin commands; if unset a hardcoded fallback list is used |
 | `GROQ_API_KEY`, `OPENROUTER`, `OPENAI_API_KEY` | no | Optional AI-flavoured commands |
 
@@ -215,8 +218,16 @@ Achievements live in the `achievements` collection, same deal.
   standings freeze on first claim. Dashboard `/map` shows a hall of
   fame of past champions. Collections: `choice_events`, `seasons`,
   `season_results`.
-- Dashboard `/map` — interactive SVG world map coloured by owner,
-  click a country for its overview; `/api/ownership` JSON.
+- Dashboard `/map` — HOI4-style interactive SVG map: zoom/pan/pinch,
+  🎨 colors / 🏳️ flags toggle (one flag clipped per landmass, never
+  tiled), curved stretched nation names along each territory's axis,
+  hover highlight, click a nation for a stats panel (population,
+  army/navy/air, gold, tech, happiness, wars, alliances), 60s live
+  refresh; `/api/ownership` JSON, `/map.png?mode=flags` static flag
+  map. Discord `.map [flags|colors]` has the same toggle button plus
+  a 🌐 Interactive Map link — `DASHBOARD_URL`/`WEBSITE_URL` env if
+  set, else the auto Cloudflare quick tunnel (on by default,
+  `NATIONBOT_TUNNEL=0` disables; dashboard is GET-only read-only).
 - Friendlier command errors (usage lines, humanized cooldowns,
   suggestions); unexpected errors never leak exception text.
 

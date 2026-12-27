@@ -119,7 +119,11 @@ HISTORIC_LAND = {
                        "Pakistan", "Bangladesh", "Sri Lanka",
                        "Myanmar", "Malaysia", "Singapore",
                        "South Africa", "Nigeria", "Kenya", "Ghana",
-                       "Palestine", "Jordan"],
+                       "Palestine", "Jordan",
+                       # Trucial States / Aden / Oman: British
+                       # priority over Ottoman (Yemen), Nejd and
+                       # Egypt overlaps via HARD-first seeding.
+                       "United Arab Emirates", "Yemen", "Oman"],
     "Ottoman Empire": ["Turkey", "Iraq", "Syria", "Lebanon",
                        "Palestine", "Jordan", "Yemen", "Libya",
                        "Makkah (Saudi Arabia)",
@@ -245,7 +249,9 @@ FLAG_DESIGNS = {
     "Emirate of Nejd": ("hband_disc",
                         ["#2F6B4F", "#F5F2EA", "#2F6B4F"]),
 }
-IDENTITY_VERSION = 5
+# v6: British historic land += UAE/Yemen/Oman (live bots claim
+# them on identity refresh if free).
+IDENTITY_VERSION = 6
 
 _RESPAWN_NAMES = [
     "Free City of Hamburg", "Republic of Ragusa", "Kingdom of "

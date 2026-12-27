@@ -36,6 +36,16 @@ app = Flask(__name__)
 # stable key across restarts; otherwise a random per-process key is used.
 app.config['SECRET_KEY'] = os.getenv('FLASK_SECRET_KEY') or secrets.token_hex(32)
 
+
+@app.before_request
+def _read_only_guard():
+    # The dashboard is public read-only stats (it may be exposed via
+    # a Cloudflare quick tunnel): reject every non-GET request so no
+    # write/admin surface can ever be reached through it.
+    from flask import request as _req
+    if _req.method not in ("GET", "HEAD", "OPTIONS"):
+        return ("Method not allowed", 405)
+
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -603,6 +613,119 @@ def _owner_colors(ownership):
     return colors
 
 
+def _owner_stats(ownership):
+    """HOI4 click-panel stats per map_id (union members summed).
+
+    Best-effort per source: a broken navy/wars/alliances read leaves
+    that field empty instead of breaking the whole map. All reads
+    ride the bulk/stale caches so the panel costs no extra scans
+    beyond one civ bulk read."""
+    stats = {}
+    if db is None:
+        return stats
+    try:
+        civs = db.get_all_civilizations(max_stale_age=120) or []
+    except Exception:
+        civs = []
+    civ_by_id = {str(c.get("user_id")): c for c in civs if c.get("user_id")}
+
+    def _collection_totals(name, keys):
+        totals = {}
+        try:
+            for doc in db.client.collection(name).stream():
+                data = doc.to_dict() or {}
+                totals[str(doc.id)] = sum(
+                    int(data.get(k) or 0) for k in keys)
+        except Exception:
+            pass
+        return totals
+
+    navy = _collection_totals(
+        "navy", ("frigate", "destroyer", "battleship",
+                 "aircraft_carrier", "submarine"))
+    air = _collection_totals("airforce", ("fighter", "attacker", "bomber"))
+    try:
+        wars = db.get_wars(resolve_names=False) or []
+    except Exception:
+        wars = []
+    alliances = []
+    try:
+        for doc in db.client.collection("alliances").stream():
+            data = doc.to_dict() or {}
+            alliances.append({
+                "name": data.get("name") or "Alliance",
+                "members": [str(m) for m in data.get("members") or []],
+            })
+    except Exception:
+        pass
+
+    from bot import bot_countries as _bc
+    for map_id, info in ownership.items():
+        member_ids = (map_id.split(":")[1:]
+                      if map_id.startswith("union:") else [map_id])
+        members = [civ_by_id[m] for m in member_ids if m in civ_by_id]
+        def _sum(getter):
+            total = 0
+            for civ in members:
+                try:
+                    total += int(getter(civ) or 0)
+                except Exception:
+                    pass
+            return total
+        happiness = [((c.get("population") or {}).get("happiness"))
+                     for c in members]
+        happiness = [h for h in happiness if isinstance(h, (int, float))]
+        bot = next((c for c in members if _bc.is_bot(c)), None)
+        member_set = set(member_ids)
+        war_rows = []
+        for war in wars:
+            atk, dfn = str(war.get("attacker_id")), str(war.get("defender_id"))
+            if atk in member_set or dfn in member_set:
+                enemy_id = dfn if atk in member_set else atk
+                enemy = civ_by_id.get(enemy_id) or {}
+                war_rows.append({
+                    "name": war.get("war_name") or "War",
+                    "enemy": enemy.get("name") or (
+                        "Rebels" if enemy_id.startswith("rebels:")
+                        else "Unknown"),
+                    "score": war.get("war_score"),
+                })
+        ally_names = []
+        for alliance in alliances:
+            if member_set & set(alliance["members"]):
+                ally_names.append(alliance["name"])
+                for mid in alliance["members"]:
+                    if mid not in member_set and civ_by_id.get(mid):
+                        ally_names.append(civ_by_id[mid].get("name"))
+        stats[map_id] = {
+            "is_bot": bool(bot),
+            "bot_tier": (str(bot.get("bot_tier") or "").upper()
+                         if bot else None),
+            "population": _sum(
+                lambda c: (c.get("population") or {}).get("citizens")),
+            "soldiers": _sum(
+                lambda c: (c.get("military") or {}).get("soldiers")),
+            "navy": sum(navy.get(m, 0) for m in member_ids),
+            "airforce": sum(air.get(m, 0) for m in member_ids),
+            "gold": _sum(lambda c: (c.get("resources") or {}).get("gold")),
+            "tech_level": max(
+                [int((c.get("military") or {}).get("tech_level") or 1)
+                 for c in members] or [1]),
+            "happiness": (round(sum(happiness) / len(happiness))
+                          if happiness else None),
+            "ideology": next((c.get("ideology") for c in members
+                              if c.get("ideology")), None),
+            "union_members": [
+                (civ_by_id[m].get("name") or m)
+                for m in member_ids if m in civ_by_id]
+            if map_id.startswith("union:") else [],
+            "alliances": sorted({a for a in ally_names if a}),
+            "wars": war_rows,
+        }
+    return stats
+
+
+
 def _ownership_payload():
     """JSON-able ownership for /api/ownership and the /map page.
 
@@ -611,6 +734,7 @@ def _ownership_payload():
     """
     ownership = _ownership()
     colors = _owner_colors(ownership)
+    owner_stats = _owner_stats(ownership)
     from bot.customize import flag_data_uri
     owners, provinces = [], {}
     for map_id, info in ownership.items():
@@ -624,6 +748,7 @@ def _ownership_payload():
             "flag": flag_data_uri(info),
             "province_count": len(info["provinces"]),
             "provinces": sorted(info["provinces"]),
+            "stats": owner_stats.get(map_id) or {},
         })
         for province in info["provinces"]:
             provinces[province] = {
@@ -841,14 +966,18 @@ def map_png():
     Cached by ownership hash for MAP_CACHE_TTL seconds; the cache stores
     PNG bytes so concurrent requests never share a BytesIO cursor.
     """
+    from flask import request as _request
+    from bot.map_render import normalize_map_mode
+    mode = normalize_map_mode(_request.args.get("mode")) or "colors"
     try:
         ownership = _ownership()
         key = hashlib.md5(
-            json.dumps(ownership, sort_keys=True).encode()
+            (json.dumps(ownership, sort_keys=True) + mode).encode()
         ).hexdigest()
         now = time.monotonic()
         if _MAP_CACHE["key"] != key or _MAP_CACHE["png"] is None or now - _MAP_CACHE["ts"] >= CACHE_TTL:
-            _MAP_CACHE.update(key=key, png=render_map_png(ownership), ts=now)
+            _MAP_CACHE.update(
+                key=key, png=render_map_png(ownership, mode=mode), ts=now)
 
         response = make_response(
             send_file(BytesIO(_MAP_CACHE["png"]), mimetype='image/png')

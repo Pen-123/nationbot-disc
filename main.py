@@ -643,7 +643,8 @@ class WarBot(commands.Bot):
 def start_flask_server():
     """Start the Flask web dashboard in a separate thread"""
     try:
-        port = int(os.getenv("PORT", "5000"))
+        from bot.tunnel import dashboard_port
+        port = dashboard_port()  # PORT, else Pterodactyl SERVER_PORT
         logger.info(f"Starting Flask dashboard on port {port}")
         flask_app.run(host='0.0.0.0', port=port, debug=False, use_reloader=False)
     except Exception as e:
@@ -700,6 +701,12 @@ async def main():
     flask_thread = threading.Thread(target=start_flask_server, daemon=False)
     flask_thread.start()
     logger.info("Startup complete: Flask thread launched")
+
+    # Public dashboard link: DASHBOARD_URL/WEBSITE_URL env wins;
+    # otherwise a Cloudflare quick tunnel (NATIONBOT_TUNNEL=0 off).
+    # Best-effort — failure hides the .map link, bot unaffected.
+    from bot.tunnel import dashboard_port, start_tunnel_async
+    start_tunnel_async(dashboard_port())
 
     await run_discord_bot()
 

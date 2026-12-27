@@ -9,25 +9,47 @@ body{margin:0;background:#07111f;color:#eaf2ff;font-family:Inter,system-ui,sans-
 main{max-width:1200px;margin:0 auto;padding:32px 22px}
 h1{font-size:36px;margin:0 0 6px}.muted{color:#91a4bd}
 .notice{padding:12px 16px;border:1px solid #5b4a1f;border-radius:12px;background:#241d0b;color:#ffd98a;margin:14px 0}
-.map-wrap{position:relative;border:1px solid #20334d;border-radius:18px;overflow:hidden;background:#5e7c98}
-svg{display:block;width:100%;height:auto}
-path.country{stroke:#d9e3ec;stroke-width:.6}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+.toolbar button{background:#0c1929;color:#eaf2ff;border:1px solid #2a405f;border-radius:10px;padding:8px 14px;font-size:14px;cursor:pointer}
+.toolbar button.active{background:#1d4e89;border-color:#4d86c6}
+.toolbar button:hover{border-color:#4d86c6}
+.toolbar .spacer{flex:1}
+#live-note{color:#91a4bd;font-size:13px}
+.map-wrap{position:relative;border:1px solid #20334d;border-radius:18px;overflow:hidden;background:#5e7c98;touch-action:none}
+svg{display:block;width:100%;height:auto;cursor:grab}
+svg.dragging{cursor:grabbing}
+path.country{stroke:#d9e3ec;stroke-width:.6;vector-effect:non-scaling-stroke}
 path.country.owned{cursor:pointer}
-path.country:hover{stroke:#fff;stroke-width:1.6}
-#tooltip{position:absolute;pointer-events:none;display:none;padding:6px 10px;border-radius:8px;background:rgba(7,17,31,.92);color:#eaf2ff;font-size:13px;white-space:nowrap}
+path.country.hl{stroke:#fff;stroke-width:1.8}
+path.country.sel{stroke:#ffd75e;stroke-width:2.2}
+text.nation-label{fill:#fff;font-weight:700;letter-spacing:2px;paint-order:stroke;stroke:rgba(10,16,24,.85);stroke-width:3px;pointer-events:none;text-transform:uppercase}
+#tooltip{position:absolute;pointer-events:none;display:none;padding:6px 10px;border-radius:8px;background:rgba(7,17,31,.92);color:#eaf2ff;font-size:13px;white-space:nowrap;z-index:5}
+#panel{position:absolute;top:14px;right:14px;width:300px;max-width:calc(100% - 28px);background:rgba(8,18,32,.96);border:1px solid #2a405f;border-radius:16px;padding:16px;display:none;z-index:6;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+#panel .flag{width:100%;height:110px;object-fit:cover;border-radius:10px;border:1px solid rgba(255,255,255,.3)}
+#panel h2{margin:10px 0 2px;font-size:22px;line-height:1.15}
+#panel .sub{color:#91a4bd;font-size:13px;margin-bottom:10px}
+#panel .grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#panel .stat{background:#0c1929;border:1px solid #20334d;border-radius:10px;padding:8px 10px}
+#panel .stat b{display:block;font-size:17px}
+#panel .stat span{color:#91a4bd;font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+#panel .rows{margin-top:10px;font-size:13px;line-height:1.55}
+#panel .rows b{color:#ffd75e}
+#panel a{color:#9ed0ff}
+#panel-close{position:absolute;top:8px;right:10px;background:none;border:none;color:#eaf2ff;font-size:20px;cursor:pointer}
 .legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;margin-top:18px}
-.owner{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid #20334d;border-radius:14px;background:#0c1929;color:#eaf2ff;text-decoration:none}
-a.owner:hover{border-color:#3d5a80}
+.owner{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid #20334d;border-radius:14px;background:#0c1929;color:#eaf2ff;text-decoration:none;cursor:pointer}
+.owner:hover{border-color:#3d5a80}
 .swatch{flex:0 0 auto;width:18px;height:18px;border-radius:5px;border:1px solid rgba(255,255,255,.35)}
 .flag-thumb{flex:0 0 auto;width:26px;height:18px;object-fit:cover;border-radius:4px;border:1px solid rgba(255,255,255,.35)}
 .owner .count{margin-left:auto;color:#91a4bd;font-size:13px}
+@media (max-width:640px){ #panel{top:auto;bottom:10px;right:10px;left:10px;width:auto}}
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏛️%3C/text%3E%3C/svg%3E">
 </head>
 <body><main>
 {% include "_nav.html" %}
 <h1>🌍 World Map</h1>
-<p class="muted">Countries coloured by their owning civilization. Click an owned country to open its overview.</p>
+<p class="muted">HOI4-style interactive map — click a nation for its stats, scroll/pinch to zoom, drag to pan.</p>
 {% if not database_available %}
 <div class="notice">Database unavailable — showing the unowned map. Ownership will appear once the database reconnects.</div>
 {% elif not owners %}
@@ -36,15 +58,27 @@ a.owner:hover{border-color:#3d5a80}
 {% if not countries %}
 <div class="notice">Map geometry is unavailable on this server.</div>
 {% endif %}
-<div class="map-wrap">
+<div class="toolbar">
+  <button id="mode-colors" class="active">🎨 Colors</button>
+  <button id="mode-flags">🏳️ Flags</button>
+  <span class="spacer"></span>
+  <span id="live-note"></span>
+  <button id="zoom-out" title="Zoom out">−</button>
+  <button id="zoom-in" title="Zoom in">+</button>
+  <button id="zoom-reset" title="Reset view">⌂</button>
+  <button id="refresh" title="Refresh ownership">🔄</button>
+</div>
+<div class="map-wrap" id="map-wrap">
 <svg id="world-map" viewBox="0 0 {{ map_width }} {{ map_height }}" role="img" aria-label="NationBot world map"></svg>
 <div id="tooltip"></div>
+<aside id="panel" aria-live="polite"></aside>
 </div>
+<div id="owners-block">
 {% if owners %}
 <h2>Owners</h2>
-<div class="legend">
+<div class="legend" id="legend">
 {% for owner in owners %}
-{% if owner.slug %}<a class="owner" href="/{{ owner.slug }}">{% else %}<div class="owner">{% endif %}
+{% if owner.slug %}<a class="owner" href="/{{ owner.slug }}" data-owner-id="{{ owner.id }}">{% else %}<div class="owner" data-owner-id="{{ owner.id }}">{% endif %}
 {% if owner.flag %}<img class="flag-thumb" src="{{ owner.flag }}" alt="">{% else %}<span class="swatch" style="background:{{ owner.color }}"></span>{% endif %}
 <span>{{ owner.name }}{% if owner.owner_username %} <span class="count">(@{{ owner.owner_username }})</span>{% elif owner.owner_usernames %} <span class="count">({% for u in owner.owner_usernames %}@{{ u }}{% if not loop.last %}, {% endif %}{% endfor %})</span>{% endif %}</span>
 <span class="count">{{ owner.province_count }} province{{ 's' if owner.province_count != 1 }}</span>
@@ -52,6 +86,7 @@ a.owner:hover{border-color:#3d5a80}
 {% endfor %}
 </div>
 {% endif %}
+</div>
 {% if hall_of_fame %}
 <h2>🏆 Seasons Hall of Fame</h2>
 <div class="legend">
@@ -67,52 +102,476 @@ a.owner:hover{border-color:#3d5a80}
 {% endfor %}
 </div>
 {% endif %}
-<p class="muted"><a href="/" style="color:#9ed0ff">← Dashboard</a> · <a href="/map.png" style="color:#9ed0ff">Static map image</a></p>
+<p class="muted"><a href="/" style="color:#9ed0ff">← Dashboard</a> · <a href="/map.png" style="color:#9ed0ff">Static map image</a> · <a href="/map.png?mode=flags" style="color:#9ed0ff">Flag map image</a></p>
 </main>
 <script>
 "use strict";
 const COUNTRIES = {{ countries | tojson }};
-const PROVINCES = {{ provinces | tojson }};
-const OWNERS = {{ owners | tojson }};
+let PROVINCES = {{ provinces | tojson }};
+let OWNERS = {{ owners | tojson }};
 const UNOWNED = {{ unowned_color | tojson }};
-// Case-insensitive province lookup (DB spelling vs map-data spelling).
-const byName = {};
-for (const [name, info] of Object.entries(PROVINCES)) byName[name.toLowerCase()] = info;
-
+const MAP_W = {{ map_width }}, MAP_H = {{ map_height }};
+const NS = "http://www.w3.org/2000/svg";
 const svg = document.getElementById("world-map");
 const tooltip = document.getElementById("tooltip");
-const NS = "http://www.w3.org/2000/svg";
+const panel = document.getElementById("panel");
+let mode = "colors";
+let selectedId = null;
 
+// ---- geometry: parse delta-encoded paths back to points (for
+// principal-axis labels + flag-pattern clusters) ----
+function parsePoints(d) {
+  const m = d.match(/^M(-?[\d.]+),(-?[\d.]+)l(.*)Z$/);
+  if (!m) return [];
+  let x = parseFloat(m[1]), y = parseFloat(m[2]);
+  const pts = [[x, y]];
+  for (const pair of m[3].trim().split(/\s+/)) {
+    const mm = pair.match(/^(-?\d+)(?:,|(?=-))(-?\d+)$/);
+    if (!mm) continue;
+    x += parseInt(mm[1], 10); y += parseInt(mm[2], 10);
+    pts.push([x, y]);
+  }
+  return pts;
+}
+
+// ---- build static country paths once ----
+const defs = document.createElementNS(NS, "defs");
+svg.appendChild(defs);
+const pathsLayer = document.createElementNS(NS, "g");
+svg.appendChild(pathsLayer);
+const labelsLayer = document.createElementNS(NS, "g");
+svg.appendChild(labelsLayer);
+const countryEls = [];  // {name, paths:[el], points:[], bbox}
 for (const country of COUNTRIES) {
-  const info = byName[country.name.toLowerCase()];
+  const entry = {name: country.name, paths: [], points: []};
   for (const d of country.paths) {
     const path = document.createElementNS(NS, "path");
     path.setAttribute("d", d);
-    path.setAttribute("fill", info ? info.color : UNOWNED);
-    if (info && info.rebel) path.setAttribute("fill-opacity", "0.55");
     path.classList.add("country");
-    if (info) path.classList.add("owned");
-    const label = info
-      ? country.name + " — " + info.owner_name
-        + (info.owner_username ? " (@" + info.owner_username + ")" : "")
-        + (info.rebel ? " (rebels)" : "")
-      : country.name + " — unowned";
-    const title = document.createElementNS(NS, "title");
-    title.textContent = label;
-    path.appendChild(title);
-    path.addEventListener("mousemove", (event) => {
-      const wrap = svg.parentElement.getBoundingClientRect();
-      tooltip.textContent = label;
-      tooltip.style.display = "block";
-      tooltip.style.left = (event.clientX - wrap.left + 12) + "px";
-      tooltip.style.top = (event.clientY - wrap.top + 12) + "px";
-    });
-    path.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
-    if (info && info.slug) {
-      path.addEventListener("click", () => { window.location.href = "/" + info.slug; });
+    pathsLayer.appendChild(path);
+    entry.paths.push(path);
+    entry.points.push(...parsePoints(d));
+  }
+  if (entry.points.length) {
+    const xs = entry.points.map(p => p[0]), ys = entry.points.map(p => p[1]);
+    entry.bbox = {x0: Math.min(...xs), y0: Math.min(...ys),
+                  x1: Math.max(...xs), y1: Math.max(...ys)};
+  }
+  countryEls.push(entry);
+}
+
+let provByLower = {};
+function rebuildProvinceIndex() {
+  provByLower = {};
+  for (const [name, info] of Object.entries(PROVINCES))
+    provByLower[name.toLowerCase()] = info;
+}
+function ownerInfoFor(countryName) {
+  return PROVINCES[countryName] ||
+    provByLower[countryName.toLowerCase()];
+}
+function ownerById(id) { return OWNERS.find(o => String(o.id) === String(id)); }
+
+// ---- clusters (one flag / one label per contiguous landmass) ----
+function clustersFor(ownerId) {
+  const mine = countryEls.filter(c => {
+    const info = ownerInfoFor(c.name);
+    return info && String(info.owner_id) === String(ownerId) && !info.rebel && c.bbox;
+  });
+  const gap = 19, clusters = [];
+  for (const c of mine) {
+    let hit = clusters.find(cl =>
+      !(c.bbox.x1 < cl.bbox.x0 - gap || c.bbox.x0 > cl.bbox.x1 + gap ||
+        c.bbox.y1 < cl.bbox.y0 - gap || c.bbox.y0 > cl.bbox.y1 + gap));
+    if (!hit) { hit = {bbox: {...c.bbox}, countries: []}; clusters.push(hit); }
+    hit.countries.push(c);
+    hit.bbox.x0 = Math.min(hit.bbox.x0, c.bbox.x0);
+    hit.bbox.y0 = Math.min(hit.bbox.y0, c.bbox.y0);
+    hit.bbox.x1 = Math.max(hit.bbox.x1, c.bbox.x1);
+    hit.bbox.y1 = Math.max(hit.bbox.y1, c.bbox.y1);
+  }
+  // merge bridged clusters
+  let changed = true;
+  while (changed) {
+    changed = false;
+    outer: for (let i = 0; i < clusters.length; i++)
+      for (let j = i + 1; j < clusters.length; j++) {
+        const a = clusters[i].bbox, b = clusters[j].bbox;
+        if (!(b.x1 < a.x0 - gap || b.x0 > a.x1 + gap ||
+              b.y1 < a.y0 - gap || b.y0 > a.y1 + gap)) {
+          a.x0 = Math.min(a.x0, b.x0); a.y0 = Math.min(a.y0, b.y0);
+          a.x1 = Math.max(a.x1, b.x1); a.y1 = Math.max(a.y1, b.y1);
+          clusters[i].countries.push(...clusters[j].countries);
+          clusters.splice(j, 1); changed = true; break outer;
+        }
+      }
+  }
+  return clusters;
+}
+
+// ---- principal-axis label geometry (mirrors bot/map_render.py) ----
+function labelGeometry(cluster) {
+  const pts = [];
+  for (const c of cluster.countries)
+    for (let i = 0; i < c.points.length; i += 2) pts.push(c.points[i]);
+  if (pts.length < 3) return null;
+  const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
+  const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const p of pts) {
+    sxx += (p[0] - cx) ** 2; syy += (p[1] - cy) ** 2;
+    sxy += (p[0] - cx) * (p[1] - cy);
+  }
+  sxx /= pts.length; syy /= pts.length; sxy /= pts.length;
+  let angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  const variance = a => sxx * Math.cos(a) ** 2 +
+    2 * sxy * Math.cos(a) * Math.sin(a) + syy * Math.sin(a) ** 2;
+  if (variance(angle + Math.PI / 2) > variance(angle)) angle += Math.PI / 2;
+  while (angle > Math.PI / 2) angle -= Math.PI;
+  while (angle < -Math.PI / 2) angle += Math.PI;
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  let aMin = 1e9, aMax = -1e9, cMin = 1e9, cMax = -1e9;
+  for (const p of pts) {
+    const along = (p[0] - cx) * ca + (p[1] - cy) * sa;
+    const across = -(p[0] - cx) * sa + (p[1] - cy) * ca;
+    aMin = Math.min(aMin, along); aMax = Math.max(aMax, along);
+    cMin = Math.min(cMin, across); cMax = Math.max(cMax, across);
+  }
+  const midA = (aMin + aMax) / 2, midC = (cMin + cMax) / 2;
+  return {cx: cx + midA * ca - midC * sa, cy: cy + midA * sa + midC * ca,
+          angle, length: aMax - aMin, width: cMax - cMin};
+}
+
+// ---- render fills / patterns / labels from current OWNERS ----
+let labelEls = [];
+function render() {
+  rebuildProvinceIndex();
+  defs.innerHTML = "";
+  labelsLayer.innerHTML = "";
+  labelEls = [];
+  // base fills
+  for (const c of countryEls) {
+    const info = ownerInfoFor(c.name);
+    for (const path of c.paths) {
+      path.setAttribute("fill", info ? info.color : UNOWNED);
+      path.setAttribute("fill-opacity", info && info.rebel ? "0.55" : "1");
+      path.classList.toggle("owned", !!info);
+      path.classList.toggle("sel",
+        !!info && String(info.owner_id) === String(selectedId));
+      path.dataset.ownerId = info ? info.owner_id : "";
+      path.dataset.country = c.name;
     }
-    svg.appendChild(path);
+  }
+  // flag patterns (one stretched flag per landmass cluster)
+  if (mode === "flags") {
+    OWNERS.forEach((owner, oi) => {
+      if (!owner.flag) return;
+      clustersFor(owner.id).forEach((cluster, ci) => {
+        const w = cluster.bbox.x1 - cluster.bbox.x0;
+        const h = cluster.bbox.y1 - cluster.bbox.y0;
+        if (w < 28 || h < 16) return;  // tiny: solid colour fallback
+        const pid = `flag-${oi}-${ci}`;
+        const pattern = document.createElementNS(NS, "pattern");
+        pattern.setAttribute("id", pid);
+        pattern.setAttribute("patternUnits", "userSpaceOnUse");
+        pattern.setAttribute("x", cluster.bbox.x0);
+        pattern.setAttribute("y", cluster.bbox.y0);
+        pattern.setAttribute("width", w);
+        pattern.setAttribute("height", h);
+        const img = document.createElementNS(NS, "image");
+        img.setAttribute("href", owner.flag);
+        img.setAttribute("width", w);
+        img.setAttribute("height", h);
+        img.setAttribute("preserveAspectRatio", "none");
+        pattern.appendChild(img);
+        defs.appendChild(pattern);
+        for (const c of cluster.countries)
+          for (const path of c.paths)
+            path.setAttribute("fill", "url(" + "#" + pid + ")");
+      });
+    });
+  }
+  // HOI4 curved labels on each nation's largest landmass
+  const sorted = [...OWNERS].sort(
+    (a, b) => b.province_count - a.province_count);
+  sorted.forEach((owner, oi) => {
+    const clusters = clustersFor(owner.id);
+    if (!clusters.length) return;
+    const biggest = clusters.reduce((a, b) =>
+      ((b.bbox.x1 - b.bbox.x0) * (b.bbox.y1 - b.bbox.y0) >
+       (a.bbox.x1 - a.bbox.x0) * (a.bbox.y1 - a.bbox.y0)) ? b : a);
+    const geom = labelGeometry(biggest);
+    if (!geom || geom.length < 42 || geom.width < 10) return;
+    const label = String(owner.name || "").toUpperCase().slice(0, 32);
+    if (!label) return;
+    let size = Math.max(7, Math.min(29, geom.width * 0.52,
+                                    geom.length / Math.max(4.2, label.length * 0.66)));
+    const ca = Math.cos(geom.angle), sa = Math.sin(geom.angle);
+    const half = geom.length * 0.42;
+    const x0 = geom.cx - ca * half, y0 = geom.cy - sa * half;
+    const x1 = geom.cx + ca * half, y1 = geom.cy + sa * half;
+    // gentle HOI4 arc: control point bowed upward across the axis
+    const bend = Math.min(geom.width * 0.16, 10);
+    const mx = geom.cx + sa * bend, my = geom.cy - ca * bend;
+    const pathId = `label-path-${oi}`;
+    const curve = document.createElementNS(NS, "path");
+    curve.setAttribute("id", pathId);
+    curve.setAttribute("d", `M${x0},${y0} Q${mx},${my} ${x1},${y1}`);
+    curve.setAttribute("fill", "none");
+    defs.appendChild(curve);
+    const text = document.createElementNS(NS, "text");
+    text.classList.add("nation-label");
+    text.setAttribute("font-size", size);
+    const tp = document.createElementNS(NS, "textPath");
+    tp.setAttribute("href", `#${pathId}`);
+    tp.setAttribute("startOffset", "50%");
+    tp.setAttribute("text-anchor", "middle");
+    tp.textContent = label;
+    text.appendChild(tp);
+    labelsLayer.appendChild(text);
+    // stretch letter-spacing to fill the land (HOI4 signature)
+    try {
+      const natural = tp.getComputedTextLength();
+      const target = Math.min(geom.length * 0.80, natural * 2.6);
+      if (natural > geom.length * 0.94) {
+        size = Math.max(6, size * geom.length * 0.9 / natural);
+        text.setAttribute("font-size", size);
+      } else if (label.length > 1) {
+        text.style.letterSpacing =
+          Math.max(0, (target - natural) / (label.length - 1)) + "px";
+      }
+    } catch (e) { /* label still shows unstretched */ }
+    labelEls.push({el: text, baseSize: size});
+  });
+  applyZoomToLabels();
+  renderLegend();
+}
+
+function renderLegend() {
+  const legend = document.getElementById("legend");
+  if (!legend) return;
+  legend.innerHTML = "";
+  for (const owner of OWNERS) {
+    const row = document.createElement("div");
+    row.className = "owner";
+    const who = owner.owner_username ? ` (@${owner.owner_username})` :
+      (owner.owner_usernames && owner.owner_usernames.length
+        ? ` (${owner.owner_usernames.map(u => "@" + u).join(", ")})` : "");
+    row.innerHTML = (owner.flag
+        ? `<img class="flag-thumb" src="${owner.flag}" alt="">`
+        : `<span class="swatch" style="background:${owner.color}"></span>`) +
+      `<span></span><span class="count">${owner.province_count} province${owner.province_count === 1 ? "" : "s"}</span>`;
+    row.children[1].textContent = owner.name + who;
+    row.addEventListener("click", () => selectNation(owner.id));
+    legend.appendChild(row);
   }
 }
+
+// ---- nation panel ----
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g,
+    c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+}
+function fmt(n) { return Number(n || 0).toLocaleString("en-US"); }
+function selectNation(ownerId) {
+  selectedId = ownerId;
+  const owner = ownerById(ownerId);
+  render();
+  if (!owner) { panel.style.display = "none"; return; }
+  const st = owner.stats || {};
+  const who = st.is_bot
+    ? `🤖 Bot country${st.bot_tier ? " · " + esc(st.bot_tier) : ""}`
+    : owner.owner_username ? `@${esc(owner.owner_username)}`
+    : (owner.owner_usernames || []).map(u => "@" + esc(u)).join(", ");
+  const wars = (st.wars || []).map(w =>
+    `<div>⚔️ <b>${esc(w.name)}</b> vs ${esc(w.enemy)}` +
+    (w.score != null ? ` (score ${esc(w.score)})` : "") + `</div>`).join("");
+  panel.innerHTML = `
+    <button id="panel-close" aria-label="Close">×</button>
+    ${owner.flag ? `<img class="flag" src="${owner.flag}" alt="">` : ""}
+    <h2>${esc(owner.name)}</h2>
+    <div class="sub">${who}${st.ideology ? " · " + esc(st.ideology) : ""}</div>
+    <div class="grid">
+      <div class="stat"><b>${fmt(owner.province_count)}</b><span>Provinces</span></div>
+      <div class="stat"><b>${fmt(st.population)}</b><span>Population</span></div>
+      <div class="stat"><b>${fmt(st.soldiers)}</b><span>🪖 Army</span></div>
+      <div class="stat"><b>${fmt(st.navy)} / ${fmt(st.airforce)}</b><span>⚓ Navy / ✈️ Air</span></div>
+      <div class="stat"><b>${fmt(st.gold)}</b><span>🪙 Gold</span></div>
+      <div class="stat"><b>${esc(st.tech_level ?? 1)}</b><span>🔬 Tech level</span></div>
+      <div class="stat"><b>${st.happiness == null ? "—" : esc(st.happiness) + "%"}</b><span>😊 Happiness</span></div>
+      <div class="stat"><b>${(st.wars || []).length}</b><span>⚔️ Wars</span></div>
+    </div>
+    <div class="rows">
+      ${wars}
+      ${(st.union_members || []).length ? `<div>🤝 Union: ${st.union_members.map(esc).join(", ")}</div>` : ""}
+      ${(st.alliances || []).length ? `<div>🛡️ Alliances/allies: ${st.alliances.map(esc).join(", ")}</div>` : ""}
+      ${owner.slug ? `<div><a href="/${esc(owner.slug)}">Open nation overview →</a></div>` : ""}
+    </div>`;
+  panel.style.display = "block";
+  document.getElementById("panel-close").addEventListener("click", () => {
+    selectedId = null; panel.style.display = "none"; render();
+  });
+}
+
+// ---- hover highlight + tooltip ----
+svg.addEventListener("mousemove", event => {
+  const path = event.target.closest ? event.target.closest("path.country") : null;
+  for (const c of countryEls)
+    for (const p of c.paths) p.classList.remove("hl");
+  if (!path) { tooltip.style.display = "none"; return; }
+  const info = ownerInfoFor(path.dataset.country);
+  if (info) {
+    for (const c of countryEls) {
+      const ci = ownerInfoFor(c.name);
+      if (ci && String(ci.owner_id) === String(info.owner_id))
+        for (const p of c.paths) p.classList.add("hl");
+    }
+  }
+  const wrap = svg.parentElement.getBoundingClientRect();
+  tooltip.textContent = info
+    ? `${path.dataset.country} — ${info.owner_name}` +
+      (info.owner_username ? ` (@${info.owner_username})` : "") +
+      (info.rebel ? " (rebels)" : "")
+    : `${path.dataset.country} — unowned`;
+  tooltip.style.display = "block";
+  tooltip.style.left = (event.clientX - wrap.left + 12) + "px";
+  tooltip.style.top = (event.clientY - wrap.top + 12) + "px";
+});
+svg.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+
+// ---- zoom / pan (wheel, drag, pinch, buttons) ----
+let view = {x: 0, y: 0, w: MAP_W, h: MAP_H};
+function applyView() {
+  view.w = Math.max(MAP_W / 14, Math.min(MAP_W, view.w));
+  view.h = view.w * MAP_H / MAP_W;
+  view.x = Math.max(-view.w * 0.15, Math.min(MAP_W - view.w * 0.85, view.x));
+  view.y = Math.max(-view.h * 0.15, Math.min(MAP_H - view.h * 0.85, view.y));
+  svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
+  applyZoomToLabels();
+}
+function applyZoomToLabels() {
+  const zoom = MAP_W / view.w;
+  for (const {el, baseSize} of labelEls) {
+    // small names fade in as you zoom (HOI4), big ones counter-scale
+    const minZoom = baseSize >= 16 ? 0.9 : baseSize >= 11 ? 1.25 : 1.9;
+    el.style.opacity = zoom >= minZoom ? "1" : "0";
+    el.setAttribute("font-size",
+      Math.max(5, baseSize / Math.sqrt(Math.max(1, zoom * 0.72))));
+  }
+}
+function zoomAt(clientX, clientY, factor) {
+  const rect = svg.getBoundingClientRect();
+  const px = view.x + (clientX - rect.left) / rect.width * view.w;
+  const py = view.y + (clientY - rect.top) / rect.height * view.h;
+  const newW = Math.max(MAP_W / 14, Math.min(MAP_W, view.w * factor));
+  const scale = newW / view.w;
+  view.x = px - (px - view.x) * scale;
+  view.y = py - (py - view.y) * scale;
+  view.w = newW;
+  applyView();
+}
+svg.addEventListener("wheel", event => {
+  event.preventDefault();
+  zoomAt(event.clientX, event.clientY, event.deltaY > 0 ? 1.18 : 0.85);
+}, {passive: false});
+const pointers = new Map();
+let dragStart = null, pinchDist = 0, moved = 0;
+svg.addEventListener("pointerdown", event => {
+  pointers.set(event.pointerId, {x: event.clientX, y: event.clientY});
+  dragStart = {x: event.clientX, y: event.clientY,
+               vx: view.x, vy: view.y, target: event.target};
+  moved = 0;
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    pinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+  }
+  svg.setPointerCapture(event.pointerId);
+});
+svg.addEventListener("pointermove", event => {
+  if (!pointers.has(event.pointerId)) return;
+  pointers.set(event.pointerId, {x: event.clientX, y: event.clientY});
+  const rect = svg.getBoundingClientRect();
+  if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    const dist = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinchDist > 0 && dist > 0)
+      zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, pinchDist / dist);
+    pinchDist = dist;
+    moved = 99;
+    return;
+  }
+  if (!dragStart) return;
+  const dx = event.clientX - dragStart.x, dy = event.clientY - dragStart.y;
+  moved = Math.max(moved, Math.hypot(dx, dy));
+  if (moved > 4) {
+    svg.classList.add("dragging");
+    view.x = dragStart.vx - dx / rect.width * view.w;
+    view.y = dragStart.vy - dy / rect.height * view.h;
+    applyView();
+  }
+});
+function endPointer(event) {
+  const wasClick = pointers.size === 1 && moved <= 4;
+  pointers.delete(event.pointerId);
+  svg.classList.remove("dragging");
+  if (wasClick && dragStart) {
+    const path = dragStart.target.closest
+      ? dragStart.target.closest("path.country") : null;
+    const info = path ? ownerInfoFor(path.dataset.country) : null;
+    if (info) selectNation(info.owner_id);
+    else { selectedId = null; panel.style.display = "none"; render(); }
+  }
+  if (!pointers.size) dragStart = null;
+}
+svg.addEventListener("pointerup", endPointer);
+svg.addEventListener("pointercancel", endPointer);
+svg.addEventListener("dblclick", event =>
+  zoomAt(event.clientX, event.clientY, 0.55));
+document.getElementById("zoom-in").addEventListener("click", () => {
+  const r = svg.getBoundingClientRect();
+  zoomAt(r.left + r.width / 2, r.top + r.height / 2, 0.7);
+});
+document.getElementById("zoom-out").addEventListener("click", () => {
+  const r = svg.getBoundingClientRect();
+  zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1.45);
+});
+document.getElementById("zoom-reset").addEventListener("click", () => {
+  view = {x: 0, y: 0, w: MAP_W, h: MAP_H}; applyView();
+});
+
+// ---- mode toggle + live refresh ----
+function setMode(next) {
+  mode = next;
+  document.getElementById("mode-colors").classList.toggle("active", mode === "colors");
+  document.getElementById("mode-flags").classList.toggle("active", mode === "flags");
+  render();
+}
+document.getElementById("mode-colors").addEventListener("click", () => setMode("colors"));
+document.getElementById("mode-flags").addEventListener("click", () => setMode("flags"));
+async function refreshLive(manual) {
+  try {
+    const res = await fetch("/api/ownership", {cache: "no-store"});
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    OWNERS = data.owners || [];
+    PROVINCES = data.provinces || {};
+    render();
+    if (selectedId && ownerById(selectedId)) selectNation(selectedId);
+    document.getElementById("live-note").textContent =
+      "● live · updated " + new Date().toLocaleTimeString();
+  } catch (e) {
+    document.getElementById("live-note").textContent =
+      manual ? "refresh failed — showing last data" : "";
+  }
+}
+document.getElementById("refresh").addEventListener("click", () => refreshLive(true));
+setInterval(() => refreshLive(false), 60000);
+
+document.querySelectorAll("#legend .owner[data-owner-id]").forEach(row =>
+  row.addEventListener("click", event => {
+    event.preventDefault(); selectNation(row.dataset.ownerId);
+  }));
+render();
+applyView();
 </script>
 </body></html>

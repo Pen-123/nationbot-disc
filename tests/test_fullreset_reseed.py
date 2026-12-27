@@ -73,6 +73,11 @@ def test_fullreset_wipes_all_and_bots_reseed_historic():
     british = set(civs["British Empire"]["owned_territories"])
     assert any(p.endswith("(Canada)") for p in british)
     assert any(p.endswith("(Australia)") for p in british)
+    # Trucial States / Aden / Oman seed British (priority over
+    # Ottoman Yemen + Nejd/Egypt overlaps).
+    assert {"United Arab Emirates", "Yemen", "Oman"} <= british
+    ottoman = set(civs["Ottoman Empire"]["owned_territories"])
+    assert "Yemen" not in ottoman
     # Player land from before the wipe is not owned by anyone stale.
     territories = db.get_all_territories()
     assert territories["Bavaria (Germany)"]["owner_id"] != "111"

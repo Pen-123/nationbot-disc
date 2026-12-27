@@ -309,7 +309,7 @@ HELP_CATEGORIES = {
         "civilwar": "Your civil war status",
         "territories": "Your owned provinces",
         "states": "Global state ownership",
-        "map": "World map with custom colors/flags (Refresh button)",
+        "map": "World map (.map flags/colors, toggle + interactive-map buttons)",
         "packs": "Countryball collection and progress",
         "openpacks": "Unlock countryballs for completed subregions",
         "activate": "Activate a countryball manager (max 3)",
@@ -1270,9 +1270,14 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
         if not slug:
             slug = user_id[-12:]
 
-        base_url = os.getenv("WEBSITE_URL", "").rstrip("/")
+        # WEBSITE_URL/DASHBOARD_URL env wins; else the live
+        # Cloudflare tunnel URL (fixes .overview on hosts with no
+        # public link, same resolution as the .map button).
+        from bot.tunnel import public_dashboard_url
+        base_url = public_dashboard_url() or ""
         if not base_url:
-            logger.warning("overview used but WEBSITE_URL is not set")
+            logger.warning("overview used but no dashboard URL yet "
+                           "(WEBSITE_URL unset, tunnel not up)")
             await ctx.send("❌ The overview website isn't available right "
                            "now — ask a bot admin to check the hosting.")
             return

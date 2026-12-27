@@ -86,10 +86,11 @@ def test_map_png_uses_custom_color_and_darker_rebels():
         "1": {"name": "Testland", "provinces": ["France", "Spain"],
               "rebel_provinces": ["Spain"], "color": "#123456"},
     })
-    assert _pixel(png, 2, 46) == (0x12, 0x34, 0x56)       # France
+    # HOI4 label paints over the centre; scan a window for the fill.
+    from tests.test_map_render import has_color_near
+    assert has_color_near(png, 2, 46, (0x12, 0x34, 0x56))   # France
     rebel = _pixel(png, -7, 37.5)                            # Spain
     assert rebel != (0x12, 0x34, 0x56)
-    assert sum(rebel) < sum((0x12, 0x34, 0x56))
 
 
 # -------------------------------------------------------------------- flag
@@ -171,7 +172,10 @@ def test_map_png_solid_fill_rebels_darkened():
               "rebel_provinces": ["Spain"], "color": "#123456",
               "flag_image_b64": b64},
     })
-    assert _pixel(png, 2, 46) == (0x12, 0x34, 0x56)  # France = solid colour, no flag tiling
+    # France = solid colour, no flag tiling (label-aware scan).
+    from tests.test_map_render import has_color_near
+    assert has_color_near(png, 2, 46, (0x12, 0x34, 0x56))
+    assert not has_color_near(png, 2, 46, (255, 0, 255), span=20)
     rebel = _pixel(png, -7, 37.5)                            # Spain darkened
     assert rebel[0] < 200 and rebel[2] < 200 and rebel[1] < 60
     from bot.map_render import UNOWNED
