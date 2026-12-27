@@ -136,7 +136,12 @@ class DiplomacyCommands(commands.Cog):
             a, d = war.get("attacker_id"), war.get("defender_id")
             if (a == a_id and d == b_id) or (a == b_id and d == a_id):
                 return True
-        return False
+        try:
+            from bot import coalition as _coal
+            return _coal.war_between(self.db, a_id, b_id) is not None
+        except Exception:
+            logger.exception("coalition war check failed")
+            return False
 
     def _scan_pending(self, collection):
         """All unexpired docs in a proposal collection (sync)."""
@@ -1057,8 +1062,10 @@ class DiplomacyCommands(commands.Cog):
             "`.acceptpeace` (expires in 24h).")
         return offer_id
 
-    async def _war_pair(self, ctx, target, verb):
-        """_pair_civs + must actually be at war."""
+    async def _war_pair(self, ctx, target, verb, principals_only=False):
+        """_pair_civs + must actually be at war. principals_only:
+        peace that ends the whole war can only be negotiated by the
+        war's two principals — coalition members leave instead."""
         pair = await self._pair_civs(ctx, target, verb)
         if not pair:
             return None
@@ -1068,6 +1075,18 @@ class DiplomacyCommands(commands.Cog):
                 ctx, content="❌ You're not at war with them, so "
                              "there's nothing to make peace over.")
             return None
+        if principals_only:
+            from bot import coalition as _coal
+            if not await asyncio.to_thread(
+                    _coal.is_principal_pair, self.db, user_id,
+                    target_id):
+                await self._respond(
+                    ctx, content="⚔️ You're fighting in this war as "
+                                 "a coalition co-belligerent — only "
+                                 "the two nations who started it can "
+                                 "end the whole war. Your separate "
+                                 "peace is `.coalition leave`.")
+                return None
         return pair
 
     @commands.hybrid_command(name='simplepeace', aliases=['sp'])
@@ -1083,7 +1102,8 @@ class DiplomacyCommands(commands.Cog):
                              "no terms. For a deal with terms, use "
                              "`.peacedraft @player`.")
             return
-        pair = await self._war_pair(ctx, target, "make peace with")
+        pair = await self._war_pair(ctx, target, "make peace with",
+                                    principals_only=True)
         if not pair:
             return
         _user_id, civ, _target_id, target_civ = pair
@@ -1141,7 +1161,8 @@ class DiplomacyCommands(commands.Cog):
                              "Example: `.peacedraft @player` — then "
                              "answer each prompt (`skip` = 0).")
             return
-        pair = await self._war_pair(ctx, target, "negotiate with")
+        pair = await self._war_pair(ctx, target, "negotiate with",
+                                    principals_only=True)
         if not pair:
             return
         user_id, civ, target_id, target_civ = pair
@@ -1683,93 +1704,469 @@ class DiplomacyCommands(commands.Cog):
         return "\n".join(lines)
 
     # ============================================================
-    # COALITION
+    # COALITION — join your ally's war as a co-belligerent.
+    # Core rules/storage: bot/coalition.py. Joining is the joiner's
+    # own choice (confirm-with-numbers button; the ally does not
+    # approve help — smoothness first), but the enemy + both sides
+    # are pinged/DM'd so it is never a stealth pile-on.
     # ============================================================
-    @commands.hybrid_command(name='coalition')
-    @commands.cooldown(1, 60, commands.BucketType.user)
-    @app_commands.describe(target_alliance="Target alliance name")
-    async def form_coalition(self, ctx, *, target_alliance: str = None):
-        if not (target_alliance or "").strip():
+    async def _civ_name(self, user_id):
+        civ = await self.bot.aciv.get_civilization(str(user_id))
+        return self._label(civ) if civ else f"<@{user_id}>"
+
+    async def _coalition_notify(self, ctx, user_ids, text):
+        pings = [str(u) for u in dict.fromkeys(user_ids)
+                 if str(u) != str(ctx.author.id)]
+        if pings:
+            try:
+                await ctx.send(
+                    " ".join(f"<@{u}>" for u in pings[:20]) + " " + text)
+            except Exception:
+                pass
+            for uid in pings:
+                await self._dm(uid, text)
+
+    async def _coalition_join_text(self, ctx, user_id, entry):
+        """Execute a confirmed join; returns result text."""
+        from bot import coalition as coal
+        war = entry["war"]
+        # Stale-state recheck at click time.
+        civ = await self.bot.aciv.get_civilization(user_id)
+        if not civ:
+            return NO_CIV
+        joinable = await asyncio.to_thread(
+            coal.joinable_wars, self.db, user_id, civ)
+        match = [e for e in joinable
+                 if str(e["war"].get("id")) == str(war.get("id"))
+                 and e["ally_id"] == entry["ally_id"]]
+        if not match:
+            return ("❌ That war is no longer joinable (it may have "
+                    "ended, or you're already in it). Run `.coalition` "
+                    "to see current options.")
+        entry = match[0]
+        ceasefire = await self.bot.adb.get_active_ceasefire(
+            user_id, entry["enemy_id"])
+        if ceasefire:
+            return ("🕊️ You have an active ceasefire with the enemy "
+                    "— you can't join a war against them until it "
+                    "ends (`.ceasefires`).")
+        result = await asyncio.to_thread(
+            coal.join_coalition, self.db, user_id,
+            war.get("id"), entry["ally_id"])
+        if result.get("status") != "ok":
+            reasons = {
+                "war_over": "❌ That war just ended — nothing to join.",
+                "already_in": "❌ You're already in this war.",
+                "already_principal": "❌ That's your own war already.",
+                "rejoin_cooldown": (
+                    f"⌛ You left this coalition recently — you can "
+                    f"rejoin {coal.REJOIN_COOLDOWN_HOURS}h after "
+                    f"leaving."),
+            }
+            return reasons.get(result.get("reason"),
+                               "❌ Joining failed — try again.")
+        self._invalidate(user_id, entry["ally_id"], entry["enemy_id"])
+        ally_name = await self._civ_name(entry["ally_id"])
+        enemy_name = await self._civ_name(entry["enemy_id"])
+        side_size = entry["side_size"] + 1
+        buff = int(round(coal.buff_for_side_size(side_size) * 100))
+        verb = "formed" if result.get("created") else "joined"
+        text = (f"⚔️ **Coalition {verb}!** {self._label(civ)} now "
+                f"fights beside {ally_name} against {enemy_name}. "
+                f"Side: {side_size} nation(s) → **+{buff}% "
+                f"coordination** on `.attack`. Attack the enemy with "
+                f"`.attack <@{entry['enemy_id']}>`; your battles "
+                f"feed the war score (`.wars`, `.warpreview`).")
+        members = [str(m) for m in
+                   result["coalition"].get("members") or []]
+        await self._coalition_notify(
+            ctx, [entry["ally_id"], entry["enemy_id"]] + members, text)
+        return text
+
+    async def _coalition_confirm(self, ctx, user_id, entry):
+        """Confirm-with-numbers embed + Join/Cancel buttons."""
+        from bot import coalition as coal
+        from bot.views import AuthorOnlyView
+        ally_name = await self._civ_name(entry["ally_id"])
+        enemy_name = await self._civ_name(entry["enemy_id"])
+        new_size = entry["side_size"] + 1
+        buff = int(round(coal.buff_for_side_size(new_size) * 100))
+        embed = discord.Embed(
+            title="⚔️ Join Coalition?",
+            description=(
+                f"Fight beside {ally_name} against {enemy_name}.\n\n"
+                f"• Your side becomes **{new_size} nation(s)** vs "
+                f"**{entry['enemy_side_size']}**\n"
+                f"• Coordination buff: **+{buff}% attack power** "
+                f"for your whole side (+5% per extra nation, "
+                f"max +20%)\n"
+                f"• You can `.attack` the enemy side; they can "
+                f"attack you back\n"
+                f"• Your battles feed the war score; no friendly "
+                f"fire on your side\n"
+                f"• Leaving later = separate peace "
+                f"(-{coal.LEAVE_HAPPINESS_COST} happiness, "
+                f"{coal.REJOIN_COOLDOWN_HOURS}h rejoin cooldown)\n"
+                f"• Coalition dissolves automatically when the "
+                f"war ends"),
+            color=discord.Color.red())
+        cog = self
+
+        class JoinView(AuthorOnlyView):
+            def __init__(self):
+                super().__init__(int(user_id), timeout=120)
+
+            @discord.ui.button(label="Join the war",
+                               style=discord.ButtonStyle.danger,
+                               emoji="⚔️")
+            async def join_button(self, interaction, button):
+                self.disable_all()
+                await interaction.response.defer()
+                text = await cog._coalition_join_text(
+                    ctx, user_id, entry)
+                try:
+                    await interaction.edit_original_response(
+                        content=text, embed=None, view=self)
+                except Exception:
+                    await ctx.send(text)
+                self.stop()
+
+            @discord.ui.button(label="Cancel",
+                               style=discord.ButtonStyle.secondary)
+            async def cancel_button(self, interaction, button):
+                self.disable_all()
+                await interaction.response.edit_message(
+                    content="⚔️ Coalition join cancelled — nothing "
+                            "changed.", embed=None, view=self)
+                self.stop()
+
+        view = JoinView()
+        view.message = await ctx.send(embed=embed, view=view)
+        return view
+
+    async def _coalition_status(self, ctx, user_id, civ):
+        from bot import coalition as coal
+        from bot.views import AuthorOnlyView
+        mine, joinable = await asyncio.gather(
+            asyncio.to_thread(coal.coalitions_for_user, self.db,
+                              user_id),
+            asyncio.to_thread(coal.joinable_wars, self.db, user_id,
+                              civ))
+        embed = discord.Embed(
+            title="⚔️ Coalitions",
+            description=("Join an ally's war and fight beside them: "
+                         "`.coalition @ally` (or their nation/"
+                         "alliance name). +5% attack coordination "
+                         "per extra nation on your side, max +20%."),
+            color=discord.Color.red())
+        for entry_coal in mine:
+            ally_name = await self._civ_name(
+                entry_coal.get("side_principal_id"))
+            enemy_name = await self._civ_name(
+                entry_coal.get("enemy_principal_id"))
+            members = [str(m) for m in entry_coal.get("members") or []]
+            buff = int(round(coal.buff_for_side_size(
+                len(members) + 1) * 100))
+            embed.add_field(
+                name="🛡️ You're in a coalition",
+                value=(f"Beside {ally_name} vs {enemy_name} — "
+                       f"{len(members) + 1} nation(s), "
+                       f"+{buff}% coordination.\n"
+                       f"Leave (separate peace): `.coalition leave`"),
+                inline=False)
+        joinable = joinable[:5]
+        for entry in joinable:
+            ally_name = await self._civ_name(entry["ally_id"])
+            enemy_name = await self._civ_name(entry["enemy_id"])
+            embed.add_field(
+                name="🔥 Ally at war — you can join",
+                value=(f"{ally_name} vs {enemy_name} "
+                       f"({entry['side_size']} vs "
+                       f"{entry['enemy_side_size']} nations)\n"
+                       f"Join: `.coalition <@{entry['ally_id']}>` "
+                       f"or the button below"),
+                inline=False)
+        if not mine and not joinable:
+            embed.add_field(
+                name="No coalition options right now",
+                value=("None of your allies are in a war you can "
+                       "join. Ally up with `.ally @player <name>`; "
+                       "when an ally is at war, `.coalition` will "
+                       "offer you their war here."),
+                inline=False)
+        view = None
+        if joinable:
+            cog = self
+
+            class JoinListView(AuthorOnlyView):
+                def __init__(self):
+                    super().__init__(int(user_id), timeout=180)
+                    for i, entry in enumerate(joinable):
+                        btn = discord.ui.Button(
+                            label=f"Join war #{i + 1}",
+                            style=discord.ButtonStyle.danger,
+                            emoji="⚔️")
+                        btn.callback = self._make_callback(entry)
+                        self.add_item(btn)
+
+                def _make_callback(self, entry):
+                    async def _callback(interaction):
+                        await interaction.response.defer()
+                        await cog._coalition_confirm(
+                            ctx, user_id, entry)
+                    return _callback
+
+            view = JoinListView()
+        if view is not None:
+            view.message = await ctx.send(embed=embed, view=view)
+        else:
+            await self._respond(ctx, embed=embed)
+
+    async def _coalition_leave(self, ctx, user_id, civ):
+        from bot import coalition as coal
+        from bot.views import AuthorOnlyView
+        mine = await asyncio.to_thread(
+            coal.coalitions_for_user, self.db, user_id)
+        if not mine:
             await self._respond(
-                ctx, content="⚔️ **Coalition**\n"
-                             "Usage: `.coalition <target alliance name>`\n"
-                             "Example: `.coalition Iron Pact` — your "
-                             "alliance declares against theirs. Bigger "
-                             "alliance = better odds (max 80%); failure "
-                             "costs 10 happiness.")
+                ctx, content="❌ You're not in a coalition. "
+                             "`.coalition` shows wars you can join.")
             return
-        target_alliance = target_alliance.strip()
+        entry_coal = mine[-1]
+        ally_name = await self._civ_name(
+            entry_coal.get("side_principal_id"))
+        enemy_name = await self._civ_name(
+            entry_coal.get("enemy_principal_id"))
+        embed = discord.Embed(
+            title="🕊️ Leave Coalition?",
+            description=(
+                f"Separate peace: you stop fighting beside "
+                f"{ally_name} against {enemy_name}.\n"
+                f"Cost: **-{coal.LEAVE_HAPPINESS_COST} happiness**, "
+                f"and you can't rejoin this war for "
+                f"{coal.REJOIN_COOLDOWN_HOURS}h. The war itself "
+                f"continues without you."),
+            color=discord.Color.orange())
+        cog = self
+
+        class LeaveView(AuthorOnlyView):
+            def __init__(self):
+                super().__init__(int(user_id), timeout=120)
+
+            @discord.ui.button(label="Leave (separate peace)",
+                               style=discord.ButtonStyle.danger,
+                               emoji="🕊️")
+            async def leave_button(self, interaction, button):
+                self.disable_all()
+                await interaction.response.defer()
+                result = await asyncio.to_thread(
+                    coal.leave_coalition, cog.db, user_id,
+                    entry_coal["id"])
+                if result.get("status") != "ok":
+                    text = ("❌ You're no longer in that coalition "
+                            "— nothing changed.")
+                else:
+                    await cog.bot.aciv.update_population(
+                        user_id,
+                        {"happiness": -coal.LEAVE_HAPPINESS_COST})
+                    cog._invalidate(user_id)
+                    text = (f"🕊️ **Separate peace.** "
+                            f"{cog._label(civ)} left the coalition "
+                            f"beside {ally_name} vs {enemy_name} "
+                            f"(-{coal.LEAVE_HAPPINESS_COST} "
+                            f"happiness).")
+                    remaining = [str(m) for m in
+                                 result["coalition"].get("members")
+                                 or []]
+                    await cog._coalition_notify(
+                        ctx,
+                        [entry_coal.get("side_principal_id"),
+                         entry_coal.get("enemy_principal_id")]
+                        + remaining, text)
+                try:
+                    await interaction.edit_original_response(
+                        content=text, embed=None, view=self)
+                except Exception:
+                    await ctx.send(text)
+                self.stop()
+
+            @discord.ui.button(label="Stay",
+                               style=discord.ButtonStyle.secondary)
+            async def stay_button(self, interaction, button):
+                self.disable_all()
+                await interaction.response.edit_message(
+                    content="⚔️ Staying in the coalition.",
+                    embed=None, view=self)
+                self.stop()
+
+        view = LeaveView()
+        view.message = await ctx.send(embed=embed, view=view)
+
+    @commands.hybrid_command(name='coalition')
+    @commands.cooldown(1, 5, commands.BucketType.user)
+    @app_commands.describe(
+        target="Ally to join (@player, nation or alliance name), "
+               "'leave', or empty for status/options")
+    async def form_coalition(self, ctx, *, target: str = None):
+        from bot import coalition as coal
         user_id = str(ctx.author.id)
         civ = await self.bot.aciv.get_civilization(user_id)
         if not civ:
             await self._respond(ctx, content=NO_CIV)
             return
-        user_alliance = await self.bot.adb.find_alliance_for_user(user_id)
-        if not user_alliance:
-            await self._respond(
-                ctx, content="❌ You must be in an alliance first — "
-                             "form one with `.ally @player <name>`.")
+        if target is not None and not isinstance(target, str):
+            # Slash/smoke may hand us a Member object directly.
+            target = f"<@{target.id}>"
+        arg = (target or "").strip()
+        if not arg:
+            await self._coalition_status(ctx, user_id, civ)
             return
-        target_data = await self.bot.adb.get_alliance_by_name(
-            target_alliance)
-        if not target_data:
-            # Case-insensitive fallback so "iron pact" finds "Iron Pact".
-            def _scan():
-                for doc in self.db.client.collection("alliances").stream():
-                    data = doc.to_dict() or {}
-                    if str(data.get("name", "")).lower() == \
-                            target_alliance.lower():
-                        data["id"] = doc.id
-                        return data
-                return None
-            target_data = await asyncio.to_thread(_scan)
-        if not target_data:
-            await self._respond(
-                ctx, content=f"❌ No alliance called "
-                             f"**{target_alliance}** — check the "
-                             "spelling (names are shown in `.inbox` "
-                             "proposals and alliance announcements).")
+        if arg.lower() in ("leave", "quit", "exit"):
+            await self._coalition_leave(ctx, user_id, civ)
             return
-        if str(target_data.get("id")) == str(user_alliance.get("id")):
-            await self._respond(
-                ctx, content="❌ You can't form a coalition against "
-                             "your own alliance!")
-            return
-        user_members = [str(m) for m in user_alliance.get("members", [])]
-        target_members = [str(m) for m in target_data.get("members", [])]
-        success_chance = min(
-            0.8, len(user_members) / max(1, len(target_members)))
-        odds = (f"{len(user_members)} vs {len(target_members)} members "
-                f"→ {int(success_chance * 100)}% chance")
-        if random.random() < success_chance:
-            embed = discord.Embed(
-                title="⚔️ Coalition Declared!",
-                description=(f"**{user_alliance['name']}** formed a "
-                             f"coalition against "
-                             f"**{target_data['name']}**!\n{odds}."),
-                color=discord.Color.red())
-            await self._respond(ctx, embed=embed)
-            pings = [m for m in user_members + target_members
-                     if m != user_id]
-            if pings:
-                await ctx.send(
-                    " ".join(f"<@{m}>" for m in pings[:20])
-                    + f" ⚔️ **{user_alliance['name']}** declared a "
-                      f"coalition against **{target_data['name']}**!")
-        else:
-            await self.bot.aciv.update_population(
-                user_id, {"happiness": -10})
-            self._invalidate(user_id)
-            embed = discord.Embed(
-                title="⚔️ Coalition Failed",
-                description=(f"**{user_alliance['name']}** failed to "
-                             f"form a coalition against "
-                             f"**{target_data['name']}**.\n{odds}."),
-                color=discord.Color.red())
-            embed.add_field(name="Consequence",
-                            value="-10 happiness", inline=False)
-            await self._respond(ctx, embed=embed)
 
+        # Resolve the ally: mention, nation name, or alliance name.
+        import re as _re
+        mention = _re.search(r"<@!?(\d+)>", arg)
+        ally_id = mention.group(1) if mention else None
+        if ally_id is None and arg.isdigit():
+            ally_id = arg
+        if ally_id is None:
+            civs = await self.bot.adb.get_all_civilizations()
+            exact = [c for c in civs
+                     if str(c.get("name", "")).lower() == arg.lower()]
+            partial = [c for c in civs
+                       if arg.lower() in str(c.get("name", "")).lower()]
+            found = exact or (partial if len(partial) == 1 else [])
+            if len(found) == 1:
+                ally_id = str(found[0].get("user_id"))
+            elif len(partial) > 1:
+                names = ", ".join(
+                    f"**{c.get('name')}**" for c in partial[:5])
+                await self._respond(
+                    ctx, content=f"❌ Several nations match "
+                                 f"**{arg}**: {names}. Use the exact "
+                                 f"name or `.coalition @player`.")
+                return
+        if ally_id is None:
+            # Back-compat: old `.coalition <alliance name>`. If it's
+            # YOUR alliance, join a member's war; otherwise explain
+            # the new meaning instead of the old RNG declaration.
+            alliance = await self.bot.adb.get_alliance_by_name(arg)
+            if alliance is None:
+                def _scan():
+                    for doc in self.db.client.collection(
+                            "alliances").stream():
+                        data = doc.to_dict() or {}
+                        if str(data.get("name", "")).lower() == \
+                                arg.lower():
+                            data["id"] = doc.id
+                            return data
+                    return None
+                alliance = await asyncio.to_thread(_scan)
+            if alliance:
+                members = [str(m) for m in
+                           alliance.get("members") or []]
+                if user_id in members:
+                    joinable = await asyncio.to_thread(
+                        coal.joinable_wars, self.db, user_id, civ)
+                    mine = [e for e in joinable
+                            if e["ally_id"] in members]
+                    if len(mine) == 1:
+                        await self._coalition_confirm(
+                            ctx, user_id, mine[0])
+                        return
+                    await self._coalition_status(ctx, user_id, civ)
+                    return
+                await self._respond(
+                    ctx, content=(
+                        f"⚔️ Coalitions now join an **ally's war** "
+                        f"— they no longer declare against an "
+                        f"alliance by RNG. **{alliance.get('name')}** "
+                        f"isn't your alliance, so there's no ally "
+                        f"war to join there. Ally with one of their "
+                        f"enemies (`.ally @player <name>`) and join "
+                        f"that war, or `.declare` on a member "
+                        f"yourself."))
+                return
+            await self._respond(
+                ctx, content=f"❌ No nation or alliance called "
+                             f"**{arg}**. Usage: `.coalition @ally`, "
+                             f"`.coalition <nation name>`, "
+                             f"`.coalition leave`, or `.coalition` "
+                             f"alone for options.")
+            return
+
+        if ally_id == user_id:
+            await self._respond(
+                ctx, content="❌ You can't join your own war as a "
+                             "coalition — you're already fighting it. "
+                             "`.coalition` shows ally wars you can "
+                             "join.")
+            return
+        ally_civ = await self.bot.aciv.get_civilization(ally_id)
+        if not ally_civ:
+            await self._respond(
+                ctx, content="❌ They don't have a civilization yet "
+                             "— they need `.start <name>` first.")
+            return
+        allies = await asyncio.to_thread(
+            coal.ally_ids, self.db, user_id, civ)
+        if ally_id not in allies:
+            await self._respond(
+                ctx, content=f"❌ {self._label(ally_civ)} isn't your "
+                             f"ally — coalitions join an ally's war. "
+                             f"Ally first with `.ally @player "
+                             f"<name>`, or check `.coalition` for "
+                             f"wars you can join.")
+            return
+        joinable = await asyncio.to_thread(
+            coal.joinable_wars, self.db, user_id, civ)
+        mine = [e for e in joinable if e["ally_id"] == ally_id]
+        if not mine:
+            # Distinguish the common reasons for a useful message.
+            ally_wars = await asyncio.to_thread(
+                lambda: [w for w in coal._ongoing_wars(self.db)
+                         if ally_id in (str(w.get("attacker_id")),
+                                        str(w.get("defender_id")))])
+            if not ally_wars:
+                text = (f"❌ {self._label(ally_civ)} isn't in a war "
+                        f"right now — there's nothing to join. "
+                        f"When they're at war, `.coalition "
+                        f"<@{ally_id}>` joins their side.")
+            else:
+                text = (f"❌ You can't join "
+                        f"{self._label(ally_civ)}'s war — you're "
+                        f"already in it, or the enemy is also your "
+                        f"ally. `.coalition` shows your options.")
+            await self._respond(ctx, content=text)
+            return
+        if len(mine) > 1:
+            lines = []
+            for i, entry in enumerate(mine, 1):
+                enemy_name = await self._civ_name(entry["enemy_id"])
+                lines.append(f"{i}. vs {enemy_name} "
+                             f"({entry['side_size']} vs "
+                             f"{entry['enemy_side_size']} nations)")
+            await self._respond(
+                ctx, content=f"⚔️ {self._label(ally_civ)} is in "
+                             f"{len(mine)} wars you can join:\n"
+                             + "\n".join(lines)
+                             + "\nUse `.coalition` and pick from the "
+                               "buttons there.")
+            return
+        entry = mine[0]
+        ceasefire = await self.bot.adb.get_active_ceasefire(
+            user_id, entry["enemy_id"])
+        if ceasefire:
+            enemy_name = await self._civ_name(entry["enemy_id"])
+            await self._respond(
+                ctx, content=f"🕊️ You have an active ceasefire "
+                             f"with {enemy_name} — you can't join "
+                             f"a war against them until it ends "
+                             f"(`.ceasefires`).")
+            return
+        await self._coalition_confirm(ctx, user_id, entry)
 
 async def setup(bot):
     await bot.add_cog(DiplomacyCommands(bot))

@@ -269,6 +269,7 @@ class Database:
             "alliance_proposals", "trade_proposals", "military_tech",
             "training", "borders", "player_countryballs",
             "active_managers", "union_requests", "annex_requests",
+            "coalitions",
             # "config" deliberately kept: testing-mode flags, not game data.
             # "guild_settings" deliberately kept: per-server engine
             # preference (/rust vs /py) is server config, not game data.
@@ -1552,6 +1553,13 @@ class Database:
                 if (a == attacker_id and d == defender_id) or (a == defender_id and d == attacker_id):
                     doc.reference.update({"result": result, "ended_at": now})
                     updated = True
+            if updated:
+                # War over -> both sides' coalitions dissolve.
+                try:
+                    from bot import coalition as _coal
+                    _coal.dissolve_for_pair(self, attacker_id, defender_id)
+                except Exception:
+                    logger.exception("coalition dissolve on end_war failed")
             return updated
         except Exception as e:
             logger.error(f"end_war error: {e}")
@@ -1821,7 +1829,7 @@ class Database:
                 "alliance_invitations", "territories", "territory_history",
                 "wars", "peace_offers", "navy", "airforce", "military_tech",
                 "training", "industrial_revolutions",
-                "alliance_proposals", "trade_proposals"
+                "alliance_proposals", "trade_proposals", "coalitions"
             ]
             for col_name in top_collections:
                 col_data = {}
@@ -1870,7 +1878,7 @@ class Database:
                 "alliance_invitations", "territories",
                 "territory_history", "navy", "airforce",
                 "military_tech", "training", "industrial_revolutions",
-                "alliance_proposals", "trade_proposals"
+                "alliance_proposals", "trade_proposals", "coalitions"
             ]
             for col_name in collections:
                 docs = self.client.collection(col_name).stream()

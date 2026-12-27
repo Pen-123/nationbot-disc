@@ -112,6 +112,7 @@ def parse_war_score(war):
         "territories_taken": {str(k): _int(v) for k, v in
                               (raw.get("territories_taken") or {}).items()},
         "last_battle": raw.get("last_battle") or None,
+        "battles_log": list(raw.get("battles_log") or []),
         "estimated": False,
     }
 
@@ -142,13 +143,31 @@ def ongoing_wars_for(db, user_id):
 
 
 def _ongoing_war_ids(db, a_id, b_id):
+    """Ongoing wars where a/b are opposite sides — principals OR
+    coalition co-belligerents (bot/coalition.py), so a coalition
+    member's battle feeds the war they joined."""
     ids = []
+    wars = []
     for doc in db.client.collection("wars").where(
             "result", "==", "ongoing").stream():
         data = doc.to_dict() or {}
+        data["id"] = doc.id
+        wars.append(data)
         pair = {str(data.get("attacker_id")), str(data.get("defender_id"))}
         if pair == {str(a_id), str(b_id)}:
             ids.append(doc.id)
+    if ids:
+        return ids
+    try:
+        from bot import coalition as _coal
+        coalitions = _coal.active_coalitions(db)
+        for war in wars:
+            side_a = _coal.side_principal(war, coalitions, a_id)
+            side_b = _coal.side_principal(war, coalitions, b_id)
+            if side_a and side_b and side_a != side_b:
+                ids.append(war["id"])
+    except Exception:
+        logger.exception("coalition war lookup failed")
     return ids
 
 
@@ -284,12 +303,15 @@ def record_battle(db, attacker_id, defender_id, winner_id=None,
         winner = str(winner_id)
         if territories_taken and winner in (attacker_id, defender_id):
             taken[winner] = taken.get(winner, 0) + _int(territories_taken)
+        battles_log = (list(score.get("battles_log") or [])
+                       + [last_battle])[-20:]
         txn.update(ref, {"war_score": {
             "points": points,
             "battles": _int(score.get("battles")) + 1,
             "losses_inflicted": inflicted,
             "territories_taken": taken,
             "last_battle": last_battle,
+            "battles_log": battles_log,
             "updated_at": _now_iso(),
         }})
         return {"war_id": war_id, "points": points,
@@ -379,6 +401,15 @@ def create_peace_offer(db, offerer_id, receiver_id, kind="white",
     war_ids = _ongoing_war_ids(db, offerer_id, receiver_id)
     if not war_ids:
         return {"status": "error", "reason": "no_war"}
+    try:
+        from bot import coalition as _coal
+        if not _coal.is_principal_pair(db, offerer_id, receiver_id):
+            # Coalition co-belligerent: only the war's principals can
+            # end the whole war; members make a separate peace by
+            # leaving the coalition.
+            return {"status": "error", "reason": "coalition_member"}
+    except Exception:
+        logger.exception("coalition principal check failed")
     for offer in pending_offers_for(db, offerer_id):
         if (str(offer.get("offerer_id")) == offerer_id
                 and str(offer.get("receiver_id")) == receiver_id):
@@ -552,6 +583,21 @@ def _decide_peace_offer(db, offer_id, receiver_id, accept):
         return {"status": "error", "reason": "failed"}
     if result.get("status") == "accepted":
         db.invalidate_bulk_cache("civilizations")
+        # Peace dissolves both sides' coalitions for this war.
+        try:
+            from bot import coalition as _coal
+            dissolved = []
+            for war_id in war_ids:
+                dissolved.extend(_coal.dissolve_for_war(db, war_id))
+            if dissolved:
+                result["coalitions_dissolved"] = [
+                    {"id": c["id"],
+                     "members": [str(m) for m in c.get("members") or []],
+                     "side_principal_id": str(
+                         c.get("side_principal_id"))}
+                    for c in dissolved]
+        except Exception:
+            logger.exception("coalition dissolve on peace failed")
     return result
 
 

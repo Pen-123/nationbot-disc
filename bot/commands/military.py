@@ -131,13 +131,21 @@ class MilitaryCommands(commands.Cog):
             return False
 
     def _check_war(self, attacker_id: str, defender_id: str) -> bool:
+        """At war = opposite sides of an ongoing war, counting
+        coalition co-belligerents (bot/coalition.py)."""
         wars = self.db.get_wars(status="ongoing", resolve_names=False)
         for war in wars:
             a = war.get("attacker_id")
             d = war.get("defender_id")
             if (a == attacker_id and d == defender_id) or (a == defender_id and d == attacker_id):
                 return True
-        return False
+        try:
+            from bot import coalition as _coal
+            return _coal.war_between(self.db, attacker_id,
+                                     defender_id) is not None
+        except Exception:
+            logger.exception("coalition war check failed")
+            return False
 
     def _do_attackers_border_defender(self, attacker_id: str, defender_id: str) -> bool:
         territory_cog = self.bot.get_cog("TerritoryCog")
@@ -307,6 +315,29 @@ class MilitaryCommands(commands.Cog):
                 f"🤝 **{target_civ.get('name', 'They')}** is in your union "
                 f"— you can't {verb} your own union partner. "
                 f"`.leave` the union first if you really mean it.")
+            return False
+        # No friendly fire: coalition co-belligerents and alliance
+        # allies are off-limits (break the alliance / leave the
+        # coalition first if you really mean it).
+        try:
+            from bot import coalition as _coal
+            same_side, allied = await asyncio.to_thread(
+                lambda: (_coal.same_side(self.db, user_id, target_id),
+                         _coal.are_allies(self.db, user_id, target_id,
+                                          civ)))
+        except Exception:
+            same_side, allied = False, False
+        if same_side:
+            await ctx.send(
+                f"🤝 **{target_civ.get('name', 'They')}** fights on "
+                f"your side of this war (coalition) — no friendly "
+                f"fire. `.coalition leave` first if you really mean it.")
+            return False
+        if allied:
+            await ctx.send(
+                f"🤝 **{target_civ.get('name', 'They')}** is your "
+                f"ally — you can't {verb} an ally. `.break` the "
+                f"alliance first if you really mean it.")
             return False
         try:
             ceasefire = await self.bot.adb.get_active_ceasefire(
@@ -647,6 +678,21 @@ class MilitaryCommands(commands.Cog):
                 attacker_roll *= 1.5
                 await ctx.send("🍀 **LUCKY CHARM CRIT!** Your attack "
                                "critically succeeds (+50% attack roll).")
+
+            # Coalition coordination buff: +5% per participant on your
+            # side beyond the principal, capped +20% (bot/coalition.py).
+            try:
+                from bot import coalition as _coal
+                _buff, _coal_doc = await asyncio.to_thread(
+                    _coal.coordination_buff, self.db, user_id, target_id)
+            except Exception:
+                _buff, _coal_doc = 0.0, None
+            if _buff > 0:
+                attacker_roll *= (1 + _buff)
+                await ctx.send(
+                    f"⚔️ **COALITION COORDINATION!** "
+                    f"+{int(round(_buff * 100))}% attack power — your "
+                    f"allies fight beside you in this war.")
 
             final_attacker = attacker_strength * attacker_roll
             final_defender = defender_strength * defender_roll
@@ -1268,6 +1314,15 @@ class MilitaryCommands(commands.Cog):
             if not (await asyncio.to_thread(self._check_war, user_id, target_id)):
                 await ctx.send(f"❌ You're not at war with **{target_civ['name']}** — "
                                f"there's no war to end. (`.wars` lists your wars.)")
+                return
+            from bot import coalition as _coal
+            if not await asyncio.to_thread(
+                    _coal.is_principal_pair, self.db, user_id, target_id):
+                await ctx.send(
+                    "⚔️ You're in this war as a coalition "
+                    "co-belligerent — only the two nations who "
+                    "started it can end the whole war. Your "
+                    "separate peace is `.coalition leave`.")
                 return
             offers = (await self.bot.adb.get_peace_offers(user_id))
             for offer in offers:

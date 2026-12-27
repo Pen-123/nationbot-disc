@@ -618,7 +618,23 @@ def _ownership_payload():
             if alias:
                 provinces.setdefault(alias.title(), provinces[province])
     owners.sort(key=lambda o: (-o["province_count"], o["name"].casefold()))
+    coalitions = []
+    try:
+        from bot import coalition as _coal
+        if db is not None:
+            for coal in _coal.active_coalitions(db):
+                coalitions.append({
+                    "war_id": coal.get("war_id"),
+                    "side_principal_id": coal.get("side_principal_id"),
+                    "enemy_principal_id": coal.get(
+                        "enemy_principal_id"),
+                    "members": [str(m) for m in
+                                coal.get("members") or []],
+                })
+    except Exception:
+        coalitions = []
     return {"owners": owners, "provinces": provinces,
+            "coalitions": coalitions,
             "unowned_color": "#%02x%02x%02x" % UNOWNED,
             "database_available": db is not None}
 

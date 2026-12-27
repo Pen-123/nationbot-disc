@@ -37,6 +37,9 @@ MAX_WARS_SHOWN = 5
 ERROR_TEXT = {
     "self": "❌ You can't make peace with yourself.",
     "no_war": "❌ You're no longer at war with them.",
+    "coalition_member": "⚔️ You're a coalition co-belligerent — only "
+                        "the war's principals can end the whole war. "
+                        "Your separate peace is `.coalition leave`.",
     "duplicate": "❌ You already have a pending peace offer to them.",
     "amount_out_of_bounds": "❌ Amount out of bounds.",
     "amount_too_large": "❌ That's more than they can be asked to pay.",
@@ -147,6 +150,8 @@ class WarDepthCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.db = bot.db
+        self._warpreview_cache = {}
+        self._warpreview_cooldowns = {}
 
     # ------------------------------------------------------------- utils
     async def _respond(self, ctx, content=None, embed=None, view=None,
@@ -168,17 +173,32 @@ class WarDepthCog(commands.Cog):
         return await ctx.send(**kwargs)
 
     def _war_rows(self, user_id):
-        """Sync: active wars + names + score + suggested amounts."""
+        """Sync: active wars + names + score + suggested amounts.
+        Includes wars the user joined as a coalition co-belligerent;
+        score is summed per side."""
+        from bot import coalition as coal
+        user_id = str(user_id)
+        coalitions = coal.active_coalitions(self.db)
+        my_wars = []
+        for war in coal._ongoing_wars(self.db):
+            if coal.side_principal(war, coalitions, user_id):
+                my_wars.append(war)
         rows = []
-        for war in war_score.ongoing_wars_for(self.db, user_id)[:MAX_WARS_SHOWN]:
-            opponent_id = _opponent(war, user_id)
+        for war in my_wars[:MAX_WARS_SHOWN]:
+            my_principal = coal.side_principal(war, coalitions, user_id)
+            opponent_id = (str(war.get("defender_id"))
+                           if my_principal == str(war.get("attacker_id"))
+                           else str(war.get("attacker_id")))
+            sides = coal.war_sides(war, coalitions)
             opponent_civ = self.db.get_civilization(opponent_id) or {}
             my_civ = self.db.get_civilization(user_id) or {}
             score = war_score.war_score_for(self.db, war)
             points = (score or {}).get("points") or {}
-            my_points = points.get(str(user_id), 0)
-            opp_points = points.get(opponent_id, 0)
-            lead = war_score.score_lead(score, user_id, opponent_id)
+            my_points = sum(points.get(uid, 0)
+                            for uid in sides.get(my_principal, []))
+            opp_points = sum(points.get(uid, 0)
+                             for uid in sides.get(opponent_id, []))
+            lead = my_points - opp_points
             opp_gold = (opponent_civ.get("resources") or {}).get("gold", 0)
             my_gold = (my_civ.get("resources") or {}).get("gold", 0)
             tribute = war_score.suggested_tribute(lead, opp_gold)
@@ -195,6 +215,14 @@ class WarDepthCog(commands.Cog):
                 "lead": lead,
                 "suggested_tribute": tribute,
                 "suggested_goodwill": goodwill,
+                "is_principal": user_id in (
+                    str(war.get("attacker_id")),
+                    str(war.get("defender_id"))),
+                "my_side_size": len(sides.get(my_principal, [])),
+                "opp_side_size": len(sides.get(opponent_id, [])),
+                "coalition_members": [
+                    uid for uid in sides.get(my_principal, [])
+                    if uid != my_principal],
             })
         return rows
 
@@ -254,13 +282,23 @@ class WarDepthCog(commands.Cog):
             vs_name = row["opponent_name"] + (
                 f" (@{row['opponent_username']})"
                 if row.get("opponent_username") else "")
+            coalition_line = ""
+            if row.get("my_side_size", 1) > 1 or \
+                    row.get("opp_side_size", 1) > 1:
+                coalition_line = (
+                    f"\n⚔️ Coalition war: {row['my_side_size']} vs "
+                    f"{row['opp_side_size']} nations"
+                    + ("" if row.get("is_principal") else
+                       " — you joined as co-belligerent; separate "
+                       "peace is `.coalition leave`"))
             embed.add_field(
                 name=f"vs {vs_name}",
-                value=(f"{score_line} — {verdict}\n"
+                value=(f"{score_line} — {verdict}{coalition_line}\n"
                        f"Suggested tribute: "
                        f"**{row['suggested_tribute']:,} gold** · "
                        f"goodwill offer: "
-                       f"**{row['suggested_goodwill']:,} gold**"),
+                       f"**{row['suggested_goodwill']:,} gold** · "
+                       f"watch: `.warpreview {row['war'].get('id')}`"),
                 inline=False)
         if incoming:
             offer = incoming[-1]
@@ -407,6 +445,185 @@ class WarDepthCog(commands.Cog):
         await interaction.response.edit_message(content=text, view=view)
         view.stop()
 
+    # ----------------------------------------------------- .warpreview
+    WARPREVIEW_COOLDOWN_SECONDS = 30
+
+    def _war_label(self, war):
+        def name(uid):
+            civ = self.db.get_civilization(str(uid)) or {}
+            return civ.get("name") or "Unknown"
+        status = "🔥" if war.get("result") == "ongoing" else "🏁"
+        return (f"{status} {name(war.get('attacker_id'))} vs "
+                f"{name(war.get('defender_id'))}")
+
+    def _resolve_war(self, query):
+        """Sync: war doc by id, nation name, or participant mention/id.
+        Returns (war, error_text)."""
+        import re as _re
+        from bot import war_preview
+        wars = war_preview.list_wars(self.db, limit=100)
+        if not wars:
+            return None, None
+        query = (query or "").strip()
+        for war in wars:
+            if str(war.get("id")) == query:
+                return war, None
+        mention = _re.search(r"<@!?(\d+)>", query)
+        uid = mention.group(1) if mention else (
+            query if query.isdigit() else None)
+        if uid:
+            from bot import coalition as coal
+            coalitions = coal.active_coalitions(self.db)
+            for war in wars:
+                if coal.side_principal(war, coalitions, uid):
+                    return war, None
+            return None, (f"❌ <@{uid}> isn't in any war I can find. "
+                          f"`.warpreview` lists all wars.")
+        # Nation name (exact, then unique partial).
+        civs = self.db.get_all_civilizations() or []
+        exact = [c for c in civs
+                 if str(c.get("name", "")).lower() == query.lower()]
+        partial = [c for c in civs
+                   if query.lower() in str(c.get("name", "")).lower()]
+        found = exact or (partial if len(partial) == 1 else [])
+        if len(found) == 1:
+            return self._resolve_war(str(found[0].get("user_id")))
+        if len(partial) > 1:
+            names = ", ".join(f"**{c.get('name')}**"
+                              for c in partial[:5])
+            return None, (f"❌ Several nations match **{query}**: "
+                          f"{names}. Use the exact name, a war ID "
+                          f"from `.warpreview`, or `@player`.")
+        return None, (f"❌ No war found for **{query}**. "
+                      f"`.warpreview` lists every war to pick from.")
+
+    async def _send_warpreview(self, ctx, war):
+        """Render (cached, in thread) + send the animated GIF."""
+        import hashlib
+        import io as _io
+        import json as _json
+        import time as _time
+        from bot import war_preview
+        user_id = str(ctx.author.id)
+        now = _time.monotonic()
+        last = self._warpreview_cooldowns.get(user_id, 0)
+        remaining = int(self.WARPREVIEW_COOLDOWN_SECONDS
+                        - (now - last))
+        if remaining > 0:
+            await self._respond(
+                ctx, content=f"⌛ War previews take a moment to "
+                             f"render — try again in {remaining}s.")
+            return
+        self._warpreview_cooldowns[user_id] = now
+        data = await asyncio.to_thread(
+            war_preview.assemble_preview_data, self.db, war)
+        cache_key = hashlib.md5(_json.dumps(
+            data, sort_keys=True, default=str).encode()).hexdigest()
+        gif = self._warpreview_cache.get(cache_key)
+        if gif is None:
+            gif = await asyncio.to_thread(
+                war_preview.render_war_preview_gif, data)
+            if len(self._warpreview_cache) >= 8:
+                self._warpreview_cache.pop(
+                    next(iter(self._warpreview_cache)), None)
+            self._warpreview_cache[cache_key] = gif
+        sides = data.get("sides") or []
+        names = [str((s.get("principal") or {}).get("name")
+                     or "Unknown") for s in sides]
+        points = [int(s.get("points") or 0) for s in sides]
+        coalition_bits = []
+        for side, name in zip(sides, names):
+            members = side.get("members") or []
+            if members:
+                coalition_bits.append(
+                    f"{name} + {len(members)} coalition")
+        if data.get("battles_log"):
+            kind = (f"🎬 Battle replay — "
+                    f"{len(data['battles_log'])} recorded battle(s)")
+        else:
+            kind = "🎬 Live preview — current state, no recorded " \
+                   "battles yet"
+        caption = (
+            f"⚔️ **{names[0]} vs {names[1]}** — score "
+            f"**{points[0]}–{points[1]}**"
+            + (f" · {' · '.join(coalition_bits)}"
+               if coalition_bits else "")
+            + f"\n{kind} · war `{data.get('war_id')}` · "
+              f"`.coalition` to join an ally's war")
+        file = discord.File(_io.BytesIO(gif),
+                            filename="warpreview.gif")
+        await self._respond(ctx, content=caption, file=file)
+
+    @commands.hybrid_command(name="warpreview")
+    @app_commands.describe(
+        query="War ID, nation name, or @player (empty = pick from "
+              "all wars)")
+    async def warpreview(self, ctx, *, query: Optional[str] = None):
+        """Animated GIF preview of any war: flags, map, score."""
+        from bot import war_preview
+        from bot.views import AuthorOnlyView
+        if query and query.strip():
+            war, error = await asyncio.to_thread(
+                self._resolve_war, query)
+            if error:
+                await self._respond(ctx, content=error)
+                return
+            if war is None:
+                await self._respond(
+                    ctx, content="🕊️ No wars in the database yet — "
+                                 "declare one with `.declare @user`, "
+                                 "then `.warpreview` will animate it.")
+                return
+            await self._send_warpreview(ctx, war)
+            return
+        wars = await asyncio.to_thread(
+            war_preview.list_wars, self.db, 25)
+        if not wars:
+            await self._respond(
+                ctx, content="🕊️ No wars in the database yet — "
+                             "declare one with `.declare @user`, "
+                             "then `.warpreview` will animate it. "
+                             "Allies can pile in with `.coalition`.")
+            return
+        labels = await asyncio.to_thread(
+            lambda: [self._war_label(w) for w in wars])
+        embed = discord.Embed(
+            title="🎬 War Preview",
+            description="Pick a war to watch it animated — flags, "
+                        "territory, battle flashes and score.",
+            color=discord.Color.red())
+        for war, label in list(zip(wars, labels))[:10]:
+            embed.add_field(
+                name=label,
+                value=f"`.warpreview {war.get('id')}`",
+                inline=False)
+        cog = self
+
+        class WarPickView(AuthorOnlyView):
+            def __init__(self):
+                super().__init__(ctx.author.id, timeout=180)
+                select = discord.ui.Select(
+                    placeholder="Choose a war…",
+                    options=[
+                        discord.SelectOption(
+                            label=label[:100], value=str(i),
+                            description=(
+                                "Ongoing" if w.get("result")
+                                == "ongoing"
+                                else f"Ended ({w.get('result')})"
+                            )[:100])
+                        for i, (w, label) in enumerate(
+                            zip(wars, labels))])
+                select.callback = self._on_pick
+                self.add_item(select)
+
+            async def _on_pick(self, interaction):
+                war = wars[int(interaction.data["values"][0])]
+                await interaction.response.defer()
+                await cog._send_warpreview(ctx, war)
+
+        view = WarPickView()
+        view.message = await self._respond(ctx, embed=embed, view=view)
 
 async def setup(bot):
     await bot.add_cog(WarDepthCog(bot))

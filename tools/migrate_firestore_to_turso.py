@@ -89,6 +89,7 @@ DEFAULT_COLLECTIONS = [
     "cards",
     "ceasefires",
     "choice_events",
+    "coalitions",
     "civilizations",
     "config",
     "cooldowns",

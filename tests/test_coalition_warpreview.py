@@ -1,0 +1,456 @@
+"""Coalition (join your ally's war) + .warpreview animated viewer.
+
+World: Alice(111, Testland) allied with Carol(333, Thirdland) via an
+alliance doc; Alice at war with Bob(222, Other Empire); Dave(444,
+Fourthland) allied with Bob (counter-coalition); Eve(555) unallied.
+"""
+import asyncio
+import base64
+import io
+
+import discord
+from PIL import Image, ImageDraw
+
+from bot import coalition as coal
+from bot import war_preview, war_score
+from bot.commands.diplomacy import DiplomacyCommands
+from bot.commands.military import MilitaryCommands
+from bot.commands.war_depth import WarDepthCog
+from bot.database import Database
+from conftest import FakeFirestoreClient
+from test_integration_local import FakeBot, FakeCtx, FakeInteraction, \
+    FakeMessage, FakeUser, button, make_civ
+
+
+class Member(FakeUser):
+    def __init__(self, uid, name=None):
+        super().__init__(uid, name)
+        self.dms = []
+
+    async def send(self, content=None, **kwargs):
+        self.dms.append(content)
+        return FakeMessage()
+
+
+def _flag_b64(c1, c2):
+    img = Image.new("RGB", (120, 80), c1)
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, 40, 120, 80], fill=c2)
+    draw.ellipse([45, 25, 75, 55], fill=(255, 255, 255))
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def _world(war=True):
+    client = FakeFirestoreClient()
+    db = Database(client=client, cache_ttl=0)
+    make_civ(client, 111, "Testland", gold=9000, soldiers=500,
+             territories=("France", "Germany"),
+             map_color="#7b2ff7",
+             flag_image_b64=_flag_b64((123, 47, 247), (30, 30, 60)),
+             flag_format="png")
+    make_civ(client, 222, "Other Empire", gold=9000, soldiers=500,
+             territories=("Spain", "Portugal"),
+             map_color="#d64541",
+             flag_image_b64=_flag_b64((214, 69, 65), (255, 255, 255)),
+             flag_format="png")
+    make_civ(client, 333, "Thirdland", gold=9000, soldiers=500,
+             territories=("Italy",), map_color="#00aa88",
+             flag_image_b64=_flag_b64((0, 170, 136), (255, 210, 0)),
+             flag_format="png")
+    make_civ(client, 444, "Fourthland", gold=9000, soldiers=500,
+             territories=("Greece",))
+    make_civ(client, 555, "Eveland", gold=9000, soldiers=500,
+             territories=("Norway",))
+    for province, owner in [("France", "111"), ("Germany", "111"),
+                            ("Spain", "222"), ("Portugal", "222"),
+                            ("Italy", "333"), ("Greece", "444"),
+                            ("Norway", "555")]:
+        client.seed("territories", province, {"owner_id": owner})
+    client.seed("alliances", "a1", {
+        "name": "Iron Pact", "leader_id": "111",
+        "members": ["111", "333"]})
+    client.seed("alliances", "a2", {
+        "name": "Red Pact", "leader_id": "222",
+        "members": ["222", "444"]})
+    if war:
+        client.seed("wars", "w1", {
+            "attacker_id": "111", "defender_id": "222",
+            "result": "ongoing", "war_type": "declared",
+            "declared_at": "2026-12-20T00:00:00+00:00"})
+    bot = FakeBot(db)
+    members = {}
+
+    async def _fetch(uid):
+        return members.setdefault(int(uid), Member(uid))
+    bot.fetch_user = _fetch
+    bot._members = members
+    return client, db, bot
+
+
+def _last(ctx):
+    return ctx.sent[-1].get("content") or ""
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+# ---------------------------------------------------------------- core
+
+def test_buff_scale():
+    assert coal.buff_for_side_size(1) == 0
+    assert coal.buff_for_side_size(2) == 0.05
+    assert coal.buff_for_side_size(3) == 0.10
+    assert coal.buff_for_side_size(5) == 0.20
+    assert coal.buff_for_side_size(9) == 0.20
+
+
+def test_joinable_and_guards():
+    client, db, bot = _world()
+    # Carol (ally of Alice) can join Alice's war vs Bob.
+    joinable = coal.joinable_wars(db, "333")
+    assert len(joinable) == 1
+    assert joinable[0]["ally_id"] == "111"
+    assert joinable[0]["enemy_id"] == "222"
+    # Dave can counter-join Bob's side.
+    assert coal.joinable_wars(db, "444")[0]["ally_id"] == "222"
+    # Eve has no allies; principals can't join their own war.
+    assert coal.joinable_wars(db, "555") == []
+    assert coal.joinable_wars(db, "111") == []
+    # Enemy-is-ally guard: ally Carol with Bob too -> no joinable war.
+    client.seed("alliances", "a3", {
+        "name": "Both", "leader_id": "333", "members": ["333", "222"]})
+    assert coal.joinable_wars(db, "333") == []
+
+
+def test_coalition_flow_attack_score_counter_leave_peace(monkeypatch):
+    client, db, bot = _world()
+    diplo = DiplomacyCommands(bot)
+    military = MilitaryCommands(bot)
+    alice, bob, carol, dave = (Member(111, "alice"), Member(222, "bob"),
+                               Member(333, "carol"), Member(444, "dave"))
+    for m in (alice, bob, carol, dave):
+        bot._members[m.id] = m
+
+    async def scenario():
+        # Status shows the joinable ally war with a button.
+        ctx = FakeCtx(carol)
+        await diplo.form_coalition.callback(diplo, ctx)
+        embed = ctx.sent[-1]["embed"]
+        fields = " ".join(f.name + f.value for f in embed.fields)
+        assert "Ally at war" in fields and "Other Empire" in fields
+        assert ctx.sent[-1]["view"] is not None
+
+        # Join via .coalition @ally -> confirm -> Join button.
+        ctx = FakeCtx(carol)
+        await diplo.form_coalition.callback(diplo, ctx,
+                                            target="<@111>")
+        view = ctx.sent[-1]["view"]
+        assert "Join Coalition" in ctx.sent[-1]["embed"].title
+        assert "+5% attack power" in \
+            ctx.sent[-1]["embed"].description
+        interaction = FakeInteraction(carol)
+        await button(view, "Join the war").callback(interaction)
+        assert "Coalition formed" in \
+            interaction.original_edits[0]["content"]
+        mine = coal.coalitions_for_user(db, "333")
+        assert len(mine) == 1 and mine[0]["members"] == ["333"]
+        # Enemy + ally notified (channel ping in ctx + DMs).
+        assert any("<@222>" in (m.get("content") or "")
+                   for m in ctx.sent)
+        assert bob.dms and "Coalition" in bob.dms[-1]
+
+        # Second join attempt: already in.
+        ctx2 = FakeCtx(carol)
+        await diplo.form_coalition.callback(diplo, ctx2,
+                                            target="<@111>")
+        assert "already in it" in _last(ctx2) or \
+            "can't join" in _last(ctx2)
+
+        # Carol attacks Bob: allowed (co-belligerent), buff shown,
+        # battle feeds the war score + battles_log.
+        client.data["civilizations"]["333"]["military"]["soldiers"] = 5000
+        monkeypatch.setattr(
+            "bot.commands.military.random.uniform",
+            lambda a, b: 1.2 if a == 0.8 else 1.0)
+        ctx3 = FakeCtx(carol)
+        await military.attack_civilization.callback(
+            military, ctx3, bob, 5)
+        texts = " ".join(m.get("content") or "" for m in ctx3.sent)
+        assert "COALITION COORDINATION" in texts and "+5%" in texts
+        war = client.data["wars"]["w1"]
+        points = war["war_score"]["points"]
+        assert points.get("333", 0) > 0
+        assert war["war_score"]["battles_log"][-1]["attacker_id"] \
+            == "333"
+
+        # No friendly fire on Alice (same side).
+        military.cooldowns.clear()
+        ctx4 = FakeCtx(carol)
+        await military.attack_civilization.callback(
+            military, ctx4, alice, 5)
+        assert "no friendly fire" in _last(ctx4)
+
+        # Dave counter-joins Bob; then Dave can attack Carol.
+        ctx5 = FakeCtx(dave)
+        await diplo.form_coalition.callback(diplo, ctx5,
+                                            target="Other Empire")
+        view = ctx5.sent[-1]["view"]
+        interaction = FakeInteraction(dave)
+        await button(view, "Join the war").callback(interaction)
+        assert "Coalition formed" in \
+            interaction.original_edits[0]["content"]
+        buff, _ = coal.coordination_buff(db, "444", "333")
+        assert buff == 0.05
+        ctx6 = FakeCtx(dave)
+        await military.attack_civilization.callback(
+            military, ctx6, carol, 5)
+        texts = " ".join(m.get("content") or "" for m in ctx6.sent)
+        assert "COALITION COORDINATION" in texts
+
+        # Coalition member can't end the whole war with .peace.
+        ctx7 = FakeCtx(carol)
+        await military.make_peace.callback(military, ctx7, bob)
+        assert "separate peace is `.coalition leave`" in _last(ctx7)
+        result = war_score.create_peace_offer(
+            db, "333", "222", "white", 0)
+        assert result["reason"] == "coalition_member"
+
+        # Carol leaves: separate peace, -10 happiness, rejoin blocked.
+        happiness_before = client.data["civilizations"]["333"][
+            "population"]["happiness"]
+        ctx8 = FakeCtx(carol)
+        await diplo.form_coalition.callback(diplo, ctx8,
+                                            target="leave")
+        view = ctx8.sent[-1]["view"]
+        interaction = FakeInteraction(carol)
+        await button(view, "Leave (separate peace)").callback(
+            interaction)
+        assert "Separate peace" in \
+            interaction.original_edits[0]["content"]
+        assert coal.coalitions_for_user(db, "333") == []
+        assert client.data["civilizations"]["333"]["population"][
+            "happiness"] == happiness_before - 10
+        ctx9 = FakeCtx(carol)
+        await diplo.form_coalition.callback(diplo, ctx9,
+                                            target="<@111>")
+        view = ctx9.sent[-1].get("view")
+        if view is not None:
+            interaction = FakeInteraction(carol)
+            await button(view, "Join the war").callback(interaction)
+            assert "rejoin" in interaction.original_edits[0]["content"]
+        else:
+            assert "rejoin" in _last(ctx9) or "can't join" in _last(ctx9)
+
+        # Principals make peace via .wars offer -> coalitions dissolve.
+        offer = war_score.create_peace_offer(db, "111", "222",
+                                             "white", 0)
+        assert offer["status"] == "ok"
+        accepted = war_score.accept_peace_offer(
+            db, offer["offer_id"], "222")
+        assert accepted["status"] == "accepted"
+        assert client.data["wars"]["w1"]["result"] == "peace"
+        assert coal.active_coalitions(db) == []
+        assert coal.coalitions_for_user(db, "444") == []
+
+    _run(scenario())
+
+
+def test_coalition_guards_no_war_non_ally_ceasefire():
+    client, db, bot = _world(war=False)
+    diplo = DiplomacyCommands(bot)
+    carol, eve = Member(333, "carol"), Member(555, "eve")
+
+    async def scenario():
+        # Ally not at war.
+        ctx = FakeCtx(carol)
+        await diplo.form_coalition.callback(diplo, ctx,
+                                            target="<@111>")
+        assert "isn't in a war" in _last(ctx)
+        # Non-ally.
+        ctx = FakeCtx(eve)
+        await diplo.form_coalition.callback(diplo, ctx,
+                                            target="<@111>")
+        assert "isn't your ally" in _last(ctx)
+        # Unknown name + old alliance-name form explains new meaning.
+        ctx = FakeCtx(carol)
+        await diplo.form_coalition.callback(diplo, ctx,
+                                            target="Red Pact")
+        assert "join an **ally's war**" in _last(ctx)
+        # Own alliance name with no joinable war -> status.
+        ctx = FakeCtx(carol)
+        await diplo.form_coalition.callback(diplo, ctx,
+                                            target="Iron Pact")
+        assert ctx.sent[-1].get("embed") is not None
+        # Leave when not in one.
+        ctx = FakeCtx(carol)
+        await diplo.form_coalition.callback(diplo, ctx,
+                                            target="leave")
+        assert "not in a coalition" in _last(ctx)
+
+    _run(scenario())
+
+    # Ceasefire with the enemy blocks joining.
+    client, db, bot = _world()
+    client.seed("ceasefires", "cf1", {
+        "civ_a": "333", "civ_b": "222",
+        "expires_at": "2999-01-01T00:00:00+00:00"})
+    diplo = DiplomacyCommands(bot)
+
+    async def scenario2():
+        ctx = FakeCtx(Member(333, "carol"))
+        await diplo.form_coalition.callback(diplo, ctx,
+                                            target="<@111>")
+        assert "ceasefire" in _last(ctx)
+
+    _run(scenario2())
+
+
+def test_full_reset_wipes_coalitions():
+    client, db, bot = _world()
+    coal.join_coalition(db, "333", "w1", "111")
+    assert coal.active_coalitions(db)
+    assert db.full_reset()
+    assert not client.data.get("coalitions")
+
+
+# ------------------------------------------------------------- warpreview
+
+def _preview_data(**overrides):
+    data = {
+        "war_id": "w1", "result": "ongoing",
+        "declared_at": "2026-12-20T00:00:00+00:00", "battles": 2,
+        "battles_log": [
+            {"attacker_id": "111", "defender_id": "222",
+             "attacker_name": "Testland",
+             "defender_name": "Other Empire", "outcome": "attacker"},
+            {"attacker_id": "333", "defender_id": "222",
+             "attacker_name": "Thirdland",
+             "defender_name": "Other Empire", "outcome": "defender"},
+        ],
+        "sides": [
+            {"points": 24,
+             "principal": {"id": "111", "name": "Testland",
+                           "color": "#7b2ff7",
+                           "flag_image_b64": _flag_b64(
+                               (123, 47, 247), (30, 30, 60)),
+                           "soldiers": 4200,
+                           "provinces": ["France", "Germany"]},
+             "members": [{"id": "333", "name": "Thirdland",
+                          "color": "#00aa88",
+                          "flag_image_b64": _flag_b64(
+                              (0, 170, 136), (255, 210, 0)),
+                          "soldiers": 900, "provinces": ["Italy"]}]},
+            {"points": 9,
+             "principal": {"id": "222", "name": "Other Empire",
+                           "color": "#d64541",
+                           "flag_image_b64": _flag_b64(
+                               (214, 69, 65), (255, 255, 255)),
+                           "soldiers": 3100,
+                           "provinces": ["Spain", "Portugal"]},
+             "members": []},
+        ],
+    }
+    data.update(overrides)
+    return data
+
+
+def test_warpreview_gif_valid_frames_size():
+    gif = war_preview.render_war_preview_gif(_preview_data())
+    assert gif[:6] in (b"GIF89a", b"GIF87a")
+    assert len(gif) < 8 * 1024 * 1024
+    img = Image.open(io.BytesIO(gif))
+    assert img.size == (576, 720)
+    assert img.n_frames >= 100
+    # Frames actually change (animation, not a static image).
+    img.seek(2)
+    early = img.convert("RGB").tobytes()
+    img.seek(img.n_frames - 1)
+    late = img.convert("RGB").tobytes()
+    assert early != late
+
+
+def test_warpreview_fallbacks_no_flag_no_territory_no_log():
+    data = _preview_data(battles_log=[], battles=0)
+    for side in data["sides"]:
+        side["principal"]["flag_image_b64"] = None
+        side["principal"]["color"] = None
+        side["principal"]["provinces"] = []
+        side["members"] = []
+    gif = war_preview.render_war_preview_gif(data)
+    img = Image.open(io.BytesIO(gif))
+    assert img.size == (576, 720) and img.n_frames >= 24
+
+
+def test_warpreview_command_picker_direct_and_cooldown():
+    client, db, bot = _world()
+    coal.join_coalition(db, "333", "w1", "111")
+    war_score.record_battle(
+        db, "333", "222", winner_id="333", attacker_losses=3,
+        defender_losses=9, attacker_name="Thirdland",
+        defender_name="Other Empire", battle_kind="Direct Attack")
+    cog = WarDepthCog(bot)
+    alice = Member(111, "alice")
+
+    async def scenario():
+        # Picker lists the war with a select.
+        ctx = FakeCtx(alice)
+        await cog.warpreview.callback(cog, ctx)
+        embed = ctx.sent[-1]["embed"]
+        assert "War Preview" in embed.title
+        assert any("Testland vs Other Empire" in f.name
+                   for f in embed.fields)
+        view = ctx.sent[-1]["view"]
+        select = next(c for c in view.children
+                      if isinstance(c, discord.ui.Select))
+        interaction = FakeInteraction(alice, data={"values": ["0"]})
+        await select.callback(interaction)
+        sent = ctx.sent[-1]
+        assert sent.get("file") is not None
+        assert "Battle replay" in sent["content"]
+        assert "coalition" in sent["content"]
+        # Cooldown blocks an immediate second render.
+        ctx2 = FakeCtx(alice)
+        await cog.warpreview.callback(cog, ctx2, query="w1")
+        assert "try again in" in _last(ctx2)
+        # Direct by nation name for a fresh user.
+        ctx3 = FakeCtx(Member(555, "eve"))
+        await cog.warpreview.callback(cog, ctx3, query="Testland")
+        assert ctx3.sent[-1].get("file") is not None
+        # Unknown war.
+        ctx4 = FakeCtx(Member(444, "dave"))
+        await cog.warpreview.callback(cog, ctx4, query="Atlantis")
+        assert "No war found" in _last(ctx4)
+
+    _run(scenario())
+
+
+def test_warpreview_no_wars():
+    client, db, bot = _world(war=False)
+    cog = WarDepthCog(bot)
+
+    async def scenario():
+        ctx = FakeCtx(Member(111, "alice"))
+        await cog.warpreview.callback(cog, ctx)
+        assert "No wars in the database yet" in _last(ctx)
+
+    _run(scenario())
+
+
+def test_wars_shows_coalition_for_member():
+    client, db, bot = _world()
+    coal.join_coalition(db, "333", "w1", "111")
+    cog = WarDepthCog(bot)
+
+    async def scenario():
+        ctx = FakeCtx(Member(333, "carol"))
+        await cog.wars.callback(cog, ctx)
+        embed = ctx.sent[-1]["embed"]
+        values = " ".join(f.value for f in embed.fields)
+        assert "Coalition war: 2 vs 1" in values
+        assert ".coalition leave" in values
+        assert ".warpreview w1" in values
+
+    _run(scenario())

@@ -413,6 +413,31 @@ class UnionCommands(commands.Cog):
                 embed.add_field(name="🌟 Prestige", value=_pline, inline=False)
         except Exception:
             pass
+        try:
+            from bot import coalition as _coal
+            _mine = await asyncio.to_thread(
+                _coal.coalitions_for_user, self.db, uid)
+            _joinable = await asyncio.to_thread(
+                _coal.joinable_wars, self.db, uid, civ)
+            _lines = []
+            for _c in _mine:
+                _ally = await self.bot.aciv.get_civilization(
+                    str(_c.get("side_principal_id"))) or {}
+                _enemy = await self.bot.aciv.get_civilization(
+                    str(_c.get("enemy_principal_id"))) or {}
+                _lines.append(
+                    f"⚔️ Coalition beside **{_ally.get('name')}** "
+                    f"vs **{_enemy.get('name')}** "
+                    f"(`.warpreview`, leave: `.coalition leave`)")
+            if _joinable:
+                _lines.append(
+                    f"🔥 {len(_joinable)} ally war(s) you can join "
+                    f"— `.coalition`")
+            if _lines:
+                embed.add_field(name="⚔️ Coalition",
+                                value=NL.join(_lines), inline=False)
+        except Exception:
+            pass
         embed.set_footer(text="Buttons below: map, quests, achievements, "
                               "leaderboard, wonders, market, auction · "
                               ".warhelp for all commands")
