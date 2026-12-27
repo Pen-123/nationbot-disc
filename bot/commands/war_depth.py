@@ -78,6 +78,7 @@ class WarsView(AuthorOnlyView):
         self.amount_override = amount_override
         self.selected = 0
         self.incoming_offer = incoming_offer
+        self.offer_sent = False
         if len(wars) > 1:
             select = discord.ui.Select(
                 placeholder="Choose a war…",
@@ -104,6 +105,12 @@ class WarsView(AuthorOnlyView):
         await interaction.response.defer()
 
     async def _send_offer(self, interaction, kind):
+        if self.offer_sent:
+            await interaction.response.send_message(
+                "🕊️ You already sent an offer from this menu — run "
+                "`.wars` again for a fresh one.", ephemeral=True)
+            return
+        self.offer_sent = True
         war = self.wars[self.selected]
         await self.cog.send_peace_offer(
             interaction, war, kind, self.amount_override)
@@ -181,6 +188,7 @@ class WarDepthCog(commands.Cog):
                 "war": war,
                 "opponent_id": opponent_id,
                 "opponent_name": opponent_civ.get("name") or "Unknown",
+                "opponent_username": opponent_civ.get("discord_username"),
                 "my_name": my_civ.get("name") or "Unknown",
                 "score": score,
                 "score_text": f"{my_points}–{opp_points}",
@@ -198,14 +206,31 @@ class WarDepthCog(commands.Cog):
     async def wars(self, ctx, amount: Optional[int] = None):
         """Your active wars, war score, and peace-offer buttons."""
         user_id = str(ctx.author.id)
+        if amount is not None and not (
+                war_score.TRIBUTE_MIN <= amount
+                <= max(war_score.TRIBUTE_MAX, war_score.GOODWILL_MAX)):
+            await self._respond(
+                ctx, content=f"❌ Amount must be "
+                f"{war_score.TRIBUTE_MIN:,}–"
+                f"{max(war_score.TRIBUTE_MAX, war_score.GOODWILL_MAX):,} "
+                f"gold. Usage: `.wars [amount]` — e.g. `.wars 500`, or "
+                f"`.wars` alone for the suggested amount.")
+            return
+        my_civ = await asyncio.to_thread(self.db.get_civilization, user_id)
+        if not my_civ:
+            await self._respond(
+                ctx, content="❌ You need a civilization first! Use `.start`")
+            return
         rows, incoming = await asyncio.to_thread(
             lambda: (self._war_rows(user_id),
                      [o for o in war_score.pending_offers_for(self.db, user_id)
                       if str(o.get("receiver_id")) == user_id]))
         if not rows and not incoming:
             await self._respond(
-                ctx, content="🕊️ You're not at war with anyone. "
-                             "Declare one with `.declare @user`.")
+                ctx, content=f"🕊️ **{my_civ.get('name')}** is not at war "
+                             f"with anyone. Declare one with "
+                             f"`.declare @user`, or offer peace in a war "
+                             f"with `.peace @user`.")
             return
 
         embed = discord.Embed(title="⚔️ Your Wars",
@@ -226,8 +251,11 @@ class WarDepthCog(commands.Cog):
                 verdict = f"You're losing by {-row['lead']}."
             else:
                 verdict = "Dead even."
+            vs_name = row["opponent_name"] + (
+                f" (@{row['opponent_username']})"
+                if row.get("opponent_username") else "")
             embed.add_field(
-                name=f"vs {row['opponent_name']}",
+                name=f"vs {vs_name}",
                 value=(f"{score_line} — {verdict}\n"
                        f"Suggested tribute: "
                        f"**{row['suggested_tribute']:,} gold** · "
@@ -259,6 +287,11 @@ class WarDepthCog(commands.Cog):
     @commands.hybrid_command(name="lastbattle")
     async def lastbattle(self, ctx):
         """Battle report image of your most recent recorded battle."""
+        if not await asyncio.to_thread(
+                self.db.get_civilization, str(ctx.author.id)):
+            await self._respond(
+                ctx, content="❌ You need a civilization first! Use `.start`")
+            return
         battle = await asyncio.to_thread(
             war_score.latest_battle, self.db, str(ctx.author.id))
         if not battle:
@@ -336,6 +369,20 @@ class WarDepthCog(commands.Cog):
             content=f"<@{row['opponent_id']}> 🕊️ Peace offer received!",
             embed=embed, view=view)
         view.message = message
+        try:
+            user = None
+            if hasattr(self.bot, "get_user"):
+                user = self.bot.get_user(int(row["opponent_id"]))
+            if user is None and hasattr(self.bot, "fetch_user"):
+                user = await self.bot.fetch_user(int(row["opponent_id"]))
+            if user is not None:
+                await user.send(
+                    f"🕊️ **{row['my_name']}** sent **{row['opponent_name']}** "
+                    f"a peace offer: {terms} Decide with the buttons in "
+                    f"the server or `.wars` (30-minute buttons; the offer "
+                    f"itself stays pending in `.wars`).")
+        except Exception:
+            pass  # DMs closed: channel ping above still lands.
 
     async def _decide_text(self, offer_id, receiver_id, accept):
         fn = (war_score.accept_peace_offer if accept

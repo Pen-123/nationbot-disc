@@ -41,6 +41,12 @@ class MapCog(commands.Cog):
                 and now - self._ownership_cache_at < self.OWNERSHIP_CACHE_TTL):
             return self._ownership_cache
 
+        if force:
+            # The DB bulk cache (12s TTL) would otherwise serve the
+            # pre-conquest ownership even on a forced map refresh.
+            invalidate = getattr(self.db, "invalidate_bulk_cache", None)
+            if callable(invalidate):
+                invalidate("territories", "civilizations")
         territories = self.db.get_all_territories()
         try:
             civs = self.db.get_all_civilizations()
@@ -117,10 +123,23 @@ class MapCog(commands.Cog):
             )
             return
 
-        png_bytes = await self.render_current_map(force=True)
+        try:
+            png_bytes = await self.render_current_map(force=True)
+            ownership = await asyncio.to_thread(
+                self.get_ownership_data, False)
+        except Exception:
+            logger.exception("map render failed")
+            await ctx.send("❌ The map couldn't be rendered just now — "
+                           "try `.map` again in a moment.")
+            return
+        nations = len(ownership)
+        provinces = sum(len(v.get("provinces") or [])
+                        for v in ownership.values())
         view = MapRefreshView(self, ctx.author.id)
         view.message = await ctx.send(
-            "🗺️ Here's the current world map:",
+            f"🗺️ Here's the current world map — {nations} nation(s) "
+            f"holding {provinces} province(s). Custom `.color`/`.flag` "
+            f"show here; Refresh re-reads ownership.",
             file=discord.File(BytesIO(png_bytes), filename="world_map.png"),
             view=view,
         )
@@ -150,7 +169,14 @@ class MapRefreshView(AuthorOnlyView):
             return
         self._last_refresh = now
         await interaction.response.defer()
-        png_bytes = await self.cog.render_current_map(force=True)
+        try:
+            png_bytes = await self.cog.render_current_map(force=True)
+        except Exception:
+            logger.exception("map refresh failed")
+            await interaction.followup.send(
+                "❌ Refresh failed — the map above may be stale. "
+                "Try `.map` again.", ephemeral=True)
+            return
         await interaction.edit_original_response(
             content="🗺️ Here's the current world map:",
             attachments=[discord.File(BytesIO(png_bytes),

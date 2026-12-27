@@ -3,13 +3,15 @@ import re
 import logging
 import asyncio
 from datetime import timedelta
+from functools import wraps
 from typing import Literal, Optional, Dict, Any
 
 import discord as guilded
 from discord import app_commands
 from discord.ext import commands
 
-from bot.utils import format_number, create_embed, utcnow
+from bot.utils import format_number, create_embed, utcnow, parse_iso_utc
+from bot.views import ProposalView
 from bot import config
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,23 @@ PLANE_TYPES = {
 
 TRAINING_LEVELS = [1.0, 1.5, 2.0, 3.0]
 MAX_BOOSTED_SOLDIERS = 300
+MAX_TRAIN_AMOUNT = 10_000
+MAX_BUILD_AMOUNT = 1_000
+PEACE_OFFER_TTL_HOURS = 24
+
+
+def _user_locked(func):
+    """Serialize one player's mutating military commands (economy
+    precedent): a double-invoke can't pass the same balance/cooldown
+    check twice and spend/attack twice."""
+    @wraps(func)
+    async def wrapper(self, ctx, *args, **kwargs):
+        locks = getattr(getattr(self, "bot", None), "user_locks", None)
+        if locks is None:
+            return await func(self, ctx, *args, **kwargs)
+        async with locks.lock(str(ctx.author.id)):
+            return await func(self, ctx, *args, **kwargs)
+    return wrapper
 
 
 class MilitaryCommands(commands.Cog):
@@ -243,6 +262,90 @@ class MilitaryCommands(commands.Cog):
         self.cooldowns[key] = now + timedelta(seconds=seconds)
         return True
 
+    def _start_cooldown(self, user_id: str, command: str, seconds: int):
+        if seconds > 0:
+            self.cooldowns[f"{user_id}_{command}"] = (
+                utcnow() + timedelta(seconds=seconds))
+
+    async def _cooldown_blocked(self, ctx, user_id, command, label):
+        """True (and messaged) if still cooling down. Checking never
+        starts the cooldown — failed/invalid attempts used to burn it;
+        commands call _start_cooldown only once the action proceeds."""
+        remaining = self._get_cooldown_remaining(user_id, command)
+        if remaining <= 0:
+            return False
+        await ctx.send(f"⏳ Please wait {remaining // 60}m "
+                       f"{remaining % 60}s before {label} again!")
+        return True
+
+    @staticmethod
+    def _union_members(civ, own_id):
+        members = [str(m) for m in
+                   ((civ or {}).get("union") or {}).get("members") or []]
+        return (members if len(members) >= 2 and str(own_id) in members
+                else [str(own_id)])
+
+    def _same_union(self, civ, target_civ, user_id, target_id):
+        return bool(set(self._union_members(civ, user_id))
+                    & set(self._union_members(target_civ, target_id)))
+
+    @staticmethod
+    def _nation(civ, member=None):
+        """'Name (@username)' when a username is known, else 'Name'."""
+        name = (civ or {}).get("name") or "Unknown"
+        username = (getattr(member, "name", None)
+                    or (civ or {}).get("discord_username"))
+        return f"{name} (@{username})" if username else name
+
+    async def _hostile_guard(self, ctx, civ, target_civ, user_id,
+                             target_id, verb, require_war=True):
+        """Union + ceasefire (+ war-state) guard shared by every hostile
+        command. Self/no-civ checks stay at the call site (messages
+        differ per command). Returns True when the action may proceed."""
+        if self._same_union(civ, target_civ, user_id, target_id):
+            await ctx.send(
+                f"🤝 **{target_civ.get('name', 'They')}** is in your union "
+                f"— you can't {verb} your own union partner. "
+                f"`.leave` the union first if you really mean it.")
+            return False
+        try:
+            ceasefire = await self.bot.adb.get_active_ceasefire(
+                user_id, target_id)
+        except Exception:
+            ceasefire = None
+        if ceasefire:
+            expires = parse_iso_utc(ceasefire.get("expires_at"))
+            when = (f" It expires <t:{int(expires.timestamp())}:R>."
+                    if expires else "")
+            await ctx.send(
+                f"🕊️ A ceasefire with **{target_civ.get('name')}** is "
+                f"active — no hostilities until it ends.{when}")
+            return False
+        at_war = await asyncio.to_thread(self._check_war, user_id, target_id)
+        if require_war and not at_war:
+            await ctx.send(
+                f"❌ You're not at war with **{target_civ.get('name')}** "
+                f"— declare war first with `.declare @user`.")
+            return False
+        if require_war is False and at_war:
+            await ctx.send(
+                f"❌ You're already at war with "
+                f"**{target_civ.get('name')}**! Use `.attack @user <level>` "
+                f"or `.wars` for peace options.")
+            return False
+        return True
+
+    def _invalidate(self, *user_ids):
+        """Drop cached civ copies after direct writes (manager + bulk)."""
+        manager = getattr(self.bot, "civ_manager", None)
+        invalidate = getattr(manager, "_invalidate_civ", None)
+        for uid in user_ids:
+            if callable(invalidate):
+                invalidate(str(uid))
+        bulk = getattr(self.db, "invalidate_bulk_cache", None)
+        if callable(bulk):
+            bulk("civilizations", "territories")
+
     def _get_cooldown_remaining(self, user_id: str, command: str) -> int:
         key = f"{user_id}_{command}"
         now = utcnow()
@@ -303,15 +406,12 @@ class MilitaryCommands(commands.Cog):
         app_commands.Choice(name="soldiers", value="soldiers"),
         app_commands.Choice(name="spies", value="spies"),
     ])
+    @_user_locked
     async def train_soldiers(self, ctx, unit_type: Optional[Literal["soldiers", "spies"]] = None, amount: int = None):
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("train", 2) * 60
-            if not self._check_cooldown(user_id, 'train', cooldown_seconds):
-                remaining = self._get_cooldown_remaining(user_id, 'train')
-                mins = remaining // 60
-                secs = remaining % 60
-                await ctx.send(f"⏳ Please wait {mins}m {secs}s before training again!")
+            if await self._cooldown_blocked(ctx, user_id, 'train', 'training'):
                 return
 
             if not unit_type:
@@ -320,7 +420,8 @@ class MilitaryCommands(commands.Cog):
                                 value=f"`soldiers` - Basic infantry ({config.MILITARY['train_cost_soldier_gold']} gold, {config.MILITARY['train_cost_soldier_food']} food each)\n"
                                       f"`spies` - Intelligence operatives ({config.MILITARY['train_cost_spy_gold']} gold, {config.MILITARY['train_cost_spy_food']} food each)",
                                 inline=False)
-                embed.add_field(name="Usage", value="`.train <unit_type> <amount>`", inline=False)
+                embed.add_field(name="Usage", value="`.train <unit_type> <amount>` — e.g. `.train soldiers 50` "
+                                f"(1–{MAX_TRAIN_AMOUNT:,} at a time)", inline=False)
                 await ctx.send(embed=embed)
                 return
 
@@ -335,8 +436,9 @@ class MilitaryCommands(commands.Cog):
             if unit_type not in ['soldiers', 'spies']:
                 await ctx.send("❌ Invalid unit type! Choose 'soldiers' or 'spies'.")
                 return
-            if amount is None or amount < 1:
-                await ctx.send("❌ Please specify a valid amount to train!")
+            if amount is None or amount < 1 or amount > MAX_TRAIN_AMOUNT:
+                await ctx.send(f"❌ Amount must be 1–{MAX_TRAIN_AMOUNT:,}. "
+                               f"Usage: `.train {unit_type} 50`")
                 return
 
             if unit_type == 'soldiers':
@@ -348,7 +450,12 @@ class MilitaryCommands(commands.Cog):
 
             costs = {"gold": gold_cost, "food": food_cost}
             if not (await self.bot.aciv.can_afford(user_id, costs)):
-                await ctx.send(f"❌ Not enough resources! Need {format_number(gold_cost)} gold and {format_number(food_cost)} food.")
+                res = civ.get("resources") or {}
+                await ctx.send(
+                    f"❌ Not enough resources to train {amount:,} {unit_type} "
+                    f"— nothing was charged.\n"
+                    f"Need 🪙 {gold_cost:,} gold (you have {res.get('gold', 0):,}) "
+                    f"and 🌾 {food_cost:,} food (you have {res.get('food', 0):,}).")
                 return
 
             training_modifier = (await self.bot.aciv.get_ideology_modifier(user_id, "soldier_training_speed"))
@@ -365,10 +472,19 @@ class MilitaryCommands(commands.Cog):
                     penalty_units = max(1, amount // 10)
                     amount = max(1, amount - penalty_units)
 
-            (await self.bot.aciv.spend_resources(user_id, costs))
-            (await self.bot.aciv.update_military(user_id, {unit_type: amount}))
+            before = (civ.get("military") or {}).get(unit_type, 0)
+            if not (await self.bot.aciv.spend_resources(user_id, costs)):
+                await ctx.send("❌ Training failed — you were **not** charged. Try again.")
+                return
+            if not (await self.bot.aciv.update_military(user_id, {unit_type: amount})):
+                await self.bot.aciv.update_resources(user_id, costs)  # refund
+                await ctx.send("❌ Training failed — your payment was refunded.")
+                return
+            self._start_cooldown(user_id, 'train', cooldown_seconds)
+            self._invalidate(user_id)
 
-            embed = create_embed(f"⚔️ Training Complete", f"Successfully trained {format_number(amount)} {unit_type}!", guilded.Color.green())
+            embed = create_embed(f"⚔️ Training Complete", f"**{civ['name']}** trained {format_number(amount)} {unit_type}: "
+                                 f"**{before:,} → {before + amount:,}**.", guilded.Color.green())
             embed.add_field(name="Cost", value=f"🪙 {format_number(gold_cost)} Gold\n🌾 {format_number(food_cost)} Food", inline=True)
             if bonus_units > 0:
                 embed.add_field(name="Bonus Units", value=f"🎉 Ideology bonus added {bonus_units} extra units!", inline=True)
@@ -377,13 +493,15 @@ class MilitaryCommands(commands.Cog):
             await ctx.send(embed=embed)
         except Exception as e:
             logger.error(f"Error in train command: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
     @commands.command(name='declare')
     @app_commands.describe(target="Civilization leader to declare war on")
+    @_user_locked
     async def declare_war(self, ctx, target: Optional[guilded.Member] = None):
         try:
             if not target:
-                await ctx.send("⚔️ **Declaration of War**\nUsage: `.declare <user>`\nNote: War must be declared before attacking!")
+                await ctx.send("⚔️ **Declaration of War**\nUsage: `.declare @user` — e.g. `.declare @rival`\nNote: War must be declared before attacking, and can't be declared on your union partner or during a ceasefire.")
                 return
 
             user_id = str(ctx.author.id)
@@ -403,15 +521,18 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ Target user doesn't have a civilization!")
                 return
 
-            if (await asyncio.to_thread(self._check_war, user_id, target_id)):
-                await ctx.send("❌ You're already at war with this civilization!")
+            if not await self._hostile_guard(ctx, civ, target_civ, user_id,
+                                             target_id, "declare war on",
+                                             require_war=False):
                 return
 
-            (await self.bot.adb.declare_war(user_id, target_id, "declared"))
+            if not (await self.bot.adb.declare_war(user_id, target_id, "declared")):
+                await ctx.send("❌ Declaring war failed — no war was started. Try again.")
+                return
             (await self.bot.adb.log_event(user_id, "war_declaration", "War Declared",
                               f"{civ['name']} has declared war on {target_civ['name']}!"))
 
-            embed = create_embed("⚔️ War Declared!", f"**{civ['name']}** has officially declared war on **{target_civ['name']}**!", guilded.Color.red())
+            embed = create_embed("⚔️ War Declared!", f"**{self._nation(civ, ctx.author)}** has officially declared war on **{self._nation(target_civ, target)}**!", guilded.Color.red())
             embed.add_field(name="Next Steps", value="You can now use `.attack <target> <level>` (1-10).", inline=False)
             await ctx.send(embed=embed)
             try:
@@ -420,22 +541,20 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send(f"⚔️ **WAR DECLARED!** {civ['name']} (led by {ctx.author.display_name}) has declared war on **{target_civ['name']}**!")
         except Exception as e:
             logger.error(f"Error declaring war: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
     @commands.command(name='attack')
     @app_commands.describe(target="Civilization leader to attack", level="Attack intensity (1-10)")
+    @_user_locked
     async def attack_civilization(self, ctx, target: Optional[guilded.Member] = None, level: int = 5):
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("attack", 3) * 60
-            if not self._check_cooldown(user_id, 'attack', cooldown_seconds):
-                remaining = self._get_cooldown_remaining(user_id, 'attack')
-                mins = remaining // 60
-                secs = remaining % 60
-                await ctx.send(f"⏳ Please wait {mins}m {secs}s before attacking again!")
+            if await self._cooldown_blocked(ctx, user_id, 'attack', 'attacking'):
                 return
 
             if not target:
-                await ctx.send("⚔️ **Direct Attack**\nUsage: `.attack <user> <level>`\nLevel: 1-10\nNote: War must be declared first!")
+                await ctx.send("⚔️ **Direct Attack**\nUsage: `.attack @user <level>` — e.g. `.attack @rival 5`\nLevel: 1-10 (higher = more cost, more damage). War must be declared first!")
                 return
             if level < 1 or level > 10:
                 await ctx.send("❌ Attack level must be between 1 and 10!")
@@ -460,9 +579,37 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ Target user doesn't have a civilization!")
                 return
 
-            if not (await asyncio.to_thread(self._check_war, user_id, target_id)):
-                await ctx.send("❌ You must declare war first! Use `.declare @user`")
+            if not await self._hostile_guard(ctx, civ, target_civ, user_id,
+                                             target_id, "attack"):
                 return
+
+            # HyperItem flags (previously placebos — set by .luckystrike /
+            # .fakeflag / .glitch_protocol but never read anywhere).
+            # Consume them now that the attack is definitely launching;
+            # effects are applied below / after resolution.
+            lucky_crit = bool((civ.get('bonuses') or {})
+                              .get('next_action_critical'))
+            if lucky_crit:
+                bonuses = dict(civ.get('bonuses') or {})
+                bonuses['next_action_critical'] = False
+                await self.bot.adb.update_civilization(
+                    user_id, {"bonuses": bonuses})
+            atk_flags = dict(civ.get('hyperitem_flags') or {})
+            decoy_id = atk_flags.get('decoy_banner_attacker')
+            decoy_name = atk_flags.get('decoy_banner_attacker_name')
+            if decoy_id:
+                atk_flags['decoy_banner_attacker'] = None
+                atk_flags['decoy_banner_attacker_name'] = None
+                await self.bot.adb.update_civilization(
+                    user_id, {"hyperitem_flags": atk_flags})
+            def_flags = dict(target_civ.get('hyperitem_flags') or {})
+            glitch_active = bool(def_flags.get('glitch_protocol_active'))
+            if glitch_active:
+                def_flags['glitch_protocol_active'] = None
+                await self.bot.adb.update_civilization(
+                    target_id, {"hyperitem_flags": def_flags})
+            if lucky_crit or decoy_id or glitch_active:
+                self._invalidate(user_id, target_id)
 
             shares_border = self._do_attackers_border_defender(user_id, target_id)
             attacker_strength = (await asyncio.to_thread(self._calculate_military_strength, civ))
@@ -496,6 +643,11 @@ class MilitaryCommands(commands.Cog):
                     defender_roll *= 1.5
                     await ctx.send("🎯 **UNDERDOG SPIRIT!** The defenders fight with incredible determination!")
 
+            if lucky_crit:
+                attacker_roll *= 1.5
+                await ctx.send("🍀 **LUCKY CHARM CRIT!** Your attack "
+                               "critically succeeds (+50% attack roll).")
+
             final_attacker = attacker_strength * attacker_roll
             final_defender = defender_strength * defender_roll
 
@@ -505,14 +657,64 @@ class MilitaryCommands(commands.Cog):
             gold_cost = int(200 * gold_cost_multiplier)
 
             if civ['military']['soldiers'] < soldier_cost:
-                await ctx.send(f"❌ You need at least {soldier_cost} soldiers for a level {level} attack!")
+                await ctx.send(f"❌ You need at least {soldier_cost} soldiers for a level {level} attack "
+                               f"(you have {civ['military']['soldiers']:,}) — nothing was charged.")
                 return
             if civ['resources']['gold'] < gold_cost:
-                await ctx.send(f"❌ You need at least {gold_cost} gold for a level {level} attack!")
+                await ctx.send(f"❌ You need at least {gold_cost:,} gold for a level {level} attack "
+                               f"(you have {civ['resources']['gold']:,}) — nothing was charged.")
                 return
 
-            (await self.bot.aciv.update_military(user_id, {"soldiers": -soldier_cost}))
-            (await self.bot.aciv.update_resources(user_id, {"gold": -gold_cost}))
+            # Charge once, up front, and only proceed if both debits land;
+            # refund the gold if the soldier debit fails (no charge-then-fail).
+            if not (await self.bot.aciv.spend_resources(user_id, {"gold": gold_cost})):
+                await ctx.send("❌ Attack failed — you were **not** charged. Try again.")
+                return
+            if not (await self.bot.aciv.update_military(user_id, {"soldiers": -soldier_cost})):
+                await self.bot.aciv.update_resources(user_id, {"gold": gold_cost})
+                await ctx.send("❌ Attack failed — your gold was refunded.")
+                return
+            self._start_cooldown(user_id, 'attack', cooldown_seconds)
+            civ['military']['soldiers'] -= soldier_cost
+            civ['resources']['gold'] -= gold_cost
+
+            if decoy_id and decoy_name:
+                # The defender is told the decoy nation attacked them.
+                try:
+                    await target.send(
+                        f"⚔️ **{decoy_name}** has attacked "
+                        f"**{target_civ['name']}**! Check `.status` / "
+                        f"`.wars` for the damage.")
+                except Exception:
+                    pass
+                try:
+                    await self.bot.adb.log_event(
+                        target_id, "attacked", "Attacked",
+                        f"Attacked by {decoy_name} (level {level}).")
+                except Exception:
+                    pass
+
+            if glitch_active:
+                roll = random.random()
+                if roll < 0.5:
+                    await ctx.send(
+                        "💀 **GLITCH PROTOCOL!** The attack dissolved "
+                        "into pure chaos and failed harmlessly — no "
+                        "damage either side (attack costs still paid).")
+                    return
+                if roll < 0.8:
+                    await ctx.send(
+                        "💀 **GLITCH PROTOCOL!** The attack backfired "
+                        "on the attacker!")
+                    defeat_margin = max(
+                        1.0, final_defender / max(1, final_attacker))
+                    await self._process_attack_defeat(
+                        ctx, user_id, target_id, civ, target_civ,
+                        defeat_margin, level)
+                    return
+                await ctx.send(
+                    "💀 **GLITCH PROTOCOL** flickered… but the attack "
+                    "succeeded in resolving normally.")
 
             if final_attacker > final_defender:
                 victory_margin = final_attacker / max(1, final_defender)
@@ -530,6 +732,7 @@ class MilitaryCommands(commands.Cog):
                                 area = territory_cog.province_areas.get(captured_province, 1000)
                                 (await self.bot.aciv.update_territory(user_id, {"land_size": area}))
                                 (await self.bot.aciv.update_territory(target_id, {"land_size": -area}))
+                                self._invalidate(user_id, target_id)
                                 capture_embed = create_embed(
                                     "🏴‍☠️ TERRITORY CAPTURED!",
                                     f"Your forces captured **{captured_province}** from **{target_civ['name']}**!",
@@ -549,6 +752,7 @@ class MilitaryCommands(commands.Cog):
                 await self._process_attack_defeat(ctx, user_id, target_id, civ, target_civ, defeat_margin, level)
         except Exception as e:
             logger.error(f"Error in attack command: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
     async def _process_attack_victory(self, ctx, attacker_id, defender_id, attacker_civ, defender_civ, margin, level):
         try:
@@ -572,7 +776,14 @@ class MilitaryCommands(commands.Cog):
             (await self.bot.aciv.update_territory(defender_id, {"land_size": -territory_gained}))
 
             embed = create_embed("⚔️ Victory!", f"**{attacker_civ['name']}** defeated **{defender_civ['name']}**! (Level {level})", guilded.Color.green())
-            embed.add_field(name="Battle Results", value=f"Your Losses: {attacker_losses} soldiers\nEnemy Losses: {defender_losses} soldiers", inline=True)
+            embed.add_field(name="Battle Results",
+                            value=(f"Your Losses: {attacker_losses} soldiers "
+                                   f"({attacker_civ['military']['soldiers']:,} → "
+                                   f"{attacker_civ['military']['soldiers'] - attacker_losses:,})\n"
+                                   f"Enemy Losses: {defender_losses} soldiers "
+                                   f"({defender_civ['military']['soldiers']:,} → "
+                                   f"{defender_civ['military']['soldiers'] - defender_losses:,})"),
+                            inline=True)
             spoils_text = "\n".join([f"{'🪙' if r == 'gold' else '🌾' if r == 'food' else '🪨' if r == 'stone' else '🪵'} {format_number(a)} {r.capitalize()}" for r, a in spoils.items() if a > 0])
             embed.add_field(name="Spoils of War", value=spoils_text or "None", inline=True)
             embed.add_field(name="Territory Gained", value=f"🏞️ {format_number(territory_gained)} km²", inline=True)
@@ -641,7 +852,14 @@ class MilitaryCommands(commands.Cog):
             (await self.bot.aciv.update_population(attacker_id, {"happiness": -10}))
 
             embed = create_embed("⚔️ Defeat!", f"**{attacker_civ['name']}** was defeated by **{defender_civ['name']}**! (Level {level})", guilded.Color.red())
-            embed.add_field(name="Battle Results", value=f"Your Losses: {attacker_losses} soldiers\nEnemy Losses: {defender_losses} soldiers", inline=True)
+            embed.add_field(name="Battle Results",
+                            value=(f"Your Losses: {attacker_losses} soldiers "
+                                   f"({attacker_civ['military']['soldiers']:,} → "
+                                   f"{attacker_civ['military']['soldiers'] - attacker_losses:,})\n"
+                                   f"Enemy Losses: {defender_losses} soldiers "
+                                   f"({defender_civ['military']['soldiers']:,} → "
+                                   f"{defender_civ['military']['soldiers'] - defender_losses:,})"),
+                            inline=True)
             embed.add_field(name="Consequences", value="Your people are demoralized! (-10 happiness)", inline=False)
             if defender_civ.get('ideology') == 'pacifist':
                 if random.random() > 0.7:
@@ -690,19 +908,16 @@ class MilitaryCommands(commands.Cog):
 
     @commands.command(name='stealthbattle')
     @app_commands.describe(target="Civilization leader to target")
+    @_user_locked
     async def stealth_battle(self, ctx, target: Optional[guilded.Member] = None):
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("stealthbattle", 4) * 60
-            if not self._check_cooldown(user_id, 'stealthbattle', cooldown_seconds):
-                remaining = self._get_cooldown_remaining(user_id, 'stealthbattle')
-                mins = remaining // 60
-                secs = remaining % 60
-                await ctx.send(f"⏳ Please wait {mins}m {secs}s before using stealth battle again!")
+            if await self._cooldown_blocked(ctx, user_id, 'stealthbattle', 'using stealth battle'):
                 return
 
             if not target:
-                await ctx.send("🕵️ **Stealth Battle**\nUsage: `.stealthbattle <user>`\nUses spies instead of soldiers.")
+                await ctx.send("🕵️ **Stealth Battle**\nUsage: `.stealthbattle @user` — e.g. `.stealthbattle @rival`\nUses spies instead of soldiers (needs 3+ spies; no war declaration needed).")
                 return
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
@@ -712,13 +927,23 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
             if civ['military']['spies'] < 3:
-                await ctx.send("❌ You need at least 3 spies!")
+                await ctx.send(f"❌ You need at least 3 spies (you have {civ['military']['spies']})! "
+                               f"Train more with `.train spies 5`.")
                 return
 
             target_id = str(target.id)
+            if target_id == user_id:
+                await ctx.send("❌ You can't run a stealth operation on yourself!")
+                return
             target_civ = (await self.bot.aciv.get_civilization(target_id))
             if not target_civ:
-                await ctx.send("❌ Target user doesn't have a civilization!")
+                await ctx.send(f"❌ {target.mention} doesn't have a civilization yet!")
+                return
+            # No war needed for stealth, but union partners and ceasefires
+            # are off-limits (same_union pattern as espionage).
+            if not await self._hostile_guard(ctx, civ, target_civ, user_id,
+                                             target_id, "spy on",
+                                             require_war=None):
                 return
 
             tech = (await asyncio.to_thread(self._get_military_tech, user_id))
@@ -740,18 +965,24 @@ class MilitaryCommands(commands.Cog):
             elif target_civ.get('ideology') == 'pacifist':
                 success_chance *= 1.1
 
+            self._start_cooldown(user_id, 'stealthbattle', cooldown_seconds)
             if random.random() < success_chance:
-                spy_losses = random.randint(0, 2)
+                spy_losses = min(random.randint(0, 2), civ['military']['spies'])
                 operation_type = random.choice(['sabotage', 'theft', 'intel'])
                 result_text = ""
                 if operation_type == 'sabotage':
-                    damage = {"stone": -random.randint(50, 200), "wood": -random.randint(30, 150)}
+                    tres = target_civ.get("resources") or {}
+                    damage = {"stone": -min(random.randint(50, 200), tres.get("stone", 0)),
+                              "wood": -min(random.randint(30, 150), tres.get("wood", 0))}
                     (await self.bot.aciv.update_resources(target_id, damage))
-                    result_text = "Your spies sabotaged enemy infrastructure!"
+                    result_text = (f"Your spies sabotaged **{target_civ['name']}**'s infrastructure: "
+                                   f"−{abs(damage['stone']):,} stone, −{abs(damage['wood']):,} wood!")
                     if civ.get('ideology') == 'destruction':
-                        extra = {"gold": -random.randint(20, 100), "food": -random.randint(30, 120)}
+                        extra = {"gold": -min(random.randint(20, 100), tres.get("gold", 0)),
+                                 "food": -min(random.randint(30, 120), tres.get("food", 0))}
                         (await self.bot.aciv.update_resources(target_id, extra))
-                        result_text += " Extra chaos!"
+                        result_text += (f" Extra chaos: −{abs(extra['gold']):,} gold, "
+                                        f"−{abs(extra['food']):,} food!")
                 elif operation_type == 'theft':
                     stolen = min(int(target_civ['resources']['gold'] * random.uniform(0.05, 0.15)), target_civ['resources']['gold'])
                     (await self.bot.aciv.update_resources(target_id, {"gold": -stolen}))
@@ -767,17 +998,20 @@ class MilitaryCommands(commands.Cog):
                     (await self.bot.aciv.update_military(user_id, {"spies": -spy_losses}))
 
                 embed = create_embed("🕵️ Stealth Operation Success!", result_text, guilded.Color.purple())
-                if spy_losses > 0:
-                    embed.add_field(name="Casualties", value=f"Lost {spy_losses} spies", inline=False)
+                embed.add_field(name="Spies", value=f"{civ['military']['spies']} → "
+                                f"{civ['military']['spies'] - spy_losses}", inline=False)
                 await ctx.send(embed=embed)
                 try:
                     await ctx.send(f"{target.mention} 🕵️ Your civ was hit by a stealth operation from **{civ['name']}**!")
                 except Exception:
                     await ctx.send(f"🕵️ **{target_civ['name']}** was hit by a stealth operation from **{civ['name']}**!")
             else:
-                spy_losses = random.randint(1, 4)
+                spy_losses = min(random.randint(1, 4), civ['military']['spies'])
                 (await self.bot.aciv.update_military(user_id, {"spies": -spy_losses}))
-                embed = create_embed("🕵️ Stealth Operation Failed!", f"Detected! Lost {spy_losses} spies.", guilded.Color.red())
+                embed = create_embed("🕵️ Stealth Operation Failed!",
+                                     f"Detected by **{target_civ['name']}**! Lost {spy_losses} spies "
+                                     f"({civ['military']['spies']} → {civ['military']['spies'] - spy_losses}).",
+                                     guilded.Color.red())
                 await ctx.send(embed=embed)
                 try:
                     await ctx.send(f"{target.mention} 🔍 Your network detected and thwarted a stealth attack from **{civ['name']}**!")
@@ -785,22 +1019,20 @@ class MilitaryCommands(commands.Cog):
                     await ctx.send(f"🔍 **{target_civ['name']}** detected and thwarted a stealth attack from **{civ['name']}**!")
         except Exception as e:
             logger.error(f"Error in stealthbattle: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
     @commands.command(name='siege')
     @app_commands.describe(target="Civilization leader to siege")
+    @_user_locked
     async def siege_city(self, ctx, target: Optional[guilded.Member] = None):
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("siege", 10) * 60
-            if not self._check_cooldown(user_id, 'siege', cooldown_seconds):
-                remaining = self._get_cooldown_remaining(user_id, 'siege')
-                mins = remaining // 60
-                secs = remaining % 60
-                await ctx.send(f"⏳ Please wait {mins}m {secs}s before sieging again!")
+            if await self._cooldown_blocked(ctx, user_id, 'siege', 'sieging'):
                 return
 
             if not target:
-                await ctx.send("🏰 **Siege Warfare**\nUsage: `.siege <user>`\nDrains enemy resources over time.")
+                await ctx.send("🏰 **Siege Warfare**\nUsage: `.siege @user` — e.g. `.siege @rival`\nNeeds 50+ soldiers and a declared war; drains enemy resources, costs upkeep.")
                 return
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
@@ -810,17 +1042,20 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
             if civ['military']['soldiers'] < 50:
-                await ctx.send("❌ You need at least 50 soldiers to lay siege!")
+                await ctx.send(f"❌ You need at least 50 soldiers to lay siege "
+                               f"(you have {civ['military']['soldiers']:,})! Train with `.train soldiers 50`.")
                 return
 
             target_id = str(target.id)
+            if target_id == user_id:
+                await ctx.send("❌ You can't besiege yourself!")
+                return
             target_civ = (await self.bot.aciv.get_civilization(target_id))
             if not target_civ:
-                await ctx.send("❌ Target user doesn't have a civilization!")
+                await ctx.send(f"❌ {target.mention} doesn't have a civilization yet!")
                 return
-
-            if not (await asyncio.to_thread(self._check_war, user_id, target_id)):
-                await ctx.send("❌ You must declare war first! Use `.declare @user`")
+            if not await self._hostile_guard(ctx, civ, target_civ, user_id,
+                                             target_id, "besiege"):
                 return
 
             tech = (await asyncio.to_thread(self._get_military_tech, user_id))
@@ -843,15 +1078,22 @@ class MilitaryCommands(commands.Cog):
 
             maintenance_cost = {"gold": civ['military']['soldiers'] * 2, "food": civ['military']['soldiers'] * 3}
             if not (await self.bot.aciv.can_afford(user_id, maintenance_cost)):
-                await ctx.send("❌ You cannot afford to maintain the siege! Need more gold and food.")
+                res = civ.get("resources") or {}
+                await ctx.send(
+                    f"❌ You can't afford the siege upkeep — nothing was charged.\n"
+                    f"Need 🪙 {maintenance_cost['gold']:,} gold (you have {res.get('gold', 0):,}) "
+                    f"and 🌾 {maintenance_cost['food']:,} food (you have {res.get('food', 0):,}).")
                 return
 
-            (await self.bot.aciv.spend_resources(user_id, maintenance_cost))
+            if not (await self.bot.aciv.spend_resources(user_id, maintenance_cost)):
+                await ctx.send("❌ Siege failed — you were **not** charged. Try again.")
+                return
+            self._start_cooldown(user_id, 'siege', cooldown_seconds)
             (await self.bot.aciv.update_resources(target_id, {r: -a for r, a in resource_drain.items()}))
             (await self.bot.aciv.update_population(target_id, {"happiness": -15}))
             (await self.bot.aciv.update_population(user_id, {"happiness": -5}))
 
-            embed = create_embed("🏰 Siege in Progress", f"**{civ['name']}** has laid siege to **{target_civ['name']}**!", guilded.Color.orange())
+            embed = create_embed("🏰 Siege in Progress", f"**{self._nation(civ, ctx.author)}** has laid siege to **{self._nation(target_civ, target)}**!", guilded.Color.orange())
             drain_text = "\n".join([f"{'🪙' if r == 'gold' else '🌾' if r == 'food' else '🪨' if r == 'stone' else '🪵'} {format_number(a)} {r.capitalize()}" for r, a in resource_drain.items() if a > 0])
             embed.add_field(name="Enemy Resources Drained", value=drain_text or "None", inline=True)
             embed.add_field(name="Maintenance Cost", value=f"🪙 {format_number(maintenance_cost['gold'])} Gold\n🌾 {format_number(maintenance_cost['food'])} Food", inline=True)
@@ -873,17 +1115,15 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send(f"🏰 **{target_civ['name']}** is under siege by **{civ['name']}**!")
         except Exception as e:
             logger.error(f"Error in siege: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
     @commands.command(name='find')
+    @_user_locked
     async def find_soldiers(self, ctx):
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("find", 1) * 60
-            if not self._check_cooldown(user_id, 'find', cooldown_seconds):
-                remaining = self._get_cooldown_remaining(user_id, 'find')
-                mins = remaining // 60
-                secs = remaining % 60
-                await ctx.send(f"⏳ Please wait {mins}m {secs}s before searching again!")
+            if await self._cooldown_blocked(ctx, user_id, 'find', 'searching'):
                 return
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
@@ -907,6 +1147,7 @@ class MilitaryCommands(commands.Cog):
             happiness_mod = 1 + (civ['population']['happiness'] / 100)
             final_chance = min(0.9, base_chance * happiness_mod)
 
+            self._start_cooldown(user_id, 'find', cooldown_seconds)
             if random.random() < final_chance:
                 soldiers_found = random.randint(min_soldiers, max_soldiers)
                 bonus = 0
@@ -914,26 +1155,97 @@ class MilitaryCommands(commands.Cog):
                     bonus = soldiers_found // 2
                     soldiers_found += bonus
                 (await self.bot.aciv.update_military(user_id, {"soldiers": soldiers_found}))
-                embed = create_embed("🔍 Soldiers Found!", f"You've discovered {soldiers_found} wandering soldiers who joined your army!" +
+                before = civ['military']['soldiers']
+                embed = create_embed("🔍 Soldiers Found!", f"You've discovered {soldiers_found} wandering soldiers who joined **{civ['name']}** "
+                                     f"({before:,} → {before + soldiers_found:,} soldiers)!" +
                                      (f" (including {bonus} coerced)" if bonus else ""), guilded.Color.green())
                 if civ.get('ideology') == 'pacifist':
                     embed.add_field(name="Pacifist Note", value="Joined reluctantly, drawn by peaceful ideals.", inline=False)
             else:
-                embed = create_embed("🔍 Search Unsuccessful", "You couldn't find any willing soldiers.", guilded.Color.blue())
+                embed = create_embed("🔍 Search Unsuccessful", f"No willing soldiers found — **{civ['name']}** still has {civ['military']['soldiers']:,} soldiers. Try again after the cooldown.", guilded.Color.blue())
                 if civ.get('ideology') == 'destruction':
                     embed.add_field(name="Destruction Backfire", value="Your reputation scared away recruits.", inline=False)
             await ctx.send(embed=embed)
         except Exception as e:
             logger.error(f"Error in find: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
+
+    # Peace semantics (military channel): `.peace @user` sends a plain
+    # no-terms offer; the recipient accepts/declines with the buttons,
+    # `.accept_peace` (no argument = latest incoming offer), or `.wars`.
+    # Diplomacy's `.simplepeace`/`.peacedraft`/`.acceptpeace <id>` and
+    # war-depth tribute offers share the peace_offers collection — an
+    # offer carrying terms is NOT decidable here, so terms can't be
+    # bypassed by accepting through the military path.
+    @staticmethod
+    def _offer_has_terms(offer):
+        terms = offer.get("terms") or {}
+        if (offer.get("war_depth") or {}).get("amount"):
+            return True
+        if offer.get("type") not in (None, "peace"):
+            return True
+        return any(terms.get(k) for k in
+                   ("gold", "annex_territories", "ceasefire_hours",
+                    "resources"))
+
+    def _offer_expired(self, offer):
+        offered = parse_iso_utc(offer.get("offered_at"))
+        return bool(offered and utcnow() - offered
+                    > timedelta(hours=PEACE_OFFER_TTL_HOURS))
+
+    async def _decide_peace(self, offer_id, receiver_id, accept):
+        """Shared by buttons + .accept_peace. Returns result text.
+        Re-reads the offer/war at decision time (stale-button safe)."""
+        offers = await self.bot.adb.get_peace_offers(receiver_id)
+        offer = next((o for o in offers if o.get("id") == offer_id), None)
+        if not offer:
+            return "❌ That peace offer no longer exists (already decided or expired)."
+        if str(offer.get("receiver_id")) != str(receiver_id):
+            return "❌ That peace offer isn't addressed to you."
+        if self._offer_has_terms(offer):
+            return ("🕊️ This offer has terms — decide it with its buttons, "
+                    "`.wars`, or `.acceptpeace <id>`.")
+        offerer_id = str(offer.get("offerer_id"))
+        if self._offer_expired(offer):
+            await self.bot.adb.update_peace_offer(offer_id, "expired")
+            return (f"⌛ That peace offer expired "
+                    f"({PEACE_OFFER_TTL_HOURS}h limit). Ask them to send "
+                    f"a fresh `.peace`.")
+        if not accept:
+            await self.bot.adb.update_peace_offer(offer_id, "rejected")
+            return "❌ **Peace offer declined.** The war continues."
+        if not await asyncio.to_thread(self._check_war, receiver_id,
+                                       offerer_id):
+            await self.bot.adb.update_peace_offer(offer_id, "expired")
+            return "❌ You're no longer at war with them — nothing changed."
+        if not await self.bot.adb.end_war(receiver_id, offerer_id, "peace"):
+            return "❌ Ending the war failed — the offer stays open. Try again."
+        await self.bot.adb.update_peace_offer(offer_id, "accepted")
+        await self.bot.aciv.update_population(receiver_id, {"happiness": 15})
+        await self.bot.aciv.update_population(offerer_id, {"happiness": 15})
+        self._invalidate(receiver_id, offerer_id)
+        civ = await self.bot.aciv.get_civilization(receiver_id)
+        offerer_civ = await self.bot.aciv.get_civilization(offerer_id)
+        await self.bot.adb.log_event(
+            receiver_id, "peace_accepted", "Peace Accepted",
+            f"Accepted peace with {(offerer_civ or {}).get('name')}")
+        await self.bot.adb.log_event(
+            offerer_id, "peace_accepted", "Peace Accepted",
+            f"Peace accepted by {(civ or {}).get('name')}")
+        return (f"🕊️ **Peace achieved!** **{(civ or {}).get('name')}** and "
+                f"**{(offerer_civ or {}).get('name')}** are no longer at "
+                f"war. Both nations gain +15 happiness.")
 
     @commands.command(name='peace')
     @app_commands.describe(target="Civilization leader to offer peace to")
+    @_user_locked
     async def make_peace(self, ctx, target: Optional[guilded.Member] = None):
         try:
             if not target:
-                await ctx.send("🕊️ **Peace Offering**\nUsage: `.peace <user>`\nThey can accept with `.accept_peace <you>`.")
+                await ctx.send("🕊️ **Peace Offering**\nUsage: `.peace @user` — e.g. `.peace @rival`\n"
+                               "They accept/decline with the buttons or `.accept_peace`. "
+                               "For tribute/terms use `.wars` or `.peacedraft`.")
                 return
-
             user_id = str(ctx.author.id)
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
@@ -941,45 +1253,78 @@ class MilitaryCommands(commands.Cog):
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
-
             target_id = str(target.id)
             if target_id == user_id:
                 await ctx.send("❌ You're already at peace with yourself!")
                 return
-
             target_civ = (await self.bot.aciv.get_civilization(target_id))
             if not target_civ:
-                await ctx.send("❌ Target user doesn't have a civilization!")
+                await ctx.send(f"❌ {target.mention} doesn't have a civilization yet!")
                 return
-
+            if self._same_union(civ, target_civ, user_id, target_id):
+                await ctx.send("🤝 They're in your union — you're not at war "
+                               "with your own partner.")
+                return
             if not (await asyncio.to_thread(self._check_war, user_id, target_id)):
-                await ctx.send("❌ You're not at war with this civilization!")
+                await ctx.send(f"❌ You're not at war with **{target_civ['name']}** — "
+                               f"there's no war to end. (`.wars` lists your wars.)")
                 return
-
-            offers = (await self.bot.adb.get_peace_offers())
+            offers = (await self.bot.adb.get_peace_offers(user_id))
             for offer in offers:
-                if offer.get("offerer_id") == user_id and offer.get("receiver_id") == target_id:
-                    await ctx.send("❌ You already have a pending peace offer!")
+                pair = {str(offer.get("offerer_id")),
+                        str(offer.get("receiver_id"))}
+                if pair == {user_id, target_id} and not self._offer_expired(offer):
+                    if str(offer.get("offerer_id")) == user_id:
+                        await ctx.send("⏳ You already have a pending peace offer to them — "
+                                       "wait for their answer (expires in 24h).")
+                    else:
+                        await ctx.send("📥 They already offered you peace — accept with "
+                                       "`.accept_peace` or the buttons on their offer.")
                     return
 
-            (await self.bot.adb.create_peace_offer(user_id, target_id))
-            embed = create_embed("🕊️ Peace Offer Sent!", f"**{civ['name']}** has offered peace to **{target_civ['name']}**!", guilded.Color.green())
-            await ctx.send(embed=embed)
+            offer_id = (await self.bot.adb.create_peace_offer(user_id, target_id))
+            if not offer_id:
+                await ctx.send("❌ Sending the peace offer failed — nothing was sent. Try again.")
+                return
+            embed = create_embed(
+                "🕊️ Peace Offer",
+                f"**{self._nation(civ, ctx.author)}** offers peace to "
+                f"**{self._nation(target_civ, target)}**.\n"
+                f"Accepting ends the war; both nations gain +15 happiness. "
+                f"No payment or terms.\n"
+                f"{target.mention}, use the buttons or `.accept_peace`. "
+                f"Expires in {PEACE_OFFER_TTL_HOURS} hours.",
+                guilded.Color.green())
+
+            async def on_accept(_interaction):
+                return await self._decide_peace(offer_id, target_id, True)
+
+            async def on_decline(_interaction):
+                return await self._decide_peace(offer_id, target_id, False)
+
+            view = ProposalView(int(target_id), on_accept, on_decline,
+                                timeout=PEACE_OFFER_TTL_HOURS * 3600)
+            view.message = await ctx.send(
+                f"{target.mention} 🕊️ **Peace offer received!**",
+                embed=embed, view=view)
             try:
-                await ctx.send(f"{target.mention} 🕊️ **Peace Offer Received!** Use `.accept_peace @{ctx.author.display_name}` to accept.")
+                await target.send(
+                    f"🕊️ **{civ['name']}** offered peace to "
+                    f"**{target_civ['name']}** in "
+                    f"{getattr(ctx.guild, 'name', 'the server')}. "
+                    f"Accept with the buttons there or `.accept_peace` "
+                    f"(expires in {PEACE_OFFER_TTL_HOURS}h).")
             except Exception:
-                pass
+                pass  # DMs closed: the channel ping above still lands.
         except Exception as e:
             logger.error(f"Error in peace: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong sending the peace offer. Try again.")
 
     @commands.command(name='accept_peace')
-    @app_commands.describe(target="Civilization leader who sent peace offer")
+    @app_commands.describe(target="Who offered peace (optional — defaults to your latest incoming offer)")
+    @_user_locked
     async def accept_peace(self, ctx, target: Optional[guilded.Member] = None):
         try:
-            if not target:
-                await ctx.send("🕊️ **Accept Peace**\nUsage: `.accept_peace <user>`")
-                return
-
             user_id = str(ctx.author.id)
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
@@ -987,65 +1332,53 @@ class MilitaryCommands(commands.Cog):
             if not civ:
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
-
-            offerer_id = str(target.id)
-            if offerer_id == user_id:
+            if target is not None and str(target.id) == user_id:
                 await ctx.send("❌ You can't accept your own peace offer!")
                 return
-
-            offerer_civ = (await self.bot.aciv.get_civilization(offerer_id))
-            if not offerer_civ:
-                await ctx.send("❌ That user doesn't have a civilization!")
+            offers = (await self.bot.adb.get_peace_offers(user_id))
+            incoming = [o for o in offers
+                        if str(o.get("receiver_id")) == user_id
+                        and not self._offer_expired(o)]
+            if target is not None:
+                incoming = [o for o in incoming
+                            if str(o.get("offerer_id")) == str(target.id)]
+            if not incoming:
+                who = f" from {target.mention}" if target else ""
+                await ctx.send(f"📭 No pending peace offer{who}. "
+                               f"Offer one yourself with `.peace @user`, "
+                               f"or check `.wars`.")
                 return
-
-            if not (await asyncio.to_thread(self._check_war, user_id, offerer_id)):
-                await ctx.send("❌ You're not at war with this civilization!")
+            if len(incoming) > 1 and target is None:
+                lines = "\n".join(
+                    f"• **{o.get('offerer_name', 'Unknown')}** — "
+                    f"`.accept_peace <@{o.get('offerer_id')}>`"
+                    for o in incoming)
+                await ctx.send(f"You have {len(incoming)} pending peace "
+                               f"offers:\n{lines}")
                 return
-
-            offers = (await self.bot.adb.get_peace_offers())
-            offer_id = None
-            for offer in offers:
-                if offer.get("offerer_id") == offerer_id and offer.get("receiver_id") == user_id:
-                    offer_id = offer.get("id")
-                    break
-
-            if not offer_id:
-                await ctx.send("❌ No pending peace offer from this civilization!")
-                return
-
-            _offer = next((o for o in offers if o.get("id") == offer_id), {})
-            if (_offer.get("war_depth") or {}).get("amount"):
-                await ctx.send("🕊️ This offer has terms — decide it with the buttons or `.wars`.")
-                return
-
-            (await self.bot.adb.end_war(user_id, offerer_id, "peace"))
-            (await self.bot.adb.update_peace_offer(offer_id, "accepted"))
-
-            (await self.bot.aciv.update_population(user_id, {"happiness": 15}))
-            (await self.bot.aciv.update_population(offerer_id, {"happiness": 15}))
-
-            embed = create_embed("🕊️ Peace Achieved!", f"**{civ['name']}** accepted peace from **{offerer_civ['name']}**!", guilded.Color.green())
-            if civ.get('ideology') == 'pacifist' or offerer_civ.get('ideology') == 'pacifist':
-                embed.add_field(name="Pacifist Influence", value="Peace strengthened by pacifist ideals!", inline=False)
-            await ctx.send(embed=embed)
-            try:
-                await ctx.send(f"{target.mention} 🕊️ **Peace Accepted!** The war is over.")
-            except Exception:
-                pass
-            (await self.bot.adb.log_event(user_id, "peace_accepted", "Peace Accepted", f"Accepted peace with {offerer_civ['name']}"))
-            (await self.bot.adb.log_event(offerer_id, "peace_accepted", "Peace Accepted", f"Peace accepted by {civ['name']}"))
+            offer = incoming[-1]
+            text = await self._decide_peace(offer.get("id"), user_id, True)
+            await ctx.send(text)
+            if text.startswith("🕊️"):
+                offerer_id = str(offer.get("offerer_id"))
+                try:
+                    await ctx.send(f"<@{offerer_id}> 🕊️ **Peace accepted!** The war is over.")
+                except Exception:
+                    pass
         except Exception as e:
             logger.error(f"Error in accept_peace: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong accepting peace. Try again.")
 
     # =================================================================
     # CARDS
     # =================================================================
     @commands.command(name='cards')
+    @_user_locked
     async def manage_cards(self, ctx, action: str = None, *, card_name: str = None):
         user_id = str(ctx.author.id)
         civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
-            await ctx.send("❌ You need to start a civilization first!")
+            await ctx.send("❌ You need to start a civilization first! Use `.start`")
             return
 
         if action is None or action.lower() == 'view':
@@ -1053,22 +1386,28 @@ class MilitaryCommands(commands.Cog):
             if not purchased:
                 await ctx.send("📭 You have no cards. Buy one with `.buycard`!")
                 return
-            embed = create_embed("🎴 Your Cards", "", guilded.Color.blue())
-            for i, card in enumerate(purchased, 1):
-                embed.add_field(name=f"{i}. {card['name']}",
-                                value=f"Type: {card['type']}\n{card['description']}\nUse: `.cards use \"{card['name']}\"`",
+            embed = create_embed("🎴 Your Cards", f"**{civ['name']}** holds {len(purchased)} card(s). "
+                                 "Using a card consumes it.", guilded.Color.blue())
+            for i, card in enumerate(purchased[:25], 1):
+                embed.add_field(name=f"{i}. {card.get('name', 'Unknown card')}",
+                                value=f"Type: {card.get('type', '?')}\n{card.get('description', '')}\nUse: `.cards use \"{card.get('name', '')}\"`",
                                 inline=False)
+            if len(purchased) > 25:
+                embed.set_footer(text=f"…and {len(purchased) - 25} more")
             await ctx.send(embed=embed)
         elif action.lower() == 'use':
             if not card_name:
                 await ctx.send("❌ Please specify a card name: `.cards use \"Card Name\"`")
                 return
-            purchased = civ.get('purchased_cards', [])
-            card = next((c for c in purchased if c['name'].lower() == card_name.lower()), None)
+            purchased = list(civ.get('purchased_cards', []))
+            card = next((c for c in purchased
+                         if str(c.get('name', '')).lower() == card_name.strip().strip('"').lower()), None)
             if not card:
-                await ctx.send(f"❌ You don't have a card named '{card_name}'.")
+                names = ", ".join(c.get('name', '?') for c in purchased[:10]) or "none"
+                await ctx.send(f"❌ You don't have a card named '{card_name}'. Your cards: {names}. "
+                               f"See `.cards view`.")
                 return
-            effect = card['effect']
+            effect = card.get('effect') or {}
             if card['type'] == 'bonus':
                 bonuses = civ.get('bonuses', {})
                 for key, value in effect.items():
@@ -1085,25 +1424,29 @@ class MilitaryCommands(commands.Cog):
                     if pop in effect:
                         (await self.bot.aciv.update_population(user_id, {pop: effect[pop]}))
             purchased.remove(card)
-            (await self.bot.adb.update_civilization(user_id, {"purchased_cards": purchased}))
-            await ctx.send(f"✅ Used **{card['name']}**! Effect applied.")
+            if not (await self.bot.adb.update_civilization(user_id, {"purchased_cards": purchased})):
+                await ctx.send(f"⚠️ **{card.get('name')}**'s effect applied, but removing it "
+                               f"from your hand failed — tell an admin before reusing it.")
+                return
+            self._invalidate(user_id)
+            effect_text = ", ".join(f"{'+' if isinstance(v, (int, float)) and v >= 0 else ''}{v} {k}"
+                                    for k, v in effect.items()) or "no numeric effect"
+            await ctx.send(f"✅ Used **{card.get('name')}** ({effect_text})! "
+                           f"Cards left: {len(purchased)}.")
         else:
-            await ctx.send("❌ Invalid action. Use `.cards view` or `.cards use \"Card Name\"`.")
+            await ctx.send("❌ Invalid action. Usage: `.cards view` or `.cards use \"Card Name\"` — e.g. `.cards use \"War Bonds\"`.")
 
     # =================================================================
     # BORDERS
     # =================================================================
 
     @commands.command(name='addborder')
+    @_user_locked
     async def add_border(self, ctx):
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("addborder", 5) * 60
-            if not self._check_cooldown(user_id, 'addborder', cooldown_seconds):
-                remaining = self._get_cooldown_remaining(user_id, 'addborder')
-                mins = remaining // 60
-                secs = remaining % 60
-                await ctx.send(f"⏳ Please wait {mins}m {secs}s before adding another border!")
+            if await self._cooldown_blocked(ctx, user_id, 'addborder', 'adding another border'):
                 return
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
@@ -1113,18 +1456,32 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
 
-            border_cost = config.MILITARY["border_cost"]
-            if not (await self.bot.aciv.can_afford(user_id, border_cost)):
-                await ctx.send(f"❌ Not enough resources! Need {format_number(border_cost['gold'])} gold, {format_number(border_cost['stone'])} stone, and {format_number(border_cost['wood'])} wood.")
-                return
-
             border_info = (await asyncio.to_thread(self._get_border_info, user_id))
             if border_info.get("has_border", False):
-                await ctx.send("❌ You already have a border! Use `.removeborder` first.")
+                await ctx.send(f"❌ **{civ['name']}** already has a border "
+                               f"(strength {border_info.get('border_strength', 0)}, "
+                               f"{border_info.get('border_soldiers', 0)} soldiers). "
+                               f"Use `.borderinfo`, or `.removeborder` first.")
+                return
+            border_cost = config.MILITARY["border_cost"]
+            if not (await self.bot.aciv.can_afford(user_id, border_cost)):
+                res = civ.get("resources") or {}
+                await ctx.send(
+                    f"❌ Not enough resources — nothing was charged. Need "
+                    f"🪙 {border_cost['gold']:,} gold (have {res.get('gold', 0):,}), "
+                    f"🪨 {border_cost['stone']:,} stone (have {res.get('stone', 0):,}), "
+                    f"🪵 {border_cost['wood']:,} wood (have {res.get('wood', 0):,}).")
                 return
 
-            (await self.bot.aciv.spend_resources(user_id, border_cost))
-            (await asyncio.to_thread(self._update_border, user_id, {"has_border": True, "border_strength": 100, "border_soldiers": 0}))
+            if not (await self.bot.aciv.spend_resources(user_id, border_cost)):
+                await ctx.send("❌ Building the border failed — you were **not** charged.")
+                return
+            if not (await asyncio.to_thread(self._update_border, user_id, {"has_border": True, "border_strength": 100, "border_soldiers": 0})):
+                await self.bot.aciv.update_resources(user_id, border_cost)  # refund
+                await ctx.send("❌ Building the border failed — your payment was refunded.")
+                return
+            self._start_cooldown(user_id, 'addborder', cooldown_seconds)
+            self._invalidate(user_id)
 
             embed = create_embed("🛡️ Border Established!", f"**{civ['name']}** built a defensive border!", guilded.Color.green())
             embed.add_field(name="Border Strength", value="100/100", inline=True)
@@ -1133,17 +1490,15 @@ class MilitaryCommands(commands.Cog):
             await ctx.send(embed=embed)
         except Exception as e:
             logger.error(f"Error in addborder: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
     @commands.command(name='removeborder')
+    @_user_locked
     async def remove_border(self, ctx):
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("removeborder", 2) * 60
-            if not self._check_cooldown(user_id, 'removeborder', cooldown_seconds):
-                remaining = self._get_cooldown_remaining(user_id, 'removeborder')
-                mins = remaining // 60
-                secs = remaining % 60
-                await ctx.send(f"⏳ Please wait {mins}m {secs}s before removing border again!")
+            if await self._cooldown_blocked(ctx, user_id, 'removeborder', 'removing your border'):
                 return
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
@@ -1159,31 +1514,39 @@ class MilitaryCommands(commands.Cog):
                 return
 
             soldiers_to_return = border_info.get("border_soldiers", 0)
+            # Clear the border first: if that write fails, soldiers stay
+            # on the border instead of being duplicated into the army.
+            if not (await asyncio.to_thread(self._update_border, user_id, {"has_border": False, "border_strength": 0, "border_soldiers": 0})):
+                await ctx.send("❌ Removing the border failed — nothing changed.")
+                return
             if soldiers_to_return > 0:
-                (await self.bot.aciv.update_military(user_id, {"soldiers": soldiers_to_return}))
-
-            (await asyncio.to_thread(self._update_border, user_id, {"has_border": False, "border_strength": 0, "border_soldiers": 0}))
-            embed = create_embed("🛡️ Border Removed!", f"**{civ['name']}** dismantled their defensive border.", guilded.Color.blue())
-            if soldiers_to_return > 0:
-                embed.add_field(name="Soldiers Returned", value=f"⚔️ {format_number(soldiers_to_return)} soldiers", inline=False)
+                await self.bot.aciv.update_military(user_id, {"soldiers": soldiers_to_return})
+            self._start_cooldown(user_id, 'removeborder', cooldown_seconds)
+            self._invalidate(user_id)
+            before = civ['military']['soldiers']
+            embed = create_embed("🛡️ Border Removed!", f"**{civ['name']}** dismantled their defensive border "
+                                 f"(strength {border_info.get('border_strength', 0)} → 0; "
+                                 f"rebuilding costs the full `.addborder` price again).", guilded.Color.blue())
+            embed.add_field(name="Soldiers Returned",
+                            value=f"⚔️ {format_number(soldiers_to_return)} soldiers "
+                                  f"(main army {before:,} → {before + soldiers_to_return:,})",
+                            inline=False)
             await ctx.send(embed=embed)
         except Exception as e:
             logger.error(f"Error in removeborder: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
     @commands.command(name='rectract', aliases=['retract'])
+    @_user_locked
     async def rectract_soldiers(self, ctx, percentage: int = None):
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("rectract", 1) * 60
-            if not self._check_cooldown(user_id, 'rectract', cooldown_seconds):
-                remaining = self._get_cooldown_remaining(user_id, 'rectract')
-                mins = remaining // 60
-                secs = remaining % 60
-                await ctx.send(f"⏳ Please wait {mins}m {secs}s!")
+            if await self._cooldown_blocked(ctx, user_id, 'rectract', 'assigning soldiers'):
                 return
 
             if percentage is None or percentage < 1 or percentage > 100:
-                await ctx.send("❌ Please specify a percentage between 1-100! Usage: `.rectract <percentage>`")
+                await ctx.send("❌ Percentage must be 1–100. Usage: `.rectract <percentage>` — e.g. `.rectract 50` assigns half your army to the border (alias: `.retract`).")
                 return
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
@@ -1214,34 +1577,39 @@ class MilitaryCommands(commands.Cog):
             new_border_soldiers = current_border_soldiers + soldiers_to_assign
             border_strength_increase = soldiers_to_assign * 2
 
-            (await asyncio.to_thread(self._update_border, user_id, {
-                "border_soldiers": new_border_soldiers,
-                "border_strength": current_border_strength + border_strength_increase
-            }))
-            (await self.bot.aciv.update_military(user_id, {"soldiers": -soldiers_to_assign}))
-
+            # Debit the army first; roll back if the border write fails
+            # so soldiers can't exist in both places.
+            if not (await self.bot.aciv.update_military(user_id, {"soldiers": -soldiers_to_assign})):
+                await ctx.send("❌ Assigning soldiers failed — nothing changed.")
+                return
+            if not (await asyncio.to_thread(self._update_border, user_id, {
+                    "border_soldiers": new_border_soldiers,
+                    "border_strength": current_border_strength + border_strength_increase})):
+                await self.bot.aciv.update_military(user_id, {"soldiers": soldiers_to_assign})
+                await ctx.send("❌ Assigning soldiers failed — they stayed in your main army.")
+                return
+            self._start_cooldown(user_id, 'rectract', cooldown_seconds)
+            self._invalidate(user_id)
             embed = create_embed("🛡️ Soldiers Assigned!", f"**{civ['name']}** assigned {format_number(soldiers_to_assign)} soldiers to the border.", guilded.Color.green())
-            embed.add_field(name="Border Soldiers", value=f"⚔️ {format_number(new_border_soldiers)}", inline=True)
-            embed.add_field(name="Border Strength", value=f"🛡️ {format_number(current_border_strength + border_strength_increase)}", inline=True)
-            embed.add_field(name="Main Army", value=f"⚔️ {format_number(available_soldiers - soldiers_to_assign)} remaining", inline=True)
+            embed.add_field(name="Border Soldiers", value=f"⚔️ {current_border_soldiers:,} → {new_border_soldiers:,}", inline=True)
+            embed.add_field(name="Border Strength", value=f"🛡️ {current_border_strength:,} → {current_border_strength + border_strength_increase:,}", inline=True)
+            embed.add_field(name="Main Army", value=f"⚔️ {available_soldiers:,} → {available_soldiers - soldiers_to_assign:,}", inline=True)
             await ctx.send(embed=embed)
         except Exception as e:
             logger.error(f"Error in rectract: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
     @commands.command(name='retrieve')
+    @_user_locked
     async def retrieve_soldiers(self, ctx, percentage: int = None):
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("retrieve", 1) * 60
-            if not self._check_cooldown(user_id, 'retrieve', cooldown_seconds):
-                remaining = self._get_cooldown_remaining(user_id, 'retrieve')
-                mins = remaining // 60
-                secs = remaining % 60
-                await ctx.send(f"⏳ Please wait {mins}m {secs}s!")
+            if await self._cooldown_blocked(ctx, user_id, 'retrieve', 'retrieving soldiers'):
                 return
 
             if percentage is None or percentage < 1 or percentage > 100:
-                await ctx.send("❌ Please specify a percentage between 1-100! Usage: `.retrieve <percentage>`")
+                await ctx.send("❌ Percentage must be 1–100. Usage: `.retrieve <percentage>` — e.g. `.retrieve 50` brings half the border soldiers back.")
                 return
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
@@ -1264,36 +1632,45 @@ class MilitaryCommands(commands.Cog):
                 return
 
             soldiers_to_retrieve = min((current_border_soldiers * percentage) // 100, current_border_soldiers)
+            if soldiers_to_retrieve == 0:
+                await ctx.send(f"❌ {percentage}% of {current_border_soldiers} border soldiers "
+                               f"rounds to 0 — use a bigger percentage.")
+                return
             strength_loss = (current_border_strength * soldiers_to_retrieve) // current_border_soldiers
             new_border_strength = max(1, current_border_strength - strength_loss)
             new_border_soldiers = current_border_soldiers - soldiers_to_retrieve
 
-            (await asyncio.to_thread(self._update_border, user_id, {
-                "border_soldiers": new_border_soldiers,
-                "border_strength": new_border_strength
-            }))
-            (await self.bot.aciv.update_military(user_id, {"soldiers": soldiers_to_retrieve}))
-
+            if not (await asyncio.to_thread(self._update_border, user_id, {
+                    "border_soldiers": new_border_soldiers,
+                    "border_strength": new_border_strength})):
+                await ctx.send("❌ Retrieving soldiers failed — nothing changed.")
+                return
+            if not (await self.bot.aciv.update_military(user_id, {"soldiers": soldiers_to_retrieve})):
+                await asyncio.to_thread(self._update_border, user_id, {
+                    "border_soldiers": current_border_soldiers,
+                    "border_strength": current_border_strength})
+                await ctx.send("❌ Retrieving soldiers failed — they stayed on the border.")
+                return
+            self._start_cooldown(user_id, 'retrieve', cooldown_seconds)
+            self._invalidate(user_id)
+            before = civ['military']['soldiers']
             embed = create_embed("🛡️ Soldiers Retrieved!", f"**{civ['name']}** retrieved {format_number(soldiers_to_retrieve)} soldiers.", guilded.Color.blue())
-            embed.add_field(name="Border Soldiers", value=f"⚔️ {format_number(new_border_soldiers)}", inline=True)
-            embed.add_field(name="Border Strength", value=f"🛡️ {format_number(new_border_strength)}", inline=True)
-            embed.add_field(name="Main Army", value=f"⚔️ +{format_number(soldiers_to_retrieve)}", inline=True)
+            embed.add_field(name="Border Soldiers", value=f"⚔️ {current_border_soldiers:,} → {new_border_soldiers:,}", inline=True)
+            embed.add_field(name="Border Strength", value=f"🛡️ {current_border_strength:,} → {new_border_strength:,}", inline=True)
+            embed.add_field(name="Main Army", value=f"⚔️ {before:,} → {before + soldiers_to_retrieve:,}", inline=True)
             if new_border_strength < 50:
                 embed.add_field(name="⚠️ Warning", value="Border strength is low!", inline=False)
             await ctx.send(embed=embed)
         except Exception as e:
             logger.error(f"Error in retrieve: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
     @commands.command(name='borderinfo')
     async def border_info(self, ctx):
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("borderinfo", 1) * 60
-            if not self._check_cooldown(user_id, 'borderinfo', cooldown_seconds):
-                remaining = self._get_cooldown_remaining(user_id, 'borderinfo')
-                mins = remaining // 60
-                secs = remaining % 60
-                await ctx.send(f"⏳ Please wait {mins}m {secs}s!")
+            if await self._cooldown_blocked(ctx, user_id, 'borderinfo', 'checking your border'):
                 return
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
@@ -1317,9 +1694,11 @@ class MilitaryCommands(commands.Cog):
                 defense_bonus = min(50, strength // 10)
                 embed.add_field(name="Defense Bonus", value=f"🛡️ +{defense_bonus}% in defensive battles", inline=False)
                 embed.add_field(name="Management", value="Use `.rectract <percentage>` to assign\nUse `.retrieve <percentage>` to retrieve", inline=False)
+            self._start_cooldown(user_id, 'borderinfo', cooldown_seconds)
             await ctx.send(embed=embed)
         except Exception as e:
             logger.error(f"Error in borderinfo: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong reading your border. Try again.")
 
     # =================================================================
     # NAVY / AIRFORCE / TECH / TRAINING
@@ -1334,6 +1713,7 @@ class MilitaryCommands(commands.Cog):
         app_commands.Choice(name="aircraft_carrier", value="aircraft_carrier"),
         app_commands.Choice(name="submarine", value="submarine"),
     ])
+    @_user_locked
     async def build_ship(self, ctx, ship_type: Optional[Literal["frigate", "destroyer", "battleship", "aircraft_carrier", "submarine"]] = None, amount: int = 1):
         try:
             user_id = str(ctx.author.id)
@@ -1343,7 +1723,7 @@ class MilitaryCommands(commands.Cog):
                 for key, data in SHIP_TYPES.items():
                     ship_list.append(f"**{data['name']}** (`{key}`) – 🪙{data['cost_gold']} 🪵{data['cost_wood']} 🪨{data['cost_stone']}\n{data['description']}")
                 embed.add_field(name="Available Ships", value="\n\n".join(ship_list), inline=False)
-                embed.add_field(name="Usage", value="`.buildship <type> <amount>`", inline=False)
+                embed.add_field(name="Usage", value=f"`.buildship <type> <amount>` — e.g. `.buildship frigate 3` (1–{MAX_BUILD_AMOUNT:,})", inline=False)
                 await ctx.send(embed=embed)
                 return
 
@@ -1356,10 +1736,10 @@ class MilitaryCommands(commands.Cog):
 
             ship_type = ship_type.lower()
             if ship_type not in SHIP_TYPES:
-                await ctx.send(f"❌ Invalid ship type! Choose from: {', '.join(SHIP_TYPES.keys())}")
+                await ctx.send(f"❌ Invalid ship type `{ship_type}`! Choose from: {', '.join(SHIP_TYPES.keys())} — e.g. `.buildship frigate 3`.")
                 return
-            if amount < 1:
-                await ctx.send("❌ Amount must be at least 1!")
+            if amount < 1 or amount > MAX_BUILD_AMOUNT:
+                await ctx.send(f"❌ Amount must be 1–{MAX_BUILD_AMOUNT:,}. Usage: `.buildship {ship_type} 3`")
                 return
 
             ship_data = SHIP_TYPES[ship_type]
@@ -1369,18 +1749,30 @@ class MilitaryCommands(commands.Cog):
                 "stone": ship_data["cost_stone"] * amount
             }
             if not (await self.bot.aciv.can_afford(user_id, total_cost)):
-                await ctx.send(f"❌ Not enough resources! Need {format_number(total_cost['gold'])} gold, {format_number(total_cost['wood'])} wood, and {format_number(total_cost['stone'])} stone.")
+                res = civ.get("resources") or {}
+                await ctx.send(
+                    f"❌ Not enough resources for {amount}× {ship_data['name']} — nothing was charged.\n"
+                    f"Need 🪙 {total_cost['gold']:,} gold (have {res.get('gold', 0):,}), "
+                    f"🪵 {total_cost['wood']:,} wood (have {res.get('wood', 0):,}), "
+                    f"🪨 {total_cost['stone']:,} stone (have {res.get('stone', 0):,}).")
                 return
-
-            (await self.bot.aciv.spend_resources(user_id, total_cost))
-            (await asyncio.to_thread(self._update_navy, user_id, {ship_type: amount}))
-
-            embed = create_embed("🚢 Ship Build Complete!", f"Built **{amount} {ship_data['name']}(s)** for **{civ['name']}**!", guilded.Color.green())
+            before = (await asyncio.to_thread(self._get_navy, user_id)).get(ship_type, 0)
+            if not (await self.bot.aciv.spend_resources(user_id, total_cost)):
+                await ctx.send("❌ Building failed — you were **not** charged.")
+                return
+            if not (await asyncio.to_thread(self._update_navy, user_id, {ship_type: amount})):
+                await self.bot.aciv.update_resources(user_id, total_cost)  # refund
+                await ctx.send("❌ Building failed — your payment was refunded.")
+                return
+            self._invalidate(user_id)
+            embed = create_embed("🚢 Ship Build Complete!", f"Built **{amount} {ship_data['name']}(s)** for **{civ['name']}**: "
+                                 f"{ship_data['name']}s **{before} → {before + amount}**.", guilded.Color.green())
             embed.add_field(name="Cost", value=f"🪙 {format_number(total_cost['gold'])} Gold\n🪵 {format_number(total_cost['wood'])} Wood\n🪨 {format_number(total_cost['stone'])} Stone", inline=True)
-            embed.add_field(name="Total Navy", value="Check with `.navy`", inline=True)
+            embed.add_field(name="Fleet", value="See the whole fleet with `.navy`", inline=True)
             await ctx.send(embed=embed)
         except Exception as e:
             logger.error(f"Error in buildship: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
     @commands.command(name='buildplane')
     @app_commands.describe(plane_type="Type of plane", amount="How many")
@@ -1389,6 +1781,7 @@ class MilitaryCommands(commands.Cog):
         app_commands.Choice(name="attacker", value="attacker"),
         app_commands.Choice(name="bomber", value="bomber"),
     ])
+    @_user_locked
     async def build_plane(self, ctx, plane_type: Optional[Literal["fighter", "attacker", "bomber"]] = None, amount: int = 1):
         try:
             user_id = str(ctx.author.id)
@@ -1401,7 +1794,7 @@ class MilitaryCommands(commands.Cog):
                         reqs = " (Requires Industrial Revolution + Air Tech 3)"
                     plane_list.append(f"**{data['name']}** (`{key}`) – 🪙{data['cost_gold']} 🪵{data['cost_wood']} 🪨{data['cost_stone']}\nRange: {data['range']} subregions{reqs}\n{data['description']}")
                 embed.add_field(name="Available Planes", value="\n\n".join(plane_list), inline=False)
-                embed.add_field(name="Usage", value="`.buildplane <type> <amount>`", inline=False)
+                embed.add_field(name="Usage", value=f"`.buildplane <type> <amount>` — e.g. `.buildplane fighter 3` (1–{MAX_BUILD_AMOUNT:,})", inline=False)
                 await ctx.send(embed=embed)
                 return
 
@@ -1414,7 +1807,10 @@ class MilitaryCommands(commands.Cog):
 
             plane_type = plane_type.lower()
             if plane_type not in PLANE_TYPES:
-                await ctx.send(f"❌ Invalid plane type! Choose from: {', '.join(PLANE_TYPES.keys())}")
+                await ctx.send(f"❌ Invalid plane type `{plane_type}`! Choose from: {', '.join(PLANE_TYPES.keys())} — e.g. `.buildplane fighter 3`.")
+                return
+            if amount < 1 or amount > MAX_BUILD_AMOUNT:
+                await ctx.send(f"❌ Amount must be 1–{MAX_BUILD_AMOUNT:,}. Usage: `.buildplane {plane_type} 3`")
                 return
 
             if plane_type in ["attacker", "bomber"]:
@@ -1426,10 +1822,6 @@ class MilitaryCommands(commands.Cog):
                     await ctx.send("❌ You need Air Tech level 3 or higher to build attackers or bombers!")
                     return
 
-            if amount < 1:
-                await ctx.send("❌ Amount must be at least 1!")
-                return
-
             plane_data = PLANE_TYPES[plane_type]
             total_cost = {
                 "gold": plane_data["cost_gold"] * amount,
@@ -1437,18 +1829,30 @@ class MilitaryCommands(commands.Cog):
                 "stone": plane_data["cost_stone"] * amount
             }
             if not (await self.bot.aciv.can_afford(user_id, total_cost)):
-                await ctx.send(f"❌ Not enough resources! Need {format_number(total_cost['gold'])} gold, {format_number(total_cost['wood'])} wood, and {format_number(total_cost['stone'])} stone.")
+                res = civ.get("resources") or {}
+                await ctx.send(
+                    f"❌ Not enough resources for {amount}× {plane_data['name']} — nothing was charged.\n"
+                    f"Need 🪙 {total_cost['gold']:,} gold (have {res.get('gold', 0):,}), "
+                    f"🪵 {total_cost['wood']:,} wood (have {res.get('wood', 0):,}), "
+                    f"🪨 {total_cost['stone']:,} stone (have {res.get('stone', 0):,}).")
                 return
-
-            (await self.bot.aciv.spend_resources(user_id, total_cost))
-            (await asyncio.to_thread(self._update_airforce, user_id, {plane_type: amount}))
-
-            embed = create_embed("✈️ Plane Build Complete!", f"Built **{amount} {plane_data['name']}(s)** for **{civ['name']}**!", guilded.Color.green())
+            before = (await asyncio.to_thread(self._get_airforce, user_id)).get(plane_type, 0)
+            if not (await self.bot.aciv.spend_resources(user_id, total_cost)):
+                await ctx.send("❌ Building failed — you were **not** charged.")
+                return
+            if not (await asyncio.to_thread(self._update_airforce, user_id, {plane_type: amount})):
+                await self.bot.aciv.update_resources(user_id, total_cost)  # refund
+                await ctx.send("❌ Building failed — your payment was refunded.")
+                return
+            self._invalidate(user_id)
+            embed = create_embed("✈️ Plane Build Complete!", f"Built **{amount} {plane_data['name']}(s)** for **{civ['name']}**: "
+                                 f"{plane_data['name']}s **{before} → {before + amount}**.", guilded.Color.green())
             embed.add_field(name="Cost", value=f"🪙 {format_number(total_cost['gold'])} Gold\n🪵 {format_number(total_cost['wood'])} Wood\n🪨 {format_number(total_cost['stone'])} Stone", inline=True)
-            embed.add_field(name="Total Airforce", value="Check with `.airforce`", inline=True)
+            embed.add_field(name="Fleet", value="See the whole fleet with `.airforce`", inline=True)
             await ctx.send(embed=embed)
         except Exception as e:
             logger.error(f"Error in buildplane: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
     @commands.command(name='tech')
     @app_commands.describe(branch="Tech branch", amount="How many levels (default 1)")
@@ -1458,6 +1862,7 @@ class MilitaryCommands(commands.Cog):
         app_commands.Choice(name="air", value="air"),
         app_commands.Choice(name="status", value="status"),
     ])
+    @_user_locked
     async def upgrade_tech(self, ctx, branch: Optional[Literal["ground", "naval", "air", "status"]] = None, amount: int = 1):
         try:
             user_id = str(ctx.author.id)
@@ -1469,7 +1874,7 @@ class MilitaryCommands(commands.Cog):
             if not branch:
                 embed = create_embed("🔬 Military Tech Upgrade", f"Upgrade for {config.MILITARY['tech_upgrade_cost']} gold per level.", guilded.Color.blue())
                 embed.add_field(name="Branches", value="`ground` – soldiers\n`naval` – ships\n`air` – planes\n`status` – view current tech", inline=False)
-                embed.add_field(name="Usage", value="`.tech <branch> [amount]`", inline=False)
+                embed.add_field(name="Usage", value="`.tech <branch> [amount]` — e.g. `.tech ground 2` (max level 10)", inline=False)
                 await ctx.send(embed=embed)
                 return
 
@@ -1482,26 +1887,35 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send(embed=embed)
                 return
 
+            branch = branch.lower()
             if branch not in ["ground", "naval", "air"]:
-                await ctx.send("❌ Invalid branch! Choose from: `ground`, `naval`, `air`.")
+                await ctx.send(f"❌ Invalid branch `{branch}`! Choose `ground`, `naval`, `air` or `status` — e.g. `.tech ground 2`.")
                 return
-            if amount < 1:
-                await ctx.send("❌ Amount must be at least 1!")
+            if amount < 1 or amount > 9:
+                await ctx.send("❌ Amount must be 1–9 levels (tech caps at level 10). Usage: `.tech ground 2`")
                 return
 
             tech = (await asyncio.to_thread(self._get_military_tech, user_id))
             current_level = tech.get(f"{branch}_tech", 1)
             if current_level + amount > 10:
-                await ctx.send(f"❌ Tech level cannot exceed 10! Current level: {current_level}")
+                await ctx.send(f"❌ {branch.capitalize()} Tech caps at level 10 — you're at "
+                               f"{current_level}, so you can buy at most {10 - current_level} more. "
+                               f"Nothing was charged.")
                 return
 
             cost = config.MILITARY['tech_upgrade_cost'] * amount
             if not (await self.bot.aciv.can_afford(user_id, {"gold": cost})):
-                await ctx.send(f"❌ Not enough gold! Need {format_number(cost)} gold.")
+                await ctx.send(f"❌ Not enough gold — nothing was charged. Need 🪙 {cost:,} "
+                               f"(you have {(civ.get('resources') or {}).get('gold', 0):,}).")
                 return
-
-            (await self.bot.aciv.spend_resources(user_id, {"gold": cost}))
-            (await asyncio.to_thread(self._update_military_tech, user_id, {f"{branch}_tech": amount}))
+            if not (await self.bot.aciv.spend_resources(user_id, {"gold": cost})):
+                await ctx.send("❌ Tech upgrade failed — you were **not** charged.")
+                return
+            if not (await asyncio.to_thread(self._update_military_tech, user_id, {f"{branch}_tech": amount})):
+                await self.bot.aciv.update_resources(user_id, {"gold": cost})
+                await ctx.send("❌ Tech upgrade failed — your gold was refunded.")
+                return
+            self._invalidate(user_id)
 
             new_level = current_level + amount
             embed = create_embed("🔬 Tech Upgrade Complete!", f"**{branch.capitalize()} Tech** increased from **{current_level}** to **{new_level}**!", guilded.Color.green())
@@ -1509,9 +1923,11 @@ class MilitaryCommands(commands.Cog):
             await ctx.send(embed=embed)
         except Exception as e:
             logger.error(f"Error in tech: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
     @commands.command(name='trainboost')
     @app_commands.describe(amount="How many training levels (default 1)")
+    @_user_locked
     async def train_boost(self, ctx, amount: int = 1):
         try:
             user_id = str(ctx.author.id)
@@ -1525,8 +1941,9 @@ class MilitaryCommands(commands.Cog):
             if current_level >= 3:
                 await ctx.send("❌ Training level is already at maximum (level 3)!")
                 return
-            if amount < 1:
-                await ctx.send("❌ Amount must be at least 1!")
+            if amount < 1 or amount > 3:
+                await ctx.send(f"❌ Amount must be 1–3 (training caps at level 3; you're at "
+                               f"{current_level}). Usage: `.trainboost 1`")
                 return
 
             new_level = min(current_level + amount, 3)
@@ -1537,20 +1954,30 @@ class MilitaryCommands(commands.Cog):
 
             cost = config.MILITARY['tech_upgrade_cost'] * actual_increase
             if not (await self.bot.aciv.can_afford(user_id, {"gold": cost})):
-                await ctx.send(f"❌ Not enough gold! Need {format_number(cost)} gold.")
+                await ctx.send(f"❌ Not enough gold — nothing was charged. Need 🪙 {cost:,} "
+                               f"(you have {(civ.get('resources') or {}).get('gold', 0):,}).")
                 return
-
-            (await self.bot.aciv.spend_resources(user_id, {"gold": cost}))
-            (await asyncio.to_thread(self._update_training, user_id, {"level": actual_increase}))
+            if not (await self.bot.aciv.spend_resources(user_id, {"gold": cost})):
+                await ctx.send("❌ Training upgrade failed — you were **not** charged.")
+                return
+            if not (await asyncio.to_thread(self._update_training, user_id, {"level": actual_increase})):
+                await self.bot.aciv.update_resources(user_id, {"gold": cost})
+                await ctx.send("❌ Training upgrade failed — your gold was refunded.")
+                return
+            self._invalidate(user_id)
 
             embed = create_embed("⚔️ Training Level Up!",
                                  f"Training level increased from **{current_level}** to **{new_level}**!\n"
                                  f"Multiplier: {TRAINING_LEVELS[current_level]}x → {TRAINING_LEVELS[new_level]}x (up to {MAX_BOOSTED_SOLDIERS} soldiers)",
                                  guilded.Color.gold())
             embed.add_field(name="Cost", value=f"🪙 {format_number(cost)} Gold", inline=True)
+            if actual_increase < amount:
+                embed.add_field(name="Note", value=f"You asked for +{amount} but level 3 is the cap, "
+                                f"so you were only charged for +{actual_increase}.", inline=False)
             await ctx.send(embed=embed)
         except Exception as e:
             logger.error(f"Error in trainboost: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong with trainboost. Try again.")
 
     @commands.command(name='navy')
     async def show_navy(self, ctx):
@@ -1570,6 +1997,8 @@ class MilitaryCommands(commands.Cog):
         for ship_type, count in navy.items():
             if count > 0:
                 ship_data = SHIP_TYPES.get(ship_type)
+                if not ship_data:
+                    continue
                 strength = count * ship_data["strength"] * naval_tech
                 total_ships += count
                 total_strength += strength
@@ -1599,6 +2028,8 @@ class MilitaryCommands(commands.Cog):
         for plane_type, count in air.items():
             if count > 0:
                 plane_data = PLANE_TYPES.get(plane_type)
+                if not plane_data:
+                    continue
                 strength = count * plane_data["strength"] * air_tech
                 total_planes += count
                 total_strength += strength
@@ -1618,26 +2049,23 @@ class MilitaryCommands(commands.Cog):
 
     @commands.command(name='navalattack')
     @app_commands.describe(target="Civilization leader")
+    @_user_locked
     async def naval_attack(self, ctx, target: Optional[guilded.Member] = None):
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("navalattack", 3) * 60
-            if not self._check_cooldown(user_id, 'navalattack', cooldown_seconds):
-                remaining = self._get_cooldown_remaining(user_id, 'navalattack')
-                mins = remaining // 60
-                secs = remaining % 60
-                await ctx.send(f"⏳ Please wait {mins}m {secs}s!")
+            if await self._cooldown_blocked(ctx, user_id, 'navalattack', 'launching a naval attack'):
                 return
 
             if not target:
-                await ctx.send("🚢 **Naval Attack**\nUsage: `.navalattack <user>`\nRequires war.")
+                await ctx.send("🚢 **Naval Attack**\nUsage: `.navalattack @user` — e.g. `.navalattack @rival`\nRequires a declared war and 1+ ships (`.buildship`).")
                 return
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
             civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
-                await ctx.send("❌ You need to start a civilization first!")
+                await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
 
             target_id = str(target.id)
@@ -1649,15 +2077,17 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ Target user doesn't have a civilization!")
                 return
 
-            if not (await asyncio.to_thread(self._check_war, user_id, target_id)):
-                await ctx.send("❌ You must declare war first! Use `.declare @user`")
+            if not await self._hostile_guard(ctx, civ, target_civ, user_id,
+                                             target_id, "navally attack"):
                 return
 
             my_navy = (await asyncio.to_thread(self._get_navy, user_id))
             total_ships = sum(my_navy.values())
             if total_ships < 1:
-                await ctx.send("❌ You need at least 1 ship!")
+                await ctx.send("❌ You need at least 1 ship! Build one with `.buildship frigate 1`.")
                 return
+            their_ships = sum((await asyncio.to_thread(self._get_navy, target_id)).values())
+            self._start_cooldown(user_id, 'navalattack', cooldown_seconds)
 
             attacker_strength = (await asyncio.to_thread(self._get_naval_strength, user_id))
             defender_strength = (await asyncio.to_thread(self._get_naval_strength, target_id))
@@ -1669,93 +2099,91 @@ class MilitaryCommands(commands.Cog):
 
             if att_final > def_final:
                 margin = att_final / max(1, def_final)
-                defender_losses = min(int(total_ships * 0.3 * margin), total_ships)
+                defender_losses = min(int(total_ships * 0.3 * margin), their_ships)
                 attacker_losses = min(int(total_ships * 0.1), total_ships)
                 gold_stolen = min(int(target_civ['resources']['gold'] * 0.1 * margin), target_civ['resources']['gold'])
                 food_stolen = min(int(target_civ['resources']['food'] * 0.05 * margin), target_civ['resources']['food'])
                 (await self.bot.aciv.update_resources(user_id, {"gold": gold_stolen, "food": food_stolen}))
                 (await self.bot.aciv.update_resources(target_id, {"gold": -gold_stolen, "food": -food_stolen}))
-                (await asyncio.to_thread(self._reduce_navy, user_id, attacker_losses))
-                (await asyncio.to_thread(self._reduce_navy, target_id, defender_losses))
-                embed = create_embed("🚢 Naval Victory!", f"Your fleet defeated **{target_civ['name']}**'s navy!", guilded.Color.green())
+                attacker_losses = (await asyncio.to_thread(self._reduce_navy, user_id, attacker_losses))
+                defender_losses = (await asyncio.to_thread(self._reduce_navy, target_id, defender_losses))
+                embed = create_embed("🚢 Naval Victory!", f"**{self._nation(civ, ctx.author)}**'s fleet defeated **{self._nation(target_civ, target)}**'s navy!", guilded.Color.green())
                 embed.add_field(name="Spoils", value=f"🪙 {format_number(gold_stolen)} gold\n🌾 {format_number(food_stolen)} food", inline=True)
-                embed.add_field(name="Your Losses", value=f"{attacker_losses} ships", inline=True)
-                embed.add_field(name="Enemy Losses", value=f"{defender_losses} ships", inline=True)
+                embed.add_field(name="Your Losses", value=f"{attacker_losses} ships ({total_ships} → {total_ships - attacker_losses})", inline=True)
+                embed.add_field(name="Enemy Losses", value=f"{defender_losses} ships ({their_ships} → {their_ships - defender_losses})", inline=True)
                 await ctx.send(embed=embed)
             else:
                 margin = def_final / max(1, att_final)
                 attacker_losses = min(int(total_ships * 0.4 * margin), total_ships)
-                defender_losses = min(int(total_ships * 0.1), total_ships)
-                (await asyncio.to_thread(self._reduce_navy, user_id, attacker_losses))
-                (await asyncio.to_thread(self._reduce_navy, target_id, defender_losses))
-                embed = create_embed("🚢 Naval Defeat!", f"Your fleet was defeated by **{target_civ['name']}**!", guilded.Color.red())
-                embed.add_field(name="Your Losses", value=f"{attacker_losses} ships", inline=True)
-                embed.add_field(name="Enemy Losses", value=f"{defender_losses} ships", inline=True)
+                defender_losses = min(int(total_ships * 0.1), their_ships)
+                attacker_losses = (await asyncio.to_thread(self._reduce_navy, user_id, attacker_losses))
+                defender_losses = (await asyncio.to_thread(self._reduce_navy, target_id, defender_losses))
+                embed = create_embed("🚢 Naval Defeat!", f"**{self._nation(civ, ctx.author)}**'s fleet was defeated by **{self._nation(target_civ, target)}**!", guilded.Color.red())
+                embed.add_field(name="Your Losses", value=f"{attacker_losses} ships ({total_ships} → {total_ships - attacker_losses})", inline=True)
+                embed.add_field(name="Enemy Losses", value=f"{defender_losses} ships ({their_ships} → {their_ships - defender_losses})", inline=True)
                 await ctx.send(embed=embed)
             (await self.bot.adb.log_event(user_id, "naval_attack", "Naval Attack", f"Attacked {target_civ['name']} with navy"))
         except Exception as e:
             logger.error(f"Error in navalattack: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
-    def _reduce_navy(self, user_id: str, losses: int):
+    def _reduce_navy(self, user_id: str, losses: int) -> int:
+        """Remove up to `losses` ships (cheapest first); returns actual
+        removed. update_navy takes DELTAS — this used to pass the new
+        absolute counts, so every 'loss' ADDED that many ships."""
         if losses <= 0:
-            return
+            return 0
         navy = self._get_navy(user_id)
-        order = ["frigate", "destroyer", "battleship", "aircraft_carrier", "submarine"]
-        remaining = losses
-        for ship in order:
+        deltas, remaining = {}, losses
+        for ship in ["frigate", "destroyer", "battleship",
+                     "aircraft_carrier", "submarine"]:
             if remaining <= 0:
                 break
-            count = navy.get(ship, 0)
-            if count > 0:
-                remove = min(count, remaining)
-                navy[ship] = count - remove
+            remove = min(max(0, navy.get(ship, 0)), remaining)
+            if remove:
+                deltas[ship] = -remove
                 remaining -= remove
-        for ship in order:
-            if navy.get(ship, 0) < 0:
-                navy[ship] = 0
-        self._update_navy(user_id, navy)
+        if deltas:
+            self._update_navy(user_id, deltas)
+        return losses - remaining
 
-    def _reduce_airforce(self, user_id: str, losses: int):
+    def _reduce_airforce(self, user_id: str, losses: int) -> int:
+        """Remove up to `losses` planes; returns actual removed.
+        (Same delta bug as _reduce_navy — losses used to add planes.)"""
         if losses <= 0:
-            return
+            return 0
         air = self._get_airforce(user_id)
-        order = ["fighter", "attacker", "bomber"]
-        remaining = losses
-        for plane in order:
+        deltas, remaining = {}, losses
+        for plane in ["fighter", "attacker", "bomber"]:
             if remaining <= 0:
                 break
-            count = air.get(plane, 0)
-            if count > 0:
-                remove = min(count, remaining)
-                air[plane] = count - remove
+            remove = min(max(0, air.get(plane, 0)), remaining)
+            if remove:
+                deltas[plane] = -remove
                 remaining -= remove
-        for plane in order:
-            if air.get(plane, 0) < 0:
-                air[plane] = 0
-        self._update_airforce(user_id, air)
+        if deltas:
+            self._update_airforce(user_id, deltas)
+        return losses - remaining
 
     @commands.command(name='airattack')
     @app_commands.describe(target="Civilization leader")
+    @_user_locked
     async def air_attack(self, ctx, target: Optional[guilded.Member] = None):
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("airattack", 3) * 60
-            if not self._check_cooldown(user_id, 'airattack', cooldown_seconds):
-                remaining = self._get_cooldown_remaining(user_id, 'airattack')
-                mins = remaining // 60
-                secs = remaining % 60
-                await ctx.send(f"⏳ Please wait {mins}m {secs}s!")
+            if await self._cooldown_blocked(ctx, user_id, 'airattack', 'launching an air attack'):
                 return
 
             if not target:
-                await ctx.send("✈️ **Air Attack**\nUsage: `.airattack <user>`\nRequires war.")
+                await ctx.send("✈️ **Air Attack**\nUsage: `.airattack @user` — e.g. `.airattack @rival`\nRequires a declared war and 1+ planes (`.buildplane`).")
                 return
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
             civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
-                await ctx.send("❌ You need to start a civilization first!")
+                await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
 
             target_id = str(target.id)
@@ -1767,15 +2195,17 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ Target user doesn't have a civilization!")
                 return
 
-            if not (await asyncio.to_thread(self._check_war, user_id, target_id)):
-                await ctx.send("❌ You must declare war first! Use `.declare @user`")
+            if not await self._hostile_guard(ctx, civ, target_civ, user_id,
+                                             target_id, "air-strike"):
                 return
 
             my_air = (await asyncio.to_thread(self._get_airforce, user_id))
             total_planes = sum(my_air.values())
             if total_planes < 1:
-                await ctx.send("❌ You need at least 1 plane!")
+                await ctx.send("❌ You need at least 1 plane! Build one with `.buildplane fighter 1`.")
                 return
+            their_planes = sum((await asyncio.to_thread(self._get_airforce, target_id)).values())
+            self._start_cooldown(user_id, 'airattack', cooldown_seconds)
 
             attacker_strength = (await asyncio.to_thread(self._get_air_strength, user_id))
             defender_air_strength = (await asyncio.to_thread(self._get_air_strength, target_id))
@@ -1792,50 +2222,48 @@ class MilitaryCommands(commands.Cog):
                 wood_stolen = min(int(target_civ['resources']['wood'] * 0.1 * margin), target_civ['resources']['wood'])
                 stone_stolen = min(int(target_civ['resources']['stone'] * 0.1 * margin), target_civ['resources']['stone'])
                 attacker_losses = min(int(total_planes * 0.15), total_planes)
-                defender_losses = min(int(total_planes * 0.1), total_planes)
-                (await asyncio.to_thread(self._reduce_airforce, user_id, attacker_losses))
-                (await asyncio.to_thread(self._reduce_airforce, target_id, defender_losses))
+                defender_losses = min(int(total_planes * 0.1), their_planes)
+                attacker_losses = (await asyncio.to_thread(self._reduce_airforce, user_id, attacker_losses))
+                defender_losses = (await asyncio.to_thread(self._reduce_airforce, target_id, defender_losses))
                 (await self.bot.aciv.update_military(target_id, {"soldiers": -soldier_loss}))
                 (await self.bot.aciv.update_resources(user_id, {"gold": gold_stolen, "wood": wood_stolen, "stone": stone_stolen}))
                 (await self.bot.aciv.update_resources(target_id, {"gold": -gold_stolen, "wood": -wood_stolen, "stone": -stone_stolen}))
-                embed = create_embed("✈️ Air Strike Victory!", f"Your airforce devastated **{target_civ['name']}**!", guilded.Color.green())
+                embed = create_embed("✈️ Air Strike Victory!", f"**{self._nation(civ, ctx.author)}**'s airforce devastated **{self._nation(target_civ, target)}**!", guilded.Color.green())
                 embed.add_field(name="Spoils", value=f"🪙 {format_number(gold_stolen)} gold\n🪵 {format_number(wood_stolen)} wood\n🪨 {format_number(stone_stolen)} stone", inline=True)
-                embed.add_field(name="Soldiers Killed", value=f"{format_number(soldier_loss)}", inline=True)
-                embed.add_field(name="Your Plane Losses", value=f"{attacker_losses}", inline=True)
+                embed.add_field(name="Soldiers Killed", value=f"{format_number(soldier_loss)} ({target_civ['military']['soldiers']:,} → {target_civ['military']['soldiers'] - soldier_loss:,})", inline=True)
+                embed.add_field(name="Plane Losses", value=f"You: {attacker_losses} ({total_planes} → {total_planes - attacker_losses})\nThem: {defender_losses} ({their_planes} → {their_planes - defender_losses})", inline=True)
                 await ctx.send(embed=embed)
             else:
                 margin = def_final / max(1, att_final)
                 attacker_losses = min(int(total_planes * 0.3 * margin), total_planes)
-                (await asyncio.to_thread(self._reduce_airforce, user_id, attacker_losses))
-                embed = create_embed("✈️ Air Strike Defeat!", f"Your airforce was repelled by **{target_civ['name']}**!", guilded.Color.red())
-                embed.add_field(name="Plane Losses", value=f"{attacker_losses}", inline=True)
+                attacker_losses = (await asyncio.to_thread(self._reduce_airforce, user_id, attacker_losses))
+                embed = create_embed("✈️ Air Strike Defeat!", f"**{self._nation(civ, ctx.author)}**'s airforce was repelled by **{self._nation(target_civ, target)}**!", guilded.Color.red())
+                embed.add_field(name="Plane Losses", value=f"{attacker_losses} ({total_planes} → {total_planes - attacker_losses})", inline=True)
                 await ctx.send(embed=embed)
             (await self.bot.adb.log_event(user_id, "air_attack", "Air Attack", f"Attacked {target_civ['name']} with airforce"))
         except Exception as e:
             logger.error(f"Error in airattack: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
     @commands.command(name='navalblockade')
     @app_commands.describe(target="Civilization leader")
+    @_user_locked
     async def naval_blockade(self, ctx, target: Optional[guilded.Member] = None):
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("navalblockade", 20) * 60
-            if not self._check_cooldown(user_id, 'navalblockade', cooldown_seconds):
-                remaining = self._get_cooldown_remaining(user_id, 'navalblockade')
-                mins = remaining // 60
-                secs = remaining % 60
-                await ctx.send(f"⏳ Please wait {mins}m {secs}s!")
+            if await self._cooldown_blocked(ctx, user_id, 'navalblockade', 'imposing a blockade'):
                 return
 
             if not target:
-                await ctx.send("🚢 **Naval Blockade**\nUsage: `.navalblockade <user>`\nReduces enemy income by 30% for 2 hours.")
+                await ctx.send("🚢 **Naval Blockade**\nUsage: `.navalblockade @user` — e.g. `.navalblockade @rival`\nRequires a declared war and 5+ ships; reduces enemy income by 30% for 2 hours.")
                 return
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
                 return
             civ = (await self.bot.aciv.get_civilization(user_id))
             if not civ:
-                await ctx.send("❌ You need to start a civilization first!")
+                await ctx.send("❌ You need to start a civilization first! Use `.start`")
                 return
 
             target_id = str(target.id)
@@ -1847,37 +2275,48 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ Target user doesn't have a civilization!")
                 return
 
-            if not (await asyncio.to_thread(self._check_war, user_id, target_id)):
-                await ctx.send("❌ You must declare war first! Use `.declare @user`")
+            if not await self._hostile_guard(ctx, civ, target_civ, user_id,
+                                             target_id, "blockade"):
                 return
 
-            if target_id in self.blockades:
-                await ctx.send("❌ That civilization is already under blockade!")
+            existing = self.blockades.get(target_id)
+            if existing and existing["expires"] > utcnow():
+                await ctx.send(f"❌ **{target_civ['name']}** is already under blockade "
+                               f"(ends <t:{int(existing['expires'].timestamp())}:R>).")
                 return
 
             my_navy = (await asyncio.to_thread(self._get_navy, user_id))
             total_ships = sum(my_navy.values())
             if total_ships < 5:
-                await ctx.send("❌ You need at least 5 ships to impose a blockade!")
+                await ctx.send(f"❌ You need at least 5 ships to impose a blockade "
+                               f"(you have {total_ships})! Build more with `.buildship`.")
                 return
+            self._start_cooldown(user_id, 'navalblockade', cooldown_seconds)
 
             duration_minutes = 120
             expires = utcnow() + timedelta(minutes=duration_minutes)
             self.blockades[target_id] = {"attacker": user_id, "expires": expires}
 
             blockade_loss = max(1, int(total_ships * 0.2))
-            (await asyncio.to_thread(self._reduce_navy, user_id, blockade_loss))
+            blockade_loss = (await asyncio.to_thread(self._reduce_navy, user_id, blockade_loss))
 
             embed = create_embed("🚢 Blockade Imposed!",
-                                 f"**{civ['name']}** has blockaded **{target_civ['name']}**!",
+                                 f"**{self._nation(civ, ctx.author)}** has blockaded **{self._nation(target_civ, target)}**!",
                                  guilded.Color.blue())
-            embed.add_field(name="Duration", value=f"{duration_minutes} minutes", inline=True)
+            embed.add_field(name="Duration", value=f"{duration_minutes} minutes "
+                            f"(ends <t:{int(expires.timestamp())}:R>)", inline=True)
             embed.add_field(name="Effect", value="Blockaded civilization's resource income reduced by 30%!", inline=False)
-            embed.add_field(name="Ships Committed", value=f"{blockade_loss} ships lost to maintain the blockade", inline=True)
+            embed.add_field(name="Ships Committed", value=f"{blockade_loss} ships lost to maintain the blockade "
+                            f"({total_ships} → {total_ships - blockade_loss})", inline=True)
             await ctx.send(embed=embed)
             (await self.bot.adb.log_event(user_id, "naval_blockade", "Naval Blockade", f"Blockaded {target_civ['name']}"))
+            try:
+                await ctx.send(f"{target.mention} 🚢 **{civ['name']}** has blockaded your coast for 2 hours!")
+            except Exception:
+                pass
         except Exception as e:
             logger.error(f"Error in navalblockade: {e}", exc_info=True)
+            await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
 
 async def setup(bot):
