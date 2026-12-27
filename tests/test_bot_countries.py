@@ -60,7 +60,8 @@ def test_tick_one_batched_write_and_income():
     fake.trips = 0
     result = bc.tick(db, rng=random.Random(4), force=True)
     # Reads are cache/bulk served; writes = ONE batch pipeline.
-    assert fake.trips <= 3, f"tick trips: {fake.trips}"
+    # +2 trips: alliances + coalitions scans (ally/call-to-war).
+    assert fake.trips <= 5, f"tick trips: {fake.trips}"
     assert result["writes"] >= 15
     for bot in bc.list_bots(db):
         # Income landed (minus any ship purchase at 1,000 gold).

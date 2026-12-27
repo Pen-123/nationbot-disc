@@ -29,7 +29,7 @@ KNOWN_COLLECTIONS = {
     "achievements", "active_managers", "airforce", "alliance_invitations",
     "alliance_proposals", "alliances", "auction_sellers", "auctions",
     "borders", "cards", "ceasefires", "choice_events", "config",
-    "coalitions", "cooldowns", "daily_quest_profiles", "daily_quests", "daily_streaks",
+    "coalition_calls", "coalitions", "cooldowns", "daily_quest_profiles", "daily_quests", "daily_streaks",
     "espionage", "events", "extra_economy", "industrial_revolutions",
     "market_listings", "market_sellers", "messages", "military_tech",
     "navy", "peace_offers", "player_countryballs", "prestige",

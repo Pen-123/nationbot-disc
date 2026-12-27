@@ -30,6 +30,18 @@ from discord.ext import commands
 from bot.utils import iso_utc, parse_iso_utc, utcnow
 from bot.views import ProposalView
 
+
+def _ac_factors(factors):
+    from bot import ally_calls as _ac
+    return _ac.format_factors(factors)
+
+
+class _FakeMember:
+    def __init__(self, uid):
+        self.id = int(uid) if str(uid).isdigit() else uid
+        self.mention = f'<@{uid}>'
+
+
 logger = logging.getLogger(__name__)
 
 MAX_ANNEX_TERRITORIES = 5
@@ -351,6 +363,19 @@ class DiplomacyCommands(commands.Cog):
             await self._respond(
                 ctx, content="❌ You're already in an alliance together!")
             return
+        from bot import bot_countries as _bc2
+        if _bc2.is_bot(target_civ):
+            from bot import ally_calls as _ac
+            left = _ac.ally_cooldown_left(civ, target_id)
+            if left:
+                await self._respond(
+                    ctx, content=f"⌛ {_bc2.bot_label(target_civ)} "
+                                 f"declined you recently — they "
+                                 f"won't reconsider for "
+                                 f"**{left.total_seconds() / 3600:.1f}h**. "
+                                 f"Trade with them meanwhile "
+                                 f"(`.trade`) to warm relations.")
+                return
         for uid, who in ((user_id, "You're"), (target_id, "They're")):
             existing = await self.bot.adb.find_alliance_for_user(uid)
             if existing:
@@ -399,14 +424,28 @@ class DiplomacyCommands(commands.Cog):
             inline=False)
         from bot import bot_countries as _bc
         if _bc.is_bot(target_civ):
-            accept = random.random() < _bc.TIERS[
-                _bc.tier_of(target_civ)]["ally_accept"]
+            from bot import ally_calls as _ac
+            chance, factors = await asyncio.to_thread(
+                _ac.ally_accept_chance, self.db, user_id, civ,
+                target_id, target_civ)
+            accept = random.random() < chance
             text = await self._alliance_decision_text(
                 target_id, alliance_id, accept)
+            if accept:
+                await asyncio.to_thread(
+                    _ac.bump_relation, self.db, user_id, target_id, 2)
+            else:
+                await asyncio.to_thread(
+                    _ac.set_ally_cooldown, self.db, user_id, target_id)
             await self._respond(
                 ctx, content=f"🤖 {_bc.bot_label(target_civ)} "
                              f"{'accepted' if accept else 'declined'} "
-                             f"your alliance.\n{text}")
+                             f"your alliance "
+                             f"(**{chance:.0%}** chance).\n"
+                             f"{_ac.format_factors(factors)}\n{text}"
+                             + ("" if accept else
+                                f"\n⌛ They won't reconsider for "
+                                f"{_ac.ALLY_REJECT_COOLDOWN_HOURS}h."))
             return
         view = self._proposal_view(
             target_id,
@@ -513,6 +552,42 @@ class DiplomacyCommands(commands.Cog):
     async def reject_alliance(self, ctx, alliance_id: str = None):
         await self._alliance_decision_command(ctx, alliance_id, False)
 
+    @commands.hybrid_command(name='allies')
+    async def list_allies(self, ctx):
+        """Your alliance + union partners, bot tiers included."""
+        from bot import coalition as coal
+        user_id = str(ctx.author.id)
+        civ = await self.bot.aciv.get_civilization(user_id)
+        if not civ:
+            await self._respond(ctx, content=NO_CIV)
+            return
+        ally_ids = await asyncio.to_thread(
+            coal.ally_ids, self.db, user_id, civ)
+        alliance = await self.bot.adb.find_alliance_for_user(user_id)
+        lines = []
+        for ally_id in sorted(ally_ids):
+            ally_civ = await self.bot.aciv.get_civilization(ally_id)
+            if ally_civ:
+                lines.append(f"🤝 {self._label(ally_civ)}")
+        embed = discord.Embed(
+            title="🤝 Your Allies",
+            description=("\n".join(lines) if lines else
+                         "No allies yet. `.ally <nation> <pact name>` "
+                         "— bot countries roll accept/reject by "
+                         "tier, strength and history."),
+            color=discord.Color.blue())
+        if alliance:
+            embed.add_field(name="Alliance",
+                            value=f"**{alliance.get('name')}**",
+                            inline=False)
+        embed.add_field(
+            name="Call them to war",
+            value="In a war? `.coalition call` lists allies + "
+                  "their answer odds; `.coalition call <ally>` "
+                  "calls one in.",
+            inline=False)
+        await self._respond(ctx, embed=embed)
+
     @commands.hybrid_command(name='break')
     @commands.cooldown(1, 10, commands.BucketType.user)
     async def break_alliance(self, ctx):
@@ -535,6 +610,21 @@ class DiplomacyCommands(commands.Cog):
                              "nothing changed, try again.")
             return
         await self.bot.aciv.update_population(user_id, {"happiness": -10})
+        # Betrayal memory: ex-allies (esp. bots) remember who left.
+        def _remember():
+            for other in members:
+                if other == user_id:
+                    continue
+                try:
+                    ociv = self.db.get_civilization(other) or {}
+                    betrayals = dict(ociv.get("betrayals") or {})
+                    betrayals[user_id] = iso_utc()
+                    self.db.client.collection(
+                        "civilizations").document(other).update(
+                        {"betrayals": betrayals})
+                except Exception:
+                    logger.exception("betrayal memory failed")
+        await asyncio.to_thread(_remember)
         self._invalidate(user_id, *members)
         dissolved = len(members) <= 2
         embed = discord.Embed(
@@ -855,6 +945,10 @@ class DiplomacyCommands(commands.Cog):
                 }
                 return messages.get(
                     reason, "❌ Trade failed — nothing moved. Try again.")
+            from bot import ally_calls as _ac
+            await asyncio.to_thread(
+                _ac.bump_relation, self.db, proposer_id,
+                str(user_id), 1)
             self._invalidate(proposer_id, user_id)
             proposer_after = await self.bot.aciv.get_civilization(proposer_id)
             target_after = await self.bot.aciv.get_civilization(str(user_id))
@@ -2104,6 +2198,316 @@ class DiplomacyCommands(commands.Cog):
         view = LeaveView()
         view.message = await ctx.send(embed=embed, view=view)
 
+    # ---- call allies to war -------------------------------------
+    def _caller_war_entries(self, user_id):
+        """Wars the caller fights in: [{war, principal, enemy,
+        side_ids, enemy_side_ids}] (sync; call via to_thread)."""
+        from bot import coalition as coal
+        coalitions = coal.active_coalitions(self.db)
+        out = []
+        for war in coal._ongoing_wars(self.db):
+            if war.get("war_type") == "civil":
+                continue
+            principal = coal.side_principal(war, coalitions, user_id)
+            if not principal:
+                continue
+            enemy = (str(war.get("defender_id"))
+                     if principal == str(war.get("attacker_id"))
+                     else str(war.get("attacker_id")))
+            sides = coal.war_sides(war, coalitions)
+            out.append({"war": war, "principal": principal,
+                        "enemy": enemy,
+                        "side_ids": sides.get(principal, [principal]),
+                        "enemy_side_ids": sides.get(enemy, [enemy])})
+        return out
+
+    async def _call_chance(self, user_id, civ, ally_id, ally_civ,
+                           entry):
+        from bot import ally_calls as _ac
+        war = dict(entry["war"])
+        war["_caller_principal"] = entry["principal"]
+        side_civs = [await self.bot.aciv.get_civilization(uid)
+                     for uid in entry["side_ids"]]
+        enemy_civs = [await self.bot.aciv.get_civilization(uid)
+                      for uid in entry["enemy_side_ids"]]
+        enemy_civ = enemy_civs[0] if enemy_civs else None
+        return await asyncio.to_thread(
+            _ac.call_accept_chance, self.db, user_id, civ, ally_id,
+            ally_civ, war, entry["enemy"], enemy_civ,
+            [c for c in side_civs if c],
+            [c for c in enemy_civs if c])
+
+    async def _call_ally_text(self, ctx, user_id, civ, ally_id, entry):
+        """Roll a bot ally / propose to a player ally. Returns text."""
+        from bot import ally_calls as _ac
+        from bot import bot_countries as _bc
+        from bot import coalition as coal
+        ally_civ = await self.bot.aciv.get_civilization(ally_id)
+        if not ally_civ:
+            return "❌ That ally no longer has a civilization."
+        war = entry["war"]
+        if ally_id in entry["side_ids"] + entry["enemy_side_ids"]:
+            return (f"❌ {self._label(ally_civ)} is already in "
+                    f"this war.")
+        ceasefire = await self.bot.adb.get_active_ceasefire(
+            ally_id, entry["enemy"])
+        if ceasefire:
+            return (f"🕊️ {self._label(ally_civ)} has a ceasefire "
+                    f"with the enemy — they can't join.")
+        if not _bc.is_bot(ally_civ):
+            return await self._call_player_proposal(
+                ctx, user_id, civ, ally_id, ally_civ, entry)
+        fresh_civ = await asyncio.to_thread(
+            self.db.get_civilization, user_id) or civ
+        left = _ac.call_cooldown_left(fresh_civ, ally_id, war)
+        if left:
+            return (f"⌛ {self._label(ally_civ)} already declined "
+                    f"this call — ask again in "
+                    f"**{left.total_seconds() / 3600:.1f}h** or "
+                    f"when the war score shifts.")
+        chance, factors = await self._call_chance(
+            user_id, civ, ally_id, ally_civ, entry)
+        accept = random.random() < chance
+        enemy_name = await self._civ_name(entry["enemy"])
+        if not accept:
+            await asyncio.to_thread(
+                _ac.set_call_cooldown, self.db, user_id, ally_id, war)
+            worst = min(factors[1:], key=lambda f: f[1],
+                        default=("not convinced", 0))
+            return (f"🤖 {self._label(ally_civ)} **declined** the "
+                    f"call to war vs {enemy_name} "
+                    f"(**{chance:.0%}** chance).\n"
+                    f"{_ac.format_factors(factors)}\n"
+                    f"Main reason: {worst[0]}. Re-ask in "
+                    f"{_ac.CALL_REJECT_COOLDOWN_HOURS}h or after "
+                    f"the score shifts.")
+        result = await asyncio.to_thread(
+            coal.join_coalition, self.db, ally_id, war.get("id"),
+            entry["principal"])
+        if result.get("status") != "ok":
+            return (f"❌ {self._label(ally_civ)} agreed "
+                    f"(**{chance:.0%}**) but couldn't join "
+                    f"({result.get('reason')}) — no border/naval "
+                    f"reach to the front.")
+        await asyncio.to_thread(
+            _ac.bump_relation, self.db, user_id, ally_id, 3)
+        self._invalidate(user_id, ally_id, entry["enemy"])
+        war_name = result.get("war_name") or war.get("war_name") \
+            or "the war"
+        text = (f"⚔️ **Call answered!** {self._label(ally_civ)} "
+                f"joins {self._label(civ)} against {enemy_name} "
+                f"in **{war_name}** (**{chance:.0%}** chance).\n"
+                f"{_ac.format_factors(factors)}\n"
+                f"They'll attack enemy provinces on their ticks "
+                f"(border/navy rules apply).")
+        await self._coalition_notify(
+            ctx, [entry["enemy"]] + entry["side_ids"], text)
+        return text
+
+    async def _call_player_proposal(self, ctx, user_id, civ, ally_id,
+                                    ally_civ, entry):
+        war = entry["war"]
+        pending = await asyncio.to_thread(
+            self._scan_pending, "coalition_calls")
+        for p in pending:
+            if str(p.get("caller_id")) == user_id and \
+                    str(p.get("target_id")) == ally_id and \
+                    str(p.get("war_id")) == str(war.get("id")):
+                return ("⏳ Already called — waiting on their "
+                        "answer (`.acceptcall` / `.rejectcall`, "
+                        "expires in 24h).")
+        call_id = str(random.randint(100000, 999999))
+        doc = {"caller_id": user_id, "target_id": ally_id,
+               "war_id": str(war.get("id")),
+               "principal_id": entry["principal"],
+               "enemy_id": entry["enemy"],
+               "expires": iso_utc(utcnow() + timedelta(hours=24)),
+               "created_at": iso_utc()}
+        await asyncio.to_thread(
+            lambda: self.db.client.collection(
+                "coalition_calls").document(call_id).set(doc))
+        enemy_name = await self._civ_name(entry["enemy"])
+        embed = discord.Embed(
+            title="📯 Call to War!",
+            description=(f"{self._label(civ, ctx.author)} calls "
+                         f"{self._label(ally_civ)} into the war "
+                         f"against {enemy_name} "
+                         f"(**{war.get('war_name') or 'the war'}**)."),
+            color=discord.Color.red())
+        embed.add_field(
+            name="Answer",
+            value="Buttons below, or `.acceptcall` / "
+                  "`.rejectcall` (expires in 24h). Joining = "
+                  "co-belligerent: you can attack the enemy, "
+                  "they can attack you, +5% coordination per "
+                  "extra nation (max +20%).",
+            inline=False)
+        view = self._proposal_view(
+            ally_id,
+            lambda accept: self._call_decision_text(
+                ally_id, call_id, accept))
+        target = _FakeMember(ally_id)
+        view.message = await ctx.send(
+            f"<@{ally_id}> — call to war!", embed=embed, view=view)
+        await self._dm(
+            ally_id,
+            f"📯 {self._label(civ)} calls you into the war "
+            f"against {enemy_name}. Answer with the buttons in "
+            f"the channel or `.acceptcall` (24h).")
+        return (f"📯 Call sent to {self._label(ally_civ)} — "
+                f"they decide (buttons / `.acceptcall`).")
+
+    async def _call_decision_text(self, user_id, call_id, accept):
+        from bot import ally_calls as _ac
+        from bot import coalition as coal
+        async with self._lock(f"call:{call_id}"):
+            def _get():
+                doc = self.db.client.collection(
+                    "coalition_calls").document(str(call_id)).get()
+                return (doc.to_dict() or {}) if doc.exists else None
+            call = await asyncio.to_thread(_get)
+            if not call:
+                return "❌ That call is gone (expired/answered)."
+            if str(user_id) != str(call.get("target_id")):
+                return "❌ This call isn't addressed to you."
+            await asyncio.to_thread(
+                lambda: self.db.client.collection(
+                    "coalition_calls").document(
+                    str(call_id)).delete())
+            caller_name = await self._civ_name(call["caller_id"])
+            if not accept:
+                return (f"🕊️ **Call declined.** "
+                        f"{await self._civ_name(user_id)} won't "
+                        f"join {caller_name}'s war.")
+            result = await asyncio.to_thread(
+                coal.join_coalition, self.db, str(user_id),
+                call["war_id"], call["principal_id"])
+            if result.get("status") != "ok":
+                return (f"❌ Couldn't join "
+                        f"({result.get('reason')}) — the war may "
+                        f"have ended or there's no border/naval "
+                        f"reach.")
+            await asyncio.to_thread(
+                _ac.bump_relation, self.db, call["caller_id"],
+                str(user_id), 3)
+            self._invalidate(str(user_id), call["caller_id"],
+                             call["enemy_id"])
+            return (f"⚔️ **Call answered!** "
+                    f"{await self._civ_name(user_id)} joins "
+                    f"{caller_name} against "
+                    f"{await self._civ_name(call['enemy_id'])} in "
+                    f"**{result.get('war_name') or 'the war'}**.")
+
+    async def _coalition_call(self, ctx, user_id, civ, arg):
+        """`.coalition call` list / `.coalition call <ally>`."""
+        from bot import bot_countries as _bc
+        from bot import coalition as coal
+        from bot.views import AuthorOnlyView
+        entries = await asyncio.to_thread(
+            self._caller_war_entries, user_id)
+        if not entries:
+            await self._respond(
+                ctx, content="❌ You're not in a war — nothing to "
+                             "call allies into. `.declare` first, "
+                             "or `.coalition` to join an ally's war.")
+            return
+        ally_ids = await asyncio.to_thread(
+            coal.ally_ids, self.db, user_id, civ)
+        if not ally_ids:
+            await self._respond(
+                ctx, content="❌ You have no allies to call. "
+                             "`.ally <nation> <pact name>` first "
+                             "(bots roll accept/reject).")
+            return
+        entry = entries[0]
+        enemy_name = await self._civ_name(entry["enemy"])
+        if arg:
+            target_id, _c = await asyncio.to_thread(
+                _bc.resolve_target, self.db, arg)
+            if not target_id:
+                hint = await asyncio.to_thread(
+                    _bc.did_you_mean, self.db, arg)
+                await self._respond(
+                    ctx, content="❌ No civilization by that name."
+                                 + hint)
+                return
+            if target_id not in ally_ids:
+                await self._respond(
+                    ctx, content="❌ They're not your ally — "
+                                 "`.allies` lists who you can call.")
+                return
+            text = await self._call_ally_text(
+                ctx, user_id, civ, target_id, entry)
+            await self._respond(ctx, content=text)
+            return
+        embed = discord.Embed(
+            title="📯 Call Allies to War",
+            description=(f"Your war vs {enemy_name}"
+                         + (f" (+{len(entries) - 1} more war(s); "
+                            f"calling into this one)"
+                            if len(entries) > 1 else "")
+                         + ". Bot allies roll their odds; player "
+                           "allies get a proposal."),
+            color=discord.Color.red())
+        callable_allies = []
+        for ally_id in sorted(ally_ids):
+            ally_civ = await self.bot.aciv.get_civilization(ally_id)
+            if not ally_civ:
+                continue
+            if ally_id in entry["side_ids"] + entry["enemy_side_ids"]:
+                embed.add_field(
+                    name=self._label(ally_civ),
+                    value="Already in this war.", inline=False)
+                continue
+            if _bc.is_bot(ally_civ):
+                chance, factors = await self._call_chance(
+                    user_id, civ, ally_id, ally_civ, entry)
+                embed.add_field(
+                    name=f"{self._label(ally_civ)} — {chance:.0%}",
+                    value=_ac_factors(factors), inline=False)
+            else:
+                embed.add_field(
+                    name=self._label(ally_civ),
+                    value="Player ally — gets a proposal to "
+                          "accept/decline.", inline=False)
+            callable_allies.append(ally_id)
+        view = None
+        if callable_allies:
+            cog = self
+
+            class CallView(AuthorOnlyView):
+                def __init__(self):
+                    super().__init__(int(user_id), timeout=180)
+                    for ally_id in callable_allies[:5]:
+                        btn = discord.ui.Button(
+                            label=f"Call {ally_id}"[:80],
+                            style=discord.ButtonStyle.danger,
+                            emoji="📯")
+                        btn.callback = self._make(ally_id)
+                        self.add_item(btn)
+
+                def _make(self, ally_id):
+                    async def _cb(interaction):
+                        await interaction.response.defer()
+                        fresh = await cog.bot.aciv.get_civilization(
+                            user_id)
+                        text = await cog._call_ally_text(
+                            ctx, user_id, fresh or civ, ally_id,
+                            entry)
+                        await ctx.send(text)
+                    return _cb
+
+            # Button labels need names; rebuild with labels.
+            view = CallView()
+            for btn, ally_id in zip(view.children,
+                                    callable_allies[:5]):
+                aciv = await self.bot.aciv.get_civilization(ally_id)
+                btn.label = f"Call {(aciv or {}).get('name', ally_id)}"[:80]
+        if view is not None:
+            view.message = await ctx.send(embed=embed, view=view)
+        else:
+            await self._respond(ctx, embed=embed)
+
     @commands.hybrid_command(name='coalition')
     @commands.cooldown(1, 5, commands.BucketType.user)
     @app_commands.describe(
@@ -2125,6 +2529,10 @@ class DiplomacyCommands(commands.Cog):
             return
         if arg.lower() in ("leave", "quit", "exit"):
             await self._coalition_leave(ctx, user_id, civ)
+            return
+        if arg.lower() == "call" or arg.lower().startswith("call "):
+            await self._coalition_call(
+                ctx, user_id, civ, arg[4:].strip() or None)
             return
 
         # Resolve the ally: mention, nation name, or alliance name.
@@ -2269,6 +2677,32 @@ class DiplomacyCommands(commands.Cog):
                              f"(`.ceasefires`).")
             return
         await self._coalition_confirm(ctx, user_id, entry)
+
+    @commands.hybrid_command(name='acceptcall')
+    async def accept_call(self, ctx):
+        pending = [p for p in await asyncio.to_thread(
+            self._scan_pending, "coalition_calls")
+            if str(p.get("target_id")) == str(ctx.author.id)]
+        if not pending:
+            await self._respond(
+                ctx, content="❌ No call to war waiting for you.")
+            return
+        text = await self._call_decision_text(
+            str(ctx.author.id), pending[-1]["id"], True)
+        await self._respond(ctx, content=text)
+
+    @commands.hybrid_command(name='rejectcall')
+    async def reject_call(self, ctx):
+        pending = [p for p in await asyncio.to_thread(
+            self._scan_pending, "coalition_calls")
+            if str(p.get("target_id")) == str(ctx.author.id)]
+        if not pending:
+            await self._respond(
+                ctx, content="❌ No call to war waiting for you.")
+            return
+        text = await self._call_decision_text(
+            str(ctx.author.id), pending[-1]["id"], False)
+        await self._respond(ctx, content=text)
 
 async def setup(bot):
     await bot.add_cog(DiplomacyCommands(bot))

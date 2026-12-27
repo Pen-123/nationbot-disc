@@ -988,6 +988,32 @@ def tick(db, rng=None, now=None, force=False):
                             str(w.get("defender_id"))))
                  for w in ongoing}
 
+    # Alliances + coalitions: bots never declare on allies, bot
+    # coalition members fight, bot allies may answer a defensive
+    # war unprompted (once per war).
+    ally_map = {}
+    try:
+        for doc in db.client.collection("alliances").stream():
+            members = [str(m) for m in
+                       (doc.to_dict() or {}).get("members") or []]
+            for m in members:
+                ally_map.setdefault(m, set()).update(
+                    x for x in members if x != m)
+    except Exception:
+        logger.exception("bot tick: alliances read failed")
+    coalition_members = {}  # war_id -> {principal_id: [member_ids]}
+    try:
+        for doc in db.client.collection("coalitions").stream():
+            data = doc.to_dict() or {}
+            if data.get("status") != "active":
+                continue
+            coalition_members.setdefault(
+                str(data.get("war_id")), {})[
+                str(data.get("side_principal_id"))] = [
+                str(m) for m in data.get("members") or []]
+    except Exception:
+        logger.exception("bot tick: coalitions read failed")
+
     events = []
     dirty_civs = {}
     dirty_territories = {}
@@ -1212,6 +1238,56 @@ def tick(db, rng=None, now=None, force=False):
                 events.append(
                     f"{bot_label(bot)} expanded into **{gained}**.")
 
+    # --- defensive auto-join: bot allies of a defender may pile
+    # in unprompted, rolled once per (war, ally) ------------------
+    for war in ongoing:
+        if war.get("war_type") == "civil":
+            continue
+        defender_id = str(war.get("defender_id"))
+        attacker_id = str(war.get("attacker_id"))
+        tried = list(war.get("ally_auto_join_tried") or [])
+        participants = {attacker_id, defender_id}
+        for side in coalition_members.get(str(war.get("id")),
+                                          {}).values():
+            participants.update(side)
+        for ally_id in sorted(ally_map.get(defender_id, ())):
+            if ally_id in participants or ally_id in tried:
+                continue
+            ally = by_id.get(ally_id)
+            if not ally or not is_bot(ally):
+                continue
+            if attacker_id in ally_map.get(ally_id, ()):
+                continue  # allied to both sides: stays out
+            tried.append(ally_id)
+            war["ally_auto_join_tried"] = tried
+            dirty_wars[war["id"]] = war
+            from bot import ally_calls as _ac
+            from bot import coalition as _coal
+            war_ctx = dict(war, _caller_principal=defender_id)
+            chance, _factors = _ac.call_accept_chance(
+                db, defender_id, by_id.get(defender_id) or {},
+                ally_id, ally, war_ctx, attacker_id,
+                by_id.get(attacker_id),
+                [by_id[u] for u in participants
+                 if u in by_id and u != attacker_id],
+                [by_id[attacker_id]] if attacker_id in by_id
+                else [])
+            if rng.random() < chance:
+                result = _coal.join_coalition(
+                    db, ally_id, war.get("id"), defender_id)
+                if result.get("status") == "ok":
+                    coalition_members.setdefault(
+                        str(war.get("id")), {}).setdefault(
+                        defender_id, []).append(ally_id)
+                    defender = by_id.get(defender_id) or {}
+                    events.append(
+                        f"📯 {bot_label(ally)} honours its "
+                        f"alliance and joins **"
+                        f"{defender.get('name', 'its ally')}** "
+                        f"against **"
+                        f"{(by_id.get(attacker_id) or {}).get('name', 'the attacker')}**"
+                        f" in {war.get('war_name') or 'the war'}!")
+
     # --- wars: declare + resolve bot battles -----------------------
     for bot in bots:
         if str(bot["user_id"]) not in due:
@@ -1226,9 +1302,23 @@ def tick(db, rng=None, now=None, force=False):
         # Resolve one battle in each ongoing bot-involved war where
         # this bot is the attacker (bot-vs-bot and bot-vs-player).
         for war in ongoing:
-            if str(war.get("attacker_id")) != str(bot["user_id"]):
-                continue
-            defender = by_id.get(str(war.get("defender_id")))
+            bot_uid = str(bot["user_id"])
+            if str(war.get("attacker_id")) == bot_uid:
+                defender = by_id.get(str(war.get("defender_id")))
+            else:
+                # Coalition member: attack the enemy principal.
+                defender = None
+                for principal, members in coalition_members.get(
+                        str(war.get("id")), {}).items():
+                    if bot_uid in members:
+                        enemy = (str(war.get("defender_id"))
+                                 if principal == str(
+                                     war.get("attacker_id"))
+                                 else str(war.get("attacker_id")))
+                        defender = by_id.get(enemy)
+                        break
+                if defender is None:
+                    continue
             if not defender or not (defender.get("owned_territories")
                                     or []):
                 continue
@@ -1253,6 +1343,9 @@ def tick(db, rng=None, now=None, force=False):
             continue
         candidates = []
         for other in neighbours.values():
+            if str(other["user_id"]) in ally_map.get(
+                    str(bot["user_id"]), ()):
+                continue  # never declare on an ally
             if is_bot(other):
                 if _strength(bot) > _strength(other) * 0.8:
                     candidates.append(other)
@@ -1488,7 +1581,9 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
             defender["bot_wiped_at"] = iso_utc(now)
         return (f"🏆 {bot_label(bot)} conquered "
                 f"{bot_label(defender) if is_bot(defender) else defender.get('name')}!")
-    if abs(points[a_id] - points[d_id]) >= 60:
+    _pa = points.get(str(war.get("attacker_id")), 0)
+    _pd = points.get(str(war.get("defender_id")), 0)
+    if abs(_pa - _pd) >= 60:
         war["result"] = "peace"
         war["ended_at"] = iso_utc(now)
         return (f"🕊️ Peace in {war.get('war_name') or 'the war'} "

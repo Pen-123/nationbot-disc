@@ -305,7 +305,7 @@ class Database:
             "alliance_proposals", "trade_proposals", "military_tech",
             "training", "borders", "player_countryballs",
             "active_managers", "union_requests", "annex_requests",
-            "coalitions", "province_campaigns",
+            "coalitions", "coalition_calls", "province_campaigns",
             # "config" deliberately kept: testing-mode flags, not game data.
             # "guild_settings" deliberately kept: per-server engine
             # preference (/rust vs /py) is server config, not game data.

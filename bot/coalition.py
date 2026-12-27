@@ -299,8 +299,20 @@ def can_join_border(db, user_id, ally_id, enemy_id):
     you = adjacency.land_borders(_territories(db, user_id), enemy_land)
     if you:
         return True, True
+    # Naval reach counts too (expedition wars: Italy vs Egypt has
+    # no land border, but a navy makes the front real).
+    def _naval(uid):
+        try:
+            civ = db.get_civilization(str(uid)) or {}
+        except Exception:
+            civ = {}
+        return bool((civ.get("navy_ships") or 0) > 0
+                    and adjacency.sea_borders(
+                        _territories(db, uid), enemy_land))
+    if _naval(user_id):
+        return True, True
     ally = adjacency.land_borders(_territories(db, ally_id), enemy_land)
-    return ally, False
+    return ally or _naval(ally_id), False
 
 
 def joinable_wars(db, user_id, civ=None):
