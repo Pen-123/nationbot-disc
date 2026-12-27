@@ -1227,8 +1227,28 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             tutorial_cog = self.bot.get_cog("TutorialCog")
             if tutorial_cog is not None:
                 tutorial_cog.clear_recorded_cache()
+            map_cog = self.bot.get_cog("MapCog")
+            if map_cog is not None:
+                map_cog._ownership_cache = None
+                map_cog._map_cache.clear()
 
-            await ctx.send("🆕 **NEW SEASON STARTED.** All persistent NationBot game data has been wiped.")
+            # Clean slate: reseed historic bot countries right away
+            # (they claim their historic territory on the empty map).
+            seeded = []
+            try:
+                from bot import bot_countries as _bc
+                seeded = await asyncio.to_thread(
+                    _bc.seed_bots, self.db)
+            except Exception:
+                logger.exception("post-fullreset bot reseed failed")
+            await ctx.send(
+                "🆕 **NEW SEASON STARTED.** All persistent NationBot "
+                "game data has been wiped."
+                + (f"\n🌱 {len(seeded)} historic bot countries "
+                   f"reseeded: {', '.join(seeded)}"
+                   if seeded else
+                   "\n🤖 Bots will reseed on next tick "
+                   "(or `.bots reseed`)."))
         except asyncio.TimeoutError:
             await ctx.send("🕒 Confirmation timed out. Nothing was reset.")
 

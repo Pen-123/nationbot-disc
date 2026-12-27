@@ -176,6 +176,30 @@ class MilitaryCommands(commands.Cog):
         from bot import adjacency
         mine = self._territories_of(civ, user_id)
         theirs = self._territories_of(target_civ, target_id)
+        # Coalition front: a co-belligerent may attack along the
+        # whole side's border (ally's front counts).
+        try:
+            from bot import coalition as _coal
+            found = _coal.war_between(self.db, user_id, target_id)
+            if found:
+                war, coalitions = found
+                principal = _coal.side_principal(
+                    war, coalitions, user_id)
+                sides = _coal.war_sides(war, coalitions)
+                for member in sides.get(principal, []):
+                    if str(member) != str(user_id):
+                        mine = sorted(set(mine) | set(
+                            self.db.get_player_territories(
+                                str(member)) or []))
+                enemy_principal = next(
+                    (p for p in sides if p != principal), None)
+                for member in sides.get(enemy_principal, []):
+                    if str(member) != str(target_id):
+                        theirs = sorted(set(theirs) | set(
+                            self.db.get_player_territories(
+                                str(member)) or []))
+        except Exception:
+            pass
         has_navy = False
         try:
             has_navy = sum((self._get_navy(str(user_id))
@@ -365,7 +389,7 @@ class MilitaryCommands(commands.Cog):
     async def _resolve_target(self, raw):
         """Member / <@id> / nation name -> (member_like, target_id).
         Bot countries have no Discord user, so they are targeted by
-        nation name: .declare Brickistan / .attack Brickistan 5."""
+        nation name: .declare Kingdom of Prussia / .attack Kingdom of Prussia 5."""
         from bot import bot_countries as bc
         if raw is None:
             return None, None
@@ -716,7 +740,7 @@ class MilitaryCommands(commands.Cog):
                 return
 
             if not target:
-                await ctx.send("⚔️ **Direct Attack**\nUsage: `.attack <nation/@user> [level 1-10] [tactic]` — e.g. `.attack Brickistan 5 flank`\nTactics: frontal, flank, siege, blitz, guerrilla, naval, air (matrix: `.tactics`). Winning captures ONE bordering province. War must be declared first!")
+                await ctx.send("⚔️ **Direct Attack**\nUsage: `.attack <nation/@user> [level 1-10] [tactic]` — e.g. `.attack Kingdom of Prussia 5 flank`\nTactics: frontal, flank, siege, blitz, guerrilla, naval, air (matrix: `.tactics`). Winning captures ONE bordering province. War must be declared first!")
                 return
             _raw_target = target
             target, _tid = await self._resolve_target(target)
@@ -1948,10 +1972,11 @@ class MilitaryCommands(commands.Cog):
             guilded.Color.dark_red())
         if ctxd.get("province"):
             prof = ctxd["profile"]
+            _strat = pc.STRATEGIES.get(ctxd.get('strategy'))
             embed.add_field(
                 name=f"🎯 Next: {ctxd['province']}",
                 value=(f"Direct strategy: **"
-                       f"{pc.STRATEGIES[ctxd['strategy']][0]}** "
+                       f"{_strat[0] if _strat else 'none viable yet — ' + (ctxd.get('gate_msg') or 'build up / take the bordering province first')}** "
                        f"({prof['terrain']}, fronts "
                        f"{len(prof['fronts'])})\n"
                        "Wrong strategy = blocked, nothing charged. "
@@ -2010,7 +2035,7 @@ class MilitaryCommands(commands.Cog):
         if parsed["level"] and not 1 <= parsed["level"] <= 10:
             await ctx.send("❌ Attack level must be between 1 and 10!")
             return
-        # Nation names work too (bot countries): .tactics Brickistan
+        # Nation names work too (bot countries): .tactics Kingdom of Prussia
         if isinstance(target, str) and target.strip():
             _resolved, _tid = await self._resolve_target(target)
             if _resolved is None:

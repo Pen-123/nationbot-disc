@@ -9,7 +9,7 @@ body{margin:0;background:#07111f;color:#eaf2ff;font-family:Inter,system-ui,sans-
 main{max-width:1200px;margin:0 auto;padding:32px 22px}
 h1{font-size:36px;margin:0 0 6px}.muted{color:#91a4bd}
 .notice{padding:12px 16px;border:1px solid #5b4a1f;border-radius:12px;background:#241d0b;color:#ffd98a;margin:14px 0}
-.map-wrap{position:relative;border:1px solid #20334d;border-radius:18px;overflow:hidden;background:#6fa8dc}
+.map-wrap{position:relative;border:1px solid #20334d;border-radius:18px;overflow:hidden;background:#5e7c98}
 svg{display:block;width:100%;height:auto}
 path.country{stroke:#d9e3ec;stroke-width:.6}
 path.country.owned{cursor:pointer}
@@ -80,26 +80,6 @@ const byName = {};
 for (const [name, info] of Object.entries(PROVINCES)) byName[name.toLowerCase()] = info;
 
 const svg = document.getElementById("world-map");
-// Flag pattern fills: one tiled <pattern> per owner with a flag.
-const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
-const flagPatterns = {};
-OWNERS.forEach((owner, i) => {
-  if (!owner.flag) return;
-  const pattern = document.createElementNS("http://www.w3.org/2000/svg", "pattern");
-  pattern.setAttribute("id", "flag-" + i);
-  pattern.setAttribute("patternUnits", "userSpaceOnUse");
-  pattern.setAttribute("width", "90");
-  pattern.setAttribute("height", "60");
-  const img = document.createElementNS("http://www.w3.org/2000/svg", "image");
-  img.setAttribute("href", owner.flag);
-  img.setAttribute("width", "90");
-  img.setAttribute("height", "60");
-  img.setAttribute("preserveAspectRatio", "xMidYMid slice");
-  pattern.appendChild(img);
-  defs.appendChild(pattern);
-  flagPatterns[owner.id] = "url(#flag-" + i + ")";
-});
-svg.appendChild(defs);
 const tooltip = document.getElementById("tooltip");
 const NS = "http://www.w3.org/2000/svg";
 
@@ -108,7 +88,7 @@ for (const country of COUNTRIES) {
   for (const d of country.paths) {
     const path = document.createElementNS(NS, "path");
     path.setAttribute("d", d);
-    path.setAttribute("fill", info ? (flagPatterns[info.flag_owner] || info.color) : UNOWNED);
+    path.setAttribute("fill", info ? info.color : UNOWNED);
     if (info && info.rebel) path.setAttribute("fill-opacity", "0.55");
     path.classList.add("country");
     if (info) path.classList.add("owned");

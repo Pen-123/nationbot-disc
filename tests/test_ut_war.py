@@ -262,7 +262,7 @@ def test_buildship_insufficient_no_charge_and_before_after(
     civ_of(fake_client, 111)["resources"]["gold"] = 5
     ctx = FakeCtx(Member(111, "alice"))
     run(cog.build_ship.callback(cog, ctx, "battleship", 1))
-    assert "nothing was charged" in text_of(ctx)
+    assert "nothing was charged" in text_of(ctx).lower()
     assert civ_of(fake_client, 111)["resources"]["gold"] == 5
     assert fake_client.data["navy"]["111"].get("battleship", 0) == 0
 
@@ -311,7 +311,7 @@ def test_expand_happy_invalid_and_owned_no_charge(
     ctx = FakeCtx(alice)
     run(cog.expand.callback(cog, ctx, country="Italy"))
     assert "Expansion Successful" in text_of(ctx)
-    assert "Italy" in civ_of(fake_client, 111)["owned_territories"]
+    assert any(p.endswith("(Italy)") for p in civ_of(fake_client, 111)["owned_territories"])
     assert civ_of(fake_client, 111)["resources"]["gold"] < gold
     assert "provinces" in text_of(ctx)
 
@@ -321,7 +321,7 @@ def test_expand_happy_invalid_and_owned_no_charge(
     civ_of(fake_client, 111)["resources"]["gold"] = 0
     ctx = FakeCtx(alice)
     run(cog.expand.callback(cog, ctx, country="Austria"))
-    assert "nothing was charged" in text_of(ctx)
+    assert "nothing was charged" in text_of(ctx).lower()
     assert civ_of(fake_client, 111)["resources"]["gold"] == 0
 
 

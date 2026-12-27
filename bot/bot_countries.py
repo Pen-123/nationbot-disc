@@ -16,13 +16,14 @@ import re
 from datetime import timedelta
 
 from bot import adjacency
-from bot.regions import ALL_PROVINCES, PROVINCE_TO_SUBREGION
+from bot.regions import (ALL_PROVINCES, PROVINCE_TO_SUBREGION,
+                         expand_legacy_province, states_of)
 from bot.utils import iso_utc, parse_iso_utc, utcnow
 
 logger = logging.getLogger(__name__)
 
 CONFIG_DOC = "bot_countries"
-DEFAULT_COUNT = 15
+DEFAULT_COUNT = 20
 TICK_SECONDS = 600  # balance baseline: income/recruit per 10 min
 LOOP_SECONDS = 45   # cog wake-up; only due bots act (staggered)
 # Per-bot action intervals (seconds, randomized each cycle) so bot
@@ -64,49 +65,194 @@ TIERS = {
 # hand-picked for max perceptual distance (pairwise ΔE >= 20, tested)
 # so no two bots read as the same nation on the map.
 ROSTER = [
-    ("Pebble Republic", "easy", "Malta", "#A3E635"),
-    ("Mossland", "easy", "Ireland", "#15803D"),
-    ("Tiny Turtlestan", "easy", "Sri Lanka", "#0D9488"),
-    ("Coconut Kingdom", "easy", "Papua New Guinea", "#06B6D4"),
-    ("Sleepy Hollow", "easy", "Iceland", "#A78BFA"),
-    ("Banana Bay", "easy", "Panama", "#FACC15"),
-    ("Brickistan", "medium", "Italy", "#EA580C"),
-    ("Copper Coast", "medium", "Chile", "#B45309"),
-    ("Ironwood Union", "medium", "Canada", "#713F12"),
-    ("Sahara Syndicate", "medium", "Algeria", "#C2A15C"),
-    ("Volcano Isles", "medium", "Indonesia", "#DC2626"),
-    ("Napoleonic France", "hard", "France", "#1D4ED8"),
-    ("Steel Empire", "hard", "Germany", "#64748B"),
-    ("Dragon Throne", "hard", "China", "#991B1B"),
-    ("Bear Dominion", "hard", "Russia", "#7C3AED"),
+    ("Republic of Venice", "easy", "Italy", "#6B2A5E"),
+    ("Republic of Genoa", "easy", "Croatia", "#D8D2C4"),
+    ("Kingdom of Naples", "easy", "Greece", "#C9A227"),
+    ("Emirate of Granada", "easy", "Morocco", "#3E7A4A"),
+    ("Kingdom of Cyprus", "easy", "Cyprus", "#7A5230"),
+    ("Duchy of Savoy", "easy", "Switzerland", "#5B84B8"),
+    ("Kingdom of Prussia", "medium", "Poland", "#1C2531"),
+    ("Austrian Empire", "medium", "Austria", "#7A7A3C"),
+    ("Polish-Lithuanian Commonwealth", "medium", "Lithuania",
+     "#9AA3AD"),
+    ("Mamluk Sultanate", "medium", "Egypt", "#C47A24"),
+    ("Kingdom of Castile", "medium", "Spain", "#A85B38"),
+    ("German Empire", "hard", "Germany", "#565D66"),
+    ("Napoleonic France", "hard", "France", "#1F3A66"),
+    ("British Empire", "hard", "United Kingdom", "#8E2A3C"),
+    ("Ottoman Empire", "hard", "Turkey", "#1F4A3A"),
+    ("Soviet Union", "hard", "Russia", "#C23B2E"),
+    ("Kingdom of Italy", "medium", "Italy", "#2E7A5E"),
+    ("Qajar Persia", "medium", "Iran", "#35908A"),
+    ("Kingdom of Egypt", "easy", "Egypt", "#D8C078"),
+    ("Emirate of Nejd", "easy", "Saudi Arabia", "#5E7A3A"),
 ]
 
-# Unique flag design per roster bot: (pattern, secondary, accent).
-# Patterns: hbands, vbands, diagonal, cross, saltire, canton,
-# chevron, border. No two bots share pattern+colours.
-FLAG_DESIGNS = {
-    "Pebble Republic": ("diagonal", "#365314", "#FFFFFF"),
-    "Mossland": ("hbands", "#FFFFFF", "#052E16"),
-    "Tiny Turtlestan": ("cross", "#FFFFFF", "#134E4A"),
-    "Coconut Kingdom": ("canton", "#164E63", "#FFFFFF"),
-    "Sleepy Hollow": ("border", "#4C1D95", "#FFFFFF"),
-    "Banana Bay": ("vbands", "#FFFFFF", "#854D0E"),
-    "Brickistan": ("vbands", "#FFFFFF", "#7C2D12"),
-    "Copper Coast": ("saltire", "#FFFFFF", "#451A03"),
-    "Ironwood Union": ("chevron", "#FDE68A", "#451A03"),
-    "Sahara Syndicate": ("diagonal", "#78350F", "#FFFBEB"),
-    "Volcano Isles": ("canton", "#450A0A", "#FDE68A"),
-    "Napoleonic France": ("vbands", "#FFFFFF", "#DC2626"),
-    "Steel Empire": ("cross", "#111827", "#F9FAFB"),
-    "Dragon Throne": ("border", "#F59E0B", "#450A0A"),
-    "Bear Dominion": ("saltire", "#EDE9FE", "#2E1065"),
+# Historic territory: empires seed owning their actual historic
+# land when free (partial if taken — never steal player/bot land).
+# Entries are parent countries (expanded to states) or single
+# state provinces. Seed order is HARD -> MEDIUM -> EASY.
+HISTORIC_LAND = {
+    # Polish partitions split (no double-claim): Prussia gets
+    # East Prussia + Posen + Brandenburg/Berlin core; German
+    # Empire gets the remaining German states + West Prussia
+    # (Gdansk corridor) + Upper/Lower Silesia. Commonwealth gets
+    # the remaining Polish-Lithuanian lands.
+    "German Empire": ["Bavaria (Germany)", "Saxony (Germany)",
+                      "Baden-Württemberg (Germany)",
+                      "Hesse (Germany)", "Lower Saxony (Germany)",
+                      "North Rhine-Westphalia (Germany)",
+                      "Rhineland-Palatinate (Germany)",
+                      "Thuringia (Germany)", "Saxony-Anhalt (Germany)",
+                      "Schleswig-Holstein (Germany)",
+                      "Mecklenburg (Germany)", "Saarland (Germany)",
+                      "Hamburg (Germany)", "Bremen (Germany)",
+                      "Pomerania (Poland)", "Silesia (Poland)",
+                      "Opole (Poland)", "Lower Silesia (Poland)",
+                      "West Pomerania (Poland)"],
+    "Napoleonic France": ["France", "Belgium", "Netherlands",
+                          "Luxembourg", "Piedmont (Italy)",
+                          "Liguria (Italy)", "Tuscany (Italy)",
+                          "Lazio (Italy)", "Catalonia (Spain)"],
+    "British Empire": ["United Kingdom", "Ireland", "Canada",
+                       "India", "Australia", "New Zealand",
+                       "Pakistan", "Bangladesh", "Sri Lanka",
+                       "Myanmar", "Malaysia", "Singapore",
+                       "South Africa", "Nigeria", "Kenya", "Ghana",
+                       "Palestine", "Jordan"],
+    "Ottoman Empire": ["Turkey", "Iraq", "Syria", "Lebanon",
+                       "Palestine", "Jordan", "Yemen", "Libya",
+                       "Makkah (Saudi Arabia)",
+                       "Al Madinah (Saudi Arabia)"],
+    "Soviet Union": ["Russia", "Ukraine", "Belarus", "Kazakhstan",
+                     "Uzbekistan", "Turkmenistan", "Kyrgyzstan",
+                     "Tajikistan", "Georgia", "Armenia",
+                     "Azerbaijan", "Moldova", "Estonia", "Latvia",
+                     "Lithuania"],
+    "Kingdom of Prussia": ["Brandenburg (Germany)",
+                           "Berlin (Germany)",
+                           "Warmia-Masuria (Poland)",
+                           "Kaliningrad (Russia)",
+                           "Greater Poland (Poland)"],
+    "Austrian Empire": ["Austria", "Hungary", "Czechia",
+                        "Slovakia", "Croatia", "Slovenia",
+                        "Bosnia and Herzegovina"],
+    "Polish-Lithuanian Commonwealth": [
+        "Mazovia (Poland)", "Lesser Poland (Poland)",
+        "Lublin (Poland)", "Podlaskie (Poland)",
+        "Subcarpathia (Poland)", "Holy Cross (Poland)",
+        "Łódź (Poland)", "Lubusz (Poland)",
+        "Kuyavia-Pomerania (Poland)", "Lithuania", "Ukraine",
+        "Belarus", "Latvia"],
+    "Mamluk Sultanate": ["Egypt", "Syria",
+                         "Makkah (Saudi Arabia)"],
+    "Kingdom of Castile": ["Spain", "Sicily (Italy)",
+                           "Sardinia (Italy)"],
+    "Kingdom of Italy": ["Italy", "Libya", "Eritrea", "Somalia"],
+    "Qajar Persia": ["Iran", "Azerbaijan"],
+    "Republic of Venice": ["Veneto (Italy)", "Croatia",
+                           "Montenegro", "Albania"],
+    "Republic of Genoa": ["Liguria (Italy)", "Corsica (France)"],
+    "Kingdom of Naples": ["Campania (Italy)", "Calabria (Italy)",
+                          "Apulia (Italy)", "Basilicata (Italy)",
+                          "Abruzzo (Italy)", "Molise (Italy)"],
+    "Emirate of Granada": ["Andalusia (Spain)", "Morocco"],
+    "Kingdom of Cyprus": ["Cyprus", "N. Cyprus"],
+    "Duchy of Savoy": ["Piedmont (Italy)", "Aosta Valley (Italy)",
+                       "Sardinia (Italy)", "Switzerland"],
+    "Kingdom of Egypt": ["Egypt", "Sudan"],
+    "Emirate of Nejd": ["Saudi Arabia", "Qatar"],
 }
-IDENTITY_VERSION = 3
+
+
+def historic_provinces(name):
+    """Historic land expanded to state provinces."""
+    out = []
+    for entry in HISTORIC_LAND.get(name) or []:
+        out.extend(states_of(entry) or [entry])
+    return [p for p in dict.fromkeys(out) if p in ALL_PROVINCES]
+
+# Pre-rename names (silly + brief fictional rosters, 2026-12-27).
+# Live bots rename in place on boot; old names stay resolution
+# aliases so ".attack brickistan" keeps working.
+OLD_NAME_ALIASES = {
+    "pebble republic": "Republic of Venice",
+    "republic of vessia": "Republic of Venice",
+    "mossland": "Republic of Genoa",
+    "kingdom of tamar": "Republic of Genoa",
+    "tiny turtlestan": "Kingdom of Naples",
+    "brindle coast": "Kingdom of Naples",
+    "banana bay": "Emirate of Granada",
+    "saffron republic": "Emirate of Granada",
+    "sleepy hollow": "Kingdom of Cyprus",
+    "kelmar": "Kingdom of Cyprus",
+    "coconut kingdom": "Duchy of Savoy",
+    "ondine kingdom": "Duchy of Savoy",
+    "brickistan": "Kingdom of Prussia",
+    "ferrum union": "Kingdom of Prussia",
+    "copper coast": "Austrian Empire",
+    "koperland": "Austrian Empire",
+    "ironwood union": "Polish-Lithuanian Commonwealth",
+    "ironwood pact": "Polish-Lithuanian Commonwealth",
+    "sahara syndicate": "Mamluk Sultanate",
+    "sahran confederation": "Mamluk Sultanate",
+    "volcano isles": "Kingdom of Castile",
+    "ashen isles": "Kingdom of Castile",
+    "steel empire": "German Empire",
+    "dragon throne": "British Empire",
+    "dragon empire": "British Empire",
+    "bear dominion": "Ottoman Empire",
+    "ursan dominion": "Ottoman Empire",
+}
+
+# Simplified-but-recognizable historic flags, drawn in code:
+# (pattern, [field, secondary, accent]). No initials, no tier stripe.
+FLAG_DESIGNS = {
+    "Republic of Venice": ("venice",
+                           ["#8E2434", "#C9A227", "#F2EDDC"]),
+    "Republic of Genoa": ("cross", ["#F5F2EA", "#B03030", "#B03030"]),
+    "Kingdom of Naples": ("hband_disc",
+                          ["#F2EDDC", "#C9A227", "#8E2434"]),
+    "Emirate of Granada": ("hband_disc",
+                           ["#2F6B4F", "#A63A3A", "#F2EDDC"]),
+    "Kingdom of Cyprus": ("disc", ["#F5F2EA", "#B87333", "#B87333"]),
+    "Duchy of Savoy": ("cross", ["#A63A3A", "#F5F2EA", "#F5F2EA"]),
+    "Kingdom of Prussia": ("hbands2",
+                           ["#1C2531", "#F5F2EA", "#1C2531"]),
+    "Austrian Empire": ("hbands2",
+                        ["#232323", "#D9B84A", "#232323"]),
+    "Polish-Lithuanian Commonwealth": ("hbands2",
+                                       ["#F5F2EA", "#B03030",
+                                        "#B03030"]),
+    "Mamluk Sultanate": ("disc_band",
+                         ["#D9A83C", "#8E2434", "#2F6B4F"]),
+    "Kingdom of Castile": ("quarters",
+                           ["#B03030", "#D9B84A", "#D9B84A"]),
+    "German Empire": ("htricolore",
+                      ["#232323", "#F5F2EA", "#B03030"]),
+    "Napoleonic France": ("vtricolore",
+                          ["#27436E", "#F5F2EA", "#A63A3A"]),
+    "British Empire": ("union_jack",
+                       ["#27436E", "#F5F2EA", "#B03030"]),
+    "Ottoman Empire": ("crescent", ["#A62B2B", "#F5F2EA", "#F5F2EA"]),
+    "Soviet Union": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
+    "Kingdom of Italy": ("vtricolore",
+                         ["#3E7A4A", "#F5F2EA", "#B03030"]),
+    "Qajar Persia": ("htricolore",
+                     ["#2E7A76", "#F5F2EA", "#B0523C"]),
+    "Kingdom of Egypt": ("hband_disc",
+                         ["#2F6B4F", "#F5F2EA", "#C9A227"]),
+    "Emirate of Nejd": ("hband_disc",
+                        ["#2F6B4F", "#F5F2EA", "#2F6B4F"]),
+}
+IDENTITY_VERSION = 5
 
 _RESPAWN_NAMES = [
-    "New Pebble", "Free Mossland", "Second Brickistan", "Ironhaven",
-    "Copperfall", "Ember Coast", "Stonewatch", "Gilded Shore",
-    "Night Market", "Highland Pact", "Saltwind", "Thornfield",
+    "Free City of Hamburg", "Republic of Ragusa", "Kingdom of "
+    "Sicily", "Duchy of Milan", "Kingdom of Bohemia", "Electorate "
+    "of Saxony", "Republic of Florence", "Kingdom of Aragon",
+    "Duchy of Brittany", "Kingdom of Navarre", "Margraviate of "
+    "Brandenburg", "Kingdom of Hungary",
 ]
 
 
@@ -310,97 +456,179 @@ def _claim_cluster(home, count, claimed, rng):
     return chosen
 
 
-FLAG_VERSION = 3
+FLAG_VERSION = 5
 
 
 def make_flag_b64(color, tier, name=""):
-    """Generated bot flag v3: unique design per roster bot
-    (FLAG_DESIGNS pattern + secondary/accent colours) + initials
-    disc + tier stripe, readable at marker size. Generated extras
-    get a hashed design. Never a recolored identical template."""
+    """Generated bot flag v4: clean real-flag geometry from
+    FLAG_DESIGNS (stripes/cross/canton/disc/chevron/diagonal/wave),
+    2-3 muted colours. No initials, no tier stripe. Extras get a
+    hashed pattern in their map colour + cream."""
     try:
         import base64
         import hashlib
         import io
-        from PIL import Image, ImageDraw, ImageFont
+        import math
+        from PIL import Image, ImageDraw
         def rgb(hex_color):
             h = str(hex_color).lstrip("#")
             return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
-        field = rgb(color)
-        tier_rgb = rgb(f"#{TIERS[tier]['color']:06X}")
         design = FLAG_DESIGNS.get(name)
         if design is None:
-            patterns = ["hbands", "vbands", "diagonal", "cross",
-                        "saltire", "canton", "chevron", "border"]
+            patterns = ["hband_disc", "hbands2", "diagonal",
+                        "cross", "chevron", "canton_disc", "wave"]
             h = int(hashlib.md5(str(name).encode()).hexdigest(), 16)
-            design = (patterns[h % len(patterns)], "#FFFFFF",
-                      "#111827")
-        pattern, secondary, accent = design
-        sec, acc = rgb(secondary), rgb(accent)
-        dark = tuple(int(c * 0.5) for c in field)
-        img = Image.new("RGB", (240, 160), field)
+            design = (patterns[h % len(patterns)],
+                      [color, "#F2EDDC", "#2B2F36"])
+        pattern, palette = design
+        field, sec, acc = (rgb(c) for c in palette)
+        W, H = 240, 160
+        img = Image.new("RGB", (W, H), field)
         draw = ImageDraw.Draw(img)
-        if pattern == "hbands":
-            draw.rectangle([0, 53, 240, 107], fill=sec)
-            draw.rectangle([0, 107, 240, 160], fill=acc)
-        elif pattern == "vbands":
-            draw.rectangle([80, 0, 160, 160], fill=sec)
-            draw.rectangle([160, 0, 240, 160], fill=acc)
-        elif pattern == "diagonal":
-            draw.polygon([(0, 160), (240, 0), (240, 70), (70, 160)],
+        def disc(cx, cy, r, fill):
+            draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill)
+        if pattern == "htricolore":
+            draw.rectangle([0, H // 3, W, 2 * H // 3], fill=sec)
+            draw.rectangle([0, 2 * H // 3, W, H], fill=acc)
+        elif pattern == "vtricolore":
+            draw.rectangle([W // 3, 0, 2 * W // 3, H], fill=sec)
+            draw.rectangle([2 * W // 3, 0, W, H], fill=acc)
+        elif pattern == "hbands2":
+            draw.rectangle([0, H // 2, W, H], fill=sec)
+        elif pattern == "quarters":
+            draw.rectangle([W // 2, 0, W, H // 2], fill=sec)
+            draw.rectangle([0, H // 2, W // 2, H], fill=sec)
+            disc(W // 4, H // 4, 20, acc)
+            disc(3 * W // 4, 3 * H // 4, 20, field)
+        elif pattern == "venice":
+            draw.rectangle([0, H - 34, W, H], fill=sec)
+            disc(W // 2, (H - 34) // 2, 40, sec)
+            disc(W // 2, (H - 34) // 2, 30, field)
+            disc(W // 2, (H - 34) // 2, 14, acc)
+        elif pattern == "disc":
+            disc(W // 2, H // 2, 42, sec)
+            disc(W // 2, H // 2, 30, field)
+            disc(W // 2, H // 2, 16, sec)
+        elif pattern == "union_jack":
+            # Simplified: white saltire, white cross, red cross.
+            for pts in ([(0, 0), (34, 0), (W, H - 24), (W, H),
+                         (W - 34, H), (0, 24)],
+                        [(W, 0), (W, 24), (34, H), (0, H),
+                         (0, H - 24), (W - 34, 0)]):
+                draw.polygon(pts, fill=sec)
+            draw.rectangle([W // 2 - 26, 0, W // 2 + 26, H], fill=sec)
+            draw.rectangle([0, H // 2 - 26, W, H // 2 + 26], fill=sec)
+            draw.rectangle([W // 2 - 15, 0, W // 2 + 15, H], fill=acc)
+            draw.rectangle([0, H // 2 - 15, W, H // 2 + 15], fill=acc)
+        elif pattern == "soviet":
+            # Gold hammer & sickle, simplified: sickle arc + hammer.
+            import math as _m
+            cx, cy = 84, 76
+            draw.arc([cx - 42, cy - 42, cx + 42, cy + 42],
+                     start=115, end=385, fill=sec, width=11)
+            draw.line([(cx - 34, cy + 38), (cx + 30, cy - 30)],
+                      fill=sec, width=11)
+            draw.polygon([(cx + 12, cy - 48), (cx + 48, cy - 34),
+                          (cx + 36, cy - 8), (cx + 2, cy - 24)],
                          fill=sec)
-            draw.polygon([(0, 160), (70, 160), (240, 70), (240, 95),
-                          (95, 160)], fill=acc)
+            # Gold star, top-left canton corner.
+            sx, sy, r = 34, 32, 17
+            star = []
+            for i in range(10):
+                ang = -_m.pi / 2 + i * _m.pi / 5
+                rad = r if i % 2 == 0 else r * 0.45
+                star.append((sx + rad * _m.cos(ang),
+                             sy + rad * _m.sin(ang)))
+            draw.polygon(star, fill=sec)
+        elif pattern == "crescent":
+            disc(96, H // 2, 46, sec)
+            disc(112, H // 2, 38, field)
+            import math as _m
+            cx, cy, r = 168, H // 2, 20
+            star = []
+            for i in range(10):
+                ang = -_m.pi / 2 + i * _m.pi / 5
+                rad = r if i % 2 == 0 else r * 0.45
+                star.append((cx + rad * _m.cos(ang),
+                             cy + rad * _m.sin(ang)))
+            draw.polygon(star, fill=sec)
+        elif pattern == "hband_disc":
+            draw.rectangle([0, H // 3, W, 2 * H // 3], fill=sec)
+            disc(W // 2, H // 2, 30, acc)
+        elif pattern == "vbands_disc":
+            draw.rectangle([W // 3, 0, 2 * W // 3, H], fill=sec)
+            disc(W // 2, H // 2, 30, acc)
+        elif pattern == "tricolore_disc":
+            draw.rectangle([W // 3, 0, 2 * W // 3, H], fill=sec)
+            draw.rectangle([2 * W // 3, 0, W, H], fill=acc)
+            disc(W // 2, H // 2, 26, rgb("#C9A227"))
+        elif pattern in ("wave", "wave_disc"):
+            draw.rectangle([0, 2 * H // 3, W, H], fill=acc)
+            pts = [(x, H // 2 + 16 * math.sin(x / W * 2 * math.pi))
+                   for x in range(0, W + 1, 4)]
+            draw.polygon(pts + [(W, 2 * H // 3), (0, 2 * H // 3)],
+                         fill=sec)
+            if pattern == "wave_disc":
+                disc(W // 2, H // 3, 24, acc)
+        elif pattern == "diagonal":
+            draw.polygon([(0, H), (W, 0), (W, 44), (66, H)], fill=sec)
+            draw.polygon([(0, H), (66, H), (W, 44), (W, 62),
+                          (84, H)], fill=acc)
+        elif pattern in ("chevron", "chevron_disc"):
+            draw.polygon([(0, 0), (104, H // 2), (0, H)], fill=sec)
+            draw.polygon([(0, 34), (64, H // 2), (0, H - 34)],
+                         fill=acc)
+            if pattern == "chevron_disc":
+                disc(150, H // 2, 26, acc)
+        elif pattern == "canton_disc":
+            draw.rectangle([0, 0, W // 2, H // 2], fill=sec)
+            disc(W // 4, H // 4, 24, acc)
+            draw.rectangle([0, 2 * H // 3, W, H], fill=sec)
         elif pattern == "cross":
-            draw.rectangle([100, 0, 140, 160], fill=sec)
-            draw.rectangle([0, 60, 240, 100], fill=sec)
-            draw.rectangle([112, 0, 128, 160], fill=acc)
-            draw.rectangle([0, 72, 240, 88], fill=acc)
-        elif pattern == "saltire":
-            draw.polygon([(0, 0), (45, 0), (240, 125), (240, 160),
-                          (195, 160), (0, 35)], fill=sec)
-            draw.polygon([(240, 0), (240, 35), (45, 160), (0, 160),
-                          (0, 125), (195, 0)], fill=sec)
-        elif pattern == "canton":
-            draw.rectangle([0, 0, 120, 80], fill=sec)
-            draw.rectangle([0, 80, 240, 110], fill=acc)
-        elif pattern == "chevron":
-            draw.polygon([(0, 0), (110, 80), (0, 160)], fill=sec)
-            draw.polygon([(0, 35), (70, 80), (0, 125)], fill=acc)
-        elif pattern == "border":
-            draw.rectangle([0, 0, 240, 160], outline=sec, width=22)
-            draw.rectangle([22, 22, 218, 138], outline=acc, width=6)
-        # Tier stripe: thick bottom band in tier colour.
-        draw.rectangle([0, 140, 240, 160], fill=tier_rgb)
-        # Initials disc.
-        draw.ellipse([88, 28, 152, 92], fill=(255, 255, 255),
-                     outline=dark, width=5)
-        words = [w for w in str(name).split() if w]
-        initials = "".join(w[0] for w in words[:2]).upper() or "?"
-        try:
-            font = ImageFont.load_default(size=36)
-        except TypeError:
-            font = ImageFont.load_default()
-        draw.text((120, 60), initials, fill=dark, font=font,
-                  anchor="mm")
+            draw.rectangle([W // 2 - 20, 0, W // 2 + 20, H], fill=sec)
+            draw.rectangle([0, H // 2 - 20, W, H // 2 + 20], fill=sec)
+        elif pattern == "disc_band":
+            draw.rectangle([0, H - 28, W, H], fill=acc)
+            disc(W // 2, (H - 28) // 2, 38, sec)
+            disc(W // 2, (H - 28) // 2, 24, field)
         buf = io.BytesIO()
         img.save(buf, format="PNG", optimize=True)
         return base64.b64encode(buf.getvalue()).decode()
     except Exception:
         return None
 
+_START_CAPS = {"easy": (250, 4000), "medium": (1200, 15000),
+               "hard": (3200, 40000)}
+
+
+def _scaled_start(tier, province_count):
+    """(soldiers, gold) for a bot seeded with `province_count`
+    provinces: empire scale, capped so HARD is scary, not an
+    instant world-ender. Extra provinces add less per tier so
+    EASY historic bots stay beatable."""
+    t = TIERS[tier]
+    baseline = {"easy": 3, "medium": 5, "hard": 7}[tier]
+    per = {"easy": 6, "medium": 8, "hard": 10}[tier]
+    extra = max(0, province_count - baseline)
+    soldiers = min(t["soldiers"] + per * extra,
+                   {"easy": 120, "medium": 700, "hard": 3200}[tier])
+    gold = min(t["gold"] + 150 * extra,
+               {"easy": 4000, "medium": 15000, "hard": 40000}[tier])
+    return soldiers, gold
+
 
 def _bot_doc(name, tier, color, provinces, now):
     t = TIERS[tier]
+    soldiers, gold = _scaled_start(tier, len(provinces))
     return {
         "name": name, "is_bot": True, "bot_tier": tier,
         "ideology": None, "map_color": color,
-        "resources": {"gold": t["gold"], "food": t["gold"] // 2,
-                      "stone": t["gold"] // 4, "wood": t["gold"] // 4},
+        "resources": {"gold": gold, "food": gold // 2,
+                      "stone": gold // 4, "wood": gold // 4},
         "population": {"citizens": 500 * len(provinces),
                        "happiness": 75, "hunger": 0,
                        "employed": 300 * len(provinces)},
-        "military": {"soldiers": t["soldiers"],
+        "military": {"soldiers": soldiers,
                      "spies": {"easy": 2, "medium": 5,
                                "hard": 10}[tier],
                      "tech_level": t["tech"]},
@@ -450,25 +678,46 @@ def seed_bots(db, rng=None, force_count=None):
     claimed.update(p for p, d in territories.items()
                    if (d or {}).get("owner_id"))
     existing_names = {c.get("name") for c in civs}
+    existing_names.update(
+        OLD_NAME_ALIASES[(c.get("name") or "").lower()]
+        for c in civs
+        if (c.get("name") or "").lower() in OLD_NAME_ALIASES)
     now = iso_utc()
     batch = db.client.batch()
     seeded = []
-    roster = sorted(ROSTER, key=lambda r: -TIERS[r[1]]["provinces"])
+    tier_rank = {"hard": 0, "medium": 1, "easy": 2}
+    roster = sorted(ROSTER, key=lambda r: tier_rank[r[1]])
     for name, tier, home, color in roster:
         if len(existing_bots) + len(seeded) >= target:
             break
         if name in existing_names:
             continue
-        provinces = _claim_cluster(
-            home, TIERS[tier]["provinces"], claimed, rng)
+        # Historic territory first: every free historic province.
+        provinces = [p for p in historic_provinces(name)
+                     if p not in claimed]
         if not provinces:
-            # Home taken: try any unclaimed province as the capital.
+            provinces = _claim_cluster(
+                home, TIERS[tier]["provinces"], claimed, rng)
+        if not provinces:
+            # Home taken: nearest unclaimed province to home
+            # (BFS over land+sea adjacency) so the map still
+            # makes geographic sense.
             free = [p for p in ALL_PROVINCES if p not in claimed]
             if not free:
                 break
+            dist = {home: 0}
+            frontier = [home]
+            while frontier:
+                nxt = []
+                for prov in frontier:
+                    for adj in _adjacent_provinces(prov, sea=True):
+                        if adj not in dist:
+                            dist[adj] = dist[prov] + 1
+                            nxt.append(adj)
+                frontier = nxt
+            free.sort(key=lambda p: dist.get(p, 999))
             provinces = _claim_cluster(
-                rng.choice(free), TIERS[tier]["provinces"],
-                claimed, rng)
+                free[0], TIERS[tier]["provinces"], claimed, rng)
         if not provinces:
             continue
         claimed.update(provinces)
@@ -495,8 +744,8 @@ def seed_bots(db, rng=None, force_count=None):
             break
         claimed.update(provinces)
         bid = bot_id(name)
-        color = rng.choice(["#5DADE2", "#AF7AC5", "#45B39D",
-                            "#F39C12", "#EC7063", "#5499C7"])
+        color = rng.choice(["#5B7A99", "#7E639E", "#3E7A6B",
+                            "#B58A3C", "#A85B4A", "#4A6B8A"])
         batch.set(db.client.collection("civilizations").document(bid),
                   _bot_doc(name, tier, color, provinces, now))
         for province in provinces:
@@ -547,7 +796,12 @@ def tick(db, rng=None, now=None, force=False):
     civs = db.get_all_civilizations() or []  # fresh: tick writes invalidate bulk cache
     bots = [c for c in civs if is_bot(c)]
     if not bots:
-        return {"events": [], "writes": 0}
+        # Clean slate (e.g. right after .fullreset): reseed the
+        # historic roster instead of waiting for a restart.
+        seeded = seed_bots(db, rng=rng)
+        return {"events": [f"🌱 Bot countries reseeded: "
+                           f"{', '.join(seeded)}"] if seeded else [],
+                "writes": len(seeded), "seeded": seeded}
     by_id = {str(c["user_id"]): c for c in civs if c.get("user_id")}
     by_province = {}
     claimed = set()
@@ -575,9 +829,43 @@ def tick(db, rng=None, now=None, force=False):
         dirty_civs[str(civ["user_id"])] = civ
         return civ
 
+    # --- state-province migration (idempotent) ------------------
+    # Existing owner of a subdivided country keeps ALL its states.
+    for civ in civs:
+        owned = civ.get("owned_territories") or []
+        expanded = []
+        for province in owned:
+            expanded.extend(expand_legacy_province(province))
+        expanded = list(dict.fromkeys(expanded))
+        if expanded != owned:
+            civ["owned_territories"] = expanded
+            for province in expanded:
+                if province not in claimed:
+                    dirty_territories[province] = {
+                        "owner_id": str(civ["user_id"]),
+                        "conquered_at": iso_utc(now),
+                        "previous_owner": None}
+                claimed.add(province)
+                by_province[province] = civ
+            touch(civ)
+
     # --- identity fix-up (idempotent, every wake-up) -------------
     roster_colors = {name: color for name, _t, _h, color in ROSTER}
+    taken_names = {c.get("name") for c in civs}
     for bot in bots:
+        # Rename pre-2026-12-27 silly roster names in place:
+        # territory/army/wars untouched, old name kept as
+        # former_name + resolution alias. Existing war names stay
+        # historical (they record the war as declared).
+        new_name = OLD_NAME_ALIASES.get(
+            (bot.get("name") or "").lower())
+        if new_name and new_name not in taken_names:
+            bot["former_name"] = bot.get("name")
+            taken_names.discard(bot.get("name"))
+            bot["name"] = new_name
+            taken_names.add(new_name)
+            bot["identity_version"] = None  # force identity refresh
+            touch(bot)
         if bot.get("identity_version") != IDENTITY_VERSION:
             color = roster_colors.get(bot.get("name"),
                                       bot.get("map_color")
@@ -588,6 +876,18 @@ def tick(db, rng=None, now=None, force=False):
             bot["flag_format"] = "png"
             bot["flag_version"] = FLAG_VERSION
             bot["identity_version"] = IDENTITY_VERSION
+            # Claim free historic territory (never steal land).
+            owned = list(bot.get("owned_territories") or [])
+            for province in historic_provinces(bot.get("name")):
+                if province not in claimed:
+                    owned.append(province)
+                    claimed.add(province)
+                    by_province[province] = bot
+                    dirty_territories[province] = {
+                        "owner_id": str(bot["user_id"]),
+                        "conquered_at": iso_utc(now),
+                        "previous_owner": None}
+            bot["owned_territories"] = list(dict.fromkeys(owned))
             touch(bot)
 
     # --- staggered schedules: only due bots act -------------------
@@ -638,10 +938,15 @@ def tick(db, rng=None, now=None, force=False):
         if not provinces:
             continue  # wiped; respawn handled below
         resources = bot.setdefault("resources", {})
+        # Diminishing income for huge empires: full rate to 7
+        # provinces, then 35% marginal, so Britain/Soviets don't
+        # print infinite gold.
+        n_prov = len(provinces)
+        eff_prov = n_prov if n_prov <= 7 else 7 + (n_prov - 7) * 0.35
         resources["gold"] = (resources.get("gold", 0) or 0) + round(
-            tier["income"] * len(provinces) * factor)
+            tier["income"] * eff_prov * factor)
         resources["food"] = (resources.get("food", 0) or 0) + round(
-            tier["income"] // 2 * len(provinces) * factor)
+            tier["income"] // 2 * eff_prov * factor)
         military = bot.setdefault("military", {})
         soldiers = military.get("soldiers", 0) or 0
         cap = tier["army_cap"] + 25 * len(provinces)
@@ -1006,6 +1311,16 @@ def find_bot_by_name(db, name):
     needle = (name or "").strip().lower()
     if not needle:
         return None
+    # Old roster names still resolve ("brickistan" -> Kingdom of Prussia),
+    # including unique prefixes of old names ("brick").
+    alias = OLD_NAME_ALIASES.get(needle)
+    if alias is None:
+        hits = [v for k, v in OLD_NAME_ALIASES.items()
+                if k.startswith(needle)]
+        if len(hits) == 1:
+            alias = hits[0]
+    if alias:
+        needle = alias.lower()
     civs = db.get_all_civilizations() or []
     for civ in civs:
         if (civ.get("name") or "").lower() == needle:
@@ -1027,10 +1342,19 @@ def suggest_names(db, name, limit=3):
         return []
     civs = db.get_all_civilizations() or []
     names = [c.get("name") for c in civs if c.get("name")]
+    # Old roster names suggest their historic replacements.
+    alias_hits = [v for k, v in OLD_NAME_ALIASES.items()
+                  if needle in k or k in needle]
+    close_alias = difflib.get_close_matches(
+        needle, list(OLD_NAME_ALIASES), n=limit, cutoff=0.5)
+    alias_hits.extend(OLD_NAME_ALIASES[k] for k in close_alias)
+    names.extend(alias_hits)
     close = difflib.get_close_matches(
         needle, [n.lower() for n in names], n=limit, cutoff=0.5)
     by_lower = {n.lower(): n for n in names}
-    out = [by_lower[c] for c in close]
+    out = list(dict.fromkeys(alias_hits))
+    out.extend(by_lower[c] for c in close
+               if by_lower[c] not in out)
     for n in names:
         if needle in n.lower() and n not in out:
             out.append(n)
@@ -1049,7 +1373,7 @@ def resolve_target(db, raw):
     """Resolve a command target: Member-like object, <@id> mention,
     raw Discord id, or nation name (bots have no Discord user).
     Trailing/leading level or tactic tokens are stripped and
-    retried, so '.attack Brickistan 5' style strings resolve even
+    retried, so '.attack Prussia 5' style strings resolve even
     if a caller forgets to parse them. Returns (target_id, civ)."""
     if raw is None:
         return None, None

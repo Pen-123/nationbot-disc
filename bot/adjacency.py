@@ -11,73 +11,82 @@ import json
 import os
 from collections import deque
 
-from bot.regions import ALL_PROVINCES, PROVINCE_TO_SUBREGION, SUBREGION_DATA
+from bot.regions import (ALL_PROVINCES, PROVINCE_TO_SUBREGION,
+                         SUBREGION_DATA, expand_owned)
 
 # Narrow-sea crossings (strait / short hop). Symmetric.
 _SEA_PAIRS = [
-    ("Cyprus", "Turkey"), ("Cyprus", "Syria"), ("Cyprus", "Lebanon"),
-    ("Cyprus", "Greece"), ("Cyprus", "Egypt"),
-    ("United Kingdom", "France"), ("United Kingdom", "Belgium"),
-    ("United Kingdom", "Netherlands"),
-    ("Ireland", "France"),
-    ("Iceland", "United Kingdom"), ("Iceland", "Greenland"),
-    ("Iceland", "Norway"),
-    ("Greenland", "Canada"), ("Greenland", "Iceland"),
+    ("Cyprus", "Mediterranean (Turkey)"),
+    ("Cyprus", "Aegean (Turkey)"), ("Cyprus", "Syria"),
+    ("Cyprus", "Lebanon"), ("Cyprus", "Greece"),
+    ("Cyprus", "Red Sea (Egypt)"),
+    ("South East (United Kingdom)", "Hauts-de-France (France)"),
+    ("South East (United Kingdom)", "Belgium"),
+    ("East (United Kingdom)", "Netherlands"),
+    ("Ireland", "Brittany (France)"),
+    ("Iceland", "Scotland (United Kingdom)"),
+    ("Iceland", "Greenland"), ("Iceland", "Norway"),
+    ("Greenland", "Nunavut (Canada)"),
     ("Denmark", "Sweden"), ("Denmark", "Norway"),
-    ("Estonia", "Finland"), ("Sweden", "Germany"),
-    ("Spain", "Morocco"), ("Italy", "Tunisia"), ("Italy", "Greece"),
-    ("Italy", "Croatia"), ("Greece", "Turkey"),
-    ("Malta", "Italy"), ("Malta", "Libya"), ("Malta", "Tunisia"),
-    ("Japan", "South Korea"), ("Japan", "Russia"),
-    ("South Korea", "China"),
-    ("Taiwan", "China"), ("Taiwan", "Philippines"),
-    ("Sri Lanka", "India"),
+    ("Estonia", "Finland"), ("Sweden", "Mecklenburg (Germany)"),
+    ("Andalusia (Spain)", "Morocco"),
+    ("Sicily (Italy)", "Tunisia"), ("Apulia (Italy)", "Greece"),
+    ("Veneto (Italy)", "Croatia"), ("Greece", "Aegean (Turkey)"),
+    ("Malta", "Sicily (Italy)"), ("Malta", "Libya"),
+    ("Malta", "Tunisia"),
+    ("Kyushu (Japan)", "South Korea"),
+    ("Sakhalin (Russia)", "Hokkaido (Japan)"),
+    ("South Korea", "Liaoning (China)"),
+    ("Taiwan", "Fujian (China)"), ("Taiwan", "Philippines"),
+    ("Sri Lanka", "Tamil Nadu (India)"),
     ("Philippines", "Malaysia"), ("Philippines", "Indonesia"),
-    ("Indonesia", "Australia"), ("Indonesia", "Singapore"),
-    ("Indonesia", "Malaysia"), ("Australia", "Papua New Guinea"),
-    ("Australia", "New Zealand"),
+    ("East Nusa Tenggara (Indonesia)",
+     "Western Australia (Australia)"),
+    ("Indonesia", "Singapore"), ("Indonesia", "Malaysia"),
+    ("Queensland (Australia)", "Papua New Guinea"),
+    ("New South Wales (Australia)", "New Zealand"),
     ("Madagascar", "Mozambique"), ("Comoros", "Mozambique"),
     ("Comoros", "Madagascar"), ("Seychelles", "Kenya"),
     ("Seychelles", "Somalia"), ("Mauritius", "Madagascar"),
     ("Cape Verde", "Senegal"),
-    ("Yemen", "Djibouti"), ("Yemen", "Eritrea"), ("Yemen", "Somalia"),
-    ("Saudi Arabia", "Egypt"), ("Oman", "Iran"),
-    ("United Arab Emirates", "Iran"), ("Qatar", "Iran"),
-    ("Bahrain", "Saudi Arabia"),
-    ("Cuba", "United States"),
+    ("Yemen", "Djibouti"), ("Yemen", "Eritrea"),
+    ("Yemen", "Somalia"),
+    ("Tabuk (Saudi Arabia)", "Red Sea (Egypt)"),
+    ("Oman", "Hormozgan (Iran)"),
+    ("United Arab Emirates", "Hormozgan (Iran)"),
+    ("Qatar", "Bushehr (Iran)"),
+    ("Bahrain", "East (Saudi Arabia)"),
+    ("Cuba", "Florida (United States)"),
     ("Papua New Guinea", "Indonesia"),
-    ("New Zealand", "Australia"),
-    ("Chile", "Argentina"),  # safety if polygon gap
-    ("United States", "Russia"),  # Bering strait
-    ("Canada", "Denmark"),  # Hans Island / Greenland side
-    ("Turkey", "Bulgaria"), ("Turkey", "Greece"),
-    ("Finland", "Estonia"), ("Norway", "United Kingdom"),
-    ("Algeria", "Spain"), ("Tunisia", "Italy"),
-    ("Libya", "Malta"), ("Egypt", "Cyprus"),
-    ("India", "Indonesia"),  # Andaman Sea hop, keeps SE Asia reachable
-    ("Malaysia", "Indonesia"),
-    ("Vietnam", "Philippines"),
-    ("China", "Philippines"),
-    ("South Korea", "Japan"),
-    ("Russia", "Japan"), ("Russia", "United States"),
-    ("Mozambique", "Madagascar"),
-    ("Senegal", "Cape Verde"),
-    ("Kenya", "Seychelles"),
-    ("Somalia", "Yemen"),
-    ("Djibouti", "Yemen"),
-    ("Eritrea", "Yemen"),
-    ("Iran", "Oman"),
-    ("France", "United Kingdom"),
-    ("Belgium", "United Kingdom"),
-    ("Netherlands", "United Kingdom"),
-    ("Sweden", "Denmark"),
-    ("Norway", "Denmark"),
-    ("Morocco", "Spain"),
-    ("Greece", "Italy"),
-    ("Croatia", "Italy"),
-    ("Turkey", "Cyprus"), ("Syria", "Cyprus"),
-    ("Lebanon", "Cyprus"), ("Greece", "Cyprus"),
-    ("Korea", "Japan"),
+    ("Chile", "Argentina"),
+    ("Alaska (United States)", "Chukotka Autonomous Okrug (Russia)"),
+    ("Andaman and Nicobar Islands (India)", "Aceh (Indonesia)"),
+    ("Hainan (China)", "Philippines"),
+    ("Norway", "Scotland (United Kingdom)"),
+    # Microstates / islands with no polygon-touching neighbour.
+    ("Monaco", "Provence-Alpes-Côte-d'Azur (France)"),
+    ("Andorra", "Catalonia (Spain)"),
+    ("Andorra", "Occitanie (France)"),
+    ("San Marino", "Emilia-Romagna (Italy)"),
+    ("Liechtenstein", "Switzerland"),
+    ("Liechtenstein", "Vorarlberg (Austria)"),
+    ("Balearic Islands (Spain)", "Valenciana (Spain)"),
+    ("Canary Islands (Spain)", "Morocco"),
+    ("Melilla (Spain)", "Morocco"),
+    ("Paracel Islands (China)", "Hainan (China)"),
+    ("Okinawa (Japan)", "Kyushu (Japan)"),
+    ("Lakshadweep (India)", "Kerala (India)"),
+    ("Bali (Indonesia)", "East Java (Indonesia)"),
+    ("Maluku (Indonesia)", "Papua New Guinea"),
+    ("North Maluku (Indonesia)", "Maluku (Indonesia)"),
+    ("West Nusa Tenggara (Indonesia)",
+     "East Nusa Tenggara (Indonesia)"),
+    ("Singapore", "Malaysia"),
+    ("Hawaii (United States)", "California (United States)"),
+    ("Lord Howe Island (Australia)",
+     "New South Wales (Australia)"),
+    ("Macquarie Island (Australia)", "Tasmania (Australia)"),
+    ("Tasmania (Australia)", "Victoria (Australia)"),
 ]
 SEA_LINKS = {}
 for _a, _b in _SEA_PAIRS:
@@ -103,21 +112,31 @@ def land_adjacency():
     return _LAND
 
 
+_PROVINCE_SET = set(ALL_PROVINCES)
+
+
 def neighbors(province, sea=True):
     out = set(land_adjacency().get(province) or set())
     if sea:
         out |= SEA_LINKS.get(province, set())
     out.discard(province)
-    return out
+    # Adjacency data also carries non-province territories
+    # (Somaliland, Cuba...); only real provinces are claimable.
+    return out & _PROVINCE_SET
 
 
 def is_sea_link(a, b):
-    return b in SEA_LINKS.get(a, set()) and \
-        b not in (land_adjacency().get(a) or set())
+    from bot.regions import expand_owned
+    ea, eb = expand_owned([a]), expand_owned([b])
+    if ea == [a] and eb == [b]:
+        return (b in SEA_LINKS.get(a, set())
+                and b not in (land_adjacency().get(a) or set()))
+    return any(is_sea_link(x, y) for x in ea for y in eb)
 
 
 def border_pairs(owned_a, owned_b, sea=True):
     """[(a_province, b_province, via_sea)] for every touching pair."""
+    owned_a, owned_b = expand_owned(owned_a), expand_owned(owned_b)
     b_set = set(owned_b or [])
     pairs = []
     for a in owned_a or []:
@@ -148,7 +167,7 @@ def coastal(province):
 
 def frontier(owned, sea=True):
     """Provinces adjacent to owned land (the only legal expansion)."""
-    owned = set(owned or [])
+    owned = set(expand_owned(owned))
     out = set()
     for province in owned:
         out |= neighbors(province, sea=sea)
@@ -158,6 +177,7 @@ def frontier(owned, sea=True):
 def hops(owned_a, owned_b, max_hops=6):
     """Graph distance (province steps) between two territories.
     0 = overlap, 1 = bordering, None = farther than max_hops."""
+    owned_a, owned_b = expand_owned(owned_a), expand_owned(owned_b)
     targets = set(owned_b or [])
     if not owned_a or not targets:
         return None
@@ -180,6 +200,7 @@ def hops(owned_a, owned_b, max_hops=6):
 
 def shortest_path(owned_a, owned_b):
     """Province path from owned_a to owned_b (inclusive), or None."""
+    owned_a, owned_b = expand_owned(owned_a), expand_owned(owned_b)
     targets = set(owned_b or [])
     if not owned_a or not targets:
         return None
@@ -241,8 +262,8 @@ def range_ok(kind, owned_a, owned_b, has_navy=False):
     land capture = shared LAND border only; overseas/sea capture
     requires a navy (naval landing on a coastal, sea-adjacent
     province); air strikes damage only and capture nothing.
-    naval/blockade fleet actions: sea-adjacent or within 3 hops.
-    air: within 3 hops or neighbouring subregion."""
+    naval/blockade fleet actions: sea-adjacent or within 8 state hops
+    (~3 old country hops). air: within 8 state hops or neighbouring subregion."""
     if not owned_a or not owned_b:
         return True, "no territory data"
     if land_borders(owned_a, owned_b):
@@ -253,15 +274,15 @@ def range_ok(kind, owned_a, owned_b, has_navy=False):
                 return True, "naval landing (sea-adjacent, navy)"
             return False, "sea crossing needs a navy"
         return False, "no land border"
-    dist = hops(owned_a, owned_b, max_hops=4)
+    dist = hops(owned_a, owned_b, max_hops=9)
     if kind in ("naval", "blockade"):
         if sea_borders(owned_a, owned_b):
             return True, "sea-adjacent"
-        if dist is not None and dist <= 3:
+        if dist is not None and dist <= 8:
             return True, f"sea range ({dist} hops)"
         return False, "out of naval range"
     if kind == "air":
-        if dist is not None and dist <= 3:
+        if dist is not None and dist <= 8:
             return True, f"air range ({dist} hops)"
         if same_or_neighbour_subregion(owned_a, owned_b):
             return True, "neighbouring region"

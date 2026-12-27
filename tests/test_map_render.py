@@ -22,8 +22,8 @@ def test_map_renders_png_with_ownership():
     assert png[:8] == b"\x89PNG\r\n\x1a\n"
     image = Image.open(io.BytesIO(png))
     assert image.size == (1600, 1000)
-    assert pixel(png, 2, 47) == FIRST_COLOR      # France coloured
-    assert pixel(png, -100, 40) == UNOWNED       # USA unowned grey
+    assert pixel(png, 2, 46) == FIRST_COLOR      # France coloured
+    assert pixel(png, -100, 38) == UNOWNED       # USA unowned grey
 
 
 def test_niger_does_not_colour_nigeria():
@@ -39,8 +39,8 @@ def test_rebel_provinces_are_darker():
         "1": {"name": "Testland", "provinces": ["France", "Spain"],
               "rebel_provinces": ["Spain"]},
     })
-    assert pixel(png, 2, 47) == FIRST_COLOR
-    assert pixel(png, -4, 40) == _darker(FIRST_COLOR)
+    assert pixel(png, 2, 46) == FIRST_COLOR
+    assert pixel(png, -7, 37.5) == _darker(FIRST_COLOR)
 
 
 def test_empty_ownership_still_renders():

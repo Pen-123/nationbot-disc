@@ -36,6 +36,7 @@ only flavour them; with no key the plan is already complete.
 from collections import deque
 
 from bot.regions import (PROVINCE_TO_SUBREGION, SUBREGION_DATA,
+                         expand_owned,
                          SUBREGION_TO_CONTINENT)
 
 SHIP_STRENGTH = {"frigate": 10, "destroyer": 20, "battleship": 40,
@@ -276,7 +277,8 @@ def counter_modifier(own_navy, enemy_navy):
 # ---------------------------------------------------------------- geography
 def geography(attacker_provinces, defender_provinces):
     def subs(provinces):
-        return {PROVINCE_TO_SUBREGION[p] for p in provinces or []
+        return {PROVINCE_TO_SUBREGION[p]
+                for p in expand_owned(provinces)
                 if p in PROVINCE_TO_SUBREGION}
     a_subs, d_subs = subs(attacker_provinces), subs(defender_provinces)
     # BFS over subregion neighbour graph from any attacker subregion.

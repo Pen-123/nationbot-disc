@@ -118,8 +118,8 @@ class BotsCog(commands.Cog):
             color=discord.Color.blurple())
         embed.set_footer(
             text="Odds = win one level-5 battle; each win captures ""one province. "
-                 "Fight one: .declare Brickistan then "
-                 ".attack Brickistan 5")
+                 "Fight one: .declare Kingdom of Prussia then "
+                 ".attack Kingdom of Prussia 5")
         await ctx.send(embed=embed)
 
     @commands.hybrid_command(name="scout")
@@ -127,7 +127,7 @@ class BotsCog(commands.Cog):
         """Intel card: .scout <nation name or @user> — army, gold,
         land, and YOUR conquer odds before you declare."""
         if not target:
-            await ctx.send("Usage: `.scout Brickistan` or "
+            await ctx.send("Usage: `.scout Kingdom of Prussia` or "
                            "`.scout @user` (bot list: `.bots`)")
             return
         target_id, civ = await asyncio.to_thread(

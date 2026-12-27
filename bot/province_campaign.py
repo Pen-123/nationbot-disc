@@ -112,15 +112,22 @@ def province_profile(province, attacker_land, defender_land, *,
     from bot import adjacency as adj
     from bot import battle_tactics as bt
     atk, dfn = list(attacker_land or []), list(defender_land or [])
+    # State provinces: a legacy country name ("Spain") means its
+    # states; border pairs yield state names, so match against the
+    # expanded set. The front province is the bordering state.
+    from bot.regions import expand_owned
+    targets = set(expand_owned([province])) or {province}
     pairs = adj.border_pairs(atk, dfn, sea=True)
-    mine = [a for a, b, _sea in pairs if b == province]
+    mine = [a for a, b, _sea in pairs if b in targets]
     land_fronts = [a for a, b, sea in pairs
-                   if b == province and not sea]
-    sea_fronts = [a for a, b, sea in pairs if b == province and sea]
-    terrain = bt.terrain_of(province)
-    coastal = adj.coastal(province) or terrain == "island"
-    capital = bool(dfn and dfn[0] == province)
-    hops = adj.hops(atk, [province])
+                   if b in targets and not sea]
+    sea_fronts = [a for a, b, sea in pairs if b in targets and sea]
+    front_states = sorted({b for _a, b, _s in pairs if b in targets})
+    terrain = bt.terrain_of(front_states[0] if front_states else province)
+    coastal = (any(adj.coastal(p) for p in targets)
+               or terrain == "island")
+    capital = bool(dfn and dfn[0] in targets | {province})
+    hops = adj.hops(atk, sorted(targets))
     ratio = soldiers / max(1, defender_soldiers)
     profile = {
         "province": province, "terrain": terrain, "coastal": coastal,

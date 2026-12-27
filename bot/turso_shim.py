@@ -665,7 +665,8 @@ _KNOWN_COLLECTIONS = (
     "auctions", "auction_sellers", "extra_economy", "alliance_proposals",
     "trade_proposals", "military_tech", "training", "borders",
     "player_countryballs", "active_managers", "union_requests",
-    "annex_requests", "coalitions", "config", "guild_settings",
+    "annex_requests", "coalitions", "province_campaigns",
+    "config", "guild_settings",
 )
 
 
@@ -761,9 +762,15 @@ class _DocCache:
             return dict(self.dirty)
 
     def clear(self):
+        """Full wipe of cached state (fullreset). Caller must flush
+        first: dirty entries are dropped, not persisted."""
         with self._lock:
             self._docs.clear()
             self._scans.clear()
+            self.dirty.clear()
+            self.dirty_since = None
+            self.prewarmed = False
+            self.prewarm_docs = 0
 
 
 _SHARED_CACHES = {}
@@ -826,6 +833,11 @@ class _BaseClient:
                         if self._cache is not None else None)
         out["write_behind"] = self.write_behind
         return out
+
+    def clear_cache(self):
+        """Drop doc/scan/dirty cache (fullreset; flush first)."""
+        if self._cache is not None:
+            self._cache.clear()
 
     def ping(self):
         """One round trip to the backend; returns elapsed ms."""

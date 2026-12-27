@@ -123,8 +123,37 @@ don't commit it.)
 
 `.map` in Discord and `/map.png` on the dashboard share `bot/map_render.py`:
 Pillow-only equirectangular rendering of the pre-simplified polygons in
-`data/map_polygons.json`, with per-civilization/union colours and darker
-shading for rebel-held provinces.
+`data/map_polygons.json`, solid territory fills (no flag tiling), nation
+labels on large territories, legend flag chips, gold outline for the
+viewing player, darker shading for rebel-held provinces.
+
+## State-level provinces & historic bot nations
+
+26 big countries are subdivided into attackable states (745 provinces
+total): Germany, United States, Russia, China, India, Brazil, Canada,
+Australia, France, United Kingdom, Spain, Italy, Turkey, Iran, Iraq,
+Egypt, Saudi Arabia, Poland, Ukraine, Austria, Japan, Mexico, Argentina,
+Indonesia, Pakistan, Kazakhstan. Provinces are named `"Bavaria (Germany)"`;
+`.expand Bavaria` claims that state, `.expand Germany` claims a bordering
+German state (capital Berlin if reachable). Existing owners of a country
+keep all its states (migrated on tick). Regenerate with
+`tools/generate_states.py` (Natural Earth admin-1; see its docstring —
+it refuses to run on already-subdivided polygons).
+
+20 historic bot nations (🤖, EASY/MEDIUM/HARD) seed into their historic
+territory when free — Soviet Union, British Empire, Ottoman Empire,
+Napoleonic France, German Empire, Kingdom of Prussia (East Prussia +
+Posen + Brandenburg/Berlin; German Empire gets West Prussia + Upper
+Silesia + the remaining German states; the Polish-Lithuanian
+Commonwealth gets the remaining Polish-Lithuanian lands), Austrian
+Empire, Kingdom of Castile, Mamluk Sultanate, Qajar Persia, Kingdom of
+Italy, and EASY Venice/Genoa/Naples/Granada/Cyprus/Savoy/Egypt/Nejd —
+never stealing player land. Empire armies/gold scale with territory but
+are capped; bot income per province diminishes beyond 7 provinces.
+Old bot names (Brickistan, Pebble Republic, ...) still resolve as
+aliases. `.warpreview` renders a 30fps, 720x810-max, 12s GIF (parallel
+frame rendering, 2x-supersampled static map, capture flashes, battle
+particles, camera push-in; <25MB for Discord).
 
 ## Daily quests & buttons
 

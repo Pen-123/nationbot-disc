@@ -362,9 +362,9 @@ def _preview_data(**overrides):
 def test_warpreview_gif_valid_frames_size():
     gif = war_preview.render_war_preview_gif(_preview_data())
     assert gif[:6] in (b"GIF89a", b"GIF87a")
-    assert len(gif) < 8 * 1024 * 1024
+    assert len(gif) < 20 * 1024 * 1024  # Discord 25MB cap
     img = Image.open(io.BytesIO(gif))
-    assert img.height == 720 and 520 <= img.width <= 640
+    assert img.height == 810 and 585 <= img.width <= 720
     assert img.n_frames >= 200  # ~12s full war arc at 18fps
     # Frames actually change (animation, not a static image).
     img.seek(2)
@@ -383,7 +383,7 @@ def test_warpreview_fallbacks_no_flag_no_territory_no_log():
         side["members"] = []
     gif = war_preview.render_war_preview_gif(data)
     img = Image.open(io.BytesIO(gif))
-    assert img.height == 720 and 520 <= img.width <= 640
+    assert img.height == 810 and 585 <= img.width <= 720
     assert img.n_frames >= 200
 
 
@@ -647,4 +647,4 @@ def test_warpreview_peace_ending_renders():
     gif = war_preview.render_war_preview_gif(_preview_data(
         result="peace", ended_at="2026-12-25T00:00:00+00:00"))
     img = Image.open(io.BytesIO(gif))
-    assert img.n_frames >= 200 and len(gif) < 8 * 1024 * 1024
+    assert img.n_frames >= 200 and len(gif) < 20 * 1024 * 1024  # Discord 25MB cap

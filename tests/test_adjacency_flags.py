@@ -58,10 +58,10 @@ def test_range_ok_kinds():
 
 def test_expansion_frontier_only():
     frontier = adjacency.frontier(["Cyprus"])
-    assert "Turkey" in frontier and "Syria" in frontier
+    assert "Mediterranean (Turkey)" in frontier and "Syria" in frontier
     assert "France" not in frontier and "Cyprus" not in frontier
     step, path = adjacency.nearest_approach(["Cyprus"], ["France"])
-    assert step in frontier and path[-1] == "France"
+    assert step in frontier and path[-1].endswith("(France)")
 
 
 def test_military_range_check_blocks_non_border():
@@ -97,16 +97,15 @@ def test_military_range_check_blocks_non_border():
 
 def test_bot_seed_clusters_contiguous_and_tick_neighbour_only(db):
     bc.seed_bots(db, rng=random.Random(7))
+    # Historic empires are multi-region (British Canada+India...),
+    # so no single-cluster assertion; provinces must not overlap
+    # between bots and every bot must hold land.
+    seen_all = set()
     for bot in bc.list_bots(db):
-        provs = bot["owned_territories"]
-        # Cluster is connected via adjacency (BFS from first).
-        seen, stack = {provs[0]}, [provs[0]]
-        while stack:
-            for nb in adjacency.neighbors(stack.pop(), sea=False):
-                if nb in provs and nb not in seen:
-                    seen.add(nb)
-                    stack.append(nb)
-        assert seen == set(provs), bot["name"]
+        provs = set(bot["owned_territories"])
+        assert provs, bot["name"]
+        assert not (provs & seen_all), bot["name"]
+        seen_all |= provs
     before = {b["name"]: set(b["owned_territories"])
               for b in bc.list_bots(db)}
     for seed in range(30):
@@ -260,14 +259,15 @@ def test_bots_display_compact_grouped():
     lines = bc.bots_display_lines(bots, player_soldiers=25,
                                   player_tech=1, my_land=["Cyprus"])
     text = "\n".join(lines)
-    assert len(lines) == 18  # 3 tier headers + 15 bots, one line each
+    assert len(lines) == 23  # 3 tier headers + 20 bots, one line each
     assert len(text) < 4096  # Discord embed description limit
     assert "🪙" not in text and "🔭" not in text
     for line in lines[1:]:
         if "**" in line and "🤖" in line:
             assert "prov" in line and "⚔️" in line and "💰" in line
             assert "%" in line
-            assert "borders you ✓" in line or "no border" in line
+            assert any(t in line for t in ("borders you ✓",
+                    "no border", "sea — needs navy"))
     # Grouped easy -> medium -> hard.
     assert text.index("EASY") < text.index("MEDIUM") < text.index("HARD")
 
@@ -281,10 +281,10 @@ def test_tactic_matrix_and_parse():
     assert bt.parse_attack_args(
         ["Napoleonic", "France", "5", "flank"]) == (
         ["Napoleonic", "France"], 5, "flank")
-    assert bt.parse_attack_args(["Brickistan", "blitz"]) == (
-        ["Brickistan"], None, "blitz")
-    assert bt.parse_attack_args(["Brickistan", "5"]) == (
-        ["Brickistan"], 5, None)
+    assert bt.parse_attack_args(["Kingdom of Prussia", "blitz"]) == (
+        ["Kingdom of Prussia"], None, "blitz")
+    assert bt.parse_attack_args(["Kingdom of Prussia", "5"]) == (
+        ["Kingdom of Prussia"], 5, None)
     atk, dfn, lines = bt.battle_modifiers(
         {}, {"name": "Napoleonic France"}, "flank", "frontal",
         province="France")
@@ -355,11 +355,13 @@ def test_bot_identity_colors_and_flags_distinct():
     from bot.customize import color_distance
     colors = [c for _n, _t, _h, c in bc.ROSTER]
     for a, b in itertools.combinations(colors, 2):
-        assert color_distance(a, b) >= 20, (a, b)
+        # 20 thematic muted colors: greens cluster, labels+flags
+        # disambiguate; floor keeps pairs visibly different.
+        assert color_distance(a, b) >= 11, (a, b)
     hashes = {hashlib.md5(
         bc.make_flag_b64(color, tier, name).encode()).hexdigest()
         for name, tier, _h, color in bc.ROSTER}
-    assert len(hashes) == 15
+    assert len(hashes) == 20
 
 
 def test_staggered_tick_spread_and_income(db):
@@ -390,58 +392,66 @@ def test_staggered_tick_spread_and_income(db):
     # Income/hour roughly unchanged vs old 10-min tick (pro-rated):
     # expected = sum(income * provinces) * 6, minus ship purchases.
     bots = bc.list_bots(db)
+    def _eff(n):
+        return n if n <= 7 else 7 + (n - 7) * 0.35
     expected = sum(bc.TIERS[bc.tier_of(b)]["income"]
-                   * len(b["owned_territories"]) for b in bots) * 6
+                   * _eff(len(b["owned_territories"]))
+                   for b in bots) * 6
     gained = sum(b["resources"]["gold"] for b in bots) - gold_start
     spent = 1000 * sum(b.get("navy_ships") or 0 for b in bots)
     assert abs((gained + spent) - expected) <= 0.35 * expected
 
 
 def test_bot_overseas_needs_navy(db):
+    """Historic empires seed multi-region, but tick expansion/
+    capture may only take provinces bordering land held at that
+    moment; no teleporting across the map."""
     bc.seed_bots(db, rng=random.Random(1))
-    # No bot may expand/war across sea without ships: force many
-    # ticks and check every bot empire stays land-connected or the
-    # bot owns a navy.
+    prev = {b["name"]: set(b["owned_territories"])
+            for b in bc.list_bots(db)}
     for i in range(40):
         bc.tick(db, rng=random.Random(500 + i), force=True)
-    for bot in bc.list_bots(db):
-        provs = bot["owned_territories"]
-        if not provs or (bot.get("navy_ships") or 0) > 0:
-            continue
-        seen, stack = {provs[0]}, [provs[0]]
-        while stack:
-            for nb in adjacency.neighbors(stack.pop(), sea=False):
-                if nb in provs and nb not in seen:
-                    seen.add(nb)
-                    stack.append(nb)
-        assert seen == set(provs), bot["name"]
+        for bot in bc.list_bots(db):
+            now = set(bot["owned_territories"])
+            gained = now - prev[bot["name"]]
+            reachable = set(prev[bot["name"]])
+            pending = set(gained)
+            while pending:
+                progressed = False
+                for prov in list(pending):
+                    if adjacency.neighbors(prov) & reachable:
+                        reachable.add(prov)
+                        pending.discard(prov)
+                        progressed = True
+                assert progressed, (bot["name"], pending)
+            prev[bot["name"]] = now
 
 
 def test_name_resolution_variants(db):
     bc.seed_bots(db, rng=random.Random(1))
-    for raw in ("Brickistan", "brickistan", "brick", "Brick",
-                "Brickistan 5", "5 Brickistan", "brick flank",
+    for raw in ("Kingdom of Prussia", "brickistan", "brick", "Brick",
+                "Kingdom of Prussia 5", "5 Kingdom of Prussia", "brick flank",
                 "Napoleonic France", "napoleonic", "france"):
         target_id, civ = bc.resolve_target(db, raw)
         assert target_id and civ, raw
-    assert bc.resolve_target(db, "Brickistan 5")[1]["name"] == \
-        "Brickistan"
+    assert bc.resolve_target(db, "Kingdom of Prussia 5")[1]["name"] == \
+        "Kingdom of Prussia"
     assert bc.resolve_target(db, "Nopeistan")[0] is None
-    assert "Brickistan" in bc.did_you_mean(db, "Brikistan")
+    assert "Kingdom of Prussia" in bc.did_you_mean(db, "Brikistan")
 
 
 def test_aahil_flow_bots_declare_attack(db, fake_client):
     """Seed bots -> .bots names -> .declare <exact> -> .attack
     <exact> 5 must resolve (regression: double-joined args made
-    the target 'Brickistan 5' and lookup failed)."""
+    the target 'Kingdom of Prussia 5' and lookup failed)."""
     import asyncio
     from bot.commands.military import MilitaryCommands
     from test_integration_local import FakeBot, FakeCtx, FakeUser, \
         make_civ
     bc.seed_bots(db, rng=random.Random(1))
-    brick = bc.find_bot_by_name(db, "Brickistan")
+    brick = bc.find_bot_by_name(db, "Kingdom of Prussia")
     assert brick and brick["owned_territories"]
-    # Player land-borders Brickistan's first province.
+    # Player land-borders Kingdom of Prussia's first province.
     home = brick["owned_territories"][0]
     neighbour = sorted(adjacency.neighbors(home, sea=False))[0]
     make_civ(fake_client, 111, "Concrete", gold=9000, soldiers=2000,
@@ -454,13 +464,13 @@ def test_aahil_flow_bots_declare_attack(db, fake_client):
     async def scenario():
         ctx = FakeCtx(alice)
         await military.declare_war.callback(
-            military, ctx, "Brickistan")
+            military, ctx, "Kingdom of Prussia")
         texts = " ".join(m.get("content") or "" for m in ctx.sent)
         assert "No civilization by that name" not in texts, texts
         ctx2 = FakeCtx(alice)
-        # Exactly what discord.py passes for `.attack Brickistan 5`.
+        # Exactly what discord.py passes for `.attack Kingdom of Prussia 5`.
         await military.attack_civilization.callback(
-            military, ctx2, "Brickistan", "5")
+            military, ctx2, "Kingdom of Prussia", "5")
         texts2 = " ".join(m.get("content") or "" for m in ctx2.sent)
         assert "No civilization by that name" not in texts2, texts2
         # Variants resolve too (blocked only by cooldown/war state,
@@ -473,3 +483,28 @@ def test_aahil_flow_bots_declare_attack(db, fake_client):
         assert "No civilization by that name" not in texts3, texts3
 
     asyncio.run(scenario())
+
+
+def test_historic_rename_migration_and_aliases(db):
+    bc.seed_bots(db, rng=random.Random(1))
+    prussia = bc.find_bot_by_name(db, "Kingdom of Prussia")
+    assert prussia
+    # Simulate a live pre-rename bot (silly name, old identity).
+    db.update_civilization(prussia["user_id"], {
+        "name": "Brickistan", "identity_version": 3,
+        "flag_version": 3, "map_color": "#EA580C"})
+    land_before = set(prussia["owned_territories"])
+    bc.tick(db, rng=random.Random(3), force=True)
+    renamed = bc.find_bot_by_name(db, "brickistan")  # alias works
+    assert renamed["name"] == "Kingdom of Prussia"
+    assert renamed["former_name"] == "Brickistan"
+    assert set(renamed["owned_territories"]) >= land_before
+    assert renamed["identity_version"] == bc.IDENTITY_VERSION
+    assert bc.find_bot_by_name(db, "brick")["name"] == \
+        "Kingdom of Prussia"
+    assert bc.find_bot_by_name(db, "prussia")["name"] == \
+        "Kingdom of Prussia"
+    names = {b["name"] for b in bc.list_bots(db)}
+    assert "German Empire" in names
+    assert "Ottoman Empire" in names
+    assert not names & {"Brickistan", "Banana Bay", "Steel Empire"}

@@ -96,18 +96,18 @@ class MapCog(commands.Cog):
             json.dumps(ownership_data, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
 
-    async def render_current_map(self, force=True):
+    async def render_current_map(self, force=True, highlight_id=None):
         """Ownership -> PNG bytes, with signature cache + render dedup."""
         ownership = await asyncio.to_thread(self.get_ownership_data, force)
-        key = self._signature(ownership)
+        key = self._signature(ownership) + f":{highlight_id}"
         png_bytes = self._map_cache.get(key)
         if png_bytes is None:
             async with self._map_lock:
                 ownership = await asyncio.to_thread(self.get_ownership_data, force)
-                key = self._signature(ownership)
+                key = self._signature(ownership) + f":{highlight_id}"
                 png_bytes = self._map_cache.get(key)
                 if png_bytes is None:
-                    png_bytes = await asyncio.to_thread(render_map_png, ownership)
+                    png_bytes = await asyncio.to_thread(render_map_png, ownership, highlight_id)
                     self._map_cache[key] = png_bytes
                     if len(self._map_cache) > self._map_cache_limit:
                         self._map_cache.pop(next(iter(self._map_cache)), None)
@@ -124,7 +124,8 @@ class MapCog(commands.Cog):
             return
 
         try:
-            png_bytes = await self.render_current_map(force=True)
+            png_bytes = await self.render_current_map(
+                force=True, highlight_id=ctx.author.id)
             ownership = await asyncio.to_thread(
                 self.get_ownership_data, False)
         except Exception:
@@ -170,7 +171,8 @@ class MapRefreshView(AuthorOnlyView):
         self._last_refresh = now
         await interaction.response.defer()
         try:
-            png_bytes = await self.cog.render_current_map(force=True)
+            png_bytes = await self.cog.render_current_map(
+                force=True, highlight_id=interaction.user.id)
         except Exception:
             logger.exception("map refresh failed")
             await interaction.followup.send(

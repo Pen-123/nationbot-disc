@@ -77,28 +77,29 @@ def test_annex_propose_button_accept_wrong_clicker_and_decline():
         wrong = FakeInteraction(Member(111, "A"))
         await view.accept_button.callback(wrong)
         assert "isn't for you" in wrong.response.messages[0]["content"]
-        assert db.get_territory_owner("Spain") == "222"
+        assert db.get_territory_owner("Madrid (Spain)") == "222"
         # Target accepts via button: province transfers, nothing else.
         gold_a, gold_b = _res(client, 111)["gold"], _res(client, 222)["gold"]
         ok_click = FakeInteraction(Member(222, "B"))
         await view.accept_button.callback(ok_click)
         assert "peacefully annexed" in \
             ok_click.followup.sent[0]["content"]
-        assert db.get_territory_owner("Spain") == "111"
-        assert "Spain" in db.get_civilization("111")["owned_territories"]
-        assert "Spain" not in \
+        assert db.get_territory_owner("Madrid (Spain)") == "111"
+        assert "Madrid (Spain)" in db.get_civilization("111")["owned_territories"]
+        assert "Madrid (Spain)" not in \
             db.get_civilization("222")["owned_territories"]
         assert _res(client, 111)["gold"] == gold_a
         assert _res(client, 222)["gold"] == gold_b
         # land_size display totals resynced for both sides.
-        assert db.get_civilization("222")["territory"]["land_size"] == 0
+        # 222 keeps the rest of Spain's states after annexing Madrid.
+        assert db.get_civilization("222")["territory"]["land_size"] > 0
         assert db.get_civilization("111")["territory"]["land_size"] > 0
         # Second proposal declined with no-arg command (no ID copying).
         await cog.annex.callback(cog, ctx_b, country="France")
         assert isinstance(ctx_b.sent[-1]["view"], AnnexProposalView)
         await cog.decline_annex.callback(cog, ctx_a)
         assert "declined" in ctx_a.sent[-1]["content"]
-        assert db.get_territory_owner("France") == "111"
+        assert db.get_territory_owner("Île-de-France (France)") == "111"
         # Guards: own territory, unknown province, no civ.
         await cog.annex.callback(cog, ctx_a, country="France")
         assert "already yours" in ctx_a.sent[-1]["content"]

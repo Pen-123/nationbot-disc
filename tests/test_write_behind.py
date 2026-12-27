@@ -185,7 +185,7 @@ def test_prewarm_one_trip_then_zero_trip_reads():
     # Seed backing store directly (as if previous deploy wrote it).
     for coll, doc, data in [
             ("civilizations", "u1", {"name": "Cyprus"}),
-            ("civilizations", "u2", {"name": "Brickistan"}),
+            ("civilizations", "u2", {"name": "Kingdom of Prussia"}),
             ("wars", "w1", {"result": "ongoing"}),
             ("territories", "Cyprus", {"owner_id": "u1"})]:
         fake.store.collection(coll).document(doc).set(data)

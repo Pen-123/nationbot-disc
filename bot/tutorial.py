@@ -67,7 +67,7 @@ STEPS = [
      "instruction": "Propose `.ally` or `.trade` to another ruler, or "
                     "scout one with `.spy @user scout`. No humans "
                     "online? `.bots` — 🟢 (EASY) bot countries accept "
-                    "most alliances (`.ally Brickistan Iron Pact`).",
+                    "most alliances (`.ally Kingdom of Prussia Iron Pact`).",
      "reward_gold": 200},
     {"id": "wonders_season", "title": "Wonders & seasons",
      "instruction": "Browse `.wonders` for permanent buffs and "

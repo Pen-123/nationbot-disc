@@ -112,3 +112,15 @@ def test_render_and_war_film_smoke():
         [camp], attacker="Spain", defender="Francia")
     assert data and filename.endswith((".mp4", ".gif"))
     assert kind in ("mp4", "gif")
+
+
+def test_profile_legacy_country_expands_to_states():
+    # Pre-state-provinces ownership ("France"/"Spain") must still
+    # find the land border through the subdivided states.
+    p = pc.province_profile("Spain", ["France"], ["Spain"],
+                            soldiers=500, defender_soldiers=200)
+    assert p["bordering"] and p["land_fronts"]
+    assert p["recommended"] is not None
+    far = pc.province_profile("Spain", ["Poland"], ["Spain"],
+                              soldiers=500, defender_soldiers=200)
+    assert not far["bordering"] and far["recommended"] is None

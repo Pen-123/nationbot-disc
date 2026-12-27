@@ -74,3 +74,10 @@ class TTLCache:
                 self._fresh.clear()
             for key in keys:
                 self._fresh.discard(key)
+
+    def clear(self):
+        """Drop entries AND stale snapshots (fullreset: pre-wipe
+        data must never be served again, even as stale)."""
+        with self._lock:
+            self._entries.clear()
+            self._fresh.clear()

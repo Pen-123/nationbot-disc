@@ -32,9 +32,9 @@ PALETTE = [
     (227, 119, 194), (247, 182, 210), (127, 127, 127), (199, 199, 199),
     (188, 189, 34), (219, 219, 141), (23, 190, 207), (158, 218, 229),
 ]
-OCEAN = (111, 168, 220)
-UNOWNED = (204, 204, 204)
-BORDER = (217, 227, 236)
+OCEAN = (94, 124, 152)      # muted slate blue
+UNOWNED = (196, 198, 194)   # neutral warm grey
+BORDER = (228, 232, 234)
 
 WIDTH, HEIGHT = 1600, 1000
 TITLE_H = 58
@@ -125,16 +125,17 @@ def _project(lon, lat):
     return (x, y)
 
 
-def render_map_png(ownership) -> bytes:
+def render_map_png(ownership, highlight_id=None) -> bytes:
     """Render the world map as PNG bytes.
 
     ownership: {map_id: {"name": str, "provinces": [str, ...],
                           "rebel_provinces": [str, ...] (optional),
                           "color"/"map_color": "#rrggbb" (optional),
                           "flag_image_b64": str (optional)}}
-    A flag fills the owner's territory (clipped to its provinces);
-    rebels get the same flag darkened. Colour is the fallback fill
-    and legend swatch when there is no flag.
+    Territory is a SOLID unique colour fill (grand-strategy look):
+    no flag tiling, no initials. Flags appear only as legend chips.
+    Rebels get a darkened fill. highlight_id (the viewing player)
+    gets a gold outline.
     """
     ownership = ownership or {}
     countries = _load_projected()
@@ -176,27 +177,24 @@ def render_map_png(ownership) -> bytes:
             colors[map_id] = hex_to_rgb(chosen)
             used_hex.append(chosen)
 
-    # Territory flag fill only for owners with a real stored flag
-    # (bots always have one); flagless owners keep their flat map
-    # colour. Legend thumbnails always render (generated fallback).
+    # Flags only as legend chips (generated fallback, never blank).
     from bot.customize import flag_image
-    flags, legend_flags = {}, {}
+    legend_flags = {}
     for map_id, info in ownership.items():
         try:
-            img = flag_image(
+            legend_flags[map_id] = flag_image(
                 dict(info, map_color=info.get("color")
                      or info.get("map_color")),
                 fallback=True).convert("RGBA")
-            legend_flags[map_id] = img
-            if info.get("flag_image_b64"):
-                flags[map_id] = img
         except Exception:
             logger.warning("Flag fallback failed for %s", map_id)
     # province name -> (map_id, is_rebel)
+    from bot.regions import expand_owned
     province_owner = {}
     for map_id, info in ownership.items():
-        rebels = {_normalize(p) for p in info.get("rebel_provinces") or []}
-        for province in info.get("provinces") or []:
+        rebels = {_normalize(p)
+                  for p in expand_owned(info.get("rebel_provinces"))}
+        for province in expand_owned(info.get("provinces")):
             province_owner[_normalize(province)] = (map_id, _normalize(province) in rebels)
 
     # Game name -> map-data name variants (data is already canonicalised by
@@ -224,69 +222,31 @@ def render_map_png(ownership) -> bytes:
         else:
             map_id, is_rebel = owner
             fill = _darker(colors[map_id]) if is_rebel else colors[map_id]
+        outline = BORDER if owner is None else _darker(fill)
         for points, centroid in rings:
-            draw.polygon(points, fill=fill, outline=BORDER, width=1)
+            draw.polygon(points, fill=fill, outline=outline, width=1)
             if centroid is not None:
                 cx, cy = centroid
-                draw.ellipse([cx - 2, cy - 2, cx + 2, cy + 2], fill=fill, outline=BORDER)
+                draw.ellipse([cx - 2, cy - 2, cx + 2, cy + 2],
+                             fill=fill, outline=outline)
 
-    # Flag fill: paste each flag over the union of its owner's
-    # provinces, masked to those polygons (rebels: darkened flag).
-    if flags:
-        rings_by_owner = {}
+    # Viewing player's territory: gold outline on top.
+    if highlight_id is not None:
         for name, rings in countries:
             owner = owner_for(name)
-            if owner is not None and owner[0] in flags:
-                rings_by_owner.setdefault(owner, []).extend(rings)
-        for (map_id, is_rebel), rings in rings_by_owner.items():
-            pts = [pt for points, _c in rings for pt in points]
-            if not pts:
+            if owner is None or str(owner[0]) != str(highlight_id):
                 continue
-            x0 = max(0, int(min(pt[0] for pt in pts)))
-            y0 = max(0, int(min(pt[1] for pt in pts)))
-            x1 = min(WIDTH, int(max(pt[0] for pt in pts)) + 1)
-            y1 = min(HEIGHT, int(max(pt[1] for pt in pts)) + 1)
-            if x1 <= x0 or y1 <= y0:
-                continue
-            mask = Image.new("L", (x1 - x0, y1 - y0), 0)
-            mask_draw = ImageDraw.Draw(mask)
             for points, centroid in rings:
-                shifted = [(x - x0, y - y0) for x, y in points]
-                mask_draw.polygon(shifted, fill=255)
+                draw.polygon(points, outline=(232, 197, 90), width=2)
                 if centroid is not None:
-                    cx, cy = centroid[0] - x0, centroid[1] - y0
-                    mask_draw.ellipse([cx - 2, cy - 2, cx + 2, cy + 2],
-                                      fill=255)
-            flag = flags[map_id]
-            # Tile the whole 3:2 flag at fixed size. Cover-cropping
-            # to the territory bbox showed a random stretched slice
-            # (the "glitched flag" look), especially for scattered
-            # or tall territories.
-            tile_w, tile_h = 72, 48
-            small = flag.resize((tile_w, tile_h), Image.LANCZOS)
-            tile = Image.new("RGBA", (x1 - x0, y1 - y0), (0, 0, 0, 0))
-            for ty in range(0, tile.height, tile_h):
-                offset = tile_w // 2 if (ty // tile_h) % 2 else 0
-                for tx in range(-offset, tile.width, tile_w):
-                    tile.alpha_composite(small, (tx, ty))
-            if is_rebel:
-                tile = Image.blend(tile, Image.new(
-                    "RGBA", tile.size, (0, 0, 0, 255)), 0.45)
-            # Respect flag alpha: transparent parts keep the colour fill.
-            # Scale mask by flag alpha so transparent parts keep the
-            # colour fill underneath and semi-transparent parts blend.
-            alpha = tile.getchannel("A")
-            combined = Image.frombytes(
-                "L", mask.size,
-                bytes(m * a // 255 for m, a in
-                      zip(mask.tobytes(), alpha.tobytes())))
-            image.paste(tile.convert("RGB"), (x0, y0), combined)
-            for points, centroid in rings:  # borders back on top
-                draw.polygon(points, outline=BORDER, width=1)
+                    cx, cy = centroid
+                    draw.ellipse([cx - 4, cy - 4, cx + 4, cy + 4],
+                                 outline=(232, 197, 90), width=2)
 
     # Nation name labels on larger territories (largest province
     # centroid per owner, only when it has room to read).
-    label_font = _font(19)
+    label_fonts = {9000: _font(15), 30000: _font(19),
+                   90000: _font(26)}
     best_label = {}
     for name, rings in countries:
         owner = owner_for(name)
@@ -304,34 +264,44 @@ def render_map_png(ownership) -> bytes:
             if area > best_label.get(owner[0], (0, None))[0]:
                 best_label[owner[0]] = (area, centroid)
     for map_id, (area, centroid) in best_label.items():
-        if area < 9000 or centroid is None:
+        if area < 6000 or centroid is None:
             continue
-        label = str(ownership[map_id].get("name") or map_id)[:22]
+        label = str(ownership[map_id].get("name") or map_id)[:30]
+        font = label_fonts[90000 if area >= 90000 else
+                           30000 if area >= 30000 else 9000]
+        if draw.textlength(label, font=font) > area ** 0.5 * 3.0:
+            continue  # would spill outside the territory
         cx, cy = centroid
-        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            draw.text((cx + dx, cy + dy), label, fill=(0, 0, 0),
-                      font=label_font, anchor="mm")
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1),
+                       (-1, -1), (1, 1), (-1, 1), (1, -1)):
+            draw.text((cx + dx, cy + dy), label, fill=(24, 28, 32),
+                      font=font, anchor="mm")
         draw.text((cx, cy), label, fill=(255, 255, 255),
-                  font=label_font, anchor="mm")
+                  font=font, anchor="mm")
 
     # Title
     title_font = _font(34)
-    draw.rectangle([0, 0, WIDTH, TITLE_H], fill=(10, 25, 45, 190))
+    draw.rectangle([0, 0, WIDTH, TITLE_H], fill=(24, 34, 46, 215))
     draw.text((22, TITLE_H / 2), "NationBot World Map", fill=(255, 255, 255),
               font=title_font, anchor="lm")
 
     # Legend
     legend = []
-    for map_id, info in ownership.items():
-        name = str(info.get("name") or map_id)[:28]
+    for map_id, info in sorted(
+            ownership.items(),
+            key=lambda kv: -len(kv[1].get("provinces") or [])):
+        name = str(info.get("name") or map_id)[:30]
+        count = len(info.get("provinces") or [])
         # "Loyalists" only makes sense opposite a Rebels entry.
-        label = (f"{name} - Loyalists" if info.get("rebel_provinces")
-                 else name)
+        label = (f"{name} - Loyalists · {count}"
+                 if info.get("rebel_provinces")
+                 else f"{name} · {count}")
         legend.append((colors[map_id], label,
                        legend_flags.get(map_id)))
         if info.get("rebel_provinces"):
-            legend.append((_darker(colors[map_id]), f"{name} - Rebels",
-                           None))
+            legend.append((_darker(colors[map_id]),
+                           f"{name} - Rebels · "
+                           f"{len(info['rebel_provinces'])}", None))
     if legend:
         font = _font(20)
         row_h, pad = 27, 12

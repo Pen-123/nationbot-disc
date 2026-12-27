@@ -36,7 +36,7 @@ KNOWN_COLLECTIONS = {
     "season_results", "seasons", "territories", "territory_history",
     "trade_proposals", "trade_requests", "training", "tutorial_progress",
     "unions", "union_requests", "annex_requests", "wars",
-    "civilizations", "guild_settings",
+    "civilizations", "guild_settings", "province_campaigns",
 }
 
 

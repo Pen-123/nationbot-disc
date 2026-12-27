@@ -328,7 +328,7 @@ class EspionageCog(commands.Cog):
             await ctx.send(embed=self._usage_embed())
             return
         if isinstance(target, str):
-            # Nation name (incl. bot countries): .spy Brickistan steal
+            # Nation name (incl. bot countries): .spy Kingdom of Prussia steal
             # Multi-word names: operation may be the last word.
             name = target
             if operation and normalize_op(operation) is None:
@@ -351,7 +351,7 @@ class EspionageCog(commands.Cog):
         if getattr(target, "bot", False):
             await ctx.send("🕵️ That Discord bot has no civilization — "
                            "spy on a nation by name, e.g. "
-                           "`.spy Brickistan steal`.")
+                           "`.spy Kingdom of Prussia steal`.")
             return
         if operation and normalize_op(operation) is None:
             await ctx.send(ERROR_TEXT["bad_op"]

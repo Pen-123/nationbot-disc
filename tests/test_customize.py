@@ -86,8 +86,8 @@ def test_map_png_uses_custom_color_and_darker_rebels():
         "1": {"name": "Testland", "provinces": ["France", "Spain"],
               "rebel_provinces": ["Spain"], "color": "#123456"},
     })
-    assert _pixel(png, 2, 47) == (0x12, 0x34, 0x56)       # France
-    rebel = _pixel(png, -4, 40)                            # Spain
+    assert _pixel(png, 2, 46) == (0x12, 0x34, 0x56)       # France
+    rebel = _pixel(png, -7, 37.5)                            # Spain
     assert rebel != (0x12, 0x34, 0x56)
     assert sum(rebel) < sum((0x12, 0x34, 0x56))
 
@@ -164,17 +164,18 @@ def test_flag_command_rejects_svg_attachment():
     assert not db.get_civilization("111").get("flag_image_b64")
 
 
-def test_map_png_flag_fills_territory_rebels_darkened():
+def test_map_png_solid_fill_rebels_darkened():
     b64, _fmt, _size = process_flag_image(_png_bytes(color=(255, 0, 255)))
     png = render_map_png({
         "1": {"name": "Testland", "provinces": ["France", "Spain"],
               "rebel_provinces": ["Spain"], "color": "#123456",
               "flag_image_b64": b64},
     })
-    assert _pixel(png, 2, 47) == (255, 0, 255)             # France = flag
-    rebel = _pixel(png, -4, 40)                            # Spain darkened
+    assert _pixel(png, 2, 46) == (0x12, 0x34, 0x56)  # France = solid colour, no flag tiling
+    rebel = _pixel(png, -7, 37.5)                            # Spain darkened
     assert rebel[0] < 200 and rebel[2] < 200 and rebel[1] < 60
-    assert _pixel(png, -100, 40) == (204, 204, 204)        # USA untouched
+    from bot.map_render import UNOWNED
+    assert _pixel(png, -100, 38) == UNOWNED               # USA untouched
 
 
 def test_status_shows_flag_thumbnail_and_custom_color():

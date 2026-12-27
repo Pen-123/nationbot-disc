@@ -787,7 +787,7 @@ class WarDepthCog(commands.Cog):
             color=discord.Color.red())
         embed.add_field(
             name="🧪 Test War — The First European War (demo)",
-            value="Concrete Republic + Brickistan vs Napoleonic "
+            value="Concrete Republic + Kingdom of Prussia vs Napoleonic "
                   "France · seeded demo, not a real war",
             inline=False)
         embed.add_field(
@@ -817,7 +817,7 @@ class WarDepthCog(commands.Cog):
                           "(demo)"[:100],
                     value="demo",
                     description="Seeded demo: Concrete Republic + "
-                                "Brickistan vs Napoleonic France"),
+                                "Kingdom of Prussia vs Napoleonic France"),
                     discord.SelectOption(
                     label="🧪 Test Civil War — The Concrete "
                           "Civil War (demo)"[:100],

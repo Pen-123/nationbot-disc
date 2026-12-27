@@ -510,6 +510,21 @@ def _ownership():
         return {}
     civ_by_id = {str(c.get("user_id")): c for c in civs if c.get("user_id")}
     ownership = {}
+    # Legacy subdivided-country docs expand to their states;
+    # explicit state docs win over the parent doc.
+    try:
+        from bot.regions import PARENT_STATES
+    except Exception:
+        PARENT_STATES = {}
+    expanded = {}
+    for province_name, data in territories.items():
+        if province_name not in PARENT_STATES:
+            expanded[province_name] = data
+    for province_name, data in territories.items():
+        if province_name in PARENT_STATES:
+            for state in PARENT_STATES[province_name]:
+                expanded.setdefault(state, data)
+    territories = expanded
     for province_name, data in territories.items():
         owner_id = (data or {}).get("owner_id")
         if not owner_id:
@@ -674,14 +689,28 @@ def _map_countries():
             paths = []
             for ring in country.get("polygons") or []:
                 points = []
+                last_xy = None
                 for lon, lat in ring:
                     x = round((lon + 180.0) / 360.0 * _MAP_W)
                     y = round((85.0 - max(-60.0, min(85.0, lat))) / 145.0 * _MAP_H)
-                    point = f"{x},{y}"
-                    if not points or points[-1] != point:
-                        points.append(point)
+                    # Decimate sub-pixel jitter: 749 state polygons
+                    # would otherwise embed ~380KB of path text.
+                    if last_xy is not None and \
+                            abs(x - last_xy[0]) + abs(y - last_xy[1]) < 3:
+                        continue
+                    last_xy = (x, y)
+                    points.append(f"{x},{y}")
                 if len(points) >= 3:
-                    paths.append("M" + "L".join(points) + "Z")
+                    # Delta-encode: relative lineto with small
+                    # signed ints, ~40% smaller than absolute.
+                    xy = [tuple(map(int, pt.split(",")))
+                          for pt in points]
+                    parts = [f"M{xy[0][0]},{xy[0][1]}l"]
+                    for (x0, y0), (x1, y1) in zip(xy, xy[1:]):
+                        dx, dy = x1 - x0, y1 - y0
+                        parts.append(f"{dx},{dy}" if dy >= 0
+                                     else f"{dx}{dy}")
+                    paths.append(" ".join(parts) + "Z")
             if paths:
                 countries.append({"name": country.get("name", "?"),
                                   "paths": paths})

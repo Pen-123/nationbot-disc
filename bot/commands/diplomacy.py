@@ -312,7 +312,7 @@ class DiplomacyCommands(commands.Cog):
                            alliance_name="Name of the alliance")
     async def propose_alliance(self, ctx, target=None,
                                *, alliance_name: Optional[str] = None):
-        # ".ally Brickistan Iron Pact": split nation name from
+        # ".ally Kingdom of Prussia Iron Pact": split nation name from
         # alliance name by longest matching civ name.
         if isinstance(target, str) and alliance_name:
             from bot import bot_countries as _bc

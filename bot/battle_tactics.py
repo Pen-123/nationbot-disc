@@ -144,15 +144,15 @@ def parse_attack_args(tokens):
 # (or defending for *_defense keys via stance match).
 TRAITS = {
     "Napoleonic France": ("blitz", 1.15, "Napoleonic manoeuvre"),
-    "Bear Dominion": ("frontal", 1.12, "Bear Dominion mass"),
-    "Dragon Throne": ("siege", 1.12, "Dragon Throne engineers"),
-    "Steel Empire": ("frontal", 1.10, "Steel Empire discipline"),
-    "Brickistan": ("siege", 1.10, "Brick walls"),
-    "Coconut Kingdom": ("naval", 1.15, "Coconut sailors"),
-    "Volcano Isles": ("naval", 1.12, "Volcano Isles fleet"),
-    "Sleepy Hollow": ("guerrilla", 1.12, "Sleepy Hollow ambushes"),
-    "Sahara Syndicate": ("guerrilla", 1.12, "Desert raiders"),
-    "Ironwood Union": ("flank", 1.10, "Ironwood rangers"),
+    "Ottoman Empire": ("frontal", 1.12, "Janissary mass"),
+    "British Empire": ("naval", 1.15, "Royal Navy"),
+    "German Empire": ("frontal", 1.10, "German general staff"),
+    "Kingdom of Prussia": ("frontal", 1.10, "Prussian drill"),
+    "Republic of Venice": ("naval", 1.12, "Venetian galleys"),
+    "Kingdom of Castile": ("frontal", 1.10, "Castilian tercios"),
+    "Kingdom of Cyprus": ("guerrilla", 1.12, "Cypriot ambushes"),
+    "Mamluk Sultanate": ("guerrilla", 1.12, "Mamluk cavalry"),
+    "Polish-Lithuanian Commonwealth": ("flank", 1.10, "Winged hussars"),
 }
 
 

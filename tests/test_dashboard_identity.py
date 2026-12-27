@@ -156,9 +156,9 @@ def test_api_ownership_owner_username(dash):
     assert owners["Testland"]["owner_username"] == "storeduser"
     assert owners["Live Empire"]["owner_username"] == "liveuser"
     assert owners["Mysteryland"]["owner_username"] is None
-    assert payload["provinces"]["France"]["owner_username"] \
+    assert payload["provinces"]["Île-de-France (France)"]["owner_username"] \
         == "storeduser"
-    assert payload["provinces"]["Italy"]["owner_username"] is None
+    assert payload["provinces"]["Lazio (Italy)"]["owner_username"] is None
 
 
 def test_health_guild_count(dash):

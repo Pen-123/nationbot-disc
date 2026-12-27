@@ -13,7 +13,10 @@ def test_conquer_territory_transfers_atomically(db, fake_client):
 
     assert db.conquer_territory("1", "2", "France") is True
     assert fake_client.data["territories"]["France"]["owner_id"] == "1"
-    assert fake_client.data["civilizations"]["1"]["owned_territories"] == ["France"]
+    # Legacy parent transfer moves all 13 French states.
+    owned1 = fake_client.data["civilizations"]["1"]["owned_territories"]
+    assert len(owned1) == 13 and all(
+        p.endswith("(France)") for p in owned1)
     assert fake_client.data["civilizations"]["2"]["owned_territories"] == []
     # bulk cache invalidated: fresh read sees the new owner
     assert db.get_all_territories()["France"]["owner_id"] == "1"

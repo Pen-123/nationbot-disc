@@ -188,6 +188,21 @@ class Database:
         """
         self._bulk_cache.invalidate(*keys)
 
+    def clear_all_caches(self):
+        """Hard-clear every in-process cache incl. stale snapshots
+        and the shim doc/scan/dirty cache, then re-prewarm from the
+        (wiped) backend so reads see the clean slate immediately.
+        Caller must flush first — dirty writes are dropped."""
+        self._bulk_cache.clear()
+        clear = getattr(self.client, "clear_cache", None)
+        if callable(clear):
+            clear()
+        prewarm = getattr(self.client, "prewarm", None)
+        if callable(prewarm):
+            try:
+                prewarm(force=True)
+            except Exception:
+                logger.exception("post-reset prewarm failed")
 
     def _bulk_read(self, key, fetch, max_stale_age=None):
         """Single-flight bulk collection read with stale/quota serving.
@@ -290,7 +305,7 @@ class Database:
             "alliance_proposals", "trade_proposals", "military_tech",
             "training", "borders", "player_countryballs",
             "active_managers", "union_requests", "annex_requests",
-            "coalitions",
+            "coalitions", "province_campaigns",
             # "config" deliberately kept: testing-mode flags, not game data.
             # "guild_settings" deliberately kept: per-server engine
             # preference (/rust vs /py) is server config, not game data.
@@ -309,7 +324,10 @@ class Database:
                     if len(docs) < 450:
                         break
             self.flush_db()  # wipe must be durable before we report it
-            self.invalidate_bulk_cache()
+            # Hard-clear caches incl. stale snapshots + write-behind
+            # dirty set: nothing pre-wipe may be served or flushed
+            # back. Re-prewarms from the wiped backend.
+            self.clear_all_caches()
             self._notify_civ_write(None)
             logger.warning("FULL NEW-SEASON RESET completed")
             return True
@@ -720,11 +738,35 @@ class Database:
                     loser_territories = list(
                         (loser_doc.to_dict() or {}).get("owned_territories", [])) if loser_doc.exists else []
 
+                # Legacy subdivided-country entries expand to
+                # states so removing one state is exact.
+                try:
+                    from bot.regions import expand_owned
+                    loser_territories = expand_owned(loser_territories)
+                    victor_territories = expand_owned(victor_territories)
+                except Exception:
+                    pass
                 now = _utc_now_iso()
-                if territory_name in loser_territories:
-                    loser_territories.remove(territory_name)
-                if territory_name not in victor_territories:
-                    victor_territories.append(territory_name)
+                # Legacy parent-country transfer moves all states.
+                try:
+                    from bot.regions import PARENT_STATES
+                    moved = PARENT_STATES.get(territory_name) or \
+                        [territory_name]
+                except Exception:
+                    moved = [territory_name]
+                for prov in moved:
+                    if prov in loser_territories:
+                        loser_territories.remove(prov)
+                    if prov not in victor_territories:
+                        victor_territories.append(prov)
+                for prov in moved:
+                    if prov != territory_name:
+                        txn.set(self.client.collection(
+                            "territories").document(prov), {
+                            "owner_id": victor_id,
+                            "conquered_at": now,
+                            "previous_owner": prev_owner,
+                        })
 
                 txn.set(territory_ref, {
                     "owner_id": victor_id,
@@ -774,6 +816,18 @@ class Database:
         doc = self.client.collection("territories").document(territory_name).get()
         if doc.exists:
             return doc.to_dict().get("owner_id")
+        # Legacy: owner of a subdivided country owns all its states
+        # until the tick migration rewrites the docs.
+        try:
+            from bot.regions import parent_of
+            parent = parent_of(territory_name)
+        except Exception:
+            parent = None
+        if parent:
+            doc = self.client.collection("territories") \
+                .document(parent).get()
+            if doc.exists:
+                return doc.to_dict().get("owner_id")
         return None
 
     def get_all_territories(self, max_stale_age=None) -> Dict[str, Any]:

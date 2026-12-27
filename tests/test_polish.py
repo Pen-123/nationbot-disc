@@ -211,7 +211,7 @@ def test_map_page_and_ownership_api_seeded(dashboard_client):
     assert b"Testland" in page.data
     assert b'href="/testland"' in page.data          # legend -> /<slug>
     assert b'id="world-map"' in page.data
-    assert b'"France"' in page.data                  # geometry embedded
+    assert b"(France)" in page.data                 # state geometry embedded
     # Geometry is projected/compact, not the raw 140 KB polygon file.
     assert len(page.data) < 160_000
 
@@ -219,12 +219,12 @@ def test_map_page_and_ownership_api_seeded(dashboard_client):
     assert payload["database_available"] is True
     owners = {o["name"]: o for o in payload["owners"]}
     assert owners["Testland"]["slug"] == "testland"
-    assert owners["Testland"]["province_count"] == 2
+    assert owners["Testland"]["province_count"] == 29  # France 13 + Germany 16 states
     assert owners["Testland"]["color"].startswith("#")
     # Union members share one legend entry; slug points at a member civ.
-    assert owners["Iberian Union"]["province_count"] == 2
+    assert owners["Iberian Union"]["province_count"] == 39  # Spain 19 + Italy 20 states
     assert owners["Iberian Union"]["slug"] in {"other-empire", "poorland"}
-    france = payload["provinces"]["France"]
+    france = payload["provinces"]["Île-de-France (France)"]
     assert france["owner_name"] == "Testland" and france["slug"] == "testland"
     assert france["rebel"] is False
 

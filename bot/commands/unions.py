@@ -946,8 +946,10 @@ class UnionCommands(commands.Cog):
             return await ctx.send(
                 "❌ You need a civilization first! Use `.start <name>`.")
         q = country.strip().lower()
-        province = next((p for p in PROVINCE_TO_SUBREGION
-                         if p.lower() == q), None)
+        from bot.regions import resolve_province
+        province = resolve_province(country.strip()) or next(
+            (p for p in PROVINCE_TO_SUBREGION
+             if p.lower() == q), None)
         if province is None:
             matches = [p for p in PROVINCE_TO_SUBREGION
                        if q in p.lower()]

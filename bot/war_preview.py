@@ -2,7 +2,7 @@
 
 Style: full-bleed region-cropped map animation in the spirit of
 classic map-war timelapses — saturated territory tint with the
-nation's flag tiled through it, a frontline that follows the real
+nation's solid tint, flag texture barely visible, a frontline that follows the real
 shared border between the two sides, dozens of small flag unit
 markers scattered organically inside each side's territory along
 that front and gliding as momentum shifts, huge outlined troop
@@ -20,8 +20,9 @@ the renderer is unit-testable without a database:
      participant = {id, name, color, flag_image_b64, soldiers,
                     provinces}}
 
-Output: looping GIF, height 720, width fitted to the war region
-(540-684), 18fps, ~14s, palette-quantized. Full war arc:
+Output: looping GIF, height 810, width fitted to the war region
+(585-720), 30fps, 12s, palette-quantized, frames rendered in a
+thread pool; static map supersampled 2x for antialiasing. Full war arc:
 declaration at full strength -> recorded battles (front momentum
 follows the real battles_log) -> decisive sweep across the
 loser's territory -> victory/peace end card. Finished wars use
@@ -42,13 +43,13 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 logger = logging.getLogger(__name__)
 
-HEIGHT = 720
-MIN_WIDTH, MAX_WIDTH = 520, 640
-FPS = 18
-FRAMES = 216                     # 12s at 18fps, full war arc
+HEIGHT = 810
+MIN_WIDTH, MAX_WIDTH = 585, 720
+FPS = 30
+FRAMES = 360                     # 12s at 30fps, full war arc
 FRAME_MS = round(1000 / FPS)
-HEADER_H = 112
-FOOTER_H = 48
+HEADER_H = 126
+FOOTER_H = 54
 
 TEXT = (245, 247, 250)
 GOLD = (245, 197, 66)
@@ -57,7 +58,7 @@ SIDE_COLORS = [(214, 69, 65), (66, 120, 214)]
 
 def _font(size):
     try:
-        return ImageFont.load_default(size=size)
+        return ImageFont.load_default(size=int(size * 1.125))
     except TypeError:
         return ImageFont.load_default()
 
@@ -146,12 +147,19 @@ def _fit(draw, text, font, max_width):
     return text + "…"
 
 
-def _flag_chip(participant, side_index, w=19, h=13):
+def _flag_chip(participant, side_index, w=20, h=14):
     color = _participant_color(participant, side_index)
     chip = Image.new("RGBA", (w, h), color + (255,))
     flag = _flag_image(participant)
     if flag is not None:
-        # Simplified dominant-colour version at marker size.
+        # Simplified dominant-colour version at marker size only;
+        # header/end-card chips show the real flag.
+        if w > 28:
+            chip.alpha_composite(_cover(flag, w, h))
+            draw = ImageDraw.Draw(chip)
+            draw.rectangle([0, 0, w - 1, h - 1],
+                           outline=(8, 10, 16, 255), width=1)
+            return chip
         try:
             from bot.customize import simplified_flag_image
             civ = dict(participant or {})
@@ -163,10 +171,9 @@ def _flag_chip(participant, side_index, w=19, h=13):
             chip.alpha_composite(_cover(flag, w, h))
     else:
         draw = ImageDraw.Draw(chip)
-        initial = (str(participant.get("name") or "?").strip()[:1]
-                   or "?").upper()
-        draw.text((w / 2, h / 2), initial, fill=(255, 255, 255),
-                  font=_font(max(8, h - 4)), anchor="mm")
+        r = max(2, h // 4)
+        draw.ellipse([w / 2 - r, h / 2 - r, w / 2 + r, h / 2 + r],
+                     fill=(245, 242, 234, 255))
     draw = ImageDraw.Draw(chip)
     draw.rectangle([0, 0, w - 1, h - 1], outline=(8, 10, 16, 255),
                    width=1)
@@ -250,9 +257,14 @@ def _scene(data, sides, participants):
     except Exception:
         countries = []
     owner = {}
+    try:
+        from bot.regions import expand_owned
+    except Exception:
+        expand_owned = lambda xs: list(xs or [])
     for side_index in (0, 1):
         for participant in participants[side_index]:
-            for province in participant.get("provinces") or []:
+            for province in expand_owned(
+                    participant.get("provinces") or []):
                 owner[_normalize(province)] = (side_index, participant)
     aliases = {"united states of america": "united states",
                "dem. rep. congo": "dr congo",
@@ -289,7 +301,7 @@ def _scene(data, sides, participants):
         # land rather than the war itself where possible.
         vy0 -= view_h * 0.03
     else:
-        width = 576
+        width = 648
         vx0, vy0, view_w = 0, 40, 1600
         view_h = view_w * HEIGHT / width
     scale = width / view_w
@@ -297,20 +309,30 @@ def _scene(data, sides, participants):
     def tx(point):
         return ((point[0] - vx0) * scale, (point[1] - vy0) * scale)
 
+    # Static map supersampled 2x, downscaled for antialiased
+    # coastlines/borders (host has CPU/RAM to spare).
+    SS = 2
+    W2, H2 = width * SS, HEIGHT * SS
+
+    def tx2(point):
+        x, y = tx(point)
+        return (x * SS, y * SS)
+
     # Ocean: vertical gradient + texture.
-    ocean = Image.new("RGB", (1, HEIGHT))
-    for y in range(HEIGHT):
-        f = y / HEIGHT
+    ocean = Image.new("RGB", (1, H2))
+    for y in range(H2):
+        f = y / H2
         ocean.putpixel((0, y), (int(_lerp(30, 14, f)),
                                 int(_lerp(58, 30, f)),
                                 int(_lerp(92, 52, f))))
-    img = ocean.resize((width, HEIGHT)).convert("RGBA")
-    img.alpha_composite(_noise_overlay(width, HEIGHT, 7, 18))
+    img = ocean.resize((W2, H2)).convert("RGBA")
+    img.alpha_composite(_noise_overlay(W2, H2, 7, 10))
 
-    land_mask = Image.new("L", (width, HEIGHT), 0)
+    land_mask = Image.new("L", (W2, H2), 0)
     land_draw = ImageDraw.Draw(land_mask)
-    side_masks = [Image.new("L", (width, HEIGHT), 0) for _ in (0, 1)]
+    side_masks = [Image.new("L", (W2, H2), 0) for _ in (0, 1)]
     side_draws = [ImageDraw.Draw(m) for m in side_masks]
+    participant_masks = {}
     participant_rings = {}
     province_units = []
     draw = ImageDraw.Draw(img, "RGBA")
@@ -326,12 +348,18 @@ def _scene(data, sides, participants):
                     max(p[1] for p in pts) < -30 or \
                     min(p[1] for p in pts) > HEIGHT + 30:
                 continue
-            draw.polygon(pts, fill=land + (255,))
-            land_draw.polygon(pts, fill=255)
+            pts2 = [(x * SS, y * SS) for x, y in pts]
+            draw.polygon(pts2, fill=land + (255,))
+            land_draw.polygon(pts2, fill=255)
             if found is not None:
-                side_draws[found[0]].polygon(pts, fill=255)
+                side_draws[found[0]].polygon(pts2, fill=255)
                 key = str(found[1].get("id"))
                 participant_rings.setdefault(key, []).append(pts)
+                pmask = participant_masks.get(key)
+                if pmask is None:
+                    pmask = participant_masks[key] = Image.new(
+                        "L", (W2, H2), 0)
+                ImageDraw.Draw(pmask).polygon(pts2, fill=255)
     for name, rings in countries:
         found = owner_for(name)
         if found is None or not rings:
@@ -345,29 +373,46 @@ def _scene(data, sides, participants):
             "centroid": (sum(p[0] for p in biggest) / len(biggest),
                          sum(p[1] for p in biggest) / len(biggest)),
         })
+    # Country borders at 2x (before downscale).
+    draw = ImageDraw.Draw(img, "RGBA")
+    for name, rings in countries:
+        for points, _centroid in rings:
+            pts = [tx2(p) for p in points]
+            if max(p[0] for p in pts) < -60 or \
+                    min(p[0] for p in pts) > W2 + 60 or \
+                    max(p[1] for p in pts) < -60 or \
+                    min(p[1] for p in pts) > H2 + 60:
+                continue
+            draw.line(pts + [pts[0]], fill=(20, 26, 22, 70), width=2)
+    img = img.resize((width, HEIGHT), Image.LANCZOS)
+    land_mask = land_mask.resize((width, HEIGHT), Image.BICUBIC)
+    side_masks = [m.resize((width, HEIGHT), Image.BICUBIC)
+                  for m in side_masks]
+    participant_masks = {
+        k: m.resize((width, HEIGHT), Image.BICUBIC)
+        for k, m in participant_masks.items()}
     # Land texture, masked to land.
-    texture = _noise_overlay(width, HEIGHT, 19, 20)
+    texture = _noise_overlay(width, HEIGHT, 19, 12)
     texture.putalpha(ImageChops.multiply(
         texture.getchannel("A"), land_mask))
     img.alpha_composite(texture)
 
-    # Territory: saturated colour, flag tiled through it, borders.
+    # Territory: saturated colour, solid tint, flag texture barely visible, borders.
     for side_index in (0, 1):
         for participant in participants[side_index]:
             rings = participant_rings.get(str(participant.get("id")))
             if not rings:
                 continue
-            mask = Image.new("L", (width, HEIGHT), 0)
-            mask_draw = ImageDraw.Draw(mask)
-            for ring in rings:
-                mask_draw.polygon(ring, fill=255)
+            mask = participant_masks.get(
+                str(participant.get("id"))) or Image.new(
+                    "L", (width, HEIGHT), 0)
             _other = None
             if side_index == 1 and participants[0]:
                 _other = _participant_color(participants[0][0], 0)
             color = _participant_color(participant, side_index,
                                        other=_other)
             tint = Image.new("RGBA", (width, HEIGHT), color + (255,))
-            tint.putalpha(mask.point(lambda v: 208 if v else 0))
+            tint.putalpha(mask.point(lambda v: int(v * 208 / 255)))
             img.alpha_composite(tint)
             flag = _flag_image(participant)
             if flag is not None:
@@ -379,30 +424,20 @@ def _scene(data, sides, participants):
                     offset = tile_w // 2 if (ty // tile_h) % 2 else 0
                     for txx in range(-tile_w + offset, width, tile_w):
                         pattern.alpha_composite(tile, (txx, ty))
-                pattern.putalpha(ImageChops.multiply(
-                    mask, Image.new("L", (width, HEIGHT), 46)))
+                pattern.putalpha(mask.point(
+                    lambda v: int(v * 18 / 255)))
                 img.alpha_composite(pattern)
             edge = ImageChops.subtract(
                 mask, mask.filter(ImageFilter.MinFilter(3)))
             edge_img = Image.new("RGBA", (width, HEIGHT),
                                  (255, 255, 255, 0))
-            edge_img.putalpha(edge.point(lambda v: 110 if v else 0))
+            edge_img.putalpha(edge.point(lambda v: int(v * 110 / 255)))
             img.alpha_composite(edge_img)
-    # Country borders + coastline.
-    draw = ImageDraw.Draw(img, "RGBA")
-    for name, rings in countries:
-        for points, _centroid in rings:
-            pts = [tx(p) for p in points]
-            if max(p[0] for p in pts) < -30 or \
-                    min(p[0] for p in pts) > width + 30 or \
-                    max(p[1] for p in pts) < -30 or \
-                    min(p[1] for p in pts) > HEIGHT + 30:
-                continue
-            draw.line(pts + [pts[0]], fill=(20, 26, 22, 70), width=1)
+    # Coastline.
     coast = ImageChops.subtract(
         land_mask.filter(ImageFilter.MaxFilter(3)), land_mask)
     coast_img = Image.new("RGBA", (width, HEIGHT), (8, 16, 28, 0))
-    coast_img.putalpha(coast.point(lambda v: 150 if v else 0))
+    coast_img.putalpha(coast.point(lambda v: int(v * 150 / 255)))
     img.alpha_composite(coast_img)
 
     # Frontline: where the two sides' (slightly dilated) territories
@@ -540,7 +575,7 @@ def _markers(scene, participants, soldiers_now, seed):
     markers = []
     for side_index in (0, 1):
         share = math.sqrt(soldiers_now[side_index] / total_soldiers)
-        count = int(round(max(13, min(30, 40 * share))))
+        count = int(round(max(14, min(30, 42 * share))))
         own_mask = scene["side_masks"][side_index]
         candidates = []
         for y in range(small_h):
@@ -748,7 +783,7 @@ def _pacing(t):
     return 1.0
 
 
-def _sweep_steps(scene, participants, winner, seed, steps=22):
+def _sweep_steps(scene, participants, winner, seed, steps=44):
     """Precomputed fluid-front overlays for the decisive sweep.
 
     Signed-distance style morph: every pixel of loser land has an
@@ -827,7 +862,7 @@ def _sweep_steps(scene, participants, winner, seed, steps=22):
                 for txx in range(-132 + offset, width, 132):
                     pattern.alpha_composite(tile, (txx, ty))
             pattern.putalpha(pattern.getchannel("A").point(
-                lambda v: 52 if v else 0))
+                lambda v: 18 if v else 0))
             layer.alpha_composite(pattern)
         layers.append(layer)
     # One partitioned tint layer (nearest-member regions), one
@@ -955,6 +990,27 @@ def render_war_preview_gif(data, progress=None):
     else:
         sweep_overlays, sweep_edges, eff_at, sweep_steps = [], [], \
             (lambda fx, fy: 1.0), 0
+    # Province capture flashes: loser provinces in the order the
+    # fluid front reaches them (eff_at of centroid).
+    capture_units = []
+    if winner is not None:
+        for unit in scene.get("province_units") or []:
+            if unit["side"] != loser:
+                continue
+            cx, cy = unit["centroid"]
+            if not (0 <= cx < width and HEADER_H <= cy < HEIGHT - FOOTER_H):
+                continue
+            capture_units.append({
+                "name": unit["name"].split(" (")[0],
+                "rings": unit["rings"], "centroid": (cx, cy),
+                "at": eff_at(cx, cy)})
+        capture_units.sort(key=lambda u: u["at"])
+    front_centroid = None
+    if front_points:
+        front_centroid = (
+            sum(p[0] for p in front_points) / len(front_points),
+            sum(p[1] for p in front_points) / len(front_points))
+
     # Civil-war outbreak: rebel tint spreads from the rebel heartland
     # outward over the opening frames (government colour covers rebel
     # land, retreating from the deepest rebel provinces first).
@@ -1032,7 +1088,7 @@ def render_war_preview_gif(data, progress=None):
             mx += 28 if side_index == 0 else -28
     draw = ImageDraw.Draw(static, "RGBA")
     for side_index in (0, 1):
-        name = _fit(draw, names[side_index], _font(20), 185)
+        name = _fit(draw, names[side_index], _font(20), 168)
         _outlined_text(
             draw,
             (16 if side_index == 0 else width - 16, 74), name,
@@ -1049,7 +1105,7 @@ def render_war_preview_gif(data, progress=None):
                 fill=GOLD,
                 anchor="lm" if side_index == 0 else "rm", stroke=2)
     war_title = _fit(draw, data.get("war_name") or "", _font(21),
-                     int(width * 0.56))
+                     int(width * 0.44))
     if war_title:
         _outlined_text(draw, (width / 2, 76), war_title, _font(21),
                        fill=GOLD, stroke=3)
@@ -1181,15 +1237,17 @@ def render_war_preview_gif(data, progress=None):
         pdraw.rectangle([i * 60, HEIGHT - 44, i * 60 + 60, HEIGHT],
                         fill=swatch)
     palette_img = palette_src.quantize(
-        colors=160, method=Image.Quantize.MEDIANCUT)
-    marker_shadow = Image.new("RGBA", (19, 13), (0, 0, 0, 110))
-    frames = []
-    for frame_no in range(FRAMES):
-        if progress is not None and frame_no % 12 == 0:
-            try:
-                progress(frame_no, FRAMES)
-            except Exception:
-                pass
+        colors=128, method=Image.Quantize.MEDIANCUT)
+    marker_shadow = Image.new("RGBA", (20, 14), (0, 0, 0, 110))
+    header_strip = static.crop((0, 0, width, HEADER_H)).copy()
+    footer_strip = static.crop(
+        (0, HEIGHT - FOOTER_H, width, HEIGHT)).copy()
+
+    def _render_frame(frame_no):
+        """One quantized frame; pure (reads shared precomputed
+        layers, writes only its own image) so frames render in
+        parallel without starving the bot event loop — the whole
+        render already runs in an executor thread."""
         t = frame_no / (FRAMES - 1)
         # Phases: opening .00-.06, battles .06-.44,
         # decisive .44-.80, final map .80-.86, end card .86-1.
@@ -1229,7 +1287,7 @@ def render_war_preview_gif(data, progress=None):
             img.alpha_composite(overlay)
 
         # Original border glow, fading as the fluid front takes over.
-        pulse = 0.72 + 0.28 * math.sin(frame_no * 0.35)
+        pulse = 0.72 + 0.28 * math.sin(frame_no * 0.21)
         glow_alpha = pulse * (1.0 - 0.85 * advance)
         if glow_alpha > 0.03:
             glow = scene["front_glow"].copy()
@@ -1256,6 +1314,50 @@ def render_war_preview_gif(data, progress=None):
                         sprite, (int(fx - size / 2),
                                  int(fy - size / 2)))
 
+        # Battle particles: deterministic sparks at flash points.
+        if flash_points and 0.03 < t < 0.80:
+            pdraw = ImageDraw.Draw(img, "RGBA")
+            for k, (fx, fy) in enumerate(flash_points):
+                for j in range(16):
+                    life = ((frame_no * 0.045) + j / 16
+                            + k * 0.37) % 1.0
+                    ang = (j * 2.399 + k * 1.7
+                           + frame_no * 0.01)
+                    rad = 6 + 46 * life
+                    px = fx + math.cos(ang) * rad
+                    py = fy + math.sin(ang) * rad * 0.72 \
+                        - 14 * life
+                    a = int(220 * (1 - life))
+                    r = 2.6 * (1 - life) + 0.8
+                    pdraw.ellipse([px - r, py - r, px + r, py + r],
+                                  fill=(255, 190, 90, a))
+
+        # Province capture flash + name pop as the front passes.
+        if capture_units and sweep_t > 0 and t < 0.855:
+            for unit in capture_units:
+                dt = advance - unit["at"]
+                if -0.01 < dt < 0.055:
+                    f = 1 - abs(dt - 0.02) / 0.04
+                    if f <= 0:
+                        continue
+                    flash = Image.new("RGBA", (width, HEIGHT),
+                                      (255, 240, 200, 0))
+                    fdraw = ImageDraw.Draw(flash)
+                    for ring in unit["rings"]:
+                        fdraw.polygon(
+                            ring,
+                            fill=(255, 240, 200, int(150 * f)),
+                            outline=(255, 210, 90, int(230 * f)),
+                            width=2)
+                    img.alpha_composite(flash)
+                    cx, cy = unit["centroid"]
+                    pop = 1 + 0.35 * math.sin(
+                        math.pi * min(1.0, max(0.0, dt / 0.055)))
+                    _outlined_text(
+                        ImageDraw.Draw(img, "RGBA"),
+                        (cx, cy - 14 * pop), unit["name"],
+                        _font(int(15 * pop)), fill=GOLD, stroke=3)
+
         # Markers flow: deploy to front, then pour/retreat/thin.
         for marker in markers:
             side_index = marker["side"]
@@ -1272,9 +1374,9 @@ def render_war_preview_gif(data, progress=None):
                     0, advance * 1.25 - marker["lag"] * 0.5)))
                 x = _lerp(x, marker["flow"][0], flow)
                 y = _lerp(y, marker["flow"][1], flow)
-            x += math.sin(frame_no * 0.32 + marker["phase"]) * \
+            x += math.sin(frame_no * 0.19 + marker["phase"]) * \
                 marker["wander"]
-            y += math.cos(frame_no * 0.27 + marker["phase"]) * \
+            y += math.cos(frame_no * 0.16 + marker["phase"]) * \
                 marker["wander"] * 0.7
             alpha = 1.0
             if data.get("civil") and side_index == 1 and t < 0.16:
@@ -1299,6 +1401,24 @@ def render_war_preview_gif(data, progress=None):
             img.alpha_composite(
                 chip, (int(x - chip.width / 2),
                        int(y - chip.height / 2)))
+        # Camera: slow push toward the front, easing back for the
+        # end card. Map layer only (text drawn after stays put).
+        if front_centroid is not None and t < 0.90:
+            zoom = 1.0 + 0.055 * math.sin(
+                math.pi * min(1.0, t / 0.90)) ** 1.5
+            if zoom > 1.004:
+                cw, ch = width / zoom, HEIGHT / zoom
+                ccx = _lerp(width / 2, front_centroid[0], 0.45)
+                ccy = _lerp(HEIGHT / 2, front_centroid[1], 0.45)
+                x0 = max(0.0, min(width - cw, ccx - cw / 2))
+                y0 = max(0.0, min(HEIGHT - ch, ccy - ch / 2))
+                img = img.crop((int(x0), int(y0),
+                                int(x0 + cw), int(y0 + ch))) \
+                    .resize((width, HEIGHT), Image.BICUBIC)
+                # Header/footer (names, flags) stay locked.
+                img.alpha_composite(header_strip, (0, 0))
+                img.alpha_composite(
+                    footer_strip, (0, HEIGHT - FOOTER_H))
         draw = ImageDraw.Draw(img, "RGBA")
 
         # Date counter: pacing curve => ticks faster in collapse.
@@ -1322,7 +1442,7 @@ def render_war_preview_gif(data, progress=None):
                     and t >= 0.845:
                 continue
             value = soldiers_value(side_index, battle_t, sweep_t)
-            burst = 1 + 0.004 * math.sin(frame_no * 1.9 +
+            burst = 1 + 0.004 * math.sin(frame_no * 1.14 +
                                          side_index * 2.4) * \
                 (1 if 0.06 < t < 0.82 else 0)
             text = f"{max(0, int(round(value * burst))):,}"
@@ -1359,6 +1479,7 @@ def render_war_preview_gif(data, progress=None):
                     cx = max(105, min(width - 105, cx))
                     cy = max(HEADER_H + 60,
                              min(HEIGHT - FOOTER_H - 52, cy))
+            cx = max(132, min(width - 132, cx))
             img.alpha_composite(rotated, (int(cx - 140),
                                           int(cy - 42)))
         draw = ImageDraw.Draw(img, "RGBA")
@@ -1420,17 +1541,35 @@ def render_war_preview_gif(data, progress=None):
             card_t = min(1.0, (t - 0.86) / 0.035)
             img.alpha_composite(card_steps[int(card_t * 6)])
         fade = 1.0
-        if frame_no < 10:
-            fade = frame_no / 10
-        elif frame_no >= FRAMES - 8:
-            fade = (FRAMES - 1 - frame_no) / 8
+        if frame_no < 16:
+            fade = frame_no / 16
+        elif frame_no >= FRAMES - 14:
+            fade = (FRAMES - 1 - frame_no) / 14
         frame = img.convert("RGB")
         if fade < 1.0:
             frame = Image.blend(
                 Image.new("RGB", (width, HEIGHT), (0, 0, 0)),
                 frame, max(0.0, fade))
-        frames.append(frame.quantize(
-            palette=palette_img, dither=Image.Dither.NONE))
+        return frame.quantize(
+            palette=palette_img, dither=Image.Dither.NONE)
+
+    # Parallel frame rendering, capped workers.
+    import os
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    workers = max(1, min(8, (os.cpu_count() or 2)))
+    frames = [None] * FRAMES
+    done = 0
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_render_frame, i): i
+                   for i in range(FRAMES)}
+        for fut in as_completed(futures):
+            frames[futures[fut]] = fut.result()
+            done += 1
+            if progress is not None and done % 12 == 0:
+                try:
+                    progress(done, FRAMES)
+                except Exception:
+                    pass
 
     if progress is not None:
         try:
@@ -1646,9 +1785,17 @@ def _demo_flag(colors, circle=None):
     return base64.b64encode(buf.getvalue()).decode()
 
 
+def _historic_flag(name, color):
+    try:
+        from bot.bot_countries import make_flag_b64
+        return make_flag_b64(color, "hard", name)
+    except Exception:
+        return None
+
+
 def demo_war_data():
     """Seeded demo war for the picker (never written to the DB):
-    Concrete Republic + Brickistan coalition vs Napoleonic
+    Concrete Republic + Kingdom of Prussia coalition vs Napoleonic
     France, finished, full arc to victory."""
     return {
         "war_id": "demo", "result": "attacker",
@@ -1672,26 +1819,25 @@ def demo_war_data():
             {"points": 41, "losses_inflicted": 88400,
              "principal": {
                  "id": "demo1", "name": "Concrete Republic",
-                 "color": "#7b2ff7",
+                 "color": "#6E7278",
                  "flag_image_b64": _demo_flag(
                      [(90, 90, 95), (150, 150, 155), (60, 60, 65)],
                      (245, 197, 66)),
                  "soldiers": 104200,
                  "provinces": ["Germany", "Belgium", "Netherlands"]},
              "members": [{
-                 "id": "demo2", "name": "Brickistan",
-                 "color": "#00aa88",
-                 "flag_image_b64": _demo_flag(
-                     [(0, 170, 136), (255, 210, 0)]),
+                 "id": "demo2", "name": "Kingdom of Prussia",
+                 "color": "#1C2531",
+                 "flag_image_b64": _historic_flag(
+                     "Kingdom of Prussia", "#1C2531"),
                  "soldiers": 31800,
                  "provinces": ["Italy", "Switzerland"]}]},
             {"points": 13, "losses_inflicted": 33600,
              "principal": {
                  "id": "demo3", "name": "Napoleonic France",
-                 "color": "#d64541",
-                 "flag_image_b64": _demo_flag(
-                     [(0, 35, 149), (255, 255, 255),
-                      (237, 41, 57)]),
+                 "color": "#1F3A66",
+                 "flag_image_b64": _historic_flag(
+                     "Napoleonic France", "#1F3A66"),
                  "soldiers": 8300,
                  "provinces": ["France", "Spain", "Portugal"]},
              "members": []}],
@@ -1736,7 +1882,7 @@ def demo_civil_war_data():
             {"points": 34, "losses_inflicted": 41200,
              "principal": {
                  "id": "demo-gov", "name": "Concrete Republic",
-                 "color": "#7b2ff7",
+                 "color": "#6E7278",
                  "flag_image_b64": gov_flag,
                  "soldiers": 68500,
                  "provinces": ["Germany", "Belgium", "Denmark"]},

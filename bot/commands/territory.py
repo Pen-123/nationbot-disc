@@ -393,10 +393,11 @@ class TerritoryCog(commands.Cog):
 
     @staticmethod
     def _match_country(country):
-        """Exact match first, then unique-ish substring (existing
-        behaviour), else None."""
-        if not country:
-            return None
+        """State-aware: "Bavaria" -> "Bavaria (Germany)",
+        "Germany" -> capital state Berlin (expand states one by
+        one from there)."""
+        from bot.regions import resolve_province
+        return resolve_province(country)
         needle = country.strip().lower()
         for prov in ALL_PROVINCES:
             if prov.lower() == needle:
@@ -564,6 +565,12 @@ class TerritoryCog(commands.Cog):
                 return
             country = matched
             owner_id = territories.get(country, {}).get("owner_id")
+            if not owner_id:
+                from bot.regions import parent_of
+                parent = parent_of(country)
+                if parent:
+                    owner_id = territories.get(
+                        parent, {}).get("owner_id")
             area = self.province_areas.get(country, 1000)
             if owner_id:
                 civ = (await self.bot.aciv.get_civilization(owner_id))
@@ -654,8 +661,23 @@ class TerritoryCog(commands.Cog):
                            f"e.g. `.expand Italy`. Use `.expand` alone to list available countries.")
             return
 
+        raw_country = country
         country = country_match
         owned = (await asyncio.to_thread(self._get_owned_provinces, user_id))
+        # ".expand Italy" = claim a bordering Italian state (the
+        # capital if reachable, else the frontier state), not a
+        # teleport to the capital.
+        from bot.regions import PARENT_STATES, states_of
+        if raw_country.strip() in PARENT_STATES or \
+                raw_country.strip().title() in PARENT_STATES:
+            parent = raw_country.strip() if raw_country.strip() in \
+                PARENT_STATES else raw_country.strip().title()
+            available0 = (await asyncio.to_thread(
+                self._get_countries_available, user_id))
+            frontier_states = [st for st in states_of(parent)
+                               if st in available0]
+            if frontier_states:
+                country = frontier_states[0]
         if country in owned:
             await ctx.send(f"❌ **{civ['name']}** already owns **{country}**.")
             return
@@ -803,8 +825,23 @@ class TerritoryCog(commands.Cog):
                            f"e.g. `.rapidexpansion Italy`.")
             return
 
+        raw_country = country
         country = country_match
         owned = (await asyncio.to_thread(self._get_owned_provinces, user_id))
+        # ".expand Italy" = claim a bordering Italian state (the
+        # capital if reachable, else the frontier state), not a
+        # teleport to the capital.
+        from bot.regions import PARENT_STATES, states_of
+        if raw_country.strip() in PARENT_STATES or \
+                raw_country.strip().title() in PARENT_STATES:
+            parent = raw_country.strip() if raw_country.strip() in \
+                PARENT_STATES else raw_country.strip().title()
+            available0 = (await asyncio.to_thread(
+                self._get_countries_available, user_id))
+            frontier_states = [st for st in states_of(parent)
+                               if st in available0]
+            if frontier_states:
+                country = frontier_states[0]
         if country in owned:
             await ctx.send(f"❌ **{civ['name']}** already owns **{country}**.")
             return

@@ -15,19 +15,19 @@ def test_seed_idempotent_and_never_overwrites_player(db):
     db.client.collection("territories").document("Cyprus").set(
         {"owner_id": "1000"})
     seeded = bc.seed_bots(db, rng=random.Random(1))
-    assert len(seeded) == 15
+    assert len(seeded) == 20
     bots = bc.list_bots(db)
-    assert len(bots) == 15
+    assert len(bots) == 20
     tiers = [bc.tier_of(b) for b in bots]
-    assert tiers.count("easy") == 6
-    assert tiers.count("medium") == 5
-    assert tiers.count("hard") == 4
+    assert tiers.count("easy") == 8
+    assert tiers.count("medium") == 7
+    assert tiers.count("hard") == 5
     claimed = [p for b in bots for p in b["owned_territories"]]
     assert "Cyprus" not in claimed
     assert len(claimed) == len(set(claimed))  # no overlaps
     # Idempotent: second seed adds nothing.
     assert bc.seed_bots(db, rng=random.Random(2)) == []
-    assert len(bc.list_bots(db)) == 15
+    assert len(bc.list_bots(db)) == 20
 
 
 def test_tier_labels_and_odds(db):
@@ -92,9 +92,9 @@ def test_bot_vs_bot_war_creates_war_doc(db):
 
 def test_resolve_target_by_name(db):
     bc.seed_bots(db, rng=random.Random(1))
-    target_id, civ = bc.resolve_target(db, "Brickistan")
-    assert target_id == "bot:brickistan"
-    assert civ["name"] == "Brickistan"
+    target_id, civ = bc.resolve_target(db, "Kingdom of Prussia")
+    assert target_id == "bot:kingdom-of-prussia"
+    assert civ["name"] == "Kingdom of Prussia"
     target_id, _ = bc.resolve_target(db, "<@123456789012345678>")
     assert target_id == "123456789012345678"
     assert bc.resolve_target(db, "No Such Nation")[0] is None
@@ -149,7 +149,8 @@ def test_fresh_player_balance_vs_tiers(db):
     from bot.tutorial import TOTAL_REWARD
     bc.seed_bots(db, rng=random.Random(1))
     bots = bc.list_bots(db)
-    easy = next(b for b in bots if bc.tier_of(b) == "easy")
+    easies = [b for b in bots if bc.tier_of(b) == "easy"]
+    easy = min(easies, key=lambda b: b["military"]["soldiers"])
     hard = next(b for b in bots if bc.tier_of(b) == "hard")
     # Start: 500 gold, 25 soldiers (create_civilization defaults).
     start_soldiers = config.STARTING_RESOURCES["soldiers"]
@@ -162,6 +163,11 @@ def test_fresh_player_balance_vs_tiers(db):
     day1_soldiers = start_soldiers + (start_gold + TOTAL_REWARD) // cost
     pct, dot, _ = bc.conquer_odds(day1_soldiers, 1, easy)
     assert dot == "🟢", (day1_soldiers, pct)
+    # Most EASY historic bots are green on day 1 (Nejd's 12 Saudi
+    # provinces make it the one tougher EASY).
+    green = sum(1 for b in easies
+                if bc.conquer_odds(day1_soldiers, 1, b)[1] == "🟢")
+    assert green >= len(easies) - 1, green
     # HARD stays scary for a day-1 army.
     assert bc.conquer_odds(day1_soldiers, 1, hard)[1] == "🔴"
     # Bot income/recruit caps keep tiers ordered and bounded.

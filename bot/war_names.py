@@ -116,8 +116,13 @@ def short_name(name):
     return short
 
 
+from bot.regions import expand_owned
+
+
 def region_for_provinces(provinces):
     """Majority continent of involved provinces, or None."""
+    from bot.regions import expand_owned
+    provinces = expand_owned(list(provinces or []))
     try:
         from bot.regions import (PROVINCE_TO_SUBREGION,
                                  SUBREGION_TO_CONTINENT)
@@ -138,6 +143,13 @@ def _pair_key(a, b):
     return tuple(sorted([str(a), str(b)]))
 
 
+def _country_count(provinces):
+    """Distinct parent countries involved (states count once)."""
+    from bot.regions import expand_owned, parent_of
+    return len({parent_of(p) or p
+                for p in expand_owned(list(provinces or ()))})
+
+
 def generate_war_name(attacker_name, defender_name, *,
                       attacker_id=None, defender_id=None,
                       participant_count=2, provinces=(),
@@ -148,7 +160,7 @@ def generate_war_name(attacker_name, defender_name, *,
     attacker/defender ids) used for ordinal counting."""
     region = region_for_provinces(provinces)
     grand = region and (participant_count >= 3
-                        or len(list(provinces or ())) >= 8)
+                        or _country_count(provinces) >= 8)
     if grand:
         n = 1 + sum(1 for w in prior_wars
                     if w.get("war_name_kind") == "regional"

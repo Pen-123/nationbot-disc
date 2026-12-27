@@ -221,34 +221,29 @@ def process_flag_image(raw):
 
 
 def generated_flag_image(civ, size=(FLAG_W, FLAG_H)):
-    """Fallback flag from map colour + initials — never blank."""
-    from PIL import ImageDraw, ImageFont
+    """Fallback flag: clean two-stripe + disc from map colour.
+    No initials/monograms — reads as a real flag at any size."""
+    from PIL import ImageDraw
     civ = civ or {}
     rgb = hex_to_rgb(civ.get("map_color") or civ.get("color")) \
-        or (0x5D, 0xAD, 0xE2)
+        or (0x5B, 0x7A, 0x99)
     img = Image.new("RGB", size, rgb)
     draw = ImageDraw.Draw(img)
-    # Darker bottom band + white disc keeps it readable at 19x13.
+    cream = (242, 237, 220)
     dark = tuple(int(c * 0.55) for c in rgb)
-    draw.rectangle([0, size[1] * 3 // 4, size[0], size[1]], fill=dark)
-    cx, cy, r = size[0] // 2, size[1] * 3 // 8, size[1] // 4
-    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255))
-    words = [w for w in str(civ.get("name") or "?").split() if w]
-    initials = "".join(w[0] for w in words[:2]).upper() or "?"
-    try:
-        font = ImageFont.load_default(size=max(14, size[1] // 4))
-    except TypeError:
-        font = ImageFont.load_default()
-    draw.text((cx, cy), initials, fill=dark, font=font, anchor="mm")
+    # Cream middle stripe, dark disc centred on it.
+    draw.rectangle([0, size[1] // 3, size[0], 2 * size[1] // 3],
+                   fill=cream)
+    cx, cy, r = size[0] // 2, size[1] // 2, size[1] // 4
+    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=dark)
     return img
-
 
 def flag_image(civ, fallback=True):
     """PIL RGB flag for a civ/participant, normalized 3:2.
 
     Stored flags are re-normalized on read too, so legacy stretched/
     transparent/corrupt flags render clean everywhere; missing or
-    corrupt falls back to a generated colour+initials flag."""
+    corrupt falls back to a generated stripe+disc flag."""
     b64 = (civ or {}).get("flag_image_b64") or (civ or {}).get("flag_b64")
     if b64 and isinstance(b64, str):
         try:
