@@ -1,6 +1,8 @@
 import discord
 from discord.ext import commands
 from discord import app_commands
+import difflib
+import functools
 import logging
 import os
 import asyncio
@@ -111,7 +113,7 @@ COUNTRYBALLS = {
         "name": "Japanese Empire", "continent": "Asia",
         "flag_colors": ["#ff0000", "#ffffff"], "flag_colors_human": "Red and White",
         "power_rank": 2, "image_file": "japanese empire.jpg",
-        "evolution": {"base": "japan", "condition": "Own all provinces in East Asia and Southeast Asia"},
+        "evolution": {"base": "japan", "condition": "Own all provinces in Northeast Asia and Southeast Asia"},
         "synergy_group": "axis",
         "modifiers": {"military": 1.20, "naval": 1.30, "gold": 1.15, "stone": 1.15, "wood": 1.15, "food": 1.10}
     },
@@ -309,6 +311,9 @@ class CountryballManager:
         for key, val in synergy_bonuses.items():
             bonuses[f"countryball_synergy_{key}"] = val * 100
         self.db.update_civilization(user_id, {'bonuses': bonuses})
+        cm = getattr(self.bot, "civ_manager", None)
+        if cm is not None and hasattr(cm, "_invalidate_civ"):
+            cm._invalidate_civ(str(user_id))
 
     def _get_synergy_bonuses(self, user_id: str) -> Dict[str, float]:
         active = self.get_active_managers(user_id)
@@ -332,23 +337,16 @@ class CountryballManager:
         if not ball_def or not ball_def['evolution']['condition']:
             return False
         condition = ball_def['evolution']['condition']
-        import re
-        subregions = re.findall(r"in ([A-Za-z ]+)", condition)
-        if not subregions:
-            return False
         owned = territory_cog._get_owned_provinces(user_id)
         from bot.commands.territory import PROVINCES
+        # Every real subregion named in the condition must be fully
+        # owned (handles "A, B, and C" lists).
+        subregions = [key for key in PROVINCES
+                      if key.lower() in condition.lower()]
+        if not subregions:
+            return False
         for sub in subregions:
-            sub = sub.strip()
-            match = None
-            for key in PROVINCES.keys():
-                if key.lower() == sub.lower():
-                    match = key
-                    break
-            if not match:
-                return False
-            provinces_in_sub = PROVINCES[match]
-            if not all(p in owned for p in provinces_in_sub):
+            if not all(p in owned for p in PROVINCES[sub]):
                 return False
         try:
             balls_ref = self._get_user_balls_ref(user_id)
@@ -370,6 +368,19 @@ class CountryballManager:
         return self._get_synergy_bonuses(user_id)
 
 
+def _locked(func):
+    """Per-user lock for mutating countryball commands, so a
+    double-invoke cannot double-activate / double-unlock."""
+    @functools.wraps(func)
+    async def wrapper(self, ctx, *args, **kwargs):
+        locks = getattr(getattr(self, "bot", None), "user_locks", None)
+        if locks is None:
+            return await func(self, ctx, *args, **kwargs)
+        async with locks.lock(str(ctx.author.id)):
+            return await func(self, ctx, *args, **kwargs)
+    return wrapper
+
+
 class CountryballCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -380,6 +391,36 @@ class CountryballCog(commands.Cog):
     # ---- LAZY lookup — never cached, never None ----
     def _territory(self):
         return self.bot.get_cog("TerritoryCog")
+
+    async def _require_civ(self, ctx, user_id) -> bool:
+        civ = await asyncio.to_thread(
+            self.civ_manager.get_civilization, user_id)
+        if not civ:
+            await ctx.send(
+                "❌ You don't have a civilization yet! Start one with "
+                "`.start <name>` (e.g. `.start Testland`), then complete "
+                "a subregion and run `.openpacks`.")
+            return False
+        return True
+
+    def _owned_names(self, user_id):
+        return [b['name'] for b in self.ball_manager.get_collection(user_id)]
+
+    def _active_names(self, user_id):
+        return [COUNTRYBALLS[b]['name']
+                for b in self.ball_manager.get_active_managers(user_id)
+                if b in COUNTRYBALLS]
+
+    @staticmethod
+    def _match_ball(ball_name, candidates):
+        """(ball_id, matches): exact name/id wins, else substring."""
+        text = (ball_name or "").strip().lower()
+        for ball_id in candidates:
+            if text in (ball_id.lower(), COUNTRYBALLS[ball_id]['name'].lower()):
+                return ball_id, [(ball_id, COUNTRYBALLS[ball_id]['name'])]
+        matches = [(b, COUNTRYBALLS[b]['name']) for b in candidates
+                   if text and text in COUNTRYBALLS[b]['name'].lower()]
+        return (matches[0][0] if len(matches) == 1 else None), matches
 
     def _check_cooldown(self, ctx, command_name: str):
         minutes = config.COOLDOWNS.get(command_name, 0)
@@ -466,9 +507,12 @@ class CountryballCog(commands.Cog):
         await self.reveal_countryball(ctx, ball_id, user_id)
 
     @commands.command(name='openpacks')
+    @_locked
     async def open_packs(self, ctx):
         """Open packs for all completed subregions."""
         user_id = str(ctx.author.id)
+        if not await self._require_civ(ctx, user_id):
+            return
         territory_cog = self._territory()
         if not territory_cog:
             await ctx.send("❌ Territory system not available (TerritoryCog is not loaded).")
@@ -481,7 +525,7 @@ class CountryballCog(commands.Cog):
 
         owned = territory_cog._get_owned_provinces(user_id)
         if not owned:
-            await ctx.send("🌍 You haven't conquered any provinces yet. Start with `.expand`.")
+            await ctx.send("🌍 You haven't conquered any provinces yet. Claim your first with `.expand`, complete a whole subregion, then `.openpacks`.")
             return
 
         from bot.commands.territory import PROVINCES
@@ -494,6 +538,7 @@ class CountryballCog(commands.Cog):
             await ctx.send("📦 You haven't fully conquered any subregion yet. Keep expanding! Use `.packs` to see progress.")
             return
 
+        before_count = len(self.ball_manager.get_collection(user_id))
         unlocked_any = False
         for region in completed_regions:
             ball_id = REGION_TO_COUNTRYBALL.get(region)
@@ -508,13 +553,26 @@ class CountryballCog(commands.Cog):
                 await self.reveal_countryball(ctx, ball_id, user_id)
                 await asyncio.sleep(2)
 
+        after_count = len(self.ball_manager.get_collection(user_id))
         if not unlocked_any:
-            await ctx.send("📦 You've already unlocked all countryballs for your conquered regions!")
+            await ctx.send(
+                "📦 You've already unlocked all countryballs for your "
+                f"completed subregions ({', '.join(completed_regions)}). "
+                f"Collection: {after_count} · Active managers: "
+                f"{len(self._active_names(user_id))}/3 (`.packs`).")
+        else:
+            await ctx.send(
+                f"📦 Collection: {before_count} → {after_count} · "
+                f"Active managers: {len(self._active_names(user_id))}/3 "
+                f"({', '.join(self._active_names(user_id)) or 'none'}).")
 
     @commands.command(name='evolve')
+    @_locked
     async def check_evolve(self, ctx):
         """Manually check evolution for all your countryballs."""
         user_id = str(ctx.author.id)
+        if not await self._require_civ(ctx, user_id):
+            return
         territory_cog = self._territory()
         if not territory_cog:
             await ctx.send("❌ Territory system not available (TerritoryCog is not loaded).")
@@ -527,7 +585,7 @@ class CountryballCog(commands.Cog):
 
         collection = self.ball_manager.get_collection(user_id)
         if not collection:
-            await ctx.send("📦 You don't have any countryballs to evolve.")
+            await ctx.send("📦 You don't have any countryballs yet. Complete a subregion (own every province in it), run `.openpacks`, then `.evolve`. Progress: `.packs`.")
             return
 
         evolved_any = False
@@ -539,15 +597,24 @@ class CountryballCog(commands.Cog):
                 evolved_any = True
                 ball_def = COUNTRYBALLS.get(ball_id)
                 if ball_def:
-                    await ctx.send(f"⭐ **{ball_def['name']}** has evolved! Check your collection with `.packs`.")
+                    await ctx.send(f"⭐ **{ball_def['name']}** has evolved! (Stage recorded in `.packs`; modifiers are unchanged.)")
                 await asyncio.sleep(1)
 
         if not evolved_any:
-            await ctx.send("🔍 No countryballs evolved. Make sure you've met the evolution conditions!")
+            lines = ["🔍 No countryballs evolved yet. Conditions:"]
+            for ball in collection:
+                cond = COUNTRYBALLS[ball['id']]['evolution']['condition']
+                stage = ball['evolution_stage']
+                lines.append(
+                    f"- **{ball['name']}** ({stage}): "
+                    + (cond if cond else "no evolution"))
+            await ctx.send("\n".join(lines))
 
     @commands.command(name='packs')
     async def packs_list(self, ctx):
         user_id = str(ctx.author.id)
+        if not await self._require_civ(ctx, user_id):
+            return
         ok, msg = await asyncio.to_thread(self._check_cooldown, ctx, "packs")
         if not ok:
             await ctx.send(msg)
@@ -599,80 +666,143 @@ class CountryballCog(commands.Cog):
                 value=f"Rank #{ball['power_rank']} | {ball['continent']}\n{status}",
                 inline=True
             )
-        embed.set_footer(text=f"Total: {len(collection)} | Active managers: {len(active)}/3")
+        embed.set_footer(text=f"Total: {len(collection)} | Active managers: {len(active)}/3 | .activate <name> / .deactivate <name>")
         await ctx.send(embed=embed)
 
     @commands.command(name='activate')
     @app_commands.describe(ball_name="Name of the countryball to activate")
-    async def activate_manager(self, ctx, *, ball_name: str):
+    @_locked
+    async def activate_manager(self, ctx, *, ball_name: str = None):
         user_id = str(ctx.author.id)
+        if not await self._require_civ(ctx, user_id):
+            return
         ok, msg = await asyncio.to_thread(self._check_cooldown, ctx, "activate")
         if not ok:
             await ctx.send(msg)
             return
-
-        matches = []
-        for ball_id, data in COUNTRYBALLS.items():
-            if ball_name.lower() in data['name'].lower():
-                matches.append((ball_id, data['name']))
+        owned = self._owned_names(user_id)
+        if not ball_name:
+            await ctx.send(
+                "🌍 Usage: `.activate <name>` (e.g. `.activate France`) "
+                "— max 3 active managers.\nYou own: "
+                + (", ".join(owned) if owned else
+                   "nothing yet — complete a subregion, then `.openpacks`")
+                + f"\nActive ({len(self._active_names(user_id))}/3): "
+                + (", ".join(self._active_names(user_id)) or "none"))
+            return
+        ball_id, matches = self._match_ball(ball_name, list(COUNTRYBALLS))
         if len(matches) > 1:
-            await ctx.send(f"⚠️ Multiple matches: {', '.join([m[1] for m in matches])}. Please be more specific.")
+            await ctx.send(f"⚠️ Multiple matches for `{ball_name}`: {', '.join(m[1] for m in matches)}. Please be more specific (e.g. `.activate {matches[0][1]}`).")
             return
         if not matches:
-            await ctx.send("❌ No countryball found with that name.")
+            close = difflib.get_close_matches(
+                ball_name, [d['name'] for d in COUNTRYBALLS.values()],
+                n=1, cutoff=0.4)
+            hint = f" Did you mean `{close[0]}`?" if close else ""
+            await ctx.send(f"❌ No countryball named `{ball_name}`.{hint} Valid: " + ", ".join(d['name'] for d in COUNTRYBALLS.values()) + ".")
             return
-        ball_id = matches[0][0]
+        name = COUNTRYBALLS[ball_id]['name']
+        active_before = self._active_names(user_id)
+        if name not in owned:
+            await ctx.send(f"❌ You don't own **{name}** yet. You own: " + (", ".join(owned) or "nothing — complete a subregion, then `.openpacks`") + ".")
+            return
+        if name in active_before:
+            await ctx.send(f"❌ **{name}** is already an active manager ({len(active_before)}/3: {', '.join(active_before)}).")
+            return
+        if len(active_before) >= 3:
+            await ctx.send(f"❌ Manager limit reached (3/3: {', '.join(active_before)}). Deactivate one first with `.deactivate <name>`.")
+            return
         if self.ball_manager.activate(user_id, ball_id):
-            await ctx.send(f"✅ **{matches[0][1]}** is now an active manager!")
+            active_after = self._active_names(user_id)
+            await ctx.send(
+                f"✅ **{name}** is now an active manager!\n"
+                f"👥 Active managers: {len(active_before)}/3 → "
+                f"{len(active_after)}/3 ({', '.join(active_after)})")
             syn_bonuses = self.ball_manager.get_synergy_bonuses(user_id)
             if syn_bonuses:
                 bonus_str = ", ".join([f"{k}: +{int(v*100)}%" for k, v in syn_bonuses.items()])
                 await ctx.send(f"⚡ **Synergy activated!** {bonus_str}")
         else:
-            await ctx.send("❌ Could not activate. Either not owned, already active, or limit of 3 reached.")
+            await ctx.send(f"❌ Could not activate **{name}**. Try again, or check `.packs`.")
 
     @commands.command(name='deactivate')
     @app_commands.describe(ball_name="Name of the countryball to deactivate")
-    async def deactivate_manager(self, ctx, *, ball_name: str):
+    @_locked
+    async def deactivate_manager(self, ctx, *, ball_name: str = None):
         user_id = str(ctx.author.id)
+        if not await self._require_civ(ctx, user_id):
+            return
         ok, msg = await asyncio.to_thread(self._check_cooldown, ctx, "deactivate")
         if not ok:
             await ctx.send(msg)
             return
-
         active = self.ball_manager.get_active_managers(user_id)
-        if not active:
-            await ctx.send("❌ You have no active managers.")
+        active_names = self._active_names(user_id)
+        if not ball_name:
+            await ctx.send(
+                "🌍 Usage: `.deactivate <name>` (e.g. `.deactivate France`).\n"
+                f"Active ({len(active_names)}/3): "
+                + (", ".join(active_names) or "none"))
             return
-        match = None
-        for ball_id in active:
-            data = COUNTRYBALLS.get(ball_id)
-            if data and ball_name.lower() in data['name'].lower():
-                match = ball_id
-                break
+        if not active:
+            await ctx.send("❌ You have no active managers. Activate one with `.activate <name>` (see `.packs`).")
+            return
+        match, matches = self._match_ball(ball_name, active)
+        if len(matches) > 1:
+            await ctx.send(f"⚠️ Multiple active matches for `{ball_name}`: {', '.join(m[1] for m in matches)}. Please be more specific.")
+            return
         if not match:
-            await ctx.send("❌ No active countryball matches that name.")
+            close = difflib.get_close_matches(
+                ball_name, active_names, n=1, cutoff=0.4)
+            hint = f" Did you mean `{close[0]}`?" if close else ""
+            await ctx.send(f"❌ No active countryball matches `{ball_name}`.{hint} Active: {', '.join(active_names)}.")
             return
         if self.ball_manager.deactivate(user_id, match):
-            await ctx.send(f"✅ Deactivated **{COUNTRYBALLS[match]['name']}**.")
+            after = self._active_names(user_id)
+            await ctx.send(
+                f"✅ Deactivated **{COUNTRYBALLS[match]['name']}**.\n"
+                f"👥 Active managers: {len(active_names)}/3 → "
+                f"{len(after)}/3 ({', '.join(after) or 'none'})")
         else:
-            await ctx.send("❌ Deactivation failed.")
+            await ctx.send(f"❌ Deactivation of **{COUNTRYBALLS[match]['name']}** failed. Try again, or check `.packs`.")
 
     @commands.command(name='synergies')
     async def show_synergies(self, ctx):
         user_id = str(ctx.author.id)
+        if not await self._require_civ(ctx, user_id):
+            return
         ok, msg = await asyncio.to_thread(self._check_cooldown, ctx, "synergies")
         if not ok:
             await ctx.send(msg)
             return
-
+        active = self.ball_manager.get_active_managers(user_id)
         bonuses = self.ball_manager.get_synergy_bonuses(user_id)
-        if not bonuses:
-            await ctx.send("❌ No active synergies. Activate at least 2 countryballs from the same faction.")
-            return
-        embed = discord.Embed(title="⚡ Active Synergies", color=discord.Color.gold())
-        for key, val in bonuses.items():
-            embed.add_field(name=key.replace('_', ' ').title(), value=f"+{int(val*100)}%", inline=True)
+        embed = discord.Embed(
+            title="⚡ Countryball Synergies",
+            description=("Activate at least 2 managers from the same "
+                         "faction (`.activate <name>`, max 3) to gain "
+                         "its bonuses."),
+            color=discord.Color.gold())
+        for group, synergy in SYNERGIES.items():
+            members = synergy['members']
+            have = [COUNTRYBALLS[b]['name'] for b in members if b in active]
+            status = "✅ ACTIVE" if len(have) >= 2 else f"{len(have)}/2 needed"
+            bonus_str = ", ".join(
+                f"{k.replace('_', ' ')} +{int(v * 100)}%"
+                for k, v in synergy['bonuses'].items())
+            embed.add_field(
+                name=f"{synergy['name']} — {status}",
+                value=("Members: " + ", ".join(
+                    COUNTRYBALLS[b]['name'] for b in members)
+                    + f"\nActive: {', '.join(have) or 'none'}"
+                    + f"\nBonuses: {bonus_str}"),
+                inline=False)
+        if bonuses:
+            embed.add_field(
+                name="⚡ Current synergy bonuses",
+                value=", ".join(f"{k.replace('_', ' ')} +{int(v * 100)}%"
+                                for k, v in bonuses.items()),
+                inline=False)
         await ctx.send(embed=embed)
 
 

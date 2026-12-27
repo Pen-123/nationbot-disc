@@ -15,6 +15,9 @@ import random
 import time
 import asyncio
 import logging
+import difflib
+import functools
+from collections import Counter
 from threading import Lock
 from typing import Dict, Any, Optional, List
 
@@ -126,6 +129,15 @@ class EconomyManager:
     def _has_civ_doc(self, user_id: str) -> bool:
         return self._get_civ(user_id) is not None
 
+    def _union_members(self, user_id: str):
+        civ = self._get_civ(user_id) or {}
+        members = [str(m) for m in
+                   ((civ.get("union") or {}).get("members") or [])]
+        return members if len(members) >= 2 else []
+
+    def _civ_manager(self):
+        return getattr(self.bot, "civ_manager", None) if self.bot else None
+
     def get_gold(self, user_id: str) -> int:
         try:
             civ = self._get_civ(user_id)
@@ -139,6 +151,12 @@ class EconomyManager:
     def set_gold(self, user_id: str, amount: int) -> bool:
         user_id = str(user_id)
         try:
+            # Union gold is shared/mirrored: writing one doc directly
+            # desyncs the mirror. Route through the union-aware manager.
+            cm = self._civ_manager()
+            if cm is not None and self._union_members(user_id):
+                delta = int(amount) - self.get_gold(user_id)
+                return bool(cm.update_resources(user_id, {"gold": delta}))
             if self.db is not None and hasattr(self.db, "mutate_civilization"):
                 def _set(civ):
                     resources = dict(civ.get("resources") or {})
@@ -165,6 +183,10 @@ class EconomyManager:
     def add_gold(self, user_id: str, amount: int) -> bool:
         user_id = str(user_id)
         try:
+            cm = self._civ_manager()
+            if cm is not None and self._union_members(user_id):
+                return bool(cm.update_resources(
+                    user_id, {"gold": int(amount)}))
             if self.db is not None and hasattr(
                     self.db, "adjust_resources_transactional"):
                 ok, result = self.db.adjust_resources_transactional(
@@ -191,6 +213,10 @@ class EconomyManager:
     def try_withdraw_gold(self, user_id: str, amount: int) -> bool:
         user_id = str(user_id)
         try:
+            cm = self._civ_manager()
+            if cm is not None and self._union_members(user_id):
+                return bool(cm.spend_resources(
+                    user_id, {"gold": int(amount)}))
             if self.db is not None and hasattr(
                     self.db, "adjust_resources_transactional"):
                 ok, result = self.db.adjust_resources_transactional(
@@ -249,6 +275,20 @@ class EconomyManager:
                 return self.db.update_products(str(user_id), products)
         except Exception:
             logger.debug("db.update_products not used")
+
+
+def _locked(func):
+    """Per-user lock for mutating ExtraEconomy commands: gambling and
+    purchases check-then-charge, so a double-invoke could otherwise
+    bet the same gold twice or claim a loss that never landed."""
+    @functools.wraps(func)
+    async def wrapper(self, ctx, *args, **kwargs):
+        locks = getattr(getattr(self, "bot", None), "user_locks", None)
+        if locks is None:
+            return await func(self, ctx, *args, **kwargs)
+        async with locks.lock(str(ctx.author.id)):
+            return await func(self, ctx, *args, **kwargs)
+    return wrapper
 
 
 class EconomyCog(commands.Cog):
@@ -330,9 +370,57 @@ class EconomyCog(commands.Cog):
     async def require_civ(self, ctx) -> bool:
         uid = str(ctx.author.id)
         if not self.user_has_civ(uid):
-            await ctx.send("🚫 You need a civilization to use that command. Create one using your civ commands.")
+            await ctx.send("❌ You don't have a civilization yet! Start one with `.start <name>` (e.g. `.start Testland`).")
             return False
         return True
+
+    def _bal(self, uid, before=None):
+        """Gold balance, optionally as before -> after."""
+        now = self.manager.get_gold(uid)
+        if before is None:
+            return f"🪙 Gold: {now:,}"
+        return f"🪙 Gold: {before:,} → {now:,}"
+
+    @staticmethod
+    def _closest(value, options):
+        close = difflib.get_close_matches(
+            str(value).lower(), list(options), n=1, cutoff=0.4)
+        return f" Did you mean `{close[0]}`?" if close else ""
+
+    async def _guard_target(self, ctx, target, verb):
+        """Self / bot / no-civ / union-partner guards for rob & arrest.
+        Returns True if the target may be acted on."""
+        uid = str(ctx.author.id)
+        if str(target.id) == uid:
+            await ctx.send(f"❌ You can't {verb} yourself.")
+            return False
+        if getattr(target, "bot", False):
+            await ctx.send(f"❌ You can't {verb} a bot.")
+            return False
+        if not self.user_has_civ(str(target.id)):
+            await ctx.send(
+                f"❌ {target.mention} doesn't have a civilization yet, "
+                f"so there's nothing to {verb}.")
+            return False
+        if str(target.id) in self.manager._union_members(uid):
+            await ctx.send(
+                f"❌ {target.mention} is your union partner — your gold "
+                f"is shared, so you can't {verb} them.")
+            return False
+        return True
+
+    def _seize(self, target_id, max_amount):
+        """Take up to max_amount, partial if the target has less.
+        (Previously a target with 150 gold lost nothing to a 200-gold
+        arrest because the fixed withdraw simply failed.)"""
+        for _ in range(2):
+            balance = self.manager.get_gold(target_id)
+            take = min(max_amount, balance)
+            if take <= 0:
+                return 0
+            if self.manager.try_withdraw_gold(target_id, take):
+                return take
+        return 0
 
     # background loops (simplified)
     async def _extra_income_loop(self):
@@ -433,15 +521,16 @@ class EconomyCog(commands.Cog):
         lines = ["🛒 Current Store Stock:"]
         for name, data in self.manager.shop_items.items():
             extra = " ⛏️ miner pays hourly" if name == "crypto_miner" else ""
-            lines.append(f"- {config.EXTRACONOMY['extrastore_item_names'][name]} ({data['price']} gold) — {data['stock']} in stock{extra}")
-        lines.append("\nBuy items with .extrastore buy <item>")
+            stock = f"{data['stock']} in stock" if data['stock'] > 0 else "OUT OF STOCK"
+            lines.append(f"- `{name}` {config.EXTRACONOMY['extrastore_item_names'][name]} ({data['price']:,} gold) — {stock}{extra}")
+        lines.append("\nBuy with `.extrastore buy <item>` (e.g. `.extrastore buy ak`). Stock is limited and restocks on bot restart.")
         return "\n".join(lines)
 
     def build_darkweb_display(self) -> str:
         lines = ["🌑 Dark Web Market (50% scam risk):"]
         for item, price in config.EXTRACONOMY["darkweb_items"].items():
-            lines.append(f"- {item} ({price} gold)")
-        lines.append("\nUse .darkweb <item> to attempt a purchase.")
+            lines.append(f"- `{item}` ({price:,} gold)")
+        lines.append("\nBuy with `.darkweb <item>` (e.g. `.darkweb silencer`). 50% chance you get scammed and lose the gold.")
         return "\n".join(lines)
 
     # ---------------- Commands ----------------
@@ -452,7 +541,15 @@ class EconomyCog(commands.Cog):
             if not await self.require_civ(ctx):
                 return
             inv = self.manager.get_inventory(uid)
-            await ctx.send(f"🎒 Inventory: {', '.join(inv) if inv else 'Empty'}")
+            if inv:
+                grouped = ", ".join(
+                    f"{item} ×{count}" if count > 1 else item
+                    for item, count in Counter(inv).most_common())
+                text = f"🎒 Inventory: {grouped}"
+            else:
+                text = ("🎒 Inventory: empty. Buy gear with "
+                        "`.extrastore buy <item>` or risk `.darkweb <item>`.")
+            await ctx.send(f"{text}\n{self._bal(uid)}")
         except Exception:
             logger.exception("extrainventory command failed")
             await ctx.send("❌ Failed to fetch inventory. No cooldown applied.")
@@ -468,6 +565,7 @@ class EconomyCog(commands.Cog):
             app_commands.Choice(name="crypto_miner", value="crypto_miner"),
         ]
     )
+    @_locked
     async def extrastore(self, ctx, action: Optional[str] = None, item: Optional[str] = None):
         cmd = "extrastore"
         uid = str(ctx.author.id)
@@ -477,31 +575,41 @@ class EconomyCog(commands.Cog):
                 return
             action = action.lower()
             if action != "buy":
-                await ctx.send("Unknown action. Use `/extrastore` to view or `/extrastore buy <item>` to purchase. No cooldown applied.")
+                await ctx.send(f"❌ Unknown action `{action}`. Use `.extrastore` to view stock or `.extrastore buy <item>` (e.g. `.extrastore buy ak`). Nothing was charged.")
                 return
             if item is None:
-                await ctx.send("Usage: /extrastore buy <item>. No cooldown applied.")
+                await ctx.send("🛒 Usage: `.extrastore buy <item>` (e.g. `.extrastore buy ak`). Items: " + ", ".join(self.manager.shop_items) + ".")
                 return
             if not await self.require_civ(ctx):
                 return
             rem = self._is_on_cooldown(cmd, uid)
             if rem:
-                await ctx.send(f"⏳ You are on cooldown for {rem}s.")
+                await ctx.send(f"⏳ `.{cmd}` is on cooldown — try again in {rem // 60}m {rem % 60}s. (Nothing was charged.)")
                 return
             key = item.lower()
             prices = {k: v["price"] for k, v in self.manager.shop_items.items()}
             if key not in prices:
-                await ctx.send("Item not found. No cooldown applied.")
+                await ctx.send(f"❌ Item `{item}` not found.{self._closest(item, prices)} Valid: " + ", ".join(prices) + ". Nothing was charged.")
+                return
+            # Stock was displayed but never enforced/decremented, so
+            # e.g. crypto miners (200 gold/hr each) were unlimited.
+            if self.manager.shop_items[key]["stock"] <= 0:
+                await ctx.send(f"❌ {config.EXTRACONOMY['extrastore_item_names'][key]} is out of stock. Nothing was charged.")
                 return
             price = prices[key]
+            before = self.manager.get_gold(uid)
             if not self.manager.try_withdraw_gold(uid, price):
-                await ctx.send("Not enough gold. No cooldown applied.")
+                await ctx.send(f"❌ Not enough gold: {config.EXTRACONOMY['extrastore_item_names'][key]} costs {price:,} gold, you have {before:,}. Nothing was charged.")
                 return
             inv = self.manager.get_inventory(uid) or []
             inv.append(key)
-            self.manager.update_inventory(uid, inv)
+            if self.manager.update_inventory(uid, inv) is False:
+                self.manager.add_gold(uid, price)
+                await ctx.send("❌ Purchase failed and your gold was refunded. Try again.")
+                return
+            self.manager.shop_items[key]["stock"] -= 1
             self._set_last(cmd, uid)
-            await ctx.send(f"✅ Purchased {config.EXTRACONOMY['extrastore_item_names'][key]} for {price} gold.")
+            await ctx.send(f"✅ Purchased {config.EXTRACONOMY['extrastore_item_names'][key]} for {price:,} gold ({self.manager.shop_items[key]['stock']} left in stock).\n{self._bal(uid, before)}")
         except Exception:
             logger.exception("extrastore command failed")
             await ctx.send("❌ Purchase failed. No cooldown applied.")
@@ -515,6 +623,7 @@ class EconomyCog(commands.Cog):
         app_commands.Choice(name="explosives", value="explosives"),
         app_commands.Choice(name="crypto_miner", value="crypto_miner"),
     ])
+    @_locked
     async def darkweb(self, ctx, item: Optional[str] = None):
         cmd = "darkweb"
         uid = str(ctx.author.id)
@@ -527,30 +636,35 @@ class EconomyCog(commands.Cog):
             item = item.lower()
             prices = config.EXTRACONOMY["darkweb_items"]
             if item not in prices:
-                await ctx.send("Item not available. No cooldown applied.")
+                await ctx.send(f"❌ Item `{item}` not available.{self._closest(item, prices)} Valid: " + ", ".join(prices) + ". Nothing was charged.")
                 return
             rem = self._is_on_cooldown(cmd, uid)
             if rem:
-                await ctx.send(f"⏳ You are on cooldown for {rem}s.")
+                await ctx.send(f"⏳ `.{cmd}` is on cooldown — try again in {rem // 60}m {rem % 60}s. (Nothing was charged.)")
                 return
             price = prices[item]
+            before = self.manager.get_gold(uid)
             if not self.manager.try_withdraw_gold(uid, price):
-                await ctx.send("You don't have enough gold. No cooldown applied.")
+                await ctx.send(f"❌ Not enough gold: `{item}` costs {price:,} gold, you have {before:,}. Nothing was charged.")
                 return
             if random.random() < config.EXTRACONOMY["darkweb_scam_chance"]:
                 inv = self.manager.get_inventory(uid) or []
                 inv.append(item)
-                self.manager.update_inventory(uid, inv)
+                if self.manager.update_inventory(uid, inv) is False:
+                    self.manager.add_gold(uid, price)
+                    await ctx.send("❌ Purchase failed and your gold was refunded. Try again.")
+                    return
                 self._set_last(cmd, uid)
-                await ctx.send(f"✅ Dark web purchase succeeded: acquired {item}.")
+                await ctx.send(f"✅ Dark web purchase succeeded: acquired {item} for {price:,} gold.\n{self._bal(uid, before)}")
             else:
                 self._set_last(cmd, uid)
-                await ctx.send(f"💀 Scammed. Lost {price} gold.")
+                await ctx.send(f"💀 Scammed! Lost {price:,} gold and got nothing.\n{self._bal(uid, before)}")
         except Exception:
             logger.exception("darkweb command error")
             await ctx.send("❌ Darkweb purchase failed. No cooldown applied.")
 
     @commands.command()
+    @_locked
     async def slots(self, ctx, amount: Optional[int] = None):
         cmd = "slots"
         uid = str(ctx.author.id)
@@ -558,17 +672,18 @@ class EconomyCog(commands.Cog):
             if not await self.require_civ(ctx):
                 return
             if amount is None:
-                await ctx.send("Usage: .slots <amount>. No cooldown applied.")
+                await ctx.send("🎰 **Slots** — triple 7s pay 10x, any other triple pays 2x (profit; stake is only taken on a loss).\nUsage: `.slots <amount>` (e.g. `.slots 100`) · Max bet: your gold balance.")
                 return
             if amount <= 0:
-                await ctx.send("Bet must be positive. No cooldown applied.")
+                await ctx.send(f"❌ Bet must be positive (you tried {amount:,}). Nothing was charged.")
                 return
             rem = self._is_on_cooldown(cmd, uid)
             if rem:
-                await ctx.send(f"⏳ You are on cooldown for {rem}s.")
+                await ctx.send(f"⏳ `.{cmd}` is on cooldown — try again in {rem // 60}m {rem % 60}s. (Nothing was charged.)")
                 return
-            if amount > self.manager.get_gold(uid):
-                await ctx.send("You don't have enough gold. No cooldown applied.")
+            before = self.manager.get_gold(uid)
+            if amount > before:
+                await ctx.send(f"❌ Bet exceeds your balance: you have {before:,} gold, max bet is {before:,}. Nothing was charged.")
                 return
             symbols = ["🍒", "🍋", "🔔", "💎", "7️⃣"]
             result = [random.choice(symbols) for _ in range(3)]
@@ -576,21 +691,24 @@ class EconomyCog(commands.Cog):
                 win = amount * config.EXTRACONOMY["slots_jackpot_multiplier"]
                 self.manager.add_gold(uid, win)
                 self._set_last(cmd, uid)
-                await ctx.send(f"{' '.join(result)}\n🎉 JACKPOT! You won {win} gold!")
+                await ctx.send(f"{' '.join(result)}\n🎉 JACKPOT! You won {win:,} gold!\n{self._bal(uid, before)}")
             elif result.count(result[0]) == 3:
                 win = amount * config.EXTRACONOMY["slots_triple_multiplier"]
                 self.manager.add_gold(uid, win)
                 self._set_last(cmd, uid)
-                await ctx.send(f"{' '.join(result)}\nNice triple! You won {win} gold!")
+                await ctx.send(f"{' '.join(result)}\nNice triple! You won {win:,} gold!\n{self._bal(uid, before)}")
             else:
-                self.manager.try_withdraw_gold(uid, amount)
+                if not self.manager.try_withdraw_gold(uid, amount):
+                    await ctx.send(f"{' '.join(result)}\nNo win — but the {amount:,} gold stake could not be taken (balance changed), so nothing was charged.")
+                    return
                 self._set_last(cmd, uid)
-                await ctx.send(f"{' '.join(result)}\nNo win. You lost {amount} gold.")
+                await ctx.send(f"{' '.join(result)}\nNo win. You lost {amount:,} gold.\n{self._bal(uid, before)}")
         except Exception:
             logger.exception("slots command error")
             await ctx.send("❌ Slots failed. No cooldown applied.")
 
     @commands.command()
+    @_locked
     async def blackjack(self, ctx, amount: Optional[int] = None):
         cmd = "blackjack"
         uid = str(ctx.author.id)
@@ -598,17 +716,18 @@ class EconomyCog(commands.Cog):
             if not await self.require_civ(ctx):
                 return
             if amount is None:
-                await ctx.send("Usage: .blackjack <amount>. No cooldown applied.")
+                await ctx.send("🃏 **Blackjack** — single draw vs the dealer (no hit/stand); win pays 1x profit, stake only taken on a loss.\nUsage: `.blackjack <amount>` (e.g. `.blackjack 100`) · Max bet: your gold balance.")
                 return
             if amount <= 0:
-                await ctx.send("Bet must be positive. No cooldown applied.")
+                await ctx.send(f"❌ Bet must be positive (you tried {amount:,}). Nothing was charged.")
                 return
             rem = self._is_on_cooldown(cmd, uid)
             if rem:
-                await ctx.send(f"⏳ You are on cooldown for {rem}s.")
+                await ctx.send(f"⏳ `.{cmd}` is on cooldown — try again in {rem // 60}m {rem % 60}s. (Nothing was charged.)")
                 return
-            if amount > self.manager.get_gold(uid):
-                await ctx.send("Not enough gold. No cooldown applied.")
+            before = self.manager.get_gold(uid)
+            if amount > before:
+                await ctx.send(f"❌ Bet exceeds your balance: you have {before:,} gold, max bet is {before:,}. Nothing was charged.")
                 return
             player = [random.randint(2, 11), random.randint(2, 11)]
             dealer = [random.randint(2, 11), random.randint(2, 11)]
@@ -616,18 +735,23 @@ class EconomyCog(commands.Cog):
             if p > d:
                 self.manager.add_gold(uid, amount)
                 self._set_last(cmd, uid)
-                await ctx.send(f"🃏 You win! {player} ({p}) vs {dealer} ({d}) — +{amount} gold.")
+                await ctx.send(f"🃏 You win! {player} ({p}) vs {dealer} ({d}) — +{amount:,} gold.\n{self._bal(uid, before)}")
             elif p < d:
-                self.manager.try_withdraw_gold(uid, amount)
+                if not self.manager.try_withdraw_gold(uid, amount):
+                    await ctx.send(f"🃏 Dealer wins {player} ({p}) vs {dealer} ({d}) — but the stake could not be taken (balance changed), so nothing was charged.")
+                    return
                 self._set_last(cmd, uid)
-                await ctx.send(f"🃏 Dealer wins. {player} ({p}) vs {dealer} ({d}) — you lost {amount} gold.")
+                await ctx.send(f"🃏 Dealer wins. {player} ({p}) vs {dealer} ({d}) — you lost {amount:,} gold.\n{self._bal(uid, before)}")
             else:
-                await ctx.send(f"🃏 Tie! {player} ({p}) vs {dealer} ({d}) — no change. No cooldown applied.")
+                # Resolved hand: cooldown applies, else ties are free re-rolls.
+                self._set_last(cmd, uid)
+                await ctx.send(f"🃏 Tie! {player} ({p}) vs {dealer} ({d}) — no gold changed.\n{self._bal(uid, before)}")
         except Exception:
             logger.exception("blackjack command failed")
             await ctx.send("❌ Blackjack failed. No cooldown applied.")
 
     @commands.command()
+    @_locked
     async def extracards(self, ctx, amount: Optional[int] = None):
         cmd = "extracards"
         uid = str(ctx.author.id)
@@ -635,17 +759,18 @@ class EconomyCog(commands.Cog):
             if not await self.require_civ(ctx):
                 return
             if amount is None:
-                await ctx.send("Usage: .extracards <amount>. No cooldown applied.")
+                await ctx.send("🂡 **Extra Cards** — higher card wins 1x profit, stake only taken on a loss.\nUsage: `.extracards <amount>` (e.g. `.extracards 100`) · Max bet: your gold balance.")
                 return
             if amount <= 0:
-                await ctx.send("Bet must be positive. No cooldown applied.")
+                await ctx.send(f"❌ Bet must be positive (you tried {amount:,}). Nothing was charged.")
                 return
             rem = self._is_on_cooldown(cmd, uid)
             if rem:
-                await ctx.send(f"⏳ You are on cooldown for {rem}s.")
+                await ctx.send(f"⏳ `.{cmd}` is on cooldown — try again in {rem // 60}m {rem % 60}s. (Nothing was charged.)")
                 return
-            if amount > self.manager.get_gold(uid):
-                await ctx.send("Not enough gold. No cooldown applied.")
+            before = self.manager.get_gold(uid)
+            if amount > before:
+                await ctx.send(f"❌ Bet exceeds your balance: you have {before:,} gold, max bet is {before:,}. Nothing was charged.")
                 return
             you = random.randint(2, 14)
             botc = random.randint(2, 14)
@@ -655,18 +780,22 @@ class EconomyCog(commands.Cog):
             if you > botc:
                 self.manager.add_gold(uid, amount)
                 self._set_last(cmd, uid)
-                await ctx.send(f"🂡 You drew {y_label}, bot drew {b_label}. You win +{amount} gold!")
+                await ctx.send(f"🂡 You drew {y_label}, bot drew {b_label}. You win +{amount:,} gold!\n{self._bal(uid, before)}")
             elif you < botc:
-                self.manager.try_withdraw_gold(uid, amount)
+                if not self.manager.try_withdraw_gold(uid, amount):
+                    await ctx.send(f"🂱 You drew {y_label}, bot drew {b_label} — but the stake could not be taken (balance changed), so nothing was charged.")
+                    return
                 self._set_last(cmd, uid)
-                await ctx.send(f"🂱 You drew {y_label}, bot drew {b_label}. You lost {amount} gold.")
+                await ctx.send(f"🂱 You drew {y_label}, bot drew {b_label}. You lost {amount:,} gold.\n{self._bal(uid, before)}")
             else:
-                await ctx.send(f"🂠 Both drew {y_label}. Tie — no change. No cooldown applied.")
+                self._set_last(cmd, uid)
+                await ctx.send(f"🂠 Both drew {y_label}. Tie — no gold changed.\n{self._bal(uid, before)}")
         except Exception:
             logger.exception("extracards command failed")
             await ctx.send("❌ Cards failed. No cooldown applied.")
 
     @commands.command()
+    @_locked
     async def extragamble(self, ctx, amount: Optional[int] = None):
         cmd = "extragamble"
         uid = str(ctx.author.id)
@@ -674,34 +803,37 @@ class EconomyCog(commands.Cog):
             if not await self.require_civ(ctx):
                 return
             if amount is None:
-                await ctx.send("Usage: .extragamble <amount>. No cooldown applied.")
+                await ctx.send("🎲 **Extra Gamble** — 45% lose stake, 10% jackpot (2x profit), 45% win (1x profit).\nUsage: `.extragamble <amount>` (e.g. `.extragamble 100`) · Max bet: your gold balance.")
                 return
             if amount <= 0:
-                await ctx.send("Bet must be positive. No cooldown applied.")
+                await ctx.send(f"❌ Bet must be positive (you tried {amount:,}). Nothing was charged.")
                 return
             rem = self._is_on_cooldown(cmd, uid)
             if rem:
-                await ctx.send(f"⏳ You are on cooldown for {rem}s.")
+                await ctx.send(f"⏳ `.{cmd}` is on cooldown — try again in {rem // 60}m {rem % 60}s. (Nothing was charged.)")
                 return
-            if amount > self.manager.get_gold(uid):
-                await ctx.send("Not enough gold. No cooldown applied.")
+            before = self.manager.get_gold(uid)
+            if amount > before:
+                await ctx.send(f"❌ Bet exceeds your balance: you have {before:,} gold, max bet is {before:,}. Nothing was charged.")
                 return
             r = random.random()
             if r < config.EXTRACONOMY["extragamble_win_chance"]:
                 # loss
-                self.manager.try_withdraw_gold(uid, amount)
+                if not self.manager.try_withdraw_gold(uid, amount):
+                    await ctx.send("💸 You lost — but the stake could not be taken (balance changed), so nothing was charged.")
+                    return
                 self._set_last(cmd, uid)
-                await ctx.send(f"💸 You lost {amount} gold.")
+                await ctx.send(f"💸 You lost {amount:,} gold.\n{self._bal(uid, before)}")
             elif r < config.EXTRACONOMY["extragamble_win_chance"] + config.EXTRACONOMY["extragamble_jackpot_chance"]:
                 # jackpot (2x)
                 self.manager.add_gold(uid, amount * 2)
                 self._set_last(cmd, uid)
-                await ctx.send(f"🎊 JACKPOT! You won {amount * 2} gold (2x profit).")
+                await ctx.send(f"🎊 JACKPOT! You won {amount * 2:,} gold (2x profit).\n{self._bal(uid, before)}")
             else:
                 # win (1x)
                 self.manager.add_gold(uid, amount)
                 self._set_last(cmd, uid)
-                await ctx.send(f"🎉 You won {amount} gold (1x profit).")
+                await ctx.send(f"🎉 You won {amount:,} gold (1x profit).\n{self._bal(uid, before)}")
         except Exception:
             logger.exception("extragamble failed")
             await ctx.send("❌ Gambling failed. No cooldown applied.")
@@ -710,9 +842,21 @@ class EconomyCog(commands.Cog):
     async def jobs(self, ctx):
         try:
             roles = config.EXTRACONOMY["job_application_roles"]
-            text = ["📋 Available Jobs:"]
+            salary_map = config.EXTRACONOMY["extrawork_salary_multipliers"]
+            text = ["📋 **Jobs** — apply with `.job <category>` (random role, may be rejected), earn with `.extrawork`:"]
             for cat, rs in roles.items():
-                text.append(f"- {cat.title()}: {', '.join(rs)}")
+                paid = ", ".join(
+                    f"{r} ({salary_map[r]:,} gold)" if r in salary_map else r
+                    for r in rs if r != "Rejected")
+                text.append(f"- **{cat}**: {paid}")
+            uid = str(ctx.author.id)
+            if self.user_has_civ(uid):
+                civ = self.manager._get_civ(uid) or {}
+                current = civ.get("job", "Unemployed")
+                text.append(f"\nYour job: **{current}**" + (
+                    f" ({salary_map[current]:,} gold per `.extrawork`)"
+                    if current in salary_map else
+                    " — apply with `.job <category>`"))
             await ctx.send("\n".join(text))
         except Exception:
             logger.exception("jobs failed")
@@ -727,6 +871,7 @@ class EconomyCog(commands.Cog):
         app_commands.Choice(name="government", value="government"),
         app_commands.Choice(name="military", value="military"),
     ])
+    @_locked
     async def job(self, ctx, job_type: Optional[str] = None):
         cmd = "job"
         uid = str(ctx.author.id)
@@ -734,35 +879,35 @@ class EconomyCog(commands.Cog):
             if not await self.require_civ(ctx):
                 return
             if job_type is None:
-                await ctx.send("Usage: /job <job_type>. No cooldown applied.")
+                await ctx.send("📋 Usage: `.job <category>` (e.g. `.job police`). Categories: " + ", ".join(config.EXTRACONOMY["job_application_roles"]) + ". Outcome is random — you may be rejected. See `.jobs`.")
                 return
             rem = self._is_on_cooldown(cmd, uid)
             if rem:
-                await ctx.send(f"⏳ You are on cooldown for {rem}s.")
+                await ctx.send(f"⏳ `.{cmd}` is on cooldown — try again in {rem // 60}m {rem % 60}s. (Nothing was charged.)")
                 return
             jt = job_type.lower()
             mapping = config.EXTRACONOMY["job_application_roles"]
             if jt not in mapping:
-                await ctx.send("Invalid job type. No cooldown applied.")
+                await ctx.send(f"❌ Invalid job category `{job_type}`.{self._closest(job_type, mapping)} Valid: " + ", ".join(mapping) + ". Nothing changed.")
                 return
+            civ = self.manager._get_civ(uid) or {}
+            old_job = civ.get("job", "Unemployed")
             outcome = random.choice(mapping[jt])
-            civ = self.manager._get_civ(uid)
-            if civ is not None:
-                try:
-                    civ['job'] = outcome
-                    self.manager._persist_fields(uid, {"job": outcome})
-                except Exception:
-                    logger.debug("Could not persist job on civ")
+            if not self.manager._persist_fields(uid, {"job": outcome}):
+                await ctx.send("❌ Application failed to save — your job is unchanged. Try again.")
+                return
             self._set_last(cmd, uid)
+            salary_map = config.EXTRACONOMY["extrawork_salary_multipliers"]
             if outcome == "Rejected":
-                await ctx.send(f"😢 Application for {jt.title()} was rejected.")
+                await ctx.send(f"😢 Application for {jt.title()} was rejected.\n💼 Job: {old_job} → Rejected (apply again with `.job <category>`; `.extrawork` needs an accepted job)")
             else:
-                await ctx.send(f"🎉 You are now a {outcome} in {jt.title()}.")
+                await ctx.send(f"🎉 You are now a {outcome} in {jt.title()}!\n💼 Job: {old_job} → {outcome} ({salary_map.get(outcome, config.EXTRACONOMY['extrawork_base_salary']):,} gold per `.extrawork`)")
         except Exception:
             logger.exception("job failed")
             await ctx.send("❌ Job application failed. No cooldown applied.")
 
     @commands.command()
+    @_locked
     async def extrawork(self, ctx):
         cmd = "extrawork"
         uid = str(ctx.author.id)
@@ -771,27 +916,30 @@ class EconomyCog(commands.Cog):
                 return
             rem = self._is_on_cooldown(cmd, uid)
             if rem:
-                await ctx.send(f"⏳ You are on cooldown for {rem}s.")
+                await ctx.send(f"⏳ `.{cmd}` is on cooldown — try again in {rem // 60}m {rem % 60}s. (Nothing was charged.)")
                 return
             civ = self.manager._get_civ(uid)
             job_name = "Unemployed"
             if civ is not None:
                 job_name = civ.get("job", job_name)
-            if job_name == "Unemployed":
-                await ctx.send("You need a job to work. Use /job to get one. No cooldown applied.")
-                return
             salary_map = config.EXTRACONOMY["extrawork_salary_multipliers"]
-            salary = salary_map.get(job_name, config.EXTRACONOMY["extrawork_base_salary"])
-            self.manager.add_gold(uid, salary)
+            if job_name not in salary_map:
+                await ctx.send(f"❌ You need an accepted job to work (current: {job_name}). Apply with `.job <category>` — see `.jobs`. Nothing changed.")
+                return
+            salary = salary_map[job_name]
+            before = self.manager.get_gold(uid)
+            if not self.manager.add_gold(uid, salary):
+                await ctx.send("❌ Work failed to pay out. Try again — no cooldown applied.")
+                return
             self._set_last(cmd, uid)
-            bal = self.manager.get_gold(uid)
-            await ctx.send(f"💼 You earned {salary} gold as a {job_name}. Civ gold: {bal}.")
+            await ctx.send(f"💼 You earned {salary:,} gold as a {job_name}.\n{self._bal(uid, before)}")
         except Exception:
             logger.exception("extrawork failed")
             await ctx.send("❌ Work failed. No cooldown applied.")
 
     @commands.command()
     @app_commands.describe(target="Target user")
+    @_locked
     async def arrest(self, ctx, target: Optional[discord.Member] = None):
         cmd = "arrest"
         uid = str(ctx.author.id)
@@ -799,35 +947,45 @@ class EconomyCog(commands.Cog):
             if not await self.require_civ(ctx):
                 return
             if target is None:
-                await ctx.send("Usage: /arrest <user>. No cooldown applied.")
+                await ctx.send("🚓 **Arrest** — police only; seize up to 200 gold from a player.\nUsage: `.arrest @user` (e.g. `.arrest @rival`)")
+                return
+            if not await self._guard_target(ctx, target, "arrest"):
                 return
             target_id = str(target.id)
             civ = self.manager._get_civ(uid)
             job = civ.get("job", "") if civ else ""
             if job.lower() not in ["recruit", "officer", "captain", "police"]:
-                await ctx.send("🚫 Only police can arrest criminals. No cooldown applied.")
+                await ctx.send(f"🚫 Only police (Recruit/Officer/Captain) can arrest — your job is {job or 'Unemployed'}. Apply with `.job police`. Nothing changed.")
                 return
             rem = self._is_on_cooldown(cmd, uid)
             if rem:
-                await ctx.send(f"⏳ You are on cooldown for {rem}s.")
+                await ctx.send(f"⏳ `.{cmd}` is on cooldown — try again in {rem // 60}m {rem % 60}s. (Nothing was charged.)")
                 return
+            before = self.manager.get_gold(uid)
+            target_before = self.manager.get_gold(target_id)
             if random.random() < config.EXTRACONOMY["arrest_success_chance"]:
-                seize = config.EXTRACONOMY["arrest_seize_amount"]
-                if self.manager.try_withdraw_gold(target_id, seize):
-                    self.manager.add_gold(uid, seize)
-                    self._set_last(cmd, uid)
-                    await ctx.send(f"🚓 Arrested {target.mention} and seized {seize} gold!")
+                seized = self._seize(
+                    target_id, config.EXTRACONOMY["arrest_seize_amount"])
+                self._set_last(cmd, uid)
+                if seized > 0:
+                    if not self.manager.add_gold(uid, seized):
+                        self.manager.add_gold(target_id, seized)
+                        await ctx.send("❌ Arrest payout failed and the seized gold was returned. Try again.")
+                        return
+                    await ctx.send(f"🚓 Arrested {target.mention} and seized {seized:,} gold!\n{self._bal(uid, before)}\n{target.mention} 🪙 Gold: {target_before:,} → {self.manager.get_gold(target_id):,}")
                 else:
-                    self._set_last(cmd, uid)
-                    await ctx.send(f"🚓 Arrested {target.mention} but they had no funds.")
+                    await ctx.send(f"🚓 Arrested {target.mention} but they had no gold to seize.\n{self._bal(uid, before)}")
             else:
-                await ctx.send("❌ Arrest failed. No cooldown applied.")
+                # Resolved attempt: cooldown applies (no free re-rolls).
+                self._set_last(cmd, uid)
+                await ctx.send(f"❌ Arrest failed — {target.mention} got away. No gold changed.")
         except Exception:
             logger.exception("arrest failed")
             await ctx.send("❌ Arrest failed due to an error. No cooldown applied.")
 
     @commands.command()
     @app_commands.describe(target="Target user")
+    @_locked
     async def rob(self, ctx, target: Optional[discord.Member] = None):
         cmd = "rob"
         uid = str(ctx.author.id)
@@ -835,7 +993,9 @@ class EconomyCog(commands.Cog):
             if not await self.require_civ(ctx):
                 return
             if target is None:
-                await ctx.send("Usage: /rob <user>. No cooldown applied.")
+                await ctx.send("💸 **Rob** — steal 100-300 gold from a player (50% success; legit job holders can't rob).\nUsage: `.rob @user` (e.g. `.rob @rival`)")
+                return
+            if not await self._guard_target(ctx, target, "rob"):
                 return
             target_id = str(target.id)
             civ = self.manager._get_civ(uid)
@@ -843,22 +1003,31 @@ class EconomyCog(commands.Cog):
             if job.lower() in ["teller", "manager", "executive", "recruit", "officer", "captain",
                                "guard", "supervisor", "chief", "clerk", "minister", "president",
                                "prime minister", "private", "sergeant", "commander"]:
-                await ctx.send("🚫 Only criminals can rob others. No cooldown applied.")
+                await ctx.send(f"🚫 Only criminals can rob others — you hold a legit job ({job}). Nothing changed.")
                 return
             rem = self._is_on_cooldown(cmd, uid)
             if rem:
-                await ctx.send(f"⏳ You are on cooldown for {rem}s.")
+                await ctx.send(f"⏳ `.{cmd}` is on cooldown — try again in {rem // 60}m {rem % 60}s. (Nothing was charged.)")
                 return
+            before = self.manager.get_gold(uid)
+            target_before = self.manager.get_gold(target_id)
             if random.random() < config.EXTRACONOMY["rob_success_chance"]:
-                stolen = random.randint(config.EXTRACONOMY["rob_stolen_min"], config.EXTRACONOMY["rob_stolen_max"])
-                if self.manager.try_withdraw_gold(target_id, stolen):
-                    self.manager.add_gold(uid, stolen)
-                    self._set_last(cmd, uid)
-                    await ctx.send(f"💸 Robbed {target.mention} for {stolen} gold!")
+                wanted = random.randint(config.EXTRACONOMY["rob_stolen_min"], config.EXTRACONOMY["rob_stolen_max"])
+                stolen = self._seize(target_id, wanted)
+                self._set_last(cmd, uid)
+                if stolen > 0:
+                    if not self.manager.add_gold(uid, stolen):
+                        self.manager.add_gold(target_id, stolen)
+                        await ctx.send("❌ Robbery payout failed and the gold was returned. Try again.")
+                        return
+                    await ctx.send(f"💸 Robbed {target.mention} for {stolen:,} gold!\n{self._bal(uid, before)}\n{target.mention} 🪙 Gold: {target_before:,} → {self.manager.get_gold(target_id):,}")
                 else:
-                    await ctx.send("Target has insufficient funds. No cooldown applied.")
+                    await ctx.send(f"💸 {target.mention} has no gold to steal.\n{self._bal(uid, before)}")
             else:
-                await ctx.send("❌ Robbery failed. No cooldown applied.")
+                # Resolved attempt: cooldown applies (no free re-rolls
+                # until the 50% roll succeeds).
+                self._set_last(cmd, uid)
+                await ctx.send(f"❌ Robbery failed — {target.mention} fought you off. No gold changed.")
         except Exception:
             logger.exception("rob failed")
             await ctx.send("❌ Rob failed due to an error. No cooldown applied.")
@@ -870,6 +1039,7 @@ class EconomyCog(commands.Cog):
         app_commands.Choice(name="website", value="website"),
         app_commands.Choice(name="messenger", value="messenger"),
     ])
+    @_locked
     async def code(self, ctx, project: Optional[str] = None):
         cmd = "code"
         uid = str(ctx.author.id)
@@ -881,51 +1051,69 @@ class EconomyCog(commands.Cog):
                 lines = ["💻 Coding Projects:"]
                 for name, data in projects.items():
                     if name == "messenger":
-                        lines.append(f"/code {name} — {data['cost']} gold, finishes in ~{data['duration_seconds']//60} min, creates a product")
+                        lines.append(f"`.code {name}` — {data['cost']:,} gold, finishes in ~{data['duration_seconds']//60} min, creates a product")
                     else:
-                        lines.append(f"/code {name} — {data['cost']} gold, finishes in ~{data['duration_seconds']//60} min, rewards gold")
+                        lines.append(f"`.code {name}` — {data['cost']:,} gold, finishes in ~{data['duration_seconds']//60} min, rewards gold")
                 await ctx.send("\n".join(lines))
                 return
             rem = self._is_on_cooldown(cmd, uid)
             if rem:
-                await ctx.send(f"⏳ You are on cooldown for {rem}s.")
+                await ctx.send(f"⏳ `.{cmd}` is on cooldown — try again in {rem // 60}m {rem % 60}s. (Nothing was charged.)")
                 return
             p = project.lower()
             projects = config.EXTRACONOMY["coding_projects"]
             if p not in projects:
-                await ctx.send("Unknown project. No cooldown applied.")
+                await ctx.send(f"❌ Unknown project `{project}`.{self._closest(project, projects)} Valid: " + ", ".join(projects) + " (details: `.code`). Nothing was charged.")
+                return
+            # One project at a time: starting another used to charge
+            # again and silently overwrite (lose) the first project.
+            existing = self.coding_tasks.get(str(uid))
+            if existing and existing[1] > time.time():
+                remaining = int(existing[1] - time.time())
+                await ctx.send(f"❌ You're already coding **{existing[0]}** (~{remaining // 60}m {remaining % 60}s left). Wait for it to finish — nothing was charged.")
                 return
             data = projects[p]
             cost = data["cost"]
             duration = data["duration_seconds"]
+            before = self.manager.get_gold(uid)
             if not self.manager.try_withdraw_gold(uid, cost):
-                await ctx.send("Not enough gold. No cooldown applied.")
+                await ctx.send(f"❌ Not enough gold: `{p}` costs {cost:,} gold, you have {before:,}. Nothing was charged.")
                 return
             self.coding_tasks[str(uid)] = (p, time.time() + duration)
             self._set_last(cmd, uid)
-            await ctx.send(f"🛠️ Started coding {p}. It will finish in approx {duration//60} minutes.")
+            await ctx.send(f"🛠️ Started coding {p} for {cost:,} gold. It will finish in approx {duration//60} minutes.\n{self._bal(uid, before)}")
         except Exception:
             logger.exception("code failed")
             await ctx.send("❌ Code command failed. No cooldown applied.")
 
     @commands.command()
+    @_locked
     async def setbalance(self, ctx, amount: Optional[int] = None):
         uid = str(ctx.author.id)
         try:
-            allowed_ids = os.getenv("ADMIN_ALLOWED_IDS", "mpGYeq9d,mL2MM1N4").split(",")
+            # Admin-only. Fallback IDs kept as-is (parent/Aahil owns
+            # the ADMIN_ALLOWED_IDS env); entries are stripped so
+            # "id1, id2" in the env parses as intended.
+            allowed_ids = [x.strip() for x in os.getenv(
+                "ADMIN_ALLOWED_IDS", "mpGYeq9d,mL2MM1N4").split(",")
+                if x.strip()]
             if str(ctx.author.id) not in allowed_ids:
-                await ctx.send("❌ You don't have permission to use this command.")
+                await ctx.send("❌ `.setbalance` is admin-only (ADMIN_ALLOWED_IDS).")
                 return
             if amount is None:
-                await ctx.send("Usage: .setbalance <amount>. No cooldown applied.")
+                await ctx.send("🛡️ Usage: `.setbalance <amount>` (e.g. `.setbalance 10000`) — sets your own civ gold. Admin only.")
                 return
             if amount < 0:
-                await ctx.send("Amount must be non-negative. No cooldown applied.")
+                await ctx.send(f"❌ Amount must be non-negative (you tried {amount:,}). Nothing changed.")
                 return
             if not await self.require_civ(ctx):
                 return
-            self.manager.set_gold(uid, int(amount))
-            await ctx.send(f"✅ Civ gold set to {amount}.")
+            before = self.manager.get_gold(uid)
+            if not self.manager.set_gold(uid, int(amount)):
+                await ctx.send("❌ Failed to set balance. Try again.")
+                return
+            logger.info("setbalance by admin %s: %s -> %s", uid, before, amount)
+            await ctx.send(f"✅ Civ gold set.\n{self._bal(uid, before)}")
         except Exception:
             logger.exception("setbalance failed")
             await ctx.send("❌ Failed to set balance. No cooldown applied.")
