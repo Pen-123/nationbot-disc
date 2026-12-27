@@ -34,7 +34,7 @@ COOLDOWNS = {
     "tax": 5, "lottery": 1, "invest": 5, "raidcaravan": 5, "labor": 5,
     "advertise": 3, "immigration": 5, "sell": 0, "festival": 1, "cheer": 1, "cheerup": 5,
     "buytech": 0, "buysoldiers": 0, "burn": 0, "buycard": 0,
-    "train": 2, "find": 1, "attack": 2, "siege": 5, "stealthbattle": 3, "addborder": 3, "removeborder": 1, "rectract": 1, "retrieve": 1, "borderinfo": 0,
+    "train": 2, "find": 1, "addborder": 3, "removeborder": 1, "rectract": 1, "retrieve": 1, "borderinfo": 0,
     "buildship": 0, "buildplane": 0, "tech": 0, "trainboost": 0,
     "ally": 0, "allies": 0, "acceptally": 0, "rejectally": 0, "break": 0, "leavealliance": 0, "pact": 0, "send": 0, "trade": 0, "accepttrade": 0, "rejecttrade": 0, "mail": 0, "inbox": 0, "coalition": 0,
     "blackmarket": 0, "store": 0, "inventory": 0, "market": 0,
@@ -45,6 +45,26 @@ COOLDOWNS = {
     "laststand": 60, "luckystrike": 60, "propaganda": 3, "hiremercs": 10, "boosttech": 5, "mintgold": 10, "superharvest": 10, "superspy": 10, "megainvent": 5, "backstab": 180, "bomb": 1, "nuke": 5, "obliterate": 13, "sacrifice": 1440,
     "corporation": 0, "megaproject": 0, "policy": 0, "policieshelp": 0, "rename": 10,
 }
+
+# Attack-family cooldowns are SECONDS, not minutes: province-by-province
+# conquest (Soviet Union = 134 provinces, min 4 won battles each) made a
+# 2-minute attack cooldown hours of pure waiting. These are anti-spam
+# only — balance comes from attack fatigue (first 2 attacks/hour free,
+# then -5% each to -25%), morale, casualties, gold/soldier costs and
+# tactic counters, all of which already punish spam.
+COOLDOWNS_SECONDS = {
+    "attack": 5, "navalattack": 5, "airattack": 5,
+    "siege": 10, "stealthbattle": 15,
+}
+
+
+def cooldown_seconds(command, default_minutes=0):
+    """Cooldown for a command in seconds. Seconds-level entries win;
+    everything else keeps the legacy COOLDOWNS minutes table."""
+    if command in COOLDOWNS_SECONDS:
+        return COOLDOWNS_SECONDS[command]
+    return COOLDOWNS.get(command, default_minutes) * 60
+
 
 CAPS = {"gather": 500000, "work": 1500000, "farm": 500000, "mine_stone": 250000, "mine_wood": 250000, "harvest": 1500000, "drill_gold": 2000000, "drill_stone": 1000000, "fish": 250000, "tax": 300000, "raidcaravan": 2000000, "labor": 800000, "advertise": 5000, "immigration": 800, "sell": 10000}
 

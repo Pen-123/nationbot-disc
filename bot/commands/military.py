@@ -12,7 +12,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from bot.utils import format_number, create_embed, utcnow, parse_iso_utc
-from bot.views import ConfirmView, ProposalView
+from bot.views import AuthorOnlyView, ConfirmView, ProposalView
 from bot import config
 
 logger = logging.getLogger(__name__)
@@ -51,6 +51,65 @@ def _user_locked(func):
         async with locks.lock(str(ctx.author.id)):
             return await func(self, ctx, *args, **kwargs)
     return wrapper
+
+
+
+class _AttackAgainCtx:
+    """Minimal ctx shim so the Attack-again button can re-run the real
+    .attack command (all guards/cooldown/costs re-checked there).
+    Sends go to the interaction followup channel."""
+
+    def __init__(self, interaction):
+        self.author = interaction.user
+        self.guild = getattr(interaction, "guild", None)
+        self.channel = getattr(interaction, "channel", None)
+        self._interaction = interaction
+
+    async def send(self, content=None, **kwargs):
+        return await self._interaction.followup.send(
+            content=content, **kwargs)
+
+
+class AttackAgainView(AuthorOnlyView):
+    """⚔️ Attack again — same target, level and tactic as the battle
+    just fought, so province grinding is one click per battle instead
+    of retyping the command. Author-only; one use per button (the new
+    battle result carries a fresh button); the 5s attack cooldown and
+    every guard (war state, union, ceasefire, ally, range, costs) are
+    re-checked by the real attack command, so a war that ended or a
+    target that fell just gets the normal refusal message."""
+
+    def __init__(self, cog, author_id, target_name, level, tactic):
+        super().__init__(author_id, timeout=300,
+                         deny_message="That's not your battle — run "
+                                      "`.attack` yourself.")
+        self.cog = cog
+        self.target_name = target_name
+        self.level = level
+        self.tactic = tactic
+        self.used = False
+        self.attack_button.label = (
+            f"Attack again — {target_name} (level {level}, {tactic})"
+        )[:80]
+
+    @guilded.ui.button(label="Attack again",
+                       style=guilded.ButtonStyle.danger, emoji="⚔️")
+    async def attack_button(self, interaction, button):
+        if self.used:
+            await interaction.response.send_message(
+                "Already used — use the button on the latest battle "
+                "result.", ephemeral=True)
+            return
+        self.used = True
+        self.disable_all()
+        await interaction.response.defer()
+        try:
+            await interaction.edit_original_response(view=self)
+        except Exception:
+            pass
+        await self.cog.attack_civilization.callback(
+            self.cog, _AttackAgainCtx(interaction), self.target_name,
+            self.level, tactic=self.tactic)
 
 
 class MilitaryCommands(commands.Cog):
@@ -365,9 +424,23 @@ class MilitaryCommands(commands.Cog):
         remaining = self._get_cooldown_remaining(user_id, command)
         if remaining <= 0:
             return False
-        await ctx.send(f"⏳ Please wait {remaining // 60}m "
-                       f"{remaining % 60}s before {label} again!")
+        wait = (f"{remaining // 60}m {remaining % 60}s"
+                if remaining >= 60 else f"{remaining}s")
+        await ctx.send(f"⏳ Please wait {wait} before {label} again!")
         return True
+
+    def _attack_again_view(self, ctx, defender_civ, level, tactic_ctx):
+        """Attack-again button for a battle result, or None when the
+        target has fallen (no provinces left) / no tactic context."""
+        if not tactic_ctx:
+            return None
+        captured = tactic_ctx.get("captured") or []
+        def_land = tactic_ctx.get("def_land") or []
+        if def_land and len(def_land) - len(captured) <= 0:
+            return None  # target fallen — nothing to attack again
+        return AttackAgainView(
+            self, ctx.author.id, defender_civ.get("name"),
+            level, tactic_ctx.get("tactic") or "frontal")
 
     @staticmethod
     def _union_members(civ, own_id):
@@ -501,7 +574,15 @@ class MilitaryCommands(commands.Cog):
         key = f"{user_id}_{command}"
         now = utcnow()
         if key in self.cooldowns and now < self.cooldowns[key]:
-            return int((self.cooldowns[key] - now).total_seconds())
+            remaining = int((self.cooldowns[key] - now).total_seconds())
+            # Attack-family cooldowns dropped from minutes to seconds:
+            # a timer started under the old values must never lock a
+            # player out for minutes — cap what's left at the new
+            # duration.
+            cap = config.COOLDOWNS_SECONDS.get(command)
+            if cap is not None:
+                remaining = min(remaining, cap)
+            return remaining
         return 0
 
     # ---- UPDATED: matches new civ.py returns ----
@@ -741,7 +822,7 @@ class MilitaryCommands(commands.Cog):
             rest = ()
         try:
             user_id = str(ctx.author.id)
-            cooldown_seconds = config.COOLDOWNS.get("attack", 3) * 60
+            cooldown_seconds = config.cooldown_seconds("attack")
             if await self._cooldown_blocked(ctx, user_id, 'attack', 'attacking'):
                 return
 
@@ -1295,6 +1376,8 @@ class MilitaryCommands(commands.Cog):
                            + ("\n" + "\n".join(tactic_ctx["lines"])
                               if tactic_ctx["lines"] else "")),
                     inline=False)
+            _again = self._attack_again_view(
+                ctx, defender_civ, level, tactic_ctx)
             try:
                 from bot import war_score as _ws
                 from bot.battle_report import battle_report_file
@@ -1328,10 +1411,15 @@ class MilitaryCommands(commands.Cog):
                     battle_kind="Direct Attack", level=level,
                     tactic=(tactic_ctx or {}).get("tactic"))
                 embed.set_image(url="attachment://battle_report.png")
-                await ctx.send(embed=embed, file=_file)
+                _msg = await ctx.send(embed=embed, file=_file,
+                                      view=_again)
+                if _again is not None:
+                    _again.message = _msg
             except Exception:
                 logger.exception("battle report hook failed")
-                await ctx.send(embed=embed)
+                _msg = await ctx.send(embed=embed, view=_again)
+                if _again is not None:
+                    _again.message = _msg
             (await self.bot.adb.log_event(attacker_id, "victory", "Battle Victory", f"Defeated {defender_civ['name']} (Level {level})!"))
             (await self.bot.adb.log_event(defender_id, "defeat", "Battle Defeat", f"Defeated by {attacker_civ['name']} (Level {level})."))
         except Exception as e:
@@ -1398,6 +1486,8 @@ class MilitaryCommands(commands.Cog):
                            + ("\n" + "\n".join(tactic_ctx["lines"])
                               if tactic_ctx["lines"] else "")),
                     inline=False)
+            _again = self._attack_again_view(
+                ctx, defender_civ, level, tactic_ctx)
             try:
                 from bot import war_score as _ws
                 from bot.battle_report import battle_report_file
@@ -1429,10 +1519,15 @@ class MilitaryCommands(commands.Cog):
                     battle_kind="Direct Attack", level=level,
                     tactic=(tactic_ctx or {}).get("tactic"))
                 embed.set_image(url="attachment://battle_report.png")
-                await ctx.send(embed=embed, file=_file)
+                _msg = await ctx.send(embed=embed, file=_file,
+                                      view=_again)
+                if _again is not None:
+                    _again.message = _msg
             except Exception:
                 logger.exception("battle report hook failed")
-                await ctx.send(embed=embed)
+                _msg = await ctx.send(embed=embed, view=_again)
+                if _again is not None:
+                    _again.message = _msg
             (await self.bot.adb.log_event(attacker_id, "defeat", "Battle Defeat", f"Defeated by {defender_civ['name']} (Level {level})."))
             (await self.bot.adb.log_event(defender_id, "victory", "Battle Victory", f"Defended against {attacker_civ['name']} (Level {level})!"))
         except Exception as e:
@@ -2180,7 +2275,7 @@ class MilitaryCommands(commands.Cog):
             target = _resolved
         try:
             user_id = str(ctx.author.id)
-            cooldown_seconds = config.COOLDOWNS.get("stealthbattle", 4) * 60
+            cooldown_seconds = config.cooldown_seconds("stealthbattle")
             if await self._cooldown_blocked(ctx, user_id, 'stealthbattle', 'using stealth battle'):
                 return
 
@@ -2303,7 +2398,7 @@ class MilitaryCommands(commands.Cog):
             target = _resolved
         try:
             user_id = str(ctx.author.id)
-            cooldown_seconds = config.COOLDOWNS.get("siege", 10) * 60
+            cooldown_seconds = config.cooldown_seconds("siege")
             if await self._cooldown_blocked(ctx, user_id, 'siege', 'sieging'):
                 return
 
@@ -3484,7 +3579,7 @@ class MilitaryCommands(commands.Cog):
             target = _resolved
         try:
             user_id = str(ctx.author.id)
-            cooldown_seconds = config.COOLDOWNS.get("navalattack", 3) * 60
+            cooldown_seconds = config.cooldown_seconds("navalattack")
             if await self._cooldown_blocked(ctx, user_id, 'navalattack', 'launching a naval attack'):
                 return
 
@@ -3610,7 +3705,7 @@ class MilitaryCommands(commands.Cog):
             target = _resolved
         try:
             user_id = str(ctx.author.id)
-            cooldown_seconds = config.COOLDOWNS.get("airattack", 3) * 60
+            cooldown_seconds = config.cooldown_seconds("airattack")
             if await self._cooldown_blocked(ctx, user_id, 'airattack', 'launching an air attack'):
                 return
 
