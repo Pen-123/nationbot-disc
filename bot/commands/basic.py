@@ -18,7 +18,8 @@ from bot import config
 from bot.views import AuthorOnlyView, ConfirmView, PaginatorView
 
 # Import subregion data from territory.py
-from bot.commands.territory import PROVINCES, SUBREGION_TO_CONTINENT, ALL_SUBREGIONS, FORBIDDEN_START_PROVINCES
+from bot.commands.territory import PROVINCES, SUBREGION_TO_CONTINENT, FORBIDDEN_START_PROVINCES
+from bot.regions import ALL_SUBREGIONS
 
 logger = logging.getLogger(__name__)
 
@@ -199,9 +200,10 @@ HELP_CATEGORIES = {
         "train": "Train military units (2min cooldown)",
         "trainboost": "Soldier training level up (max 3)",
         "find": "Search for wandering soldiers (1min cooldown)",
-        "declare": "Declare war on a civilization",
-        "attack": "Direct attack (2min cooldown; battle report image)",
-        "tactics": "AI offense simulation: land/sea/air/combined odds, formation, launch (alias: .offense)",
+        "declare": "Declare war (you must border them — land or narrow sea)",
+        "attack": "Attack a bordering nation: .attack <nation> 5 flank — win captures ONE province",
+        "stance": "Your defensive tactic stance (.stance flank)",
+        "tactics": "AI offense plan + battle tactic matrix/recommendation (alias: .offense)",
         "siege": "Lay siege to an enemy (5min cooldown)",
         "stealthbattle": "Spy-based stealth attack (3min cooldown)",
         "wars": "Your wars, war score, peace/tribute buttons",
@@ -298,7 +300,7 @@ HELP_CATEGORIES = {
         "superspy": "Spy Network vs @user: 90% success — steal tech/gold, sabotage soldiers",
     }},
     "territory": {"name": "🗺️ Territory & Countryballs", "description": "Expansion, maps, collection", "commands": {
-        "expand": "Claim an unowned province (overseas needs navy)",
+        "expand": "Claim an unowned province bordering your land (incl. narrow-sea crossings)",
         "rapidexpansion": "Claim a province with soldiers only (2x cost)",
         "reclaim": "Fight rebel-held territory in a civil war (+30%)",
         "civilwar": "Your civil war status",
@@ -734,7 +736,7 @@ Your role is to help players understand game mechanics and strategies.
 - Industrial: .industrial_start, .industrial_status, and 20+ industrial_* commands
 
 **STRATEGY TIPS:**
-- Build a navy before expanding overseas – it gives 25% off and is required for non-neighbour provinces.
+- You can only expand into, declare on, and attack nations/provinces that border your land (narrow-sea crossings count, so islands are not trapped). Navy gives 25% off overseas expansion.
 - Airforce gives 50% off for land expansions.
 - Use .buysoldiers to quickly raise an army (20 gold each).
 - .immigration gives citizens but can trigger riots.
@@ -1013,14 +1015,22 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
             return
         note = ""
         try:
+            from bot.customize import (NEAR_DUPLICATE_DE,
+                                       nearest_color_clash,
+                                       suggest_free_colors)
             others = await asyncio.to_thread(
                 self.db.get_all_civilizations, 300)
-            clash = [c.get("name") for c in others or []
-                     if str(c.get("user_id")) not in targets
-                     and civ_color(c) == parsed]
-            if clash:
-                note = (f"\n⚠️ Heads up: **{clash[0]}** uses the exact "
-                        "same colour — the map may get confusing.")
+            used = [(c.get("name"), civ_color(c)) for c in others or []
+                    if str(c.get("user_id")) not in targets
+                    and civ_color(c)]
+            clash = nearest_color_clash(parsed, used)
+            if clash and clash[2] < NEAR_DUPLICATE_DE:
+                free = suggest_free_colors(
+                    [h for _n, h in used] + [parsed])
+                note = (f"\n⚠️ Heads up: that's very close to "
+                        f"**{clash[0]}**'s colour (`{clash[1]}`) — "
+                        "hard to tell apart on the map. Distinct "
+                        f"free colours: {', '.join('`' + c + '`' for c in free)}")
         except Exception:
             pass
         await ctx.send(
@@ -1699,7 +1709,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
         embed = discord.Embed(title=f"🏛️ The Founding of {civ_name}", description=f"{intro_art}\n\n{event_text}\n{special_message}", color=0x00ff00)
         if hyper_item:
             embed.add_field(name="🎁 Rare Discovery!", value=f"Your scouts found a **{hyper_item}**! This powerful item unlocks special abilities.", inline=False)
-        embed.add_field(name="📋 Next Steps", value="1️⃣ `.tutorial` — 8 quick steps, 1,200 gold total\n2️⃣ `.gather` + `.tax` to earn, `.buysoldiers` to grow your army\n3️⃣ `.expand <country>` to claim land (e.g. `.expand Cyprus`)\n4️⃣ `.bots` — 🤖 bot countries: start with a 🟢 (EASY) one, `.declare <name>` then `.attack <name>`\nAlso: `.ideology <type>`, `.status`, `.victory`", inline=False)
+        embed.add_field(name="📋 Next Steps", value="1️⃣ `.tutorial` — 8 quick steps, 1,200 gold total\n2️⃣ `.gather` + `.tax` to earn, `.buysoldiers` to grow your army\n3️⃣ `.expand <country>` to claim land (e.g. `.expand Cyprus`)\n4️⃣ `.bots` — 🤖 bot countries: start with a 🟢 (EASY) one, `.declare <name>` then `.attack <name> 5` (must border you — `.bots` shows who does)\nAlso: `.ideology <type>`, `.status`, `.victory`", inline=False)
         await ctx.send(embed=embed)
 
     # =================================================================

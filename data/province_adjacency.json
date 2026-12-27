@@ -1,0 +1,985 @@
+{
+"Afghanistan": [
+"China",
+"Iran",
+"Pakistan",
+"Tajikistan",
+"Turkmenistan",
+"Uzbekistan"
+],
+"Albania": [
+"Greece",
+"Kosovo",
+"Montenegro",
+"North Macedonia",
+"Serbia"
+],
+"Algeria": [
+"Libya",
+"Mali",
+"Mauritania",
+"Morocco",
+"Niger",
+"Tunisia",
+"Western Sahara"
+],
+"Andorra": [
+"France",
+"Spain"
+],
+"Angola": [
+"DR Congo",
+"Namibia",
+"Republic of the Congo",
+"Zambia"
+],
+"Argentina": [
+"Bolivia",
+"Brazil",
+"Chile",
+"Paraguay",
+"Uruguay"
+],
+"Armenia": [
+"Azerbaijan",
+"Georgia",
+"Iran",
+"Turkey"
+],
+"Australia": [],
+"Austria": [
+"Czechia",
+"Germany",
+"Hungary",
+"Italy",
+"Liechtenstein",
+"Slovakia",
+"Slovenia",
+"Switzerland"
+],
+"Azerbaijan": [
+"Armenia",
+"Georgia",
+"Iran",
+"Russia",
+"Turkey"
+],
+"Bangladesh": [
+"India",
+"Myanmar"
+],
+"Belarus": [
+"Latvia",
+"Lithuania",
+"Poland",
+"Russia",
+"Ukraine"
+],
+"Belgium": [
+"France",
+"Germany",
+"Luxembourg",
+"Netherlands"
+],
+"Belize": [
+"Guatemala",
+"Mexico"
+],
+"Benin": [
+"Burkina Faso",
+"Niger",
+"Nigeria",
+"Togo"
+],
+"Bhutan": [
+"China",
+"India"
+],
+"Bolivia": [
+"Argentina",
+"Brazil",
+"Chile",
+"Paraguay",
+"Peru"
+],
+"Bosnia and Herzegovina": [
+"Croatia",
+"Montenegro",
+"Serbia"
+],
+"Botswana": [
+"Namibia",
+"South Africa",
+"Zambia",
+"Zimbabwe"
+],
+"Brazil": [
+"Argentina",
+"Bolivia",
+"Colombia",
+"France",
+"Guyana",
+"Paraguay",
+"Peru",
+"Suriname",
+"Uruguay",
+"Venezuela"
+],
+"Brunei": [
+"Malaysia"
+],
+"Bulgaria": [
+"Greece",
+"North Macedonia",
+"Romania",
+"Serbia",
+"Turkey"
+],
+"Burkina Faso": [
+"Benin",
+"Ghana",
+"Ivory Coast",
+"Mali",
+"Niger",
+"Togo"
+],
+"Burundi": [
+"DR Congo",
+"Rwanda",
+"Tanzania"
+],
+"Cambodia": [
+"Laos",
+"Thailand",
+"Vietnam"
+],
+"Cameroon": [
+"Central African Republic",
+"Chad",
+"Equatorial Guinea",
+"Gabon",
+"Niger",
+"Nigeria",
+"Republic of the Congo"
+],
+"Canada": [
+"United States"
+],
+"Cape Verde": [],
+"Central African Republic": [
+"Cameroon",
+"Chad",
+"DR Congo",
+"Republic of the Congo",
+"South Sudan",
+"Sudan"
+],
+"Chad": [
+"Cameroon",
+"Central African Republic",
+"Libya",
+"Niger",
+"Sudan"
+],
+"Chile": [
+"Argentina",
+"Bolivia",
+"Peru"
+],
+"China": [
+"Afghanistan",
+"Bhutan",
+"India",
+"Kazakhstan",
+"Kyrgyzstan",
+"Laos",
+"Mongolia",
+"Myanmar",
+"Nepal",
+"North Korea",
+"Pakistan",
+"Russia",
+"Tajikistan",
+"Vietnam"
+],
+"Colombia": [
+"Brazil",
+"Ecuador",
+"Panama",
+"Peru",
+"Venezuela"
+],
+"Comoros": [],
+"Costa Rica": [
+"Nicaragua",
+"Panama"
+],
+"Croatia": [
+"Bosnia and Herzegovina",
+"Hungary",
+"Italy",
+"Montenegro",
+"Serbia",
+"Slovenia"
+],
+"Cyprus": [],
+"Czechia": [
+"Austria",
+"Germany",
+"Poland",
+"Slovakia"
+],
+"DR Congo": [
+"Angola",
+"Burundi",
+"Central African Republic",
+"Republic of the Congo",
+"Rwanda",
+"South Sudan",
+"Tanzania",
+"Uganda",
+"Zambia"
+],
+"Denmark": [
+"Germany"
+],
+"Djibouti": [
+"Eritrea",
+"Ethiopia",
+"Yemen"
+],
+"Ecuador": [
+"Colombia",
+"Peru"
+],
+"Egypt": [
+"Israel",
+"Jordan",
+"Libya",
+"Palestine",
+"Saudi Arabia",
+"Sudan"
+],
+"El Salvador": [
+"Guatemala",
+"Honduras"
+],
+"Equatorial Guinea": [
+"Cameroon",
+"Gabon"
+],
+"Eritrea": [
+"Djibouti",
+"Ethiopia",
+"Sudan"
+],
+"Estonia": [
+"Latvia",
+"Russia"
+],
+"Eswatini": [
+"Mozambique",
+"South Africa"
+],
+"Ethiopia": [
+"Djibouti",
+"Eritrea",
+"Kenya",
+"Somalia",
+"South Sudan",
+"Sudan"
+],
+"Finland": [
+"Norway",
+"Russia",
+"Sweden"
+],
+"France": [
+"Andorra",
+"Belgium",
+"Brazil",
+"Germany",
+"Italy",
+"Luxembourg",
+"Monaco",
+"Spain",
+"Suriname",
+"Switzerland"
+],
+"Gabon": [
+"Cameroon",
+"Equatorial Guinea",
+"Republic of the Congo"
+],
+"Gambia": [
+"Senegal"
+],
+"Georgia": [
+"Armenia",
+"Azerbaijan",
+"Russia",
+"Turkey"
+],
+"Germany": [
+"Austria",
+"Belgium",
+"Czechia",
+"Denmark",
+"France",
+"Luxembourg",
+"Netherlands",
+"Poland",
+"Switzerland"
+],
+"Ghana": [
+"Burkina Faso",
+"Ivory Coast",
+"Togo"
+],
+"Greece": [
+"Albania",
+"Bulgaria",
+"North Macedonia",
+"Turkey"
+],
+"Greenland": [],
+"Guatemala": [
+"Belize",
+"El Salvador",
+"Honduras",
+"Mexico"
+],
+"Guinea": [
+"Guinea-Bissau",
+"Ivory Coast",
+"Liberia",
+"Mali",
+"Senegal",
+"Sierra Leone"
+],
+"Guinea-Bissau": [
+"Guinea",
+"Senegal"
+],
+"Guyana": [
+"Brazil",
+"Suriname",
+"Venezuela"
+],
+"Honduras": [
+"El Salvador",
+"Guatemala",
+"Nicaragua"
+],
+"Hungary": [
+"Austria",
+"Croatia",
+"Romania",
+"Serbia",
+"Slovakia",
+"Slovenia",
+"Ukraine"
+],
+"Iceland": [],
+"India": [
+"Bangladesh",
+"Bhutan",
+"China",
+"Myanmar",
+"Nepal",
+"Pakistan"
+],
+"Indonesia": [
+"Malaysia",
+"Papua New Guinea",
+"Timor-Leste"
+],
+"Iran": [
+"Afghanistan",
+"Armenia",
+"Azerbaijan",
+"Iraq",
+"Pakistan",
+"Turkey",
+"Turkmenistan"
+],
+"Iraq": [
+"Iran",
+"Jordan",
+"Kuwait",
+"Saudi Arabia",
+"Syria",
+"Turkey"
+],
+"Ireland": [
+"United Kingdom"
+],
+"Israel": [
+"Egypt",
+"Jordan",
+"Lebanon",
+"Palestine",
+"Saudi Arabia",
+"Syria"
+],
+"Italy": [
+"Austria",
+"Croatia",
+"France",
+"Monaco",
+"San Marino",
+"Slovenia",
+"Switzerland"
+],
+"Ivory Coast": [
+"Burkina Faso",
+"Ghana",
+"Guinea",
+"Liberia",
+"Mali"
+],
+"Japan": [],
+"Jordan": [
+"Egypt",
+"Iraq",
+"Israel",
+"Palestine",
+"Saudi Arabia",
+"Syria"
+],
+"Kazakhstan": [
+"China",
+"Kyrgyzstan",
+"Russia",
+"Turkmenistan",
+"Uzbekistan"
+],
+"Kenya": [
+"Ethiopia",
+"Somalia",
+"South Sudan",
+"Tanzania",
+"Uganda"
+],
+"Kosovo": [
+"Albania",
+"Montenegro",
+"North Macedonia",
+"Serbia"
+],
+"Kuwait": [
+"Iraq",
+"Saudi Arabia"
+],
+"Kyrgyzstan": [
+"China",
+"Kazakhstan",
+"Tajikistan",
+"Uzbekistan"
+],
+"Laos": [
+"Cambodia",
+"China",
+"Myanmar",
+"Thailand",
+"Vietnam"
+],
+"Latvia": [
+"Belarus",
+"Estonia",
+"Lithuania",
+"Russia"
+],
+"Lebanon": [
+"Israel",
+"Syria"
+],
+"Lesotho": [
+"South Africa"
+],
+"Liberia": [
+"Guinea",
+"Ivory Coast",
+"Sierra Leone"
+],
+"Libya": [
+"Algeria",
+"Chad",
+"Egypt",
+"Niger",
+"Sudan",
+"Tunisia"
+],
+"Liechtenstein": [
+"Austria",
+"Switzerland"
+],
+"Lithuania": [
+"Belarus",
+"Latvia",
+"Poland",
+"Russia"
+],
+"Luxembourg": [
+"Belgium",
+"France",
+"Germany"
+],
+"Madagascar": [],
+"Malawi": [
+"Mozambique",
+"Tanzania",
+"Zambia"
+],
+"Malaysia": [
+"Brunei",
+"Indonesia",
+"Singapore",
+"Thailand"
+],
+"Mali": [
+"Algeria",
+"Burkina Faso",
+"Guinea",
+"Ivory Coast",
+"Mauritania",
+"Niger",
+"Senegal"
+],
+"Malta": [],
+"Mauritania": [
+"Algeria",
+"Mali",
+"Morocco",
+"Senegal",
+"Western Sahara"
+],
+"Mauritius": [],
+"Mexico": [
+"Belize",
+"Guatemala",
+"United States"
+],
+"Moldova": [
+"Romania",
+"Ukraine"
+],
+"Monaco": [
+"France",
+"Italy"
+],
+"Mongolia": [
+"China",
+"Russia"
+],
+"Montenegro": [
+"Albania",
+"Bosnia and Herzegovina",
+"Croatia",
+"Kosovo",
+"Serbia"
+],
+"Morocco": [
+"Algeria",
+"Mauritania",
+"Spain",
+"Western Sahara"
+],
+"Mozambique": [
+"Eswatini",
+"Malawi",
+"South Africa",
+"Tanzania",
+"Zambia",
+"Zimbabwe"
+],
+"Myanmar": [
+"Bangladesh",
+"China",
+"India",
+"Laos",
+"Thailand"
+],
+"Namibia": [
+"Angola",
+"Botswana",
+"South Africa",
+"Zambia",
+"Zimbabwe"
+],
+"Nepal": [
+"China",
+"India"
+],
+"Netherlands": [
+"Belgium",
+"Germany"
+],
+"New Zealand": [],
+"Nicaragua": [
+"Costa Rica",
+"Honduras"
+],
+"Niger": [
+"Algeria",
+"Benin",
+"Burkina Faso",
+"Cameroon",
+"Chad",
+"Libya",
+"Mali",
+"Nigeria"
+],
+"Nigeria": [
+"Benin",
+"Cameroon",
+"Niger"
+],
+"North Korea": [
+"China",
+"Russia",
+"South Korea"
+],
+"North Macedonia": [
+"Albania",
+"Bulgaria",
+"Greece",
+"Kosovo",
+"Serbia"
+],
+"Norway": [
+"Finland",
+"Russia",
+"Sweden"
+],
+"Oman": [
+"Saudi Arabia",
+"United Arab Emirates",
+"Yemen"
+],
+"Pakistan": [
+"Afghanistan",
+"China",
+"India",
+"Iran",
+"Tajikistan"
+],
+"Palestine": [
+"Egypt",
+"Israel",
+"Jordan"
+],
+"Panama": [
+"Colombia",
+"Costa Rica"
+],
+"Papua New Guinea": [
+"Indonesia"
+],
+"Paraguay": [
+"Argentina",
+"Bolivia",
+"Brazil"
+],
+"Peru": [
+"Bolivia",
+"Brazil",
+"Chile",
+"Colombia",
+"Ecuador"
+],
+"Philippines": [],
+"Poland": [
+"Belarus",
+"Czechia",
+"Germany",
+"Lithuania",
+"Russia",
+"Slovakia",
+"Ukraine"
+],
+"Portugal": [
+"Spain"
+],
+"Qatar": [
+"Saudi Arabia"
+],
+"Republic of the Congo": [
+"Angola",
+"Cameroon",
+"Central African Republic",
+"DR Congo",
+"Gabon"
+],
+"Romania": [
+"Bulgaria",
+"Hungary",
+"Moldova",
+"Serbia",
+"Ukraine"
+],
+"Russia": [
+"Azerbaijan",
+"Belarus",
+"China",
+"Estonia",
+"Finland",
+"Georgia",
+"Kazakhstan",
+"Latvia",
+"Lithuania",
+"Mongolia",
+"North Korea",
+"Norway",
+"Poland",
+"Ukraine"
+],
+"Rwanda": [
+"Burundi",
+"DR Congo",
+"Tanzania",
+"Uganda"
+],
+"San Marino": [
+"Italy"
+],
+"Saudi Arabia": [
+"Egypt",
+"Iraq",
+"Israel",
+"Jordan",
+"Kuwait",
+"Oman",
+"Qatar",
+"United Arab Emirates",
+"Yemen"
+],
+"Senegal": [
+"Gambia",
+"Guinea",
+"Guinea-Bissau",
+"Mali",
+"Mauritania"
+],
+"Serbia": [
+"Albania",
+"Bosnia and Herzegovina",
+"Bulgaria",
+"Croatia",
+"Hungary",
+"Kosovo",
+"Montenegro",
+"North Macedonia",
+"Romania"
+],
+"Seychelles": [],
+"Sierra Leone": [
+"Guinea",
+"Liberia"
+],
+"Singapore": [
+"Malaysia"
+],
+"Slovakia": [
+"Austria",
+"Czechia",
+"Hungary",
+"Poland",
+"Ukraine"
+],
+"Slovenia": [
+"Austria",
+"Croatia",
+"Hungary",
+"Italy"
+],
+"Somalia": [
+"Ethiopia",
+"Kenya"
+],
+"South Africa": [
+"Botswana",
+"Eswatini",
+"Lesotho",
+"Mozambique",
+"Namibia",
+"Zimbabwe"
+],
+"South Korea": [
+"North Korea"
+],
+"South Sudan": [
+"Central African Republic",
+"DR Congo",
+"Ethiopia",
+"Kenya",
+"Sudan",
+"Uganda"
+],
+"Spain": [
+"Andorra",
+"France",
+"Morocco",
+"Portugal"
+],
+"Sri Lanka": [],
+"Sudan": [
+"Central African Republic",
+"Chad",
+"Egypt",
+"Eritrea",
+"Ethiopia",
+"Libya",
+"South Sudan"
+],
+"Suriname": [
+"Brazil",
+"France",
+"Guyana"
+],
+"Sweden": [
+"Finland",
+"Norway"
+],
+"Switzerland": [
+"Austria",
+"France",
+"Germany",
+"Italy",
+"Liechtenstein"
+],
+"Syria": [
+"Iraq",
+"Israel",
+"Jordan",
+"Lebanon",
+"Turkey"
+],
+"Taiwan": [],
+"Tajikistan": [
+"Afghanistan",
+"China",
+"Kyrgyzstan",
+"Pakistan",
+"Uzbekistan"
+],
+"Tanzania": [
+"Burundi",
+"DR Congo",
+"Kenya",
+"Malawi",
+"Mozambique",
+"Rwanda",
+"Uganda",
+"Zambia"
+],
+"Thailand": [
+"Cambodia",
+"Laos",
+"Malaysia",
+"Myanmar"
+],
+"Timor-Leste": [
+"Indonesia"
+],
+"Togo": [
+"Benin",
+"Burkina Faso",
+"Ghana"
+],
+"Tunisia": [
+"Algeria",
+"Libya"
+],
+"Turkey": [
+"Armenia",
+"Azerbaijan",
+"Bulgaria",
+"Georgia",
+"Greece",
+"Iran",
+"Iraq",
+"Syria"
+],
+"Turkmenistan": [
+"Afghanistan",
+"Iran",
+"Kazakhstan",
+"Uzbekistan"
+],
+"Uganda": [
+"DR Congo",
+"Kenya",
+"Rwanda",
+"South Sudan",
+"Tanzania"
+],
+"Ukraine": [
+"Belarus",
+"Hungary",
+"Moldova",
+"Poland",
+"Romania",
+"Russia",
+"Slovakia"
+],
+"United Arab Emirates": [
+"Oman",
+"Saudi Arabia"
+],
+"United Kingdom": [
+"Ireland"
+],
+"United States": [
+"Canada",
+"Mexico"
+],
+"Uruguay": [
+"Argentina",
+"Brazil"
+],
+"Uzbekistan": [
+"Afghanistan",
+"Kazakhstan",
+"Kyrgyzstan",
+"Tajikistan",
+"Turkmenistan"
+],
+"Venezuela": [
+"Brazil",
+"Colombia",
+"Guyana"
+],
+"Vietnam": [
+"Cambodia",
+"China",
+"Laos"
+],
+"Western Sahara": [
+"Algeria",
+"Mauritania",
+"Morocco"
+],
+"Yemen": [
+"Djibouti",
+"Oman",
+"Saudi Arabia"
+],
+"Zambia": [
+"Angola",
+"Botswana",
+"DR Congo",
+"Malawi",
+"Mozambique",
+"Namibia",
+"Tanzania",
+"Zimbabwe"
+],
+"Zimbabwe": [
+"Botswana",
+"Mozambique",
+"Namibia",
+"South Africa",
+"Zambia"
+]
+}

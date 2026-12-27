@@ -351,7 +351,7 @@ class UnionCommands(commands.Cog):
             title=f"🏛️ {civ.get('name', 'Unknown')}",
             description=description,
             color=int(_custom[1:], 16) if _custom else 0x0099ff)
-        _flag_raw, _flag_fmt = flag_bytes(civ)
+        _flag_raw, _flag_fmt = flag_bytes(civ, fallback=True)
         _flag_file = None
         if _flag_raw:
             from io import BytesIO as _BytesIO
@@ -581,12 +581,31 @@ class UnionCommands(commands.Cog):
 
     @commands.command(name="unite")
     @commands.cooldown(1, 10, commands.BucketType.user)
-    async def unite(self, ctx, member: discord.Member = None, *,
+    async def unite(self, ctx, member=None, *,
                     new_country: str = None):
         """Propose uniting with another player as one country."""
         if member is None:
             return await ctx.send(
                 "❌ Usage: `.unite @player [new country name]`")
+        if isinstance(member, str):
+            from bot import bot_countries as _bc
+            _tid, _civ = await asyncio.to_thread(
+                _bc.resolve_target, self.db, member)
+            if not _tid:
+                _hint = await asyncio.to_thread(
+                    _bc.did_you_mean, self.db, member)
+                return await ctx.send(
+                    "❌ No civilization by that name." + _hint)
+            if _civ is not None and _bc.is_bot(_civ):
+                return await ctx.send(
+                    f"🤖 **{_civ.get('name')}** is a bot country — "
+                    "bots can't unite (no second leader). Ally with "
+                    f"them instead: `.ally {_civ.get('name')} "
+                    "Iron Pact`.")
+            member = _bc._BotMember(_civ) if _civ else member
+            if isinstance(member, str):
+                return await ctx.send(
+                    "❌ Use `.unite @player` for that nation.")
         uid, target = str(ctx.author.id), str(member.id)
         if uid == target:
             return await ctx.send("❌ You can't unite with yourself.")

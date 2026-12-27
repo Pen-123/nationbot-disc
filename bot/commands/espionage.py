@@ -251,17 +251,17 @@ class EspionageCog(commands.Cog):
         return result
 
     async def _resolve_civ_name(self, name):
-        """Exact case-insensitive civ-name lookup -> (user_id, civ, error)."""
-        civs = await self.bot.adb.get_all_civilizations()
-        matches = [c for c in civs
-                   if str(c.get("name", "")).lower() == name.lower()]
-        if not matches:
-            return None, None, (f"❌ No civilization named **{name}**. "
-                                f"Try `.spy @user` instead.")
-        if len(matches) > 1:
-            return None, None, (f"❌ {len(matches)} civilizations are named "
-                                f"**{name}** — use `.spy @user` to pick one.")
-        return str(matches[0]["user_id"]), matches[0], None
+        """Civ-name lookup (exact/prefix/substring) ->
+        (user_id, civ, error)."""
+        from bot import bot_countries as _bc
+        civ = await asyncio.to_thread(
+            _bc.find_bot_by_name, self.db, name)
+        if civ is None:
+            hint = await asyncio.to_thread(
+                _bc.did_you_mean, self.db, name)
+            return None, None, (f"❌ No civilization named **{name}**."
+                                + hint)
+        return str(civ["user_id"]), civ, None
 
     async def _menu_or_run(self, ctx, target_id, target_name, operation):
         # Upfront guards so the button menu never opens for an
@@ -322,14 +322,36 @@ class EspionageCog(commands.Cog):
         app_commands.Choice(name="Sabotage", value="sabotage"),
         app_commands.Choice(name="Steal", value="steal"),
     ])
-    async def spy(self, ctx, target: Optional[discord.Member] = None,
+    async def spy(self, ctx, target=None,
                   operation: Optional[str] = None):
         if target is None:
             await ctx.send(embed=self._usage_embed())
             return
+        if isinstance(target, str):
+            # Nation name (incl. bot countries): .spy Brickistan steal
+            # Multi-word names: operation may be the last word.
+            name = target
+            if operation and normalize_op(operation) is None:
+                name = f"{target} {operation}"
+                operation = None
+            target_id, civ, error = await self._resolve_civ_name(name)
+            if target_id is None and operation is None:
+                head, _, tail = name.rpartition(" ")
+                if head and normalize_op(tail):
+                    target_id, civ, error = \
+                        await self._resolve_civ_name(head)
+                    operation = normalize_op(tail)
+            if target_id is None:
+                await ctx.send(error)
+                return
+            await self._menu_or_run(ctx, target_id,
+                                    civ.get("name", "Unknown"),
+                                    normalize_op(operation))
+            return
         if getattr(target, "bot", False):
-            await ctx.send("🕵️ Bots don't run civilizations — "
-                           "pick a player, e.g. `.spy @player steal`.")
+            await ctx.send("🕵️ That Discord bot has no civilization — "
+                           "spy on a nation by name, e.g. "
+                           "`.spy Brickistan steal`.")
             return
         if operation and normalize_op(operation) is None:
             await ctx.send(ERROR_TEXT["bad_op"]

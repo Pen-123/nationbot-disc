@@ -71,13 +71,12 @@ def _hex_rgb(value):
 
 
 def _flag_image(participant):
-    b64 = (participant or {}).get("flag_image_b64")
-    if not b64:
-        return None
+    """Normalized 3:2 flag, generated fallback — never blank/glitched."""
     try:
-        img = Image.open(BytesIO(base64.b64decode(b64))).convert("RGBA")
-        img.load()
-        return img
+        from bot.customize import flag_image
+        civ = dict(participant or {})
+        civ["map_color"] = civ.get("color") or civ.get("map_color")
+        return flag_image(civ, fallback=True).convert("RGBA")
     except Exception:
         return None
 
@@ -91,9 +90,26 @@ def _saturate(color):
     return (int(r * 255), int(g * 255), int(b * 255))
 
 
-def _participant_color(participant, side_index):
-    return _saturate(_hex_rgb((participant or {}).get("color")) or
-                     SIDE_COLORS[side_index % len(SIDE_COLORS)])
+def _participant_color(participant, side_index, other=None):
+    color = _saturate(_hex_rgb((participant or {}).get("color")) or
+                      SIDE_COLORS[side_index % len(SIDE_COLORS)])
+    if other is not None:
+        # Participants must be tellable apart: if colours clash,
+        # rotate this side's hue for the render.
+        try:
+            from bot.customize import color_distance
+            def _hex(rgb):
+                return "#%02x%02x%02x" % rgb
+            if color_distance(_hex(color), _hex(other)) < 18:
+                import colorsys
+                h, sat, v = colorsys.rgb_to_hsv(
+                    *[c / 255 for c in color])
+                r, g, b = colorsys.hsv_to_rgb(
+                    (h + 0.45) % 1.0, max(sat, 0.65), max(v, 0.75))
+                color = (int(r * 255), int(g * 255), int(b * 255))
+        except Exception:
+            pass
+    return color
 
 
 def _cover(img, width, height):
@@ -135,7 +151,16 @@ def _flag_chip(participant, side_index, w=19, h=13):
     chip = Image.new("RGBA", (w, h), color + (255,))
     flag = _flag_image(participant)
     if flag is not None:
-        chip.alpha_composite(_cover(flag, w, h))
+        # Simplified dominant-colour version at marker size.
+        try:
+            from bot.customize import simplified_flag_image
+            civ = dict(participant or {})
+            civ["map_color"] = civ.get("color") or civ.get("map_color")
+            small = simplified_flag_image(civ).resize((w, h),
+                                                      Image.LANCZOS)
+            chip.alpha_composite(small.convert("RGBA"))
+        except Exception:
+            chip.alpha_composite(_cover(flag, w, h))
     else:
         draw = ImageDraw.Draw(chip)
         initial = (str(participant.get("name") or "?").strip()[:1]
@@ -336,7 +361,11 @@ def _scene(data, sides, participants):
             mask_draw = ImageDraw.Draw(mask)
             for ring in rings:
                 mask_draw.polygon(ring, fill=255)
-            color = _participant_color(participant, side_index)
+            _other = None
+            if side_index == 1 and participants[0]:
+                _other = _participant_color(participants[0][0], 0)
+            color = _participant_color(participant, side_index,
+                                       other=_other)
             tint = Image.new("RGBA", (width, HEIGHT), color + (255,))
             tint.putalpha(mask.point(lambda v: 208 if v else 0))
             img.alpha_composite(tint)
@@ -548,11 +577,24 @@ def _markers(scene, participants, soldiers_now, seed):
                 continue
             grid.setdefault((gx, gy), []).append((jx, jy))
             placed.append((jx, jy))
-        if not placed:      # no territory / not adjacent: cluster
-            cx, cy = scene["centers"][side_index]
-            for _ in range(count):
-                placed.append((cx + rng.uniform(-70, 70),
-                               cy + rng.uniform(-70, 70)))
+        if not placed:
+            # Non-border war: markers stay INSIDE own territory
+            # (facing the enemy), never clustered over neutral land.
+            own_pts = [(x * 2, y * 2) for y in range(small_h)
+                       for x in range(small_w)
+                       if own_mask.getpixel((x * 2, y * 2))
+                       and HEADER_H + 16 <= y * 2
+                       <= HEIGHT - FOOTER_H - 14]
+            rng.shuffle(own_pts)
+            for fx, fy in own_pts:
+                if len(placed) >= count:
+                    break
+                if all(math.hypot(px - fx, py - fy) >= 17
+                       for px, py in placed):
+                    placed.append((fx, fy))
+            if not placed:
+                cx, cy = scene["centers"][side_index]
+                placed = [(cx, cy)]
         # Participant mix weighted by soldiers, shuffled organically.
         pool = []
         for participant in participants[side_index]:
@@ -1101,6 +1143,18 @@ def render_war_preview_gif(data, progress=None):
     else:
         verdict = f"{names[winner]} wins"
     footer_label = f"{points[0]} - {points[1]}   ·   {verdict}"
+    no_border_suffix = ""
+    try:
+        from bot import adjacency as _adj
+        _land = [[p for part in participants[i]
+                  for p in part.get("provinces") or []]
+                 for i in (0, 1)]
+        if _land[0] and _land[1] and not _adj.borders(
+                _land[0], _land[1]):
+            no_border_suffix = "   ·   no shared border"
+            footer_label += no_border_suffix
+    except Exception:
+        pass
 
     def soldiers_value(i, battle_t, sweep_t):
         """Ticking strength: grind losses in battles, cliff in the
@@ -1356,7 +1410,7 @@ def render_war_preview_gif(data, progress=None):
                           if sweep_t > 0 else
                           f"{points[0]} - {points[1]}   ·   "
                           f"{'Projected: ' if outcome['projected'] else ''}"
-                          f"{names[winner]} leads")
+                          f"{names[winner]} leads") + no_border_suffix
         label = _fit(draw, live_label, _font(19), width - 32)
         _outlined_text(draw, (width / 2, strip_y + 27), label,
                        _font(19), stroke=3)

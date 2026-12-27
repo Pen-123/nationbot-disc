@@ -616,7 +616,7 @@ def _ownership_payload():
                 "owner_username": info.get("owner_username"),
                 "owner_usernames": info.get("owner_usernames") or [],
                 "slug": info["slug"], "color": colors[map_id],
-                "flag_owner": map_id if info.get("flag_image_b64") else None,
+                "flag_owner": map_id,  # generated fallback flag always exists
                 "rebel": str(province).casefold() in rebels,
             }
             # Also key by the map-data spelling so the SVG lookup is direct.

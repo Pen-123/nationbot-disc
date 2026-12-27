@@ -15,9 +15,9 @@ def civ(soldiers=100, spies=2, gold=5000, land=10000, ideology="democracy"):
 def test_win_probability_monotonic_and_border():
     assert win_probability(1000, 1000, 5) > win_probability(500, 1000, 5)
     assert win_probability(1000, 1000, 10) > win_probability(1000, 1000, 1)
-    # No shared border = defender +50% roll in .attack.
-    assert (win_probability(1000, 1000, 5, shares_border=False)
-            < win_probability(1000, 1000, 5, shares_border=True))
+    # No shared border = land attack blocked entirely.
+    assert win_probability(1000, 1000, 5, shares_border=False) == 0.0
+    assert win_probability(1000, 1000, 5, shares_border=True) > 0
     assert 0.99 > win_probability(1000, 1000, 5) > 0.5  # lvl5 mult 1.17
 
 

@@ -240,7 +240,8 @@ def record_battle(db, attacker_id, defender_id, winner_id=None,
                   attacker_forces=None, defender_forces=None,
                   attacker_name=None, defender_name=None,
                   territory=None, territories_taken=0,
-                  battle_kind=None, level=None, spoils=None):
+                  battle_kind=None, level=None, spoils=None,
+                  tactic=None, province_captured=None):
     """Record one resolved battle on the pair's ongoing war doc.
 
     Transactional read-modify-write of that one doc; returns
@@ -275,6 +276,7 @@ def record_battle(db, attacker_id, defender_id, winner_id=None,
         "defender_losses": _int(defender_losses),
         "outcome": outcome, "territory": territory,
         "battle_kind": battle_kind, "level": level,
+        "tactic": tactic, "province_captured": province_captured,
         "spoils": spoils or {},
         "war_score_delta": {"attacker": a_delta, "defender": d_delta},
     }

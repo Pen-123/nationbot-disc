@@ -291,9 +291,8 @@ except Exception as e:
 
 FORBIDDEN_START_PROVINCES = {"Western Sahara"}
 
-from bot.regions import (  # noqa: F401  (re-exported)
-    ALL_PROVINCES, ALL_SUBREGIONS, PROVINCES, PROVINCE_TO_SUBREGION,
-    SUBREGION_DATA, SUBREGION_TO_CONTINENT)
+from bot.regions import (ALL_PROVINCES, PROVINCES,
+                         PROVINCE_TO_SUBREGION, SUBREGION_TO_CONTINENT)
 
 REGION_TO_COUNTRYBALL: Dict[str, Optional[str]] = {
     "Eastern Europe": "soviet_union",
@@ -448,7 +447,7 @@ class TerritoryCog(commands.Cog):
                 reduction = 0.75
                 reason = "🛳️ Navy (25% off – overseas)"
             else:
-                return resource_cost, soldier_cost, "⚠️ No navy – overseas expansion blocked"
+                return resource_cost, soldier_cost, "🌊 Narrow-sea crossing (no navy discount)"
         else:
             if has_airforce:
                 reduction = 0.5
@@ -464,39 +463,48 @@ class TerritoryCog(commands.Cog):
         return new_resource_cost, new_soldier_cost, reason
 
     def _get_expansion_options(self, user_id: str) -> List[str]:
+        """Land-bordering provinces; overseas (sea-link) provinces
+        only with a navy — air force never substitutes."""
+        from bot import adjacency
         owned = set(self._get_owned_provinces(user_id))
         if not owned:
-            return []
-        owned_subregions = set()
-        for p in owned:
-            sub = PROVINCE_TO_SUBREGION.get(p)
-            if sub:
-                owned_subregions.add(sub)
-        possible = set()
-        for sub in owned_subregions:
-            for p in PROVINCES.get(sub, []):
-                if p not in owned:
-                    possible.add(p)
-        neighbours = set()
-        for sub in owned_subregions:
-            for nsub in SUBREGION_DATA.get(sub, {}).get('neighbours', []):
-                neighbours.add(nsub)
-        for nsub in neighbours:
-            for p in PROVINCES.get(nsub, []):
-                if p not in owned:
-                    possible.add(p)
-        for sub in ALL_SUBREGIONS:
-            if sub not in owned_subregions and sub not in neighbours:
-                for p in PROVINCES.get(sub, []):
-                    if p not in owned:
-                        possible.add(p)
-        return sorted(list(possible))
+            return sorted(ALL_PROVINCES)
+        options = adjacency.frontier(owned, sea=False)
+        try:
+            ships = sum((self.db.get_navy(str(user_id))
+                         or {}).values())
+        except Exception:
+            ships = 0
+        if ships > 0:
+            options |= adjacency.frontier(owned, sea=True)
+        return sorted(options)
 
     def _get_countries_available(self, user_id: str) -> Set[str]:
         owned = self._get_owned_provinces(user_id)
         if not owned:
             return set(ALL_PROVINCES)
-        return set(self._get_expansion_options(user_id))
+        # Unowned frontier only.
+        options = set(self._get_expansion_options(user_id))
+        return {p for p in options
+                if not self.db.get_territory_owner(p)}
+
+    def _no_border_text(self, user_id, country):
+        from bot import adjacency
+        owned = self._get_owned_provinces(user_id)
+        step, path = adjacency.nearest_approach(owned, [country])
+        route = " → ".join(path[1:5]) if path and len(path) > 1 else ""
+        from bot import adjacency as _adj
+        if _adj.sea_borders(owned, [country]):
+            return (f"🚢 **{country}** is overseas — expansion "
+                    "across the sea needs a NAVY "
+                    "(`.buildship frigate 1`). Air force never "
+                    "substitutes. Nothing was charged.")
+        return (f"🗺️ **{country}** doesn't land-border your land — "
+                f"you can only expand into neighbouring provinces."
+                + (f" Nearest approach: **{route}**"
+                   + (f" — start with `.expand {step}`." if step else ".")
+                   if route else "")
+                + " Nothing was charged.")
 
     # =================================================================
     # LIST TERRITORIES
@@ -628,7 +636,7 @@ class TerritoryCog(commands.Cog):
                 embed = discord.Embed(
                     title=f"🌍 Available Countries (Page {idx}/{len(pages)})",
                     description=("Use `.expand <country_name>` to claim a country.\n"
-                                 "Every nation in every subregion is listed below."),
+                                 "Only provinces bordering your land (incl. narrow-sea crossings)."),
                     color=discord.Color.blue()
                 )
                 for subregion, countries in page:
@@ -658,7 +666,8 @@ class TerritoryCog(commands.Cog):
             return
         available = (await asyncio.to_thread(self._get_countries_available, user_id))
         if country not in available:
-            await ctx.send(f"❌ **{country}** is not currently available for expansion.")
+            await ctx.send(await asyncio.to_thread(
+                self._no_border_text, user_id, country))
             return
 
         target_state = country
@@ -668,10 +677,9 @@ class TerritoryCog(commands.Cog):
             return
 
         is_overseas = (await asyncio.to_thread(self._is_overseas, user_id, target_subregion))
-        has_navy, has_air = (await asyncio.to_thread(self._get_navy_and_airforce, user_id))
-        if is_overseas and not has_navy:
-            await ctx.send(f"❌ **{target_state}** is overseas! You need a navy first — `.buildship frigate 1`. Nothing was charged.")
-            return
+        # Narrow-sea neighbours (Cyprus->Turkey etc.) are expandable
+        # without a navy so island starts aren't trapped; a navy
+        # still discounts the cost via _apply_expansion_reductions.
 
         area = self.province_areas.get(target_state, 1000)
         cost_multiplier = min(math.sqrt(area / 1000), 20.0)
@@ -807,7 +815,8 @@ class TerritoryCog(commands.Cog):
             return
         available = (await asyncio.to_thread(self._get_countries_available, user_id))
         if country not in available:
-            await ctx.send(f"❌ **{country}** is not currently available.")
+            await ctx.send(await asyncio.to_thread(
+                self._no_border_text, user_id, country))
             return
 
         target_state = country
@@ -816,10 +825,6 @@ class TerritoryCog(commands.Cog):
             await ctx.send("❌ State has no subregion mapping.")
             return
         is_overseas = (await asyncio.to_thread(self._is_overseas, user_id, target_subregion))
-        has_navy, _ = (await asyncio.to_thread(self._get_navy_and_airforce, user_id))
-        if is_overseas and not has_navy:
-            await ctx.send(f"❌ **{target_state}** is overseas! You need a navy first — `.buildship frigate 1`. Nothing was charged.")
-            return
 
         area = self.province_areas.get(target_state, 1000)
         soldier_cost = self._calculate_base_soldier_cost(area) * 2

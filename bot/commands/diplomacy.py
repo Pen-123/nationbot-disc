@@ -232,9 +232,12 @@ class DiplomacyCommands(commands.Cog):
             target_id, _civ = await asyncio.to_thread(
                 _bc.resolve_target, self.bot.db, target)
             if not target_id:
+                _hint = await asyncio.to_thread(
+                    _bc.did_you_mean, self.bot.db, str(target))
                 await self._respond(
                     ctx, content="❌ No civilization by that name — "
-                                 "check `.bots` / `.leaderboard`.")
+                                 "check `.bots` / `.leaderboard`."
+                                 + _hint)
                 return None
         if target_id == user_id:
             await self._respond(
@@ -1853,6 +1856,8 @@ class DiplomacyCommands(commands.Cog):
                 "already_principal": "❌ That's your own war already.",
                 "civil_war": ("🏴 That's a civil war — outsiders "
                               "can't pile in."),
+                "no_border": ("🗺️ Neither you nor your ally borders "
+                              "the enemy — expand toward them first."),
                 "rejoin_cooldown": (
                     f"⌛ You left this coalition recently — you can "
                     f"rejoin {coal.REJOIN_COOLDOWN_HOURS}h after "

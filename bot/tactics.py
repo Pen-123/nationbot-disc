@@ -7,7 +7,7 @@ bot/commands/military.py:
 * Land (.attack): total strength = trained soldiers x10 + spies x5
   + ships/planes (strength x branch tech) + land/10000, scaled by
   the level multiplier 0.5..2.0; rolls U(0.8,1.2) both sides;
-  defender roll x1.5 with no shared border; ideology roll modifiers;
+  land attacks require a shared border (adjacency); ideology modifiers;
   underdog defender bonus. Losses mirror _process_attack_*.
 * Sea (.navalattack): naval strength = sum(count x strength x
   naval_tech), rolls U(0.8,1.2), loss fractions from the command.
@@ -76,9 +76,11 @@ def _roll_probability(attacker, defender, defender_scale=1.0):
 
 def win_probability(attacker_strength, defender_strength, level,
                     shares_border=True):
+    if not shares_border:
+        return 0.0  # land warfare requires a border
     return _roll_probability(
         attacker_strength * level_multiplier(level), defender_strength,
-        defender_scale=1.0 if shares_border else 1.5)
+        defender_scale=1.0)
 
 
 # ---------------------------------------------------------------- forces
@@ -250,7 +252,7 @@ def plan_offense(attacker, defender, *, atk_navy=None, atk_air=None,
         d = (dfn["total"] if def_total is None else def_total) * def_roll_mod
         # Underdog bonus: defender roll grows when heavily outmatched.
         ratio = d / max(1.0, a * level_multiplier(lv))
-        scale = 1.0 if shares else 1.5
+        scale = 1.0
         if ratio < 0.5:
             scale *= 1 + (0.5 - ratio) * 0.8
         return _roll_probability(a * level_multiplier(lv), d, scale)
@@ -264,16 +266,18 @@ def plan_offense(attacker, defender, *, atk_navy=None, atk_air=None,
     chosen = max(1, min(10, int(level))) if level else recommended
     s_cost, g_cost = attack_cost(chosen)
     margin = max(0.2, (atk["total"] * level_multiplier(chosen))
-                 / max(1.0, dfn["total"] * (1.0 if shares else 1.5)))
+                 / max(1.0, dfn["total"]))
     land_p = land_prob(chosen)
     land_own, land_enemy = _expected_land_losses(
         land_p, chosen, atk_soldiers, def_soldiers, margin)
     routes = [{
-        "name": "🪖 Land assault (.attack)", "feasible": atk_soldiers >= 10,
-        "probability": land_p, "own_losses": f"~{land_own:g} soldiers",
+        "name": "🪖 Land assault (.attack)",
+        "feasible": atk_soldiers >= 10 and shares,
+        "probability": land_p if shares else None, "own_losses": f"~{land_own:g} soldiers",
         "enemy_losses": f"~{land_enemy:g} soldiers",
         "note": f"Level {chosen}, cost {s_cost} soldiers/{g_cost:,} gold"
-                + ("" if shares else "; no border = defender +50%"),
+                + ("" if shares else
+                   "; BLOCKED: no shared border — expand toward them"),
     }]
 
     # Sea route.

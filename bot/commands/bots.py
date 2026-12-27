@@ -48,12 +48,14 @@ class BotsCog(commands.Cog):
         except Exception:
             logger.exception("bot seeding failed")
         while not self.bot.is_closed():
-            await asyncio.sleep(bc.TICK_SECONDS)
+            await asyncio.sleep(bc.LOOP_SECONDS)
             try:
                 result = await asyncio.to_thread(bc.tick, self.db)
                 events = result.get("events") or []
                 if events and self._last_channel is not None:
-                    for event in events[:5]:
+                    # Staggered actions announce spread out; cap
+                    # bursts at 3 per wake-up.
+                    for event in events[:3]:
                         try:
                             await self._last_channel.send(event)
                         except Exception:
@@ -105,27 +107,19 @@ class BotsCog(commands.Cog):
             "soldiers", 0) or 0
         tech = ((civ or {}).get("military") or {}).get(
             "tech_level", 1) or 1
-        lines = []
-        for bot in bots:
-            tier = bc.TIERS[bc.tier_of(bot)]
-            military = bot.get("military") or {}
-            provinces = len(bot.get("owned_territories") or [])
-            pct, dot, text = bc.conquer_odds(soldiers, tech, bot)
-            lines.append(
-                f"{tier['dot']} **{bot.get('name')}** ({tier['label']})"
-                f" 🤖 · {provinces} provinces · "
-                f"⚔️ {format_number(military.get('soldiers', 0))} "
-                f"(tech {military.get('tech_level', 1)}) · "
-                f"🪙 {format_number((bot.get('resources') or {}).get('gold', 0))}"
-                + (f" · for you: {dot} ~{pct}% ({text})" if civ else ""))
+        my_land = (civ or {}).get("owned_territories") or []
+        lines = bc.bots_display_lines(
+            bots,
+            player_soldiers=soldiers if civ else None,
+            player_tech=tech, my_land=my_land)
         embed = discord.Embed(
             title="🤖 Bot Countries",
             description="\n".join(lines),
             color=discord.Color.blurple())
         embed.set_footer(
-            text="🟢 EASY = easily conquerable · 🟡 MEDIUM · "
-                 "🔴 HARD — declare by name: .declare Brickistan, "
-                 "then .attack Brickistan 5")
+            text="Odds = win one level-5 battle; each win captures ""one province. "
+                 "Fight one: .declare Brickistan then "
+                 ".attack Brickistan 5")
         await ctx.send(embed=embed)
 
     @commands.hybrid_command(name="scout")
@@ -138,9 +132,14 @@ class BotsCog(commands.Cog):
             return
         target_id, civ = await asyncio.to_thread(
             bc.resolve_target, self.db, target)
+        if civ is None and target_id:
+            civ = await asyncio.to_thread(
+                self.db.get_civilization, str(target_id))
         if not civ:
+            _hint = await asyncio.to_thread(
+                bc.did_you_mean, self.db, target)
             await ctx.send("❌ No civilization by that name — "
-                           "check `.bots` / `.leaderboard`.")
+                           "check `.bots` / `.leaderboard`." + _hint)
             return
         me = await asyncio.to_thread(
             self.db.get_civilization, str(ctx.author.id))
@@ -150,7 +149,7 @@ class BotsCog(commands.Cog):
         is_bot = bc.is_bot(civ)
         tier = bc.TIERS[bc.tier_of(civ)] if is_bot else None
         embed = discord.Embed(
-            title=f"🔭 Scout: {bc.bot_label(civ) if is_bot else civ.get('name')}",
+            title=f"Scout: {bc.bot_label(civ) if is_bot else civ.get('name')}",
             color=(tier["color"] if tier else discord.Color.blurple()))
         embed.add_field(
             name="⚔️ Army",
@@ -158,41 +157,115 @@ class BotsCog(commands.Cog):
                   f" · tech {military.get('tech_level', 1)}",
             inline=True)
         embed.add_field(
-            name="🗺️ Land",
+            name="Land",
             value=f"{len(provinces)} provinces"
                   + (f": {', '.join(provinces[:6])}"
                      + ("…" if len(provinces) > 6 else "")
                      if provinces else ""),
             inline=True)
         embed.add_field(
-            name="🪙 Treasury",
+            name="💰 Treasury",
             value=f"{format_number(resources.get('gold', 0))} gold",
             inline=True)
         if me:
+            from bot import adjacency
+            bordering = adjacency.land_borders(
+                me.get("owned_territories") or [], provinces)
+            sea_bordering = adjacency.sea_borders(
+                me.get("owned_territories") or [], provinces)
+            step, path = adjacency.nearest_approach(
+                me.get("owned_territories") or [], provinces)
+            embed.add_field(
+                name="Border",
+                value=("Land-borders you ✓ — you can declare/attack."
+                       if bordering else
+                       "Across the sea — capture needs a navy "
+                       "(`.attack <nation> 5 naval`)."
+                       if sea_bordering else
+                       "No border — expand toward them"
+                       + (f" via {' → '.join(path[1:4])}"
+                          if path and len(path) > 1 else "")
+                       + (f" (start: `.expand {step}`)" if step
+                          else "") + "."),
+                inline=False)
             my_military = me.get("military") or {}
             pct, dot, text = bc.conquer_odds(
                 my_military.get("soldiers", 0),
                 my_military.get("tech_level", 1), civ)
             embed.add_field(
-                name="🎯 Your odds",
+                name="Your odds (level-5 attack)",
                 value=f"{dot} ~{pct}% — {text} "
                       f"(your {format_number(my_military.get('soldiers', 0))}"
                       " soldiers)",
                 inline=False)
-            if pct >= 65:
+            if pct >= 70 and bordering:
                 advice = (f"Green light: `.declare {civ.get('name')}` "
                           f"then `.attack {civ.get('name')} 5`.")
-            elif pct >= 40:
-                advice = "Winnable with losses — train/buy more first."
+            elif pct >= 70:
+                advice = ("You'd win, but you don't border them — "
+                          "expand toward them first.")
+            elif pct >= 30:
+                need = bc.recruit_needed(
+                    my_military.get("soldiers", 0),
+                    my_military.get("tech_level", 1), civ)
+                advice = (f"Winnable with losses — recruit ~{need} "
+                          f"more soldiers (`.buysoldiers {need}`) to "
+                          "flip this green.")
             else:
-                advice = "Do not poke. Grow, ally, or pick a 🟢 EASY bot."
-            embed.add_field(name="🧭 Advice", value=advice, inline=False)
+                need = bc.recruit_needed(
+                    my_military.get("soldiers", 0),
+                    my_military.get("tech_level", 1), civ)
+                advice = (f"Do not poke yet — recruit ~{need} more "
+                          "soldiers to flip this green, or pick a "
+                          "🟢 EASY bot.")
+            embed.add_field(name="Advice", value=advice, inline=False)
+            from bot import battle_tactics as _bt
+            _border_prov = next(
+                (pr for pr in provinces
+                 if adjacency.borders(
+                     me.get("owned_territories") or [], [pr])), None)
+            _stance_hint = (
+                "frontal (EASY bots rarely adapt)"
+                if is_bot and bc.tier_of(civ) == "easy" else
+                "adapts to counter your last tactic"
+                if is_bot and bc.tier_of(civ) == "hard" else
+                "mixes stances" if is_bot else
+                _bt.TACTICS[_bt.normalize_tactic(
+                    civ.get("defense_stance")) or "frontal"]["label"])
+            _rec = _bt.recommended_tactic(
+                civ, province=_border_prov,
+                strength_ratio=(my_military.get("soldiers", 0)
+                                / max(1, military.get("soldiers", 0))))
+            _trait = _bt.trait_for(civ)
+            _est = max(1, round(len(provinces)
+                                / max(0.05, pct / 100))) if provinces else 0
+            embed.add_field(
+                name="Battle plan",
+                value=(f"Stance: {_stance_hint}"
+                       + (f" · trait: {_trait[2]}" if _trait else "")
+                       + (f" · border terrain: "
+                          f"{_bt.terrain_of(_border_prov)} "
+                          f"({_border_prov})" if _border_prov else "")
+                       + f"\nRecommended tactic: "
+                         f"**{_bt.TACTICS[_rec]['emoji']} "
+                         f"{_bt.TACTICS[_rec]['label']}** "
+                         f"(`.attack {civ.get('name')} 5 {_rec}`)"
+                       + (f"\nEst. attacks to conquer: ~{_est} "
+                          f"({len(provinces)} provinces, one per "
+                          "won battle)" if provinces else "")),
+                inline=False)
         if is_bot:
             embed.set_footer(
                 text=f"🤖 Bot country · {tier['dot']} ({tier['label']})"
                      f" · loot x{tier['loot_mult']} · ally accept "
                      f"~{int(tier['ally_accept'] * 100)}%")
-        await ctx.send(embed=embed)
+        # Flag thumbnail (generated fallback — never blank).
+        from io import BytesIO
+        from bot.customize import flag_bytes
+        raw, _fmt = flag_bytes(civ, fallback=True)
+        flag_file = discord.File(BytesIO(raw), filename="flag.png")
+        embed.set_thumbnail(url="attachment://flag.png")
+        await ctx.send(embed=embed, file=flag_file)
 
 
 async def setup(bot):

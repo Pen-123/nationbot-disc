@@ -56,16 +56,17 @@ def _world(war=True):
              flag_image_b64=_flag_b64((214, 69, 65), (255, 255, 255)),
              flag_format="png")
     make_civ(client, 333, "Thirdland", gold=9000, soldiers=500,
-             territories=("Italy",), map_color="#00aa88",
+             territories=("Italy", "Andorra"), map_color="#00aa88",
              flag_image_b64=_flag_b64((0, 170, 136), (255, 210, 0)),
              flag_format="png")
     make_civ(client, 444, "Fourthland", gold=9000, soldiers=500,
-             territories=("Greece",))
+             territories=("Greece", "Monaco"))
     make_civ(client, 555, "Eveland", gold=9000, soldiers=500,
              territories=("Norway",))
     for province, owner in [("France", "111"), ("Germany", "111"),
                             ("Spain", "222"), ("Portugal", "222"),
-                            ("Italy", "333"), ("Greece", "444"),
+                            ("Italy", "333"), ("Andorra", "333"),
+                            ("Greece", "444"), ("Monaco", "444"),
                             ("Norway", "555")]:
         client.seed("territories", province, {"owner_id": owner})
     client.seed("alliances", "a1", {

@@ -274,6 +274,35 @@ def coordination_buff(db, user_id, enemy_id):
 
 # ---- join / leave / dissolve -------------------------------------------
 
+def _territories(db, user_id):
+    try:
+        provinces = db.get_player_territories(str(user_id)) or []
+    except Exception:
+        provinces = []
+    if provinces:
+        return list(provinces)
+    try:
+        civ = db.get_civilization(str(user_id)) or {}
+    except Exception:
+        civ = {}
+    return list(civ.get("owned_territories") or [])
+
+
+def can_join_border(db, user_id, ally_id, enemy_id):
+    """Coalition reachability: you border the enemy, or your ally
+    does (you join their front; your own attacks still need your
+    border). Returns (ok, you_border)."""
+    from bot import adjacency
+    enemy_land = _territories(db, enemy_id)
+    if not enemy_land:
+        return True, False  # legacy war, no land data: don't block
+    you = adjacency.land_borders(_territories(db, user_id), enemy_land)
+    if you:
+        return True, True
+    ally = adjacency.land_borders(_territories(db, ally_id), enemy_land)
+    return ally, False
+
+
 def joinable_wars(db, user_id, civ=None):
     """Wars of the user's allies that the user could join.
 
@@ -304,6 +333,10 @@ def joinable_wars(db, user_id, civ=None):
                      else str(war.get("attacker_id")))
             if enemy in allies:
                 continue  # never make someone fight their own ally
+            border_ok, you_border = can_join_border(
+                db, user_id, principal, enemy)
+            if not border_ok:
+                continue  # neither you nor ally borders the enemy
             coal = next((c for c in coalitions
                          if str(c.get("war_id")) == str(war.get("id"))
                          and str(c.get("side_principal_id")) == principal),
@@ -324,6 +357,24 @@ def join_coalition(db, user_id, war_id, principal_id):
     the friendly message) and re-checked here against the alliance
     graph. Returns {status: ok|error, reason, coalition, created}."""
     user_id, principal_id = str(user_id), str(principal_id)
+    # Border recheck (needs war principals first).
+    try:
+        _pre = db.client.collection("wars").document(
+            str(war_id)).get()
+        if _pre.exists:
+            _w = _pre.to_dict() or {}
+            if _w.get("war_type") == "civil" or str(
+                    _w.get("defender_id") or "").startswith("rebels:"):
+                return {"status": "error", "reason": "civil_war"}
+            _enemy = (str(_w.get("defender_id"))
+                      if principal_id == str(_w.get("attacker_id"))
+                      else str(_w.get("attacker_id")))
+            _ok, _you = can_join_border(db, user_id, principal_id,
+                                        _enemy)
+            if not _ok:
+                return {"status": "error", "reason": "no_border"}
+    except Exception:
+        logger.exception("coalition border check failed")
     war_ref = db.client.collection("wars").document(str(war_id))
     coal_ref = db.client.collection(COLLECTION).document(
         coalition_id(war_id, principal_id))

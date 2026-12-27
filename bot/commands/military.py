@@ -147,22 +147,74 @@ class MilitaryCommands(commands.Cog):
             logger.exception("coalition war check failed")
             return False
 
-    def _do_attackers_border_defender(self, attacker_id: str, defender_id: str) -> bool:
-        territory_cog = self.bot.get_cog("TerritoryCog")
-        if not territory_cog:
-            return False
-        attacker_provinces = territory_cog._get_owned_provinces(attacker_id)
-        defender_provinces = territory_cog._get_owned_provinces(defender_id)
-        if not attacker_provinces or not defender_provinces:
-            return False
-        from bot.commands.territory import PROVINCE_TO_SUBREGION, SUBREGION_DATA
-        attacker_subregions = {PROVINCE_TO_SUBREGION.get(p) for p in attacker_provinces if PROVINCE_TO_SUBREGION.get(p)}
-        defender_subregions = {PROVINCE_TO_SUBREGION.get(p) for p in defender_provinces if PROVINCE_TO_SUBREGION.get(p)}
-        for att_sub in attacker_subregions:
-            for def_sub in defender_subregions:
-                if def_sub in SUBREGION_DATA.get(att_sub, {}).get("neighbours", []):
-                    return True
-        return False
+    def _territories_of(self, civ, user_id):
+        """Owned provinces (union-wide), DB-authoritative."""
+        provinces = set((civ or {}).get("owned_territories") or [])
+        try:
+            provinces |= set(self.db.get_player_territories(
+                str(user_id)) or [])
+        except Exception:
+            pass
+        for member in self._union_members(civ, user_id):
+            if str(member) != str(user_id):
+                try:
+                    provinces |= set(self.db.get_player_territories(
+                        str(member)) or [])
+                except Exception:
+                    pass
+        return sorted(provinces)
+
+    def _do_attackers_border_defender(self, attacker_id, defender_id):
+        from bot import adjacency
+        return adjacency.borders(
+            self.db.get_player_territories(str(attacker_id)),
+            self.db.get_player_territories(str(defender_id)))
+
+    def _range_check(self, civ, target_civ, user_id, target_id, kind):
+        """(ok, message) adjacency/range gate for hostile actions."""
+        from bot import adjacency
+        mine = self._territories_of(civ, user_id)
+        theirs = self._territories_of(target_civ, target_id)
+        has_navy = False
+        try:
+            has_navy = sum((self._get_navy(str(user_id))
+                            or {}).values()) > 0
+        except Exception:
+            pass
+        ok, _reason = adjacency.range_ok(kind, mine, theirs,
+                                         has_navy=has_navy)
+        if ok:
+            return True, None
+        name = target_civ.get("name", "them")
+        step, path = adjacency.nearest_approach(mine, theirs)
+        route = " → ".join(path[1:4]) if path and len(path) > 1 else ""
+        hint = (f" Nearest approach: expand toward them"
+                f"{' via **' + route + '**' if route else ''}"
+                f"{' — start with `.expand ' + step + '`' if step else ''}."
+                if kind in ("land", "declare") else
+                " Get closer (expand toward them) or use a longer-"
+                "range arm once in range.")
+        if kind in ("naval", "blockade"):
+            msg = (f"🚢 **{name}** is out of naval range — your fleet "
+                   f"can't teleport across the map.{hint} "
+                   f"Nothing was charged.")
+        elif kind == "air":
+            msg = (f"✈️ **{name}** is out of air range — planes can't "
+                   f"reach that far.{hint} Nothing was charged.")
+        else:
+            if _reason == "sea crossing needs a navy":
+                msg = (f"🚢 **{name}** is across the sea — overseas "
+                       "capture needs a NAVY for a naval landing "
+                       "(`.buildship frigate 1`, then "
+                       f"`.attack {name} 5 naval`). Air force can "
+                       "only kill soldiers, never capture land. "
+                       "Nothing was charged.")
+            else:
+                msg = (f"🗺️ You don't land-border **{name}** — land "
+                       "capture needs a shared land border; overseas "
+                       "needs a navy + coastal target."
+                       f"{hint} Nothing was charged.")
+        return False, msg
 
     def _has_completed_industrial(self, user_id: str) -> bool:
         data = self.db.get_industrial_revolution(user_id)
@@ -335,7 +387,8 @@ class MilitaryCommands(commands.Cog):
         return member, target_id
 
     async def _hostile_guard(self, ctx, civ, target_civ, user_id,
-                             target_id, verb, require_war=True):
+                             target_id, verb, require_war=True,
+                             range_kind="land"):
         """Union + ceasefire (+ war-state) guard shared by every hostile
         command. Self/no-civ checks stay at the call site (messages
         differ per command). Returns True when the action may proceed."""
@@ -393,6 +446,13 @@ class MilitaryCommands(commands.Cog):
                 f"**{target_civ.get('name')}**! Use `.attack @user <level>` "
                 f"or `.wars` for peace options.")
             return False
+        if range_kind:
+            ok, msg = await asyncio.to_thread(
+                self._range_check, civ, target_civ, user_id,
+                target_id, range_kind)
+            if not ok:
+                await ctx.send(msg)
+                return False
         return True
 
     def _invalidate(self, *user_ids):
@@ -565,9 +625,13 @@ class MilitaryCommands(commands.Cog):
                 return
             if rest and isinstance(target, str):
                 target = " ".join([target] + [str(r) for r in rest])
+            _raw_target = target
             target, _tid = await self._resolve_target(target)
             if target is None:
-                await ctx.send("❌ No civilization by that name — check `.bots` / `.leaderboard` for exact names.")
+                from bot import bot_countries as _bc
+                _hint = await asyncio.to_thread(
+                    _bc.did_you_mean, self.db, str(_raw_target))
+                await ctx.send("❌ No civilization by that name — check `.bots` / `.leaderboard`." + _hint)
                 return
 
             user_id = str(ctx.author.id)
@@ -589,7 +653,8 @@ class MilitaryCommands(commands.Cog):
 
             if not await self._hostile_guard(ctx, civ, target_civ, user_id,
                                              target_id, "declare war on",
-                                             require_war=False):
+                                             require_war=False,
+                                             range_kind="land"):
                 return
 
             war_id = await self.bot.adb.declare_war(
@@ -617,14 +682,32 @@ class MilitaryCommands(commands.Cog):
     @app_commands.describe(target="Civilization leader to attack", level="Attack intensity (1-10)")
     @_user_locked
     async def attack_civilization(self, ctx, target=None, *rest, **_kw):
-        # Prefix forms: .attack @user 5 | .attack Napoleonic France 5
-        # (multi-word nation names arrive as extra args).
+        # Prefix forms: .attack @user 5 flank |
+        # .attack Napoleonic France 5 flank (multi-word nation names
+        # arrive as extra args; trailing level/tactic parsed off).
+        from bot import battle_tactics as _bt
         level = _kw.get('level', 5) if isinstance(_kw.get('level'), int) else 5
-        if rest:
-            if len(rest) == 1 and isinstance(rest[0], int):
-                level = rest[0]
-            elif isinstance(target, str):
-                target = " ".join([target] + [str(a) for a in rest])
+        tactic = _bt.normalize_tactic(_kw.get('tactic')) or "frontal"
+        if rest and len(rest) == 1 and isinstance(rest[0], int):
+            level = rest[0]
+            rest = ()
+        elif isinstance(target, str):
+            _tokens, _lvl, _tac = _bt.parse_attack_args(
+                [target] + [str(a) for a in rest])
+            target = " ".join(_tokens)
+            if _lvl:
+                level = _lvl
+            if _tac:
+                tactic = _tac
+            rest = ()
+        elif rest:
+            _tokens, _lvl, _tac = _bt.parse_attack_args(
+                [str(a) for a in rest])
+            if _lvl:
+                level = _lvl
+            if _tac:
+                tactic = _tac
+            rest = ()
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("attack", 3) * 60
@@ -632,19 +715,15 @@ class MilitaryCommands(commands.Cog):
                 return
 
             if not target:
-                await ctx.send("⚔️ **Direct Attack**\nUsage: `.attack @user <level>` or `.attack <nation name> <level>` (bots: `.bots`)\nLevel: 1-10 (higher = more cost, more damage). War must be declared first!")
+                await ctx.send("⚔️ **Direct Attack**\nUsage: `.attack <nation/@user> [level 1-10] [tactic]` — e.g. `.attack Brickistan 5 flank`\nTactics: frontal, flank, siege, blitz, guerrilla, naval, air (matrix: `.tactics`). Winning captures ONE bordering province. War must be declared first!")
                 return
-            # ".attack Napoleonic France 5": trailing number = level.
-            if isinstance(target, str):
-                parts = target.rsplit(None, 1)
-                if len(parts) == 2 and parts[1].isdigit() \
-                        and level == 5:
-                    target, level = parts[0], int(parts[1])
-            if rest and isinstance(target, str):
-                target = " ".join([target] + [str(r) for r in rest])
+            _raw_target = target
             target, _tid = await self._resolve_target(target)
             if target is None:
-                await ctx.send("❌ No civilization by that name — check `.bots` / `.leaderboard` for exact names.")
+                from bot import bot_countries as _bc
+                _hint = await asyncio.to_thread(
+                    _bc.did_you_mean, self.db, str(_raw_target))
+                await ctx.send("❌ No civilization by that name — check `.bots` / `.leaderboard`." + _hint)
                 return
             if level < 1 or level > 10:
                 await ctx.send("❌ Attack level must be between 1 and 10!")
@@ -669,8 +748,10 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ Target user doesn't have a civilization!")
                 return
 
-            if not await self._hostile_guard(ctx, civ, target_civ, user_id,
-                                             target_id, "attack"):
+            if not await self._hostile_guard(
+                    ctx, civ, target_civ, user_id, target_id, "attack",
+                    range_kind=("naval" if tactic == "naval" else
+                                "air" if tactic == "air" else "land")):
                 return
 
             # HyperItem flags (previously placebos — set by .luckystrike /
@@ -716,12 +797,77 @@ class MilitaryCommands(commands.Cog):
             level_multiplier = 0.5 + (level - 1) * (1.5 / 9)
             attacker_strength *= level_multiplier
 
-            attacker_roll = random.uniform(0.8, 1.2)
+            # --- battle tactics: stance/terrain/traits/morale ---
+            from bot import battle_tactics as _bt
+            from bot import bot_countries as _bc_t
+            _ships = _planes = 0
+            if tactic in ("naval", "air"):
+                _fleet = await asyncio.to_thread(
+                    self._get_navy if tactic == "naval"
+                    else self._get_airforce, user_id)
+                _count = sum((_fleet or {}).values())
+                if not _count:
+                    _need = ("ships (`.buildship`)"
+                             if tactic == "naval"
+                             else "planes (`.buildplane`)")
+                    await ctx.send(
+                        f"❌ {tactic.title()} tactic needs {_need}"
+                        " — nothing was charged.")
+                    return
+                if tactic == "naval":
+                    _ships = _count
+                else:
+                    _planes = _count
+            _def_land = self._territories_of(target_civ, target_id)
+            _my_land = self._territories_of(civ, user_id)
+            from bot import adjacency as _adj_t
+            _bordering = [pr for pr in _def_land
+                          if (_adj_t.borders(_my_land, [pr])
+                              if tactic == "naval" else
+                              _adj_t.land_borders(_my_land, [pr]))]
+            _province = (_bt.pick_capture_province(
+                _def_land, _bordering) if _bordering else None)
+            if _bc_t.is_bot(target_civ):
+                stance = _bt.choose_bot_stance(
+                    _bc_t.tier_of(target_civ),
+                    (target_civ.get("last_faced_tactic") or {}).get(
+                        str(user_id)),
+                    terrain=_bt.terrain_of(_province)
+                    if _province else None)
+            else:
+                stance = _bt.normalize_tactic(
+                    target_civ.get("defense_stance")) or "frontal"
+            _ratio = attacker_strength / max(1, defender_strength)
+            _atk_mult, _def_mult, tactic_lines = _bt.battle_modifiers(
+                civ, target_civ, tactic, stance, province=_province,
+                attacker_ships=_ships, attacker_planes=_planes,
+                strength_ratio=_ratio)
+            # Morale (defender) + attack-spam fatigue (attacker).
+            _def_mult *= _bt.morale_mult(target_civ)
+            import time as _time
+            _now_ts = _time.time()
+            _history = [t for t in (civ.get("attack_history") or [])
+                        if _now_ts - t < 3600]
+            _fatigue = _bt.fatigue_mult(len(_history))
+            if _fatigue < 1:
+                tactic_lines.append(
+                    f"🥵 Attack fatigue ({len(_history)} attacks this "
+                    f"hour): {int(round((_fatigue - 1) * 100))}%")
+            attacker_strength *= _atk_mult * _fatigue
+            defender_strength *= _def_mult
+            tactic_ctx = {"tactic": tactic, "stance": stance,
+                          "province": _province,
+                          "lines": tactic_lines,
+                          "bordering": _bordering,
+                          "def_land": _def_land,
+                          "history": _history}
+
+            _var = _bt.TACTICS[tactic]["variance"]
+            attacker_roll = random.uniform(*_var)
             defender_roll = random.uniform(0.8, 1.2)
 
-            if not shares_border:
-                defender_roll *= 1.5
-                await ctx.send("🛡️ **DEFENSIVE ADVANTAGE!** The defender does not share a border with you (+50% defense)")
+            # Border is enforced in _hostile_guard; shares_border is
+            # kept for battle flavour/sea-crossing detection.
 
             if civ.get('ideology') == 'fascism':
                 attacker_roll *= 1.1
@@ -788,6 +934,17 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("❌ Attack failed — your gold was refunded.")
                 return
             self._start_cooldown(user_id, 'attack', cooldown_seconds)
+            try:
+                await self.bot.adb.update_civilization(user_id, {
+                    "attack_history": tactic_ctx["history"]
+                    + [_now_ts]})
+                _faced = dict(target_civ.get("last_faced_tactic")
+                              or {})
+                _faced[str(user_id)] = tactic
+                await self.bot.adb.update_civilization(target_id, {
+                    "last_faced_tactic": _faced})
+            except Exception:
+                logger.exception("tactic state persist failed")
             civ['military']['soldiers'] -= soldier_cost
             civ['resources']['gold'] -= gold_cost
 
@@ -831,56 +988,127 @@ class MilitaryCommands(commands.Cog):
 
             if final_attacker > final_defender:
                 victory_margin = final_attacker / max(1, final_defender)
-                await self._process_attack_victory(ctx, user_id, target_id, civ, target_civ, victory_margin, level)
-
-                capture_chance = 0.10 * level
-                if random.random() < capture_chance:
-                    territory_cog = self.bot.get_cog("TerritoryCog")
-                    if territory_cog:
-                        defender_provinces = territory_cog._get_owned_provinces(target_id)
-                        if defender_provinces:
-                            captured_province = random.choice(defender_provinces)
-                            success = (await self.bot.adb.conquer_territory(user_id, target_id, captured_province))
-                            if success:
-                                from bot import bot_countries as _bc2
-                                if _bc2.is_bot(target_civ):
-                                    _kills = dict(target_civ.get(
-                                        "bot_kills_by") or {})
-                                    _kills[str(user_id)] = _kills.get(
-                                        str(user_id), 0) + 1
-                                    await self.bot.adb.update_civilization(
-                                        target_id,
-                                        {"bot_kills_by": _kills})
-                                area = territory_cog.province_areas.get(captured_province, 1000)
-                                (await self.bot.aciv.update_territory(user_id, {"land_size": area}))
-                                (await self.bot.aciv.update_territory(target_id, {"land_size": -area}))
-                                self._invalidate(user_id, target_id)
-                                capture_embed = create_embed(
-                                    "🏴‍☠️ TERRITORY CAPTURED!",
-                                    f"Your forces captured **{captured_province}** from **{target_civ['name']}**!",
-                                    guilded.Color.gold()
-                                )
-                                await ctx.send(embed=capture_embed)
-                                try:
-                                    from bot import war_score as _ws
-                                    await asyncio.to_thread(
-                                        _ws.record_territory_capture,
-                                        self.db, user_id, target_id,
-                                        captured_province)
-                                except Exception:
-                                    logger.exception("war score capture hook failed")
+                # Province-by-province: a won battle captures ONE
+                # bordering province (capital last; blitz may take
+                # two; siege breaks fortifications first).
+                from bot import battle_tactics as _bt2
+                _broken = dict(target_civ.get(
+                    "fortification_broken") or {})
+                _n_capture = _bt2.capture_count(
+                    tactic, True,
+                    fortification_broken=bool(
+                        _broken.get(str(user_id))))
+                captured = []
+                territory_cog = self.bot.get_cog("TerritoryCog")
+                for _ in range(_n_capture):
+                    _def_now = [pr for pr in
+                                self._territories_of(
+                                    target_civ, target_id)
+                                if pr not in captured]
+                    from bot import adjacency as _adj
+                    _mine_now = self._territories_of(civ, user_id) \
+                        + captured
+                    if tactic == "naval":
+                        _bordering_now = [
+                            pr for pr in _def_now
+                            if _adj.borders(_mine_now, [pr])]
+                    else:
+                        _bordering_now = [
+                            pr for pr in _def_now
+                            if _adj.land_borders(_mine_now, [pr])]
+                    _pick = _bt2.pick_capture_province(
+                        _def_now, _bordering_now)
+                    if not _pick:
+                        break
+                    if await self.bot.adb.conquer_territory(
+                            user_id, target_id, _pick):
+                        captured.append(_pick)
+                        _area = (territory_cog.province_areas.get(
+                            _pick, 1000) if territory_cog else 1000)
+                        await self.bot.aciv.update_territory(
+                            user_id, {"land_size": _area})
+                        await self.bot.aciv.update_territory(
+                            target_id, {"land_size": -_area})
+                tactic_ctx["captured"] = captured
+                if tactic == "air" and not captured:
+                    tactic_ctx["lines"].append(
+                        "✈️ Air strike: soldiers/morale damaged, "
+                        "no territory captured (air never captures).")
+                if tactic == "siege" and not captured:
+                    _broken[str(user_id)] = True
+                    await self.bot.adb.update_civilization(
+                        target_id,
+                        {"fortification_broken": _broken})
+                    tactic_ctx["lines"].append(
+                        "🏰 Fortifications broken — your next won "
+                        "battle here captures a province.")
+                if captured:
+                    from bot import bot_countries as _bc2
+                    if _bc2.is_bot(target_civ):
+                        _kills = dict(target_civ.get(
+                            "bot_kills_by") or {})
+                        _kills[str(user_id)] = _kills.get(
+                            str(user_id), 0) + len(captured)
+                        await self.bot.adb.update_civilization(
+                            target_id, {"bot_kills_by": _kills})
+                    self._invalidate(user_id, target_id)
+                await self._process_attack_victory(
+                    ctx, user_id, target_id, civ, target_civ,
+                    victory_margin, level, tactic_ctx=tactic_ctx)
+                if captured:
+                    _left = len([pr for pr in tactic_ctx["def_land"]
+                                 if pr not in captured])
+                    await ctx.send(embed=create_embed(
+                        "🏴 TERRITORY CAPTURED!",
+                        f"Your forces captured "
+                        f"**{', '.join(captured)}** from "
+                        f"**{target_civ['name']}**! "
+                        + (f"{_left} province(s) left — the front "
+                           "advances one province per won battle."
+                           if _left else
+                           f"**{target_civ['name']} has fallen!**"),
+                        guilded.Color.gold()))
+                    for _prov in captured:
+                        try:
+                            from bot import war_score as _ws
+                            await asyncio.to_thread(
+                                _ws.record_territory_capture,
+                                self.db, user_id, target_id, _prov)
+                        except Exception:
+                            logger.exception(
+                                "war score capture hook failed")
+                    if _left and _bt2.capitulation_due(
+                            target_civ, _left):
+                        await ctx.send(
+                            f"🏳️ **{target_civ['name']}** is beaten "
+                            "down (last province, morale broken) — "
+                            "offer terms with `.peace` or finish it "
+                            "with one more won battle.")
             else:
                 defeat_margin = final_defender / max(1, final_attacker)
-                await self._process_attack_defeat(ctx, user_id, target_id, civ, target_civ, defeat_margin, level)
+                await self._process_attack_defeat(
+                    ctx, user_id, target_id, civ, target_civ,
+                    defeat_margin, level, tactic_ctx=tactic_ctx)
         except Exception as e:
             logger.error(f"Error in attack command: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
-    async def _process_attack_victory(self, ctx, attacker_id, defender_id, attacker_civ, defender_civ, margin, level):
+    async def _process_attack_victory(self, ctx, attacker_id, defender_id, attacker_civ, defender_civ, margin, level, tactic_ctx=None):
         try:
             damage_multiplier = 0.5 + (level - 1) * (1.5 / 9)
-            attacker_losses = min(random.randint(2, 8), attacker_civ['military']['soldiers'])
-            defender_losses = min(int(attacker_losses * margin * damage_multiplier), defender_civ['military']['soldiers'])
+            from bot import battle_tactics as _bt
+            _cas = _bt.TACTICS[(tactic_ctx or {}).get(
+                "tactic", "frontal")]["casualty_mult"]
+            attacker_losses = min(
+                attacker_civ['military']['soldiers'],
+                max(1, int(defender_civ['military']['soldiers']
+                           * random.uniform(0.04, 0.10) * _cas
+                           / max(0.7, margin ** 0.5))))
+            defender_losses = min(
+                defender_civ['military']['soldiers'],
+                max(1, int(defender_civ['military']['soldiers']
+                           * random.uniform(0.15, 0.35)
+                           * min(1.5, margin))))
 
             spoils = {
                 "gold": min(int(defender_civ['resources']['gold'] * 0.15 * damage_multiplier), defender_civ['resources']['gold']),
@@ -902,6 +1130,15 @@ class MilitaryCommands(commands.Cog):
 
             (await self.bot.aciv.update_military(attacker_id, {"soldiers": -attacker_losses}))
             (await self.bot.aciv.update_military(defender_id, {"soldiers": -defender_losses}))
+            try:
+                await self.bot.adb.update_civilization(defender_id, {
+                    "war_morale": max(0, _bt.morale_of(defender_civ)
+                                      - 12)})
+                await self.bot.adb.update_civilization(attacker_id, {
+                    "war_morale": min(100, _bt.morale_of(attacker_civ)
+                                      + 3)})
+            except Exception:
+                pass
             (await self.bot.aciv.update_resources(attacker_id, spoils))
             (await self.bot.aciv.update_resources(defender_id, {r: -a for r, a in spoils.items()}))
             (await self.bot.aciv.update_territory(attacker_id, {"land_size": territory_gained}))
@@ -925,6 +1162,16 @@ class MilitaryCommands(commands.Cog):
                 (await self.bot.aciv.update_resources(defender_id, {"gold": -extra}))
                 embed.add_field(name="Destruction Bonus", value=f"Extra damage! (-{format_number(extra)} enemy gold)", inline=False)
 
+            if tactic_ctx:
+                _t = tactic_ctx["tactic"]
+                embed.add_field(
+                    name="Tactics",
+                    value=(f"{_bt.TACTICS[_t]['emoji']} "
+                           f"{_bt.TACTICS[_t]['label']} vs "
+                           f"{_bt.TACTICS[tactic_ctx['stance']]['label']} stance"
+                           + ("\n" + "\n".join(tactic_ctx["lines"])
+                              if tactic_ctx["lines"] else "")),
+                    inline=False)
             try:
                 from bot import war_score as _ws
                 from bot.battle_report import battle_report_file
@@ -938,7 +1185,9 @@ class MilitaryCommands(commands.Cog):
                     attacker_name=attacker_civ['name'],
                     defender_name=defender_civ['name'],
                     territory=f"{territory_gained:,} km²" if territory_gained else None,
-                    battle_kind="Direct Attack", level=level, spoils=spoils)
+                    battle_kind="Direct Attack", level=level, spoils=spoils,
+                    tactic=(tactic_ctx or {}).get("tactic"),
+                    province_captured=", ".join((tactic_ctx or {}).get("captured") or []) or None)
                 _delta = None
                 if _rec:
                     _d = _rec["delta"]
@@ -953,7 +1202,8 @@ class MilitaryCommands(commands.Cog):
                     attacker_losses=attacker_losses,
                     defender_losses=defender_losses, outcome="attacker",
                     war_score_delta=_delta, spoils=spoils,
-                    battle_kind="Direct Attack", level=level)
+                    battle_kind="Direct Attack", level=level,
+                    tactic=(tactic_ctx or {}).get("tactic"))
                 embed.set_image(url="attachment://battle_report.png")
                 await ctx.send(embed=embed, file=_file)
             except Exception:
@@ -964,14 +1214,33 @@ class MilitaryCommands(commands.Cog):
         except Exception as e:
             logger.error(f"Error processing attack victory: {e}", exc_info=True)
 
-    async def _process_attack_defeat(self, ctx, attacker_id, defender_id, attacker_civ, defender_civ, margin, level):
+    async def _process_attack_defeat(self, ctx, attacker_id, defender_id, attacker_civ, defender_civ, margin, level, tactic_ctx=None):
         try:
             damage_multiplier = 0.5 + (level - 1) * (1.5 / 9)
-            attacker_losses = min(int(random.randint(5, 15) * margin * damage_multiplier), attacker_civ['military']['soldiers'])
-            defender_losses = min(random.randint(2, 5), defender_civ['military']['soldiers'])
+            from bot import battle_tactics as _bt
+            _cas = _bt.TACTICS[(tactic_ctx or {}).get(
+                "tactic", "frontal")]["casualty_mult"]
+            attacker_losses = min(
+                attacker_civ['military']['soldiers'],
+                max(1, int(attacker_civ['military']['soldiers']
+                           * random.uniform(0.08, 0.20) * _cas
+                           * min(1.5, margin))))
+            defender_losses = min(
+                defender_civ['military']['soldiers'],
+                max(1, int(defender_civ['military']['soldiers']
+                           * random.uniform(0.02, 0.06))))
 
             (await self.bot.aciv.update_military(attacker_id, {"soldiers": -attacker_losses}))
             (await self.bot.aciv.update_military(defender_id, {"soldiers": -defender_losses}))
+            try:
+                await self.bot.adb.update_civilization(attacker_id, {
+                    "war_morale": max(0, _bt.morale_of(attacker_civ)
+                                      - 6)})
+                await self.bot.adb.update_civilization(defender_id, {
+                    "war_morale": min(100, _bt.morale_of(defender_civ)
+                                      + 5)})
+            except Exception:
+                pass
 
             strength_ratio = defender_civ['military']['soldiers'] / max(1, attacker_civ['military']['soldiers'])
             if strength_ratio < 0.5:
@@ -996,6 +1265,16 @@ class MilitaryCommands(commands.Cog):
             if defender_civ.get('ideology') == 'pacifist':
                 if random.random() > 0.7:
                     embed.add_field(name="Pacifist Appeal", value="The defenders offer peace! Use `.peace @user`.", inline=False)
+            if tactic_ctx:
+                _t = tactic_ctx["tactic"]
+                embed.add_field(
+                    name="Tactics",
+                    value=(f"{_bt.TACTICS[_t]['emoji']} "
+                           f"{_bt.TACTICS[_t]['label']} vs "
+                           f"{_bt.TACTICS[tactic_ctx['stance']]['label']} stance"
+                           + ("\n" + "\n".join(tactic_ctx["lines"])
+                              if tactic_ctx["lines"] else "")),
+                    inline=False)
             try:
                 from bot import war_score as _ws
                 from bot.battle_report import battle_report_file
@@ -1008,7 +1287,8 @@ class MilitaryCommands(commands.Cog):
                     defender_losses=defender_losses,
                     attacker_name=attacker_civ['name'],
                     defender_name=defender_civ['name'],
-                    battle_kind="Direct Attack", level=level)
+                    battle_kind="Direct Attack", level=level,
+                    tactic=(tactic_ctx or {}).get("tactic"))
                 _delta = None
                 if _rec:
                     _d = _rec["delta"]
@@ -1023,7 +1303,8 @@ class MilitaryCommands(commands.Cog):
                     attacker_losses=attacker_losses,
                     defender_losses=defender_losses, outcome="defender",
                     war_score_delta=_delta,
-                    battle_kind="Direct Attack", level=level)
+                    battle_kind="Direct Attack", level=level,
+                    tactic=(tactic_ctx or {}).get("tactic"))
                 embed.set_image(url="attachment://battle_report.png")
                 await ctx.send(embed=embed, file=_file)
             except Exception:
@@ -1038,12 +1319,42 @@ class MilitaryCommands(commands.Cog):
     # AI TACTICS — simulated offense preparation
     # =================================================================
 
+    @commands.command(name='stance')
+    async def set_stance(self, ctx, tactic: str = None):
+        """Your defensive stance vs attackers: .stance flank"""
+        from bot import battle_tactics as _bt
+        user_id = str(ctx.author.id)
+        civ = await self.bot.aciv.get_civilization(user_id)
+        if not civ:
+            await ctx.send("❌ You need to start a civilization first! Use `.start`")
+            return
+        if not tactic:
+            current = _bt.normalize_tactic(
+                civ.get("defense_stance")) or "frontal"
+            await ctx.send(
+                f"🛡️ Your stance: **{_bt.TACTICS[current]['label']}** "
+                f"({_bt.TACTICS[current]['desc']})\nSet with "
+                "`.stance frontal|flank|siege|blitz|guerrilla|naval|air` "
+                "— matrix in `.tactics`.")
+            return
+        chosen = _bt.normalize_tactic(tactic)
+        if not chosen:
+            await ctx.send("❌ Unknown tactic. Pick: frontal, flank, "
+                           "siege, blitz, guerrilla, naval, air.")
+            return
+        await self.bot.adb.update_civilization(
+            user_id, {"defense_stance": chosen})
+        await ctx.send(
+            f"🛡️ Stance set: **{_bt.TACTICS[chosen]['emoji']} "
+            f"{_bt.TACTICS[chosen]['label']}** — "
+            f"{_bt.TACTICS[chosen]['desc']}")
+
     @commands.hybrid_command(name='tactics', aliases=['offense', 'planattack'])
     @app_commands.describe(
         target="Civilization leader to plan against",
         level="Land attack level to simulate (1-10, default: AI picks)",
         mode="'launch' executes the recommended route after planning")
-    async def tactics(self, ctx, target: Optional[guilded.Member] = None,
+    async def tactics(self, ctx, target=None,
                       level: int = 0,
                       mode: Optional[Literal["launch", "plan"]] = None):
         """Simulate land/sea/air/combined offenses against a target.
@@ -1056,17 +1367,33 @@ class MilitaryCommands(commands.Cog):
                                          'running tactics'):
             return
         if not target:
+            from bot import battle_tactics as _bt
             await ctx.send(
                 "🧠 **AI Tactics**\nUsage: `.tactics @user [level] "
                 "[launch]` — e.g. `.tactics @rival`, `.tactics @rival "
                 "7`, `.tactics @rival 7 launch`\nSimulates land, sea, "
                 "air and combined-arms routes against their actual "
                 "forces, tech and geography. `launch` executes the "
-                "recommended route.")
+                "recommended route with the recommended battle "
+                "tactic.\n\n**Battle tactics** (`.attack <nation> "
+                "5 flank`; winning captures ONE bordering province, "
+                "capital last; set your defence with `.stance`):\n"
+                + _bt.matrix_text())
             return
         if level and not 1 <= level <= 10:
             await ctx.send("❌ Attack level must be between 1 and 10!")
             return
+        # Nation names work too (bot countries): .tactics Brickistan
+        if isinstance(target, str):
+            _resolved, _tid = await self._resolve_target(target)
+            if _resolved is None:
+                from bot import bot_countries as _bc
+                _hint = await asyncio.to_thread(
+                    _bc.did_you_mean, self.db, target)
+                await ctx.send(
+                    "❌ No civilization by that name." + _hint)
+                return
+            target = _resolved
         target_id = str(target.id)
         if target_id == user_id:
             await ctx.send("❌ Your staff refuses to plan against yourself!")
@@ -1178,7 +1505,7 @@ class MilitaryCommands(commands.Cog):
                        f" | distance: "
                        f"{geo['distance_hops'] if geo['distance_hops'] is not None else '?'}"
                        f" subregion hop(s) | shared border: "
-                       f"{'yes' if geo['shares_border'] else 'NO (defender +50%)'}"
+                       f"{'yes' if geo['shares_border'] else 'NO — land attack blocked'}"
                        f" | overseas: {'yes' if geo['overseas'] else 'no'}"
                        f" | at war: {'yes' if at_war else 'NO — .declare first'}"),
                 inline=False)
@@ -1194,6 +1521,35 @@ class MilitaryCommands(commands.Cog):
             embed.add_field(
                 name=f"🎖️ Formation: {plan['formation']}",
                 value=plan["formation_note"], inline=False)
+            from bot import battle_tactics as _bt
+            from bot import bot_countries as _bc
+            _border_prov = next(
+                (pr for pr in def_provinces
+                 if pr not in atk_provinces), None)
+            _stance_hint = (
+                _bt.choose_bot_stance(_bc.tier_of(target_civ))
+                if _bc.is_bot(target_civ) else
+                _bt.normalize_tactic(
+                    target_civ.get("defense_stance")) or "frontal")
+            _rec_tactic = _bt.recommended_tactic(
+                target_civ, province=_border_prov,
+                stance_hint=_stance_hint,
+                has_ships=forces["ships"] > 0,
+                has_planes=forces["planes"] > 0,
+                strength_ratio=(forces["atk_soldiers"]
+                                / max(1, forces["def_soldiers"])))
+            embed.add_field(
+                name="⚔️ Battle tactic",
+                value=(f"Recommended: **{_bt.TACTICS[_rec_tactic]['emoji']} "
+                       f"{_bt.TACTICS[_rec_tactic]['label']}** vs their "
+                       f"likely {_bt.TACTICS[_stance_hint]['label']} "
+                       f"stance"
+                       + (f" on {_bt.terrain_of(_border_prov)} terrain "
+                          f"({_border_prov})" if _border_prov else "")
+                       + f". Attack with `.attack <nation> "
+                         f"{plan['level']} {_rec_tactic}` — each win "
+                         "captures one bordering province."),
+                inline=False)
             if plan["build_up"]:
                 embed.add_field(name="🔨 Build-up to flip the odds",
                                 value="\n".join("• " + b for b in
@@ -1221,17 +1577,19 @@ class MilitaryCommands(commands.Cog):
                         await self.naval_attack.callback(
                             self, ctx, target)
                     await self.attack_civilization.callback(
-                        self, ctx, target, plan["level"])
+                        self, ctx, target, plan["level"],
+                        tactic=_rec_tactic)
                 elif "Sea" in best:
                     await self.naval_attack.callback(self, ctx, target)
                 elif "Air" in best:
                     await self.air_attack.callback(self, ctx, target)
                 else:
                     await self.attack_civilization.callback(
-                        self, ctx, target, plan["level"])
+                        self, ctx, target, plan["level"],
+                        tactic=_rec_tactic)
             else:
                 await ctx.send(
-                    f"Ready when you are: `.tactics {target.mention} "
+                    f"Ready when you are: `.tactics {getattr(target, 'mention', target_id)} "
                     f"{plan['level']} launch` executes the best route, "
                     f"or `.attack {target.mention} {plan['level']}` "
                     f"for land only.")
@@ -1285,7 +1643,8 @@ class MilitaryCommands(commands.Cog):
             # are off-limits (same_union pattern as espionage).
             if not await self._hostile_guard(ctx, civ, target_civ, user_id,
                                              target_id, "spy on",
-                                             require_war=None):
+                                             require_war=None,
+                                             range_kind="land"):
                 return
 
             tech, target_tech = await asyncio.gather(
@@ -2425,7 +2784,7 @@ class MilitaryCommands(commands.Cog):
                 return
 
             if not target:
-                await ctx.send("🚢 **Naval Attack**\nUsage: `.navalattack @user` — e.g. `.navalattack @rival`\nRequires a declared war and 1+ ships (`.buildship`).")
+                await ctx.send("🚢 **Naval Attack**\nUsage: `.navalattack @user` — e.g. `.navalattack @rival`\nRequires a declared war and 1+ ships (`.buildship`). Fleet battle only; to capture a coastal province use `.attack <nation> 5 naval`.")
                 return
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
@@ -2445,7 +2804,8 @@ class MilitaryCommands(commands.Cog):
                 return
 
             if not await self._hostile_guard(ctx, civ, target_civ, user_id,
-                                             target_id, "navally attack"):
+                                             target_id, "navally attack",
+                                             range_kind="naval"):
                 return
 
             my_navy = (await asyncio.to_thread(self._get_navy, user_id))
@@ -2544,7 +2904,7 @@ class MilitaryCommands(commands.Cog):
                 return
 
             if not target:
-                await ctx.send("✈️ **Air Attack**\nUsage: `.airattack @user` — e.g. `.airattack @rival`\nRequires a declared war and 1+ planes (`.buildplane`).")
+                await ctx.send("✈️ **Air Attack**\nUsage: `.airattack @user` — e.g. `.airattack @rival`\nRequires a declared war and 1+ planes (`.buildplane`). Air kills soldiers/morale only — it never captures territory.")
                 return
 
             if not await self.check_civil_war_and_proceed(ctx, user_id):
@@ -2564,7 +2924,8 @@ class MilitaryCommands(commands.Cog):
                 return
 
             if not await self._hostile_guard(ctx, civ, target_civ, user_id,
-                                             target_id, "air-strike"):
+                                             target_id, "air-strike",
+                                             range_kind="air"):
                 return
 
             my_air = (await asyncio.to_thread(self._get_airforce, user_id))
@@ -2600,6 +2961,7 @@ class MilitaryCommands(commands.Cog):
                 (await self.bot.aciv.update_resources(target_id, {"gold": -gold_stolen, "wood": -wood_stolen, "stone": -stone_stolen}))
                 embed = create_embed("✈️ Air Strike Victory!", f"**{self._nation(civ, ctx.author)}**'s airforce devastated **{self._nation(target_civ, target)}**!", guilded.Color.green())
                 embed.add_field(name="Spoils", value=f"🪙 {format_number(gold_stolen)} gold\n🪵 {format_number(wood_stolen)} wood\n🪨 {format_number(stone_stolen)} stone", inline=True)
+                embed.add_field(name="Territory", value="None captured — air force only kills soldiers/morale, never takes land.", inline=False)
                 embed.add_field(name="Soldiers Killed", value=f"{format_number(soldier_loss)} ({target_civ['military']['soldiers']:,} → {target_civ['military']['soldiers'] - soldier_loss:,})", inline=True)
                 embed.add_field(name="Plane Losses", value=f"You: {attacker_losses} ({total_planes} → {total_planes - attacker_losses})\nThem: {defender_losses} ({their_planes} → {their_planes - defender_losses})", inline=True)
                 await ctx.send(embed=embed)
@@ -2646,7 +3008,8 @@ class MilitaryCommands(commands.Cog):
                 return
 
             if not await self._hostile_guard(ctx, civ, target_civ, user_id,
-                                             target_id, "blockade"):
+                                             target_id, "blockade",
+                                             range_kind="naval"):
                 return
 
             existing = self.blockades.get(target_id)

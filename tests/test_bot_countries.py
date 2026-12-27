@@ -38,9 +38,10 @@ def test_tier_labels_and_odds(db):
     easy = next(b for b in bc.list_bots(db)
                 if bc.tier_of(b) == "easy")
     assert "🟢 (EASY)" in bc.bot_label(easy)
-    # Fresh player (10 soldiers) vs easy: not green yet; trained
-    # player (500) vs easy: green/easily conquerable.
-    pct, dot, _ = bc.conquer_odds(10, 1, easy)
+    # Fresh player (25 soldiers) vs easy: low but nonzero, not
+    # green yet; trained player (500) vs easy: green.
+    pct, dot, _ = bc.conquer_odds(25, 1, easy)
+    assert 0 < pct < 30
     assert dot in ("🟡", "🔴")
     pct, dot, text = bc.conquer_odds(500, 2, easy)
     assert dot == "🟢" and text == "easily conquerable" and pct >= 65
@@ -57,12 +58,14 @@ def test_tick_one_batched_write_and_income():
     gold_before = {b["name"]: b["resources"]["gold"]
                    for b in bc.list_bots(db)}
     fake.trips = 0
-    result = bc.tick(db, rng=random.Random(4))
+    result = bc.tick(db, rng=random.Random(4), force=True)
     # Reads are cache/bulk served; writes = ONE batch pipeline.
     assert fake.trips <= 3, f"tick trips: {fake.trips}"
     assert result["writes"] >= 15
     for bot in bc.list_bots(db):
-        assert bot["resources"]["gold"] > gold_before[bot["name"]]
+        # Income landed (minus any ship purchase at 1,000 gold).
+        assert bot["resources"]["gold"] + 1000 * (
+            bot.get("navy_ships") or 0) > gold_before[bot["name"]]
 
 
 def test_bot_vs_bot_war_creates_war_doc(db):
@@ -70,7 +73,7 @@ def test_bot_vs_bot_war_creates_war_doc(db):
     # Force aggression: run ticks until a war appears (bounded).
     war = None
     for i in range(60):
-        bc.tick(db, rng=random.Random(100 + i))
+        bc.tick(db, rng=random.Random(100 + i), force=True)
         wars = [d.to_dict() for d in
                 db.client.collection("wars").stream()]
         if wars:
@@ -81,7 +84,7 @@ def test_bot_vs_bot_war_creates_war_doc(db):
     assert war.get("war_name")
     # Battles resolve in tick and log for warpreview.
     for i in range(10):
-        bc.tick(db, rng=random.Random(200 + i))
+        bc.tick(db, rng=random.Random(200 + i), force=True)
     wars = [d.to_dict() for d in db.client.collection("wars").stream()]
     assert any((w.get("war_score") or {}).get("battles", 0) > 0
                for w in wars)
@@ -107,7 +110,7 @@ def test_respawn_after_wipe(db):
     for province in bot["owned_territories"]:
         db.client.collection("territories").document(province).delete()
     db.invalidate_bulk_cache()
-    result = bc.tick(db, rng=random.Random(9))
+    result = bc.tick(db, rng=random.Random(9), force=True)
     revived = db.get_civilization(bot["user_id"])
     assert revived["owned_territories"]
     assert revived["is_bot"] is True
@@ -131,7 +134,7 @@ def test_easy_bots_never_declare_on_players(db):
         "military": {"soldiers": 1, "spies": 0, "tech_level": 1}})
     bc.seed_bots(db, rng=random.Random(1))
     for i in range(30):
-        bc.tick(db, rng=random.Random(300 + i))
+        bc.tick(db, rng=random.Random(300 + i), force=True)
     wars = [d.to_dict() for d in db.client.collection("wars").stream()]
     bots_by_id = {b["user_id"]: b for b in bc.list_bots(db)}
     for war in wars:
@@ -148,8 +151,9 @@ def test_fresh_player_balance_vs_tiers(db):
     bots = bc.list_bots(db)
     easy = next(b for b in bots if bc.tier_of(b) == "easy")
     hard = next(b for b in bots if bc.tier_of(b) == "hard")
-    # Start: 500 gold, 10 soldiers (create_civilization defaults).
-    start_soldiers, start_gold = 10, 500
+    # Start: 500 gold, 25 soldiers (create_civilization defaults).
+    start_soldiers = config.STARTING_RESOURCES["soldiers"]
+    start_gold = config.STARTING_RESOURCES["gold"]
     cost = config.MILITARY["soldier_buy_cost"]
     # Minute 0: even EASY is not a free win (no instant farm).
     assert bc.conquer_odds(start_soldiers, 1, easy)[1] != "🟢"

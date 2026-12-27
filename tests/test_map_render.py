@@ -4,7 +4,8 @@ from PIL import Image
 
 from bot.map_render import PALETTE, UNOWNED, _darker, _project, render_map_png
 
-FIRST_COLOR = (PALETTE[::2] + PALETTE[1::2])[0]
+from bot.customize import assign_distinct_color, hex_to_rgb
+FIRST_COLOR = hex_to_rgb(assign_distinct_color([]))
 
 
 def pixel(png, lon, lat):

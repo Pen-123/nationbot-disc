@@ -320,7 +320,7 @@ def test_expand_happy_invalid_and_owned_no_charge(
     monkeypatch.setattr(random, "random", lambda: 0.0)  # would repel
     civ_of(fake_client, 111)["resources"]["gold"] = 0
     ctx = FakeCtx(alice)
-    run(cog.expand.callback(cog, ctx, country="Portugal"))
+    run(cog.expand.callback(cog, ctx, country="Austria"))
     assert "nothing was charged" in text_of(ctx)
     assert civ_of(fake_client, 111)["resources"]["gold"] == 0
 
