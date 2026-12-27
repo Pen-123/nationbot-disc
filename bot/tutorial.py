@@ -65,7 +65,9 @@ STEPS = [
      "reward_gold": 150},
     {"id": "alliance_trade_spy", "title": "Meet your neighbours",
      "instruction": "Propose `.ally` or `.trade` to another ruler, or "
-                    "scout one with `.spy @user scout`.",
+                    "scout one with `.spy @user scout`. No humans "
+                    "online? `.bots` — 🟢 (EASY) bot countries accept "
+                    "most alliances (`.ally Brickistan Iron Pact`).",
      "reward_gold": 200},
     {"id": "wonders_season", "title": "Wonders & seasons",
      "instruction": "Browse `.wonders` for permanent buffs and "

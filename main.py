@@ -42,6 +42,7 @@ from bot.commands.war_depth import WarDepthCog
 from bot.commands.tech import TechCog
 from bot.commands.prestige import PrestigeCog
 from bot.commands.engine import EngineCog
+from bot.commands.bots import BotsCog
 from bot.engine import EngineRouter
 from bot.events import EventManager
 from bot.identity import UsernameRefresher, author_names
@@ -88,6 +89,9 @@ class WarBot(commands.Bot):
         self.events_task = None
         self.happiness_task = None
         self._last_victory_check = {}
+        import time as _time
+        self._started_at = _time.time()
+        self._last_cmd_perf = None  # {name, ms, trips} for .dbping
         # Backfills discord_username on civ docs (throttled 1/day/user,
         # quota-breaker aware) so the dashboard can show @username.
         self.username_refresher = UsernameRefresher(self.db)
@@ -154,6 +158,8 @@ class WarBot(commands.Bot):
                 # may be up to 15 min old.
                 civs = await self.adb.get_all_civilizations(max_stale_age=900)
                 for civ in civs:
+                    if civ.get("is_bot"):
+                        continue  # bots: no happiness/civil wars
                     uid = civ.get('user_id')
                     if not uid:
                         continue
@@ -237,6 +243,7 @@ class WarBot(commands.Bot):
             await self.add_cog(TechCog(self))
             await self.add_cog(PrestigeCog(self))
             await self.add_cog(EngineCog(self))
+            await self.add_cog(BotsCog(self))
             logger.info("Round 3 cogs loaded (wonders/espionage/events/seasons)")
 
             logger.info("All command cogs loaded successfully")
@@ -257,6 +264,25 @@ class WarBot(commands.Bot):
             await self._auto_sync_commands()
         except Exception as e:
             logger.error(f"Error loading cogs: {e}", exc_info=True)
+
+        # --- DB diagnostic: proves which backend/host this deploy is
+        # actually using and what one round trip costs from here.
+        # A minute-per-command on a strong host is latency x trips;
+        # this line (and .dbping) shows the latency half.
+        try:
+            info = await asyncio.to_thread(self.db.db_ping)
+            logger.info(
+                "DB startup: backend=%s host=%s first_trip=%sms ok=%s",
+                info.get("backend"), info.get("host"),
+                info.get("ping_ms"), info.get("ok"))
+            if info.get("backend") == "firestore":
+                logger.warning(
+                    "DATABASE_BACKEND is not set to turso — this "
+                    "deploy is on Firestore. If you meant Turso, set "
+                    "DATABASE_BACKEND=turso + TURSO_DATABASE_URL + "
+                    "TURSO_AUTH_TOKEN in the host env and restart.")
+        except Exception:
+            logger.exception("DB startup ping failed")
 
         # --- Start background tasks ---
         if self.events_task is None or self.events_task.done():
@@ -373,10 +399,13 @@ class WarBot(commands.Bot):
                     stats = client.stats()
                 trips = stats.get("trips", 0) - getattr(
                     ctx, "_perf_trips", stats.get("trips", 0))
+                ms = int((_time.monotonic() - started) * 1000)
+                self._last_cmd_perf = {
+                    "name": ctx.command.qualified_name,
+                    "ms": ms, "trips": trips}
                 logger.info(
                     "cmd .%s took %dms db_trips=%d",
-                    ctx.command.qualified_name,
-                    int((_time.monotonic() - started) * 1000), trips)
+                    ctx.command.qualified_name, ms, trips)
         except Exception:
             logger.debug("cmd timing log failed", exc_info=True)
 
@@ -521,10 +550,30 @@ class WarBot(commands.Bot):
         if not civ:
             return
 
+        if not civ.get("fake_victory_cleaned_at"):
+            # One-time phantom-victory cleanup: flag + Victorious
+            # achievement + 5,000 gold (pre-fix conquest bug).
+            # Idempotent; legit winners untouched. Runs even if the
+            # flag already self-healed but the payout remained.
+            report = await self.adb.cleanup_fake_victory(user_id)
+            if report.get("cleaned"):
+                self.civ_manager._invalidate_civ(user_id)
+                msg = ("🧹 Removed fake Victory achievement and "
+                       f"{report.get('gold_deducted', 0):,} gold "
+                       "(bug fix).")
+                channel = getattr(ctx_or_message, "channel", None)
+                if channel is not None:
+                    try:
+                        await channel.send(f"<@{user_id}> {msg}")
+                    except Exception:
+                        pass
+                try:
+                    user = await self.fetch_user(int(user_id))
+                    await user.send(msg)
+                except Exception:
+                    pass
+                return
         if civ.get("victory_achieved", False):
-            # Self-heal the pre-fix false-conquest flag (fresh civs
-            # flagged as winners); no-op for real winners.
-            await self.adb.revoke_false_victory(user_id)
             return
 
         result = await self.adb.check_victory(user_id)

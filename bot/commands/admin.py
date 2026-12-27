@@ -1,7 +1,9 @@
+import asyncio
 import discord
 import io
 import os
 import logging
+import time
 from discord.ext import commands
 from discord import app_commands
 from datetime import datetime, timezone
@@ -204,6 +206,89 @@ class AdminCommands(commands.Cog):
             return
         lines = [f"• **{m['name']}** (`{m['id']}`) — {len(m.get('members', []))} members" for m in matches]
         await ctx.send("✅ Shared alliances:\n" + "\n".join(lines))
+
+
+    @commands.command(name='revokefakevictory')
+    async def revoke_fake_victory(self, ctx, target: discord.Member = None):
+        """Admin: remove a phantom Victory achievement + its 5,000
+        gold (pre-fix conquest bug). Idempotent; legit winners and
+        already-cleaned civs are untouched."""
+        if not await self._guard_admin(ctx, "revokefakevictory"):
+            return
+        if target is None:
+            await ctx.send("Usage: `.revokefakevictory @user`")
+            return
+        try:
+            report = await self.bot.adb.cleanup_fake_victory(
+                str(target.id))
+        except Exception:
+            logger.exception("revokefakevictory failed")
+            await ctx.send("❌ Cleanup failed. Check the bot logs.")
+            return
+        if report.get("cleaned"):
+            self.bot.civ_manager._invalidate_civ(str(target.id))
+            await ctx.send(
+                f"🧹 Cleaned fake victory for {target.mention}: "
+                f"achievement removed="
+                f"{report.get('achievement_removed')}, "
+                f"gold deducted={report.get('gold_deducted', 0):,}, "
+                f"victory flag cleared="
+                f"{report.get('victory_flag_cleared')}.")
+            try:
+                await target.send(
+                    "🧹 Removed fake Victory achievement and "
+                    f"{report.get('gold_deducted', 0):,} gold "
+                    "(bug fix).")
+            except Exception:
+                pass
+        else:
+            await ctx.send(
+                f"ℹ️ Nothing cleaned for {target.mention} "
+                f"(reason: {report.get('reason')}).")
+
+    @commands.command(name='dbping')
+    async def db_ping(self, ctx):
+        """DB diagnostics: backend, host, 1-trip latency, cache and
+        trip stats, last command timing, uptime. No secrets."""
+        started = time.monotonic()
+        try:
+            info = await asyncio.to_thread(self.bot.db.db_ping)
+        except Exception:
+            logger.exception("dbping failed")
+            await ctx.send("❌ DB ping failed. Check the bot logs.")
+            return
+        stats = info.get("stats") or {}
+        cache = stats.get("cache") or {}
+        last = getattr(self.bot, "_last_cmd_perf", None) or {}
+        uptime = int(time.time()
+                     - getattr(self.bot, "_started_at", time.time()))
+        lines = [
+            "🏓 **DB ping**",
+            f"Backend: `{info.get('backend')}` · "
+            f"Host: `{info.get('host')}`",
+            f"1-trip latency: **{info.get('ping_ms')} ms**"
+            + ("" if info.get("ok") else f" · ⚠️ {info.get('error')}"),
+            f"Trips total: {stats.get('trips')} · "
+            f"avg {stats.get('avg_ms')} ms · "
+            f"max {stats.get('max_ms')} ms · "
+            f"slow (>1s): {stats.get('slow_trips')} · "
+            f"errors: {stats.get('errors')}",
+            f"Cache: {cache.get('docs')} docs / "
+            f"{cache.get('scans')} scans · "
+            f"hits {cache.get('hits')} / misses {cache.get('misses')}",
+        ]
+        if last:
+            lines.append(
+                f"Last command: `.{last.get('name')}` "
+                f"{last.get('ms')} ms, {last.get('trips')} DB trips")
+        lines.append(
+            f"Bot uptime: {uptime // 3600}h {(uptime % 3600) // 60}m "
+            f"{uptime % 60}s · reply took "
+            f"{int((time.monotonic() - started) * 1000)} ms")
+        lines.append(
+            "Send this output to concrete if commands feel slow — "
+            "high 1-trip ms = database region far from the host.")
+        await ctx.send("\n".join(lines))
 
 
 async def setup(bot):

@@ -3,7 +3,9 @@
 A Discord civilization-management game bot (discord.py) with a Flask web
 dashboard. Players found civilizations, manage resources and territory on a
 world map, train military forces, form alliances/unions, declare wars, and
-react to random events. Game state lives in **Firestore** (Firebase Admin SDK).
+react to random events. Game state lives in **Turso/libSQL** in production
+(`DATABASE_BACKEND=turso`), with Firestore as the legacy default and
+local SQLite for development — see "Database backend" below.
 
 ## Layout
 
@@ -32,7 +34,10 @@ Environment variables (see `.env.example`):
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `DISCORD_BOT_TOKEN` | yes (bot) | Discord bot token. Without it only the dashboard runs. |
-| `FIREBASE_SERVICE_ACCOUNT_JSON` | one of the three | Raw service-account JSON (best for hosted deploys) |
+| `DATABASE_BACKEND` | **yes (prod)** | `turso` for production. Unset/`firestore` = legacy Firestore; `sqlite` = local file |
+| `TURSO_DATABASE_URL` | with turso | e.g. `libsql://<db>-<org>.turso.io` (host env only) |
+| `TURSO_AUTH_TOKEN` | with turso | Secret. Host env only — never commit/paste it |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | firestore only | Raw service-account JSON (best for hosted deploys) |
 | `FIREBASE_SERVICE_ACCOUNT_PATH` | one of the three | Path to a service-account JSON file |
 | `GOOGLE_APPLICATION_CREDENTIALS` | one of the three | Standard GCP credentials path |
 | `PORT` | no (5000) | Dashboard port |
@@ -51,6 +56,26 @@ Environment variables (see `.env.example`):
 
 Note: the bot needs the **message content** and **server members** privileged
 intents enabled in the Discord Developer Portal.
+
+### Deploying on any host (Render, X Systems, a VPS, …)
+
+1. Pull the **latest `main`** — old checkouts keep old bugs (the
+   phantom-victory and minute-per-command fixes are recent).
+2. Start command: `python main.py`. Dashboard port comes from `PORT`
+   (default 5000); set it if the host assigns one.
+3. Set the env vars above, especially `DATABASE_BACKEND=turso` +
+   `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` + `ADMIN_ALLOWED_IDS`.
+   Without `DATABASE_BACKEND=turso` the bot silently runs on
+   Firestore (startup log warns about this).
+4. Run **exactly one** bot instance against the database. Two
+   instances (e.g. old host + new host) double-reply, fight over
+   cooldowns, and break the in-process cache's coherence.
+5. CPU/RAM are rarely the bottleneck: command latency is
+   DB round-trip latency × round-trip count. Pick a Turso database
+   region **near the host's region**. Diagnose with `.dbping` in
+   Discord (backend, host, 1-trip ms, cache/trip stats) and the
+   startup log line `DB startup: backend=… first_trip=…ms`;
+   per-command `cmd .x took Nms db_trips=N` is also logged.
 
 ## Database backend: Firestore (default) or Turso
 
@@ -102,7 +127,7 @@ shading for rebel-held provinces.
 - `.questclaim` — claim completed quest rewards (same as the button);
   first claim each day pays a streak bonus (50 gold × streak, cap 350)
 - `.warhelp` — category select menu covering **every** command
-  (194 top-level + 20 group subcommands in 13 categories,
+  (205 top-level + 20 group subcommands in 13 categories,
   coverage-tested against the real bot assembly); `.map` — Refresh button;
   `.reset` — confirm/cancel buttons instead of typing
 - `.store` — item select + Buy button (or `.store <item>`)

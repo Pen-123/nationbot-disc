@@ -433,6 +433,18 @@ def _normalize_turso_base(url):
     return base
 
 
+def _pipeline_op(requests_list):
+    """Short op label for slow-trip logs (never args/token)."""
+    for req in requests_list or []:
+        if req.get("type") == "execute":
+            sql = (req.get("stmt") or {}).get("sql", "")
+            return " ".join(sql.split()[:4]) or "execute"
+        if req.get("type") == "batch":
+            steps = (req.get("batch") or {}).get("steps") or []
+            return f"batch({len(steps)} steps)"
+    return "pipeline"
+
+
 class _TursoTransport:
     """Hrana-over-HTTP: POST {base}/v2/pipeline, Bearer auth.
 
@@ -450,6 +462,40 @@ class _TursoTransport:
         self._timeout = timeout
         self._http = None  # lazy requests.Session (keepalive pool)
         self.trips = 0     # HTTP pipeline round trips (perf stats)
+        # Latency stats for .dbping / slow-trip logs: on a strong host
+        # a minute-per-command can only be round-trip latency x count,
+        # so measure every trip instead of guessing.
+        self.slow_trips = 0
+        self.errors = 0
+        self.last_ms = None
+        self.max_ms = 0.0
+        self._total_ms = 0.0
+        self.started_at = time.time()
+
+    @property
+    def host(self):
+        from urllib.parse import urlparse
+        return urlparse(self.base_url).netloc or self.base_url
+
+    def latency_stats(self):
+        return {
+            "trips": self.trips,
+            "slow_trips": self.slow_trips,
+            "errors": self.errors,
+            "last_ms": (round(self.last_ms, 1)
+                        if self.last_ms is not None else None),
+            "avg_ms": (round(self._total_ms / self.trips, 1)
+                       if self.trips else None),
+            "max_ms": round(self.max_ms, 1) if self.trips else None,
+            "host": self.host,
+            "uptime_s": round(time.time() - self.started_at),
+        }
+
+    def ping(self):
+        """One SELECT 1 round trip; returns elapsed ms (float)."""
+        started = time.monotonic()
+        self.execute("SELECT 1")
+        return (time.monotonic() - started) * 1000
 
     def _requests_transport(self, method, url, headers, payload):
         # One pooled Session for the process: requests.request() opened a
@@ -468,8 +514,13 @@ class _TursoTransport:
             session.mount("https://", adapter)
             session.mount("http://", adapter)
             self._http = session
+        # (connect, read): a dead route / broken IPv6 path must fail
+        # in seconds, not hang a command for the full read timeout.
+        timeout = self._timeout
+        if isinstance(timeout, (int, float)):
+            timeout = (min(5.0, float(timeout)), float(timeout))
         return self._http.request(method, url, headers=headers,
-                                  json=payload, timeout=self._timeout)
+                                  json=payload, timeout=timeout)
 
     def _pipeline(self, requests_list, session=None):
         base = (session or {}).get("base_url") or self.base_url
@@ -479,11 +530,27 @@ class _TursoTransport:
         payload = {"baton": (session or {}).get("baton"),
                    "requests": requests_list}
         self.trips += 1
-        response = self._transport(
-            "POST", base + "/v2/pipeline", headers, payload)
-        if hasattr(response, "raise_for_status"):
-            response.raise_for_status()
-        body = response.json()
+        started = time.monotonic()
+        try:
+            response = self._transport(
+                "POST", base + "/v2/pipeline", headers, payload)
+            if hasattr(response, "raise_for_status"):
+                response.raise_for_status()
+            body = response.json()
+        except BaseException:
+            self.errors += 1
+            raise
+        finally:
+            elapsed_ms = (time.monotonic() - started) * 1000
+            self.last_ms = elapsed_ms
+            self._total_ms += elapsed_ms
+            self.max_ms = max(self.max_ms, elapsed_ms)
+            if elapsed_ms > 1000:
+                self.slow_trips += 1
+                logger.warning(
+                    "Slow Turso trip: %.0fms host=%s op=%s",
+                    elapsed_ms, self.host,
+                    _pipeline_op(requests_list))
         if session is not None:
             session["baton"] = body.get("baton")
             if body.get("base_url"):
@@ -511,32 +578,47 @@ class _TursoTransport:
                 for row in result.get("rows", [])]
 
     def execute_txn(self, statements):
-        """Run [(sql, params), ...] atomically in 2 HTTP trips total:
-        BEGIN IMMEDIATE (keeps the baton session), then every statement
-        + COMMIT + close in ONE pipeline request.  Previously each
-        statement, COMMIT and close was its own request (5+ trips for a
-        single doc update)."""
-        session = {"baton": None, "base_url": None}
-        self.execute("BEGIN IMMEDIATE", session=session)
-        requests_list = []
-        for sql, params in statements:
+        """Run [(sql, params), ...] atomically in ONE HTTP trip.
+
+        Hrana ``batch`` steps carry conditions: BEGIN IMMEDIATE, then
+        each statement gated on the previous step being ok, COMMIT
+        gated on the last statement, ROLLBACK gated on COMMIT not
+        running — the same shape libsql clients use for batch writes.
+        Previously BEGIN was its own request, so every multi-doc
+        transaction paid 2x the host<->Turso latency; on a far-region
+        database that alone was seconds per command.
+        """
+        def step(sql, params=(), condition=None):
             stmt = {"sql": sql}
             if params:
                 stmt["args"] = [_hrana_arg(p) for p in params]
-            requests_list.append({"type": "execute", "stmt": stmt})
-        requests_list.append(
-            {"type": "execute", "stmt": {"sql": "COMMIT"}})
-        requests_list.append({"type": "close"})
-        try:
-            self._pipeline(requests_list, session)
-        except BaseException:
-            try:  # best effort: don't leave the session in a txn
-                self._pipeline(
-                    [{"type": "execute", "stmt": {"sql": "ROLLBACK"}},
-                     {"type": "close"}], session)
-            except Exception:
-                logger.debug("Turso rollback failed", exc_info=True)
-            raise
+            entry = {"stmt": stmt}
+            if condition is not None:
+                entry["condition"] = condition
+            return entry
+
+        steps = [step("BEGIN IMMEDIATE")]
+        for sql, params in statements:
+            steps.append(step(sql, params,
+                              {"type": "ok", "step": len(steps) - 1}))
+        commit_step = len(steps)
+        steps.append(step("COMMIT",
+                          condition={"type": "ok",
+                                     "step": commit_step - 1}))
+        steps.append(step("ROLLBACK",
+                          condition={"type": "not",
+                                     "cond": {"type": "ok",
+                                              "step": commit_step}}))
+        responses = self._pipeline(
+            [{"type": "batch", "batch": {"steps": steps}},
+             {"type": "close"}])
+        result = (responses[0].get("result") or {}) if responses else {}
+        for error in result.get("step_errors") or []:
+            if error:
+                raise TursoError(
+                    f"{error.get('message', 'Turso statement failed')}"
+                    + (f" ({error['code']})" if error.get("code")
+                       else ""))
 
     def close(self):
         if self._http is not None:
@@ -553,9 +635,16 @@ class _TursoTransport:
 # any of them updates/invalidates it.  TTLs only bound staleness from a
 # hypothetical external writer.  NATIONBOT_DOC_CACHE=0 disables.
 
-_DOC_TTL = 30.0
-_NEG_TTL = 10.0
-_SCAN_TTL = 20.0
+# Long TTLs are safe here: one bot instance, every write goes through
+# this cache (write-through), so entries only go stale if an EXTERNAL
+# writer touches the DB.  The old 30s/20s TTLs meant any command run
+# a minute after the last one re-paid a cold read for every doc it
+# touched (civ, cooldown, prestige, quests, achievements, ...) —
+# sequential round trips that stack up to a minute on a far-region
+# database.  Do NOT run two bot instances against one database.
+_DOC_TTL = 300.0
+_NEG_TTL = 60.0
+_SCAN_TTL = 120.0
 
 
 class _DocCache:
@@ -563,17 +652,27 @@ class _DocCache:
         self._lock = threading.Lock()
         self._docs = {}   # (collection, id) -> (ts, data|None)
         self._scans = {}  # collection -> (ts, [(id, data)])
+        self.hits = 0
+        self.misses = 0
+
+    def stats(self):
+        with self._lock:
+            return {"docs": len(self._docs), "scans": len(self._scans),
+                    "hits": self.hits, "misses": self.misses}
 
     def get_doc(self, collection, doc_id):
         """(hit, data) — data None means known-missing."""
         with self._lock:
             entry = self._docs.get((collection, doc_id))
             if entry is None:
+                self.misses += 1
                 return False, None
             ts, data = entry
             ttl = _DOC_TTL if data is not None else _NEG_TTL
             if time.monotonic() - ts >= ttl:
+                self.misses += 1
                 return False, None
+            self.hits += 1
             return True, copy.deepcopy(data)
 
     def put_doc(self, collection, doc_id, data):
@@ -651,8 +750,25 @@ class _BaseClient:
         self.writes = 0
 
     def stats(self):
-        return {"trips": getattr(self._transport, "trips", 0),
-                "reads": self.reads, "writes": self.writes}
+        out = {"trips": getattr(self._transport, "trips", 0),
+               "reads": self.reads, "writes": self.writes}
+        latency = getattr(self._transport, "latency_stats", None)
+        if callable(latency):
+            out.update(latency())
+        out["cache"] = (self._cache.stats()
+                        if self._cache is not None else None)
+        return out
+
+    def ping(self):
+        """One round trip to the backend; returns elapsed ms."""
+        with self._lock:
+            self._ensure_schema()
+            ping = getattr(self._transport, "ping", None)
+            if callable(ping):
+                return ping()
+            started = time.monotonic()
+            self._transport.execute("SELECT 1")
+            return (time.monotonic() - started) * 1000
 
     # -- plumbing ---------------------------------------------------
     def _ensure_schema(self):

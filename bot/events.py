@@ -919,6 +919,8 @@ class EventManager:
             
             # Process local events for each civilization
             for civ in civilizations:
+                if civ.get("is_bot"):
+                    continue
                 await self._check_local_events(bot, civ)
                 
         except Exception as e:

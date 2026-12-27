@@ -143,6 +143,10 @@ class Database:
         # re-streaming whole collections (176 territory docs / N civs)
         # every few seconds — that was blowing the 50k/day read quota.
         self._bulk_cache = TTLCache(cache_ttl)
+        # Testing mode is read by every economy command; cache it
+        # in-process (set_testing_mode updates it) instead of paying
+        # a DB round trip per command.
+        self._testing_mode_cache = None  # (monotonic_ts, bool)
         self._bulk_locks = {"civilizations": threading.Lock(),
                             "territories": threading.Lock()}
         self._civ_write_listeners = []  # fn(user_id_or_None), see below
@@ -1979,6 +1983,8 @@ class Database:
     def set_testing_mode(self, enabled: bool) -> bool:
         try:
             self.client.collection("config").document("testing_mode").set({"enabled": enabled})
+            import time as _time
+            self._testing_mode_cache = (_time.monotonic(), bool(enabled))
             logger.info(f"Testing mode set to {enabled}")
             return True
         except Exception as e:
@@ -1986,14 +1992,48 @@ class Database:
             return False
 
     def get_testing_mode(self) -> bool:
+        import time as _time
+        cached = getattr(self, "_testing_mode_cache", None)
+        if cached is not None and _time.monotonic() - cached[0] < 60:
+            return cached[1]
         try:
             doc = self.client.collection("config").document("testing_mode").get()
-            if doc.exists:
-                return doc.to_dict().get("enabled", False)
-            return False
+            enabled = bool(doc.to_dict().get("enabled", False)) \
+                if doc.exists else False
+            self._testing_mode_cache = (_time.monotonic(), enabled)
+            return enabled
         except Exception as e:
             logger.error(f"get_testing_mode error: {e}")
             return False
+
+    def db_ping(self) -> Dict[str, Any]:
+        """Diagnostics for .dbping: backend, host (never the token),
+        one-trip latency, cache/trip stats.  Never raises."""
+        import time as _time
+        out: Dict[str, Any] = {"backend": getattr(self, "backend", "?")}
+        client = getattr(self, "client", None)
+        try:
+            stats = client.stats() if hasattr(client, "stats") else {}
+        except Exception:
+            stats = {}
+        out["stats"] = stats
+        out["host"] = stats.get("host") or getattr(client, "url", None) \
+            or getattr(client, "path", None)
+        started = _time.monotonic()
+        try:
+            if hasattr(client, "ping"):
+                out["ping_ms"] = round(float(client.ping()), 1)
+            else:  # real Firestore: cheapest doc read we have
+                client.collection("config").document(
+                    "testing_mode").get()
+                out["ping_ms"] = round(
+                    (_time.monotonic() - started) * 1000, 1)
+            out["ok"] = True
+        except Exception as e:
+            out["ok"] = False
+            out["error"] = f"{type(e).__name__}: {e}"[:200]
+            out["ping_ms"] = round((_time.monotonic() - started) * 1000, 1)
+        return out
 
     # -------------------- VICTORY CONDITIONS --------------------
     def get_victory_progress(self, user_id: str) -> Dict[str, Any]:
@@ -2114,31 +2154,109 @@ class Database:
 
         return results if results else None
 
-    def revoke_false_victory(self, user_id: str) -> bool:
-        """Clear a victory_achieved flag that cannot be real.
+    # Gold the Victorious achievement paid out (bot/achievements.py).
+    FAKE_VICTORY_GOLD = 5000
 
-        The pre-fix conquest bug flagged brand-new civs as winners.
-        Only revokes when NO victory condition is met AND the civ is
-        nowhere near any of them (tiny territory + modest gold), so a
-        legitimate winner whose stats later dipped keeps the flag.
-        Does not touch achievements/gold already granted.
+    def cleanup_fake_victory(self, user_id: str) -> Dict[str, Any]:
+        """One-time, idempotent removal of the phantom-victory payout.
+
+        The pre-fix conquest bug (world = claimed provinces only)
+        flagged fresh civs as winners and paid the 5,000-gold
+        Victorious achievement.  When the civ is nowhere near any
+        real victory (no condition met, <10 provinces, gold <1% of
+        the economic target) and still holds the flag and/or the
+        achievement, remove both and deduct the 5,000 gold (floored
+        at 0), stamping ``fake_victory_cleaned_at`` so it can never
+        run twice.  Legitimate winners are untouched.  Also covers
+        civs whose flag already self-healed but who kept the
+        achievement + gold.  Returns a report dict.
         """
+        user_id = str(user_id)
+        report: Dict[str, Any] = {
+            "cleaned": False, "reason": None,
+            "achievement_removed": False, "gold_deducted": 0,
+            "victory_flag_cleared": False}
         civ = self.get_civilization(user_id)
-        if not civ or not civ.get("victory_achieved"):
-            return False
-        if self.check_victory(user_id):
-            return False
+        if not civ:
+            report["reason"] = "no_civ"
+            return report
+        if civ.get("fake_victory_cleaned_at"):
+            report["reason"] = "already_cleaned"
+            return report
+        unlocked = self.get_achievements(user_id)
+        has_flag = bool(civ.get("victory_achieved"))
+        has_achievement = "victorious" in unlocked
+        if not has_flag and not has_achievement:
+            report["reason"] = "nothing_to_clean"
+            return report
         owned = len(civ.get("owned_territories") or [])
         gold = (civ.get("resources") or {}).get("gold", 0) or 0
-        if owned >= config.VICTORY["domination_min_territories"]:
-            return False
-        if gold >= config.VICTORY["economic_gold"] // 100:
-            return False
-        self.update_civilization(user_id, {"victory_achieved": False})
+        if owned >= 10 or gold >= config.VICTORY["economic_gold"] // 100:
+            report["reason"] = "too_big_to_be_fake"
+            return report
+        if self.check_victory(user_id):
+            report["reason"] = "real_victory"
+            return report
+
+        def _txn(txn):
+            civ_ref = self.client.collection(
+                "civilizations").document(user_id)
+            ach_ref = self.client.collection(
+                "achievements").document(user_id)
+            civ_doc = civ_ref.get(transaction=txn)
+            if not civ_doc.exists:
+                return None
+            civ_data = civ_doc.to_dict() or {}
+            if civ_data.get("fake_victory_cleaned_at"):
+                return None  # raced cleanup already did it
+            ach_doc = ach_ref.get(transaction=txn)
+            unlocked_now = dict(
+                ((ach_doc.to_dict() or {}).get("unlocked") or {})
+                if ach_doc.exists else {})
+            removed = unlocked_now.pop("victorious", None) is not None
+            resources = dict(civ_data.get("resources") or {})
+            deducted = 0
+            if removed:
+                have = resources.get("gold", 0) or 0
+                deducted = min(self.FAKE_VICTORY_GOLD, max(0, have))
+                resources["gold"] = have - deducted
+            now = _utc_now_iso()
+            txn.update(civ_ref, {
+                "resources": resources,
+                "victory_achieved": False,
+                "fake_victory_cleaned_at": now,
+                "fake_victory_gold_deducted": deducted,
+                "last_active": now,
+            })
+            if removed:
+                # Full replace, NOT merge: merge would keep the
+                # deleted "victorious" key from the stored doc.
+                txn.set(ach_ref,
+                        {"user_id": user_id, "unlocked": unlocked_now})
+            return {"achievement_removed": removed,
+                    "gold_deducted": deducted,
+                    "victory_flag_cleared": bool(
+                        civ_data.get("victory_achieved"))}
+
+        result = self._run_transaction(_txn)
+        if not result:
+            report["reason"] = "already_cleaned"
+            return report
+        self.invalidate_bulk_cache("civilizations")
+        self._notify_civ_write(user_id)
+        report.update(result)
+        report["cleaned"] = True
         logger.warning(
-            "Revoked false victory_achieved for %s (owned=%s gold=%s)",
-            user_id, owned, gold)
-        return True
+            "Cleaned fake victory for %s: achievement_removed=%s "
+            "gold_deducted=%s flag_cleared=%s",
+            user_id, result["achievement_removed"],
+            result["gold_deducted"], result["victory_flag_cleared"])
+        return report
+
+    def revoke_false_victory(self, user_id: str) -> bool:
+        """Back-compat wrapper: full fake-victory cleanup (flag +
+        Victorious achievement + 5,000 gold), idempotent."""
+        return bool(self.cleanup_fake_victory(user_id).get("cleaned"))
 
     # -------------------- TRANSACTIONAL TRADE --------------------
     def execute_trade(self, trade_id, proposer_id, target_id,

@@ -246,7 +246,8 @@ def season_standings(db, now=None, week_id=None, limit=None):
                 "week_end": end.isoformat(), "final": True,
                 "participants": frozen.get("participants", len(rows)),
                 "standings": rows[:limit] if limit else rows}
-    civs = db.get_all_civilizations() or []
+    civs = [c for c in (db.get_all_civilizations() or [])
+            if not c.get("is_bot")]  # bots never take season prizes
     civs_by_id = {str(c.get("user_id")): c for c in civs if c.get("user_id")}
     if week_id == current_week_id(now):
         snapshots = ensure_snapshots(db, week_id, civs, now)
@@ -276,7 +277,8 @@ def finalize_week(db, week_id, now=None, force=False):
         db.invalidate_bulk_cache("civilizations")
     except Exception:
         pass
-    civs = db.get_all_civilizations() or []
+    civs = [c for c in (db.get_all_civilizations() or [])
+            if not c.get("is_bot")]
     civs_by_id = {str(c.get("user_id")): c for c in civs if c.get("user_id")}
     snapshots = _season_docs(db, week_id)
     rows = _rank_rows(civs_by_id, snapshots)

@@ -330,8 +330,12 @@ def _find_civilization_by_slug(slug):
 
 def _civilization_stats(civ):
     username, display = resolve_username(civ)
+    from bot import bot_countries as _bc
     return {
-        "name": civ.get("name", "Unknown"),
+        "name": (_bc.bot_label(civ) if _bc.is_bot(civ)
+                 else civ.get("name", "Unknown")),
+        "is_bot": _bc.is_bot(civ),
+        "bot_tier": civ.get("bot_tier") if _bc.is_bot(civ) else None,
         "username": username,
         "discord_username": username,
         "discord_display_name": display,
@@ -519,7 +523,9 @@ def _ownership():
             name = union.get("name") or (civ or {}).get("name") or owner_id[:6]
         else:
             map_id = owner_id
-            name = (civ or {}).get("name") or owner_id[:6]
+            from bot import bot_countries as _bc
+            name = (_bc.bot_label(civ) if _bc.is_bot(civ)
+                    else (civ or {}).get("name") or owner_id[:6])
         if union and union.get("members"):
             member_usernames = []
             for member_id in members:

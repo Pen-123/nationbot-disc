@@ -299,11 +299,40 @@ class MilitaryCommands(commands.Cog):
 
     @staticmethod
     def _nation(civ, member=None):
-        """'Name (@username)' when a username is known, else 'Name'."""
+        """'Name (@username)' when a username is known, else 'Name'.
+        Bot countries get their 🤖 tier label."""
+        from bot import bot_countries as _bc
+        if _bc.is_bot(civ):
+            return _bc.bot_label(civ)
         name = (civ or {}).get("name") or "Unknown"
         username = (getattr(member, "name", None)
                     or (civ or {}).get("discord_username"))
         return f"{name} (@{username})" if username else name
+
+    async def _resolve_target(self, raw):
+        """Member / <@id> / nation name -> (member_like, target_id).
+        Bot countries have no Discord user, so they are targeted by
+        nation name: .declare Brickistan / .attack Brickistan 5."""
+        from bot import bot_countries as bc
+        if raw is None:
+            return None, None
+        if hasattr(raw, "id"):
+            return raw, str(raw.id)
+        target_id, civ = await asyncio.to_thread(
+            bc.resolve_target, self.db, raw)
+        if not target_id:
+            return None, None
+        if civ is not None and bc.is_bot(civ):
+            return bc._BotMember(civ), target_id
+        member = None
+        guild = getattr(self.bot, "get_user", None)
+        if guild is not None and target_id.isdigit():
+            member = self.bot.get_user(int(target_id))
+        if member is None:
+            civ = civ or await self.bot.aciv.get_civilization(target_id)
+            if civ is not None:
+                member = bc._BotMember(civ)
+        return member, target_id
 
     async def _hostile_guard(self, ctx, civ, target_civ, user_id,
                              target_id, verb, require_war=True):
@@ -529,10 +558,16 @@ class MilitaryCommands(commands.Cog):
     @commands.command(name='declare')
     @app_commands.describe(target="Civilization leader to declare war on")
     @_user_locked
-    async def declare_war(self, ctx, target: Optional[guilded.Member] = None):
+    async def declare_war(self, ctx, target=None, *rest, **_kw):
         try:
             if not target:
-                await ctx.send("⚔️ **Declaration of War**\nUsage: `.declare @user` — e.g. `.declare @rival`\nNote: War must be declared before attacking, and can't be declared on your union partner or during a ceasefire.")
+                await ctx.send("⚔️ **Declaration of War**\nUsage: `.declare @user` or `.declare <nation name>` (bot countries: `.bots`)\nNote: War must be declared before attacking, and can't be declared on your union partner or during a ceasefire.")
+                return
+            if rest and isinstance(target, str):
+                target = " ".join([target] + [str(r) for r in rest])
+            target, _tid = await self._resolve_target(target)
+            if target is None:
+                await ctx.send("❌ No civilization by that name — check `.bots` / `.leaderboard` for exact names.")
                 return
 
             user_id = str(ctx.author.id)
@@ -581,7 +616,15 @@ class MilitaryCommands(commands.Cog):
     @commands.command(name='attack')
     @app_commands.describe(target="Civilization leader to attack", level="Attack intensity (1-10)")
     @_user_locked
-    async def attack_civilization(self, ctx, target: Optional[guilded.Member] = None, level: int = 5):
+    async def attack_civilization(self, ctx, target=None, *rest, **_kw):
+        # Prefix forms: .attack @user 5 | .attack Napoleonic France 5
+        # (multi-word nation names arrive as extra args).
+        level = _kw.get('level', 5) if isinstance(_kw.get('level'), int) else 5
+        if rest:
+            if len(rest) == 1 and isinstance(rest[0], int):
+                level = rest[0]
+            elif isinstance(target, str):
+                target = " ".join([target] + [str(a) for a in rest])
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.COOLDOWNS.get("attack", 3) * 60
@@ -589,7 +632,19 @@ class MilitaryCommands(commands.Cog):
                 return
 
             if not target:
-                await ctx.send("⚔️ **Direct Attack**\nUsage: `.attack @user <level>` — e.g. `.attack @rival 5`\nLevel: 1-10 (higher = more cost, more damage). War must be declared first!")
+                await ctx.send("⚔️ **Direct Attack**\nUsage: `.attack @user <level>` or `.attack <nation name> <level>` (bots: `.bots`)\nLevel: 1-10 (higher = more cost, more damage). War must be declared first!")
+                return
+            # ".attack Napoleonic France 5": trailing number = level.
+            if isinstance(target, str):
+                parts = target.rsplit(None, 1)
+                if len(parts) == 2 and parts[1].isdigit() \
+                        and level == 5:
+                    target, level = parts[0], int(parts[1])
+            if rest and isinstance(target, str):
+                target = " ".join([target] + [str(r) for r in rest])
+            target, _tid = await self._resolve_target(target)
+            if target is None:
+                await ctx.send("❌ No civilization by that name — check `.bots` / `.leaderboard` for exact names.")
                 return
             if level < 1 or level > 10:
                 await ctx.send("❌ Attack level must be between 1 and 10!")
@@ -787,6 +842,15 @@ class MilitaryCommands(commands.Cog):
                             captured_province = random.choice(defender_provinces)
                             success = (await self.bot.adb.conquer_territory(user_id, target_id, captured_province))
                             if success:
+                                from bot import bot_countries as _bc2
+                                if _bc2.is_bot(target_civ):
+                                    _kills = dict(target_civ.get(
+                                        "bot_kills_by") or {})
+                                    _kills[str(user_id)] = _kills.get(
+                                        str(user_id), 0) + 1
+                                    await self.bot.adb.update_civilization(
+                                        target_id,
+                                        {"bot_kills_by": _kills})
                                 area = territory_cog.province_areas.get(captured_province, 1000)
                                 (await self.bot.aciv.update_territory(user_id, {"land_size": area}))
                                 (await self.bot.aciv.update_territory(target_id, {"land_size": -area}))
@@ -824,6 +888,16 @@ class MilitaryCommands(commands.Cog):
                 "stone": min(int(defender_civ['resources']['stone'] * 0.10 * damage_multiplier), defender_civ['resources']['stone']),
                 "wood": min(int(defender_civ['resources']['wood'] * 0.10 * damage_multiplier), defender_civ['resources']['wood'])
             }
+            # Bot loot by tier (easy low anti-farm, hard juicy),
+            # diminishing on repeat easy kills by the same player.
+            from bot import bot_countries as _bc
+            if _bc.is_bot(defender_civ):
+                _kills = (defender_civ.get("bot_kills_by") or {}).get(
+                    str(attacker_id), 0)
+                _mult = _bc.loot_multiplier(defender_civ, _kills)
+                spoils = {r: min(int(a * _mult),
+                                 defender_civ['resources'][r])
+                          for r, a in spoils.items()}
             territory_gained = min(int(defender_civ['territory']['land_size'] * 0.05 * damage_multiplier), defender_civ['territory']['land_size'])
 
             (await self.bot.aciv.update_military(attacker_id, {"soldiers": -attacker_losses}))

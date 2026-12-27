@@ -346,6 +346,10 @@ HELP_CATEGORIES = {
         "sync": "Sync slash commands (bot admin only)",
         "exportdb": "DM yourself the legacy local DB file (bot admin only)",
         "alliancecheck": "Check if two users share an alliance (bot admin only)",
+        "revokefakevictory": "Remove phantom Victory achievement + 5k gold: .revokefakevictory @user (bot admin only)",
+        "dbping": "DB backend/host/latency/cache diagnostics (send output if laggy)",
+        "bots": "🤖 Bot countries by tier 🟢🟡🔴 + your conquer odds (admin: on/off/reseed/count)",
+        "scout": "Intel card on any nation: army, land, gold, your conquer odds + advice",
         "fullreset": "New-season wipe of ALL game data (bot admin; button + typed confirm)",
         "rust": "Toggle experimental Rust mode for this server (server admin; /rust status for anyone)",
         "py": "Switch this server back to Python engine (server admin only)",
@@ -1695,7 +1699,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
         embed = discord.Embed(title=f"🏛️ The Founding of {civ_name}", description=f"{intro_art}\n\n{event_text}\n{special_message}", color=0x00ff00)
         if hyper_item:
             embed.add_field(name="🎁 Rare Discovery!", value=f"Your scouts found a **{hyper_item}**! This powerful item unlocks special abilities.", inline=False)
-        embed.add_field(name="📋 Next Steps", value="Choose your government ideology with `.ideology <type>`\nSelect your region with `.regions`\nView your status with `.status`\nTrack your victory progress with `.victory`", inline=False)
+        embed.add_field(name="📋 Next Steps", value="1️⃣ `.tutorial` — 8 quick steps, 1,200 gold total\n2️⃣ `.gather` + `.tax` to earn, `.buysoldiers` to grow your army\n3️⃣ `.expand <country>` to claim land (e.g. `.expand Cyprus`)\n4️⃣ `.bots` — 🤖 bot countries: start with a 🟢 (EASY) one, `.declare <name>` then `.attack <name>`\nAlso: `.ideology <type>`, `.status`, `.victory`", inline=False)
         await ctx.send(embed=embed)
 
     # =================================================================
@@ -1803,7 +1807,10 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                     continue
                 seen_unions.add(union["id"])
             power, prestige_pts = powers.get(str(uid), (0, 0))
-            rows.append((power, civ.get("name", "Unknown"),
+            from bot import bot_countries as _bc
+            display_name = (_bc.bot_label(civ) if _bc.is_bot(civ)
+                            else civ.get("name", "Unknown"))
+            rows.append((power, display_name,
                          len(civ.get("owned_territories") or []),
                          (civ.get("resources") or {}).get("gold", 0),
                          prestige_pts,

@@ -75,6 +75,15 @@ class _CountingTurso:
         self.conn = sqlite3.connect(":memory:", isolation_level=None)
         self.trips = 0
 
+    def _run_stmt(self, stmt):
+        args = [_hrana_value(a) for a in stmt.get("args", [])]
+        cur = self.conn.execute(stmt["sql"], args)
+        return [[({"type": "null"} if v is None else
+                  {"type": "integer", "value": str(v)}
+                  if isinstance(v, int) else
+                  {"type": "text", "value": v}) for v in row]
+                for row in cur.fetchall()]
+
     def __call__(self, method, url, headers, payload):
         self.trips += 1
         results = []
@@ -83,14 +92,40 @@ class _CountingTurso:
                 results.append({"type": "ok",
                                 "response": {"type": "close"}})
                 continue
-            stmt = req["stmt"]
-            args = [_hrana_value(a) for a in stmt.get("args", [])]
-            cur = self.conn.execute(stmt["sql"], args)
-            rows = [[({"type": "null"} if v is None else
-                      {"type": "integer", "value": str(v)}
-                      if isinstance(v, int) else
-                      {"type": "text", "value": v}) for v in row]
-                    for row in cur.fetchall()]
+            if req["type"] == "batch":
+                # Hrana batch: conditional steps over one connection.
+                step_results, step_errors, outcomes = [], [], []
+                for step in req["batch"]["steps"]:
+                    cond = step.get("condition")
+                    run = True
+                    if cond:
+                        if cond["type"] == "ok":
+                            run = outcomes[cond["step"]] == "ok"
+                        elif cond["type"] == "not":
+                            inner = cond["cond"]
+                            run = not (inner["type"] == "ok"
+                                       and outcomes[inner["step"]]
+                                       == "ok")
+                    if not run:
+                        step_results.append(None)
+                        step_errors.append(None)
+                        outcomes.append("skipped")
+                        continue
+                    try:
+                        rows = self._run_stmt(step["stmt"])
+                        step_results.append({"rows": rows})
+                        step_errors.append(None)
+                        outcomes.append("ok")
+                    except Exception as e:
+                        step_results.append(None)
+                        step_errors.append({"message": str(e)})
+                        outcomes.append("error")
+                results.append({"type": "ok", "response": {
+                    "type": "batch", "result": {
+                        "step_results": step_results,
+                        "step_errors": step_errors}}})
+                continue
+            rows = self._run_stmt(req["stmt"])
             results.append({"type": "ok", "response": {
                 "type": "execute", "result": {"rows": rows}}})
         return _Resp({"baton": "b", "results": results})
@@ -122,14 +157,14 @@ def test_warm_command_trip_counts():
     # Transactional gather: 1 (was 6).
     assert trips(lambda: db.adjust_resources_transactional(
         "1000", {"food": 50})) == 1
-    # Batch of 3: BEGIN + one pipeline = 2 (was 9).
+    # Batch of 3: one Hrana batch pipeline = 1 (was 9, then 2).
     def batch():
         b = db.client.batch()
         for i in range(3):
             b.set(db.client.collection("config").document(f"k{i}"),
                   {"v": i})
         b.commit()
-    assert trips(batch) == 2
+    assert trips(batch) == 1
     # Scan cache: second scan of same collection is free.
     list(db.client.collection("wars").stream())
     assert trips(lambda: list(

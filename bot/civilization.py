@@ -174,8 +174,8 @@ class CivilizationManager:
         """
         try:
             civ = self.get_civilization(user_id)
-            if not civ:
-                return None
+            if not civ or civ.get("is_bot"):
+                return None  # bot countries never civil-war
 
             # Already in a civil war? Don't start another.
             cw = civ.get('civil_war') or {}

@@ -1,0 +1,177 @@
+"""Bot countries: seeding, tiers, tick, wars, respawn, odds, loot."""
+import random
+from datetime import timedelta
+
+from bot import bot_countries as bc
+from bot.database import Database
+from bot.turso_shim import TursoFirestoreClient
+from bot.utils import iso_utc, utcnow
+from tests.test_victory_and_perf import _CountingTurso
+
+
+def test_seed_idempotent_and_never_overwrites_player(db):
+    db.create_civilization("1000", "Cyprusland")
+    db.update_civilization("1000", {"owned_territories": ["Cyprus"]})
+    db.client.collection("territories").document("Cyprus").set(
+        {"owner_id": "1000"})
+    seeded = bc.seed_bots(db, rng=random.Random(1))
+    assert len(seeded) == 15
+    bots = bc.list_bots(db)
+    assert len(bots) == 15
+    tiers = [bc.tier_of(b) for b in bots]
+    assert tiers.count("easy") == 6
+    assert tiers.count("medium") == 5
+    assert tiers.count("hard") == 4
+    claimed = [p for b in bots for p in b["owned_territories"]]
+    assert "Cyprus" not in claimed
+    assert len(claimed) == len(set(claimed))  # no overlaps
+    # Idempotent: second seed adds nothing.
+    assert bc.seed_bots(db, rng=random.Random(2)) == []
+    assert len(bc.list_bots(db)) == 15
+
+
+def test_tier_labels_and_odds(db):
+    bc.seed_bots(db, rng=random.Random(1))
+    hard = next(b for b in bc.list_bots(db)
+                if b["name"] == "Napoleonic France")
+    assert bc.bot_label(hard) == "🤖 Napoleonic France 🔴 (HARD)"
+    easy = next(b for b in bc.list_bots(db)
+                if bc.tier_of(b) == "easy")
+    assert "🟢 (EASY)" in bc.bot_label(easy)
+    # Fresh player (10 soldiers) vs easy: not green yet; trained
+    # player (500) vs easy: green/easily conquerable.
+    pct, dot, _ = bc.conquer_odds(10, 1, easy)
+    assert dot in ("🟡", "🔴")
+    pct, dot, text = bc.conquer_odds(500, 2, easy)
+    assert dot == "🟢" and text == "easily conquerable" and pct >= 65
+    pct, dot, _ = bc.conquer_odds(500, 2, hard)
+    assert dot == "🔴"
+
+
+def test_tick_one_batched_write_and_income():
+    fake = _CountingTurso()
+    client = TursoFirestoreClient(
+        "libsql://x.turso.io", "tok", transport=fake)
+    db = Database(client=client)
+    bc.seed_bots(db, rng=random.Random(3))
+    gold_before = {b["name"]: b["resources"]["gold"]
+                   for b in bc.list_bots(db)}
+    fake.trips = 0
+    result = bc.tick(db, rng=random.Random(4))
+    # Reads are cache/bulk served; writes = ONE batch pipeline.
+    assert fake.trips <= 3, f"tick trips: {fake.trips}"
+    assert result["writes"] >= 15
+    for bot in bc.list_bots(db):
+        assert bot["resources"]["gold"] > gold_before[bot["name"]]
+
+
+def test_bot_vs_bot_war_creates_war_doc(db):
+    bc.seed_bots(db, rng=random.Random(5))
+    # Force aggression: run ticks until a war appears (bounded).
+    war = None
+    for i in range(60):
+        bc.tick(db, rng=random.Random(100 + i))
+        wars = [d.to_dict() for d in
+                db.client.collection("wars").stream()]
+        if wars:
+            war = wars[0]
+            break
+    assert war is not None, "no bot war declared in 60 ticks"
+    assert war["result"] in ("ongoing", "peace", "attacker_won")
+    assert war.get("war_name")
+    # Battles resolve in tick and log for warpreview.
+    for i in range(10):
+        bc.tick(db, rng=random.Random(200 + i))
+    wars = [d.to_dict() for d in db.client.collection("wars").stream()]
+    assert any((w.get("war_score") or {}).get("battles", 0) > 0
+               for w in wars)
+
+
+def test_resolve_target_by_name(db):
+    bc.seed_bots(db, rng=random.Random(1))
+    target_id, civ = bc.resolve_target(db, "Brickistan")
+    assert target_id == "bot:brickistan"
+    assert civ["name"] == "Brickistan"
+    target_id, _ = bc.resolve_target(db, "<@123456789012345678>")
+    assert target_id == "123456789012345678"
+    assert bc.resolve_target(db, "No Such Nation")[0] is None
+
+
+def test_respawn_after_wipe(db):
+    bc.seed_bots(db, rng=random.Random(1))
+    bot = bc.list_bots(db)[0]
+    # Wipe it long ago.
+    db.update_civilization(bot["user_id"], {
+        "owned_territories": [],
+        "bot_wiped_at": iso_utc(utcnow() - timedelta(hours=7))})
+    for province in bot["owned_territories"]:
+        db.client.collection("territories").document(province).delete()
+    db.invalidate_bulk_cache()
+    result = bc.tick(db, rng=random.Random(9))
+    revived = db.get_civilization(bot["user_id"])
+    assert revived["owned_territories"]
+    assert revived["is_bot"] is True
+    assert any("new bot country" in e for e in result["events"])
+
+
+def test_anti_farm_loot():
+    easy = {"is_bot": True, "bot_tier": "easy"}
+    hard = {"is_bot": True, "bot_tier": "hard"}
+    assert bc.loot_multiplier(easy, 0) == 0.6
+    assert bc.loot_multiplier(easy, 3) < 0.2
+    assert bc.loot_multiplier(hard, 5) == 1.8
+
+
+def test_easy_bots_never_declare_on_players(db):
+    db.create_civilization("1000", "Richland")
+    db.update_civilization("1000", {
+        "owned_territories": ["Cyprus"],
+        "resources": {"gold": 99999, "food": 0, "stone": 0,
+                      "wood": 0},
+        "military": {"soldiers": 1, "spies": 0, "tech_level": 1}})
+    bc.seed_bots(db, rng=random.Random(1))
+    for i in range(30):
+        bc.tick(db, rng=random.Random(300 + i))
+    wars = [d.to_dict() for d in db.client.collection("wars").stream()]
+    bots_by_id = {b["user_id"]: b for b in bc.list_bots(db)}
+    for war in wars:
+        attacker = bots_by_id.get(str(war["attacker_id"]))
+        if attacker and str(war["defender_id"]) == "1000":
+            assert bc.tier_of(attacker) == "hard"
+
+
+def test_fresh_player_balance_vs_tiers(db):
+    """Round A sim: Cyprus 1-prov fresh player, first hour/day 1."""
+    from bot import config
+    from bot.tutorial import TOTAL_REWARD
+    bc.seed_bots(db, rng=random.Random(1))
+    bots = bc.list_bots(db)
+    easy = next(b for b in bots if bc.tier_of(b) == "easy")
+    hard = next(b for b in bots if bc.tier_of(b) == "hard")
+    # Start: 500 gold, 10 soldiers (create_civilization defaults).
+    start_soldiers, start_gold = 10, 500
+    cost = config.MILITARY["soldier_buy_cost"]
+    # Minute 0: even EASY is not a free win (no instant farm).
+    assert bc.conquer_odds(start_soldiers, 1, easy)[1] != "🟢"
+    # After tutorial (1,200g) + starting gold spent on soldiers:
+    # green vs EASY on day 1.
+    day1_soldiers = start_soldiers + (start_gold + TOTAL_REWARD) // cost
+    pct, dot, _ = bc.conquer_odds(day1_soldiers, 1, easy)
+    assert dot == "🟢", (day1_soldiers, pct)
+    # HARD stays scary for a day-1 army.
+    assert bc.conquer_odds(day1_soldiers, 1, hard)[1] == "🔴"
+    # Bot income/recruit caps keep tiers ordered and bounded.
+    for tier in ("easy", "medium", "hard"):
+        t = bc.TIERS[tier]
+        assert t["army_cap"] > t["soldiers"]
+    assert (bc.TIERS["easy"]["army_cap"] < bc.TIERS["medium"]["army_cap"]
+            < bc.TIERS["hard"]["army_cap"])
+
+
+def test_bots_have_generated_flags_and_extra_count(db):
+    seeded = bc.seed_bots(db, rng=random.Random(1), force_count=18)
+    assert len(seeded) == 18  # roster 15 + 3 generated extras
+    for bot in bc.list_bots(db):
+        assert bot["flag_image_b64"]
+        assert bot["flag_format"] == "png"
+    assert bc.make_flag_b64("#2E5AAC", "hard")

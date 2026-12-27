@@ -82,7 +82,11 @@ class DiplomacyCommands(commands.Cog):
     @staticmethod
     def _label(civ, user=None) -> str:
         """'**Nation** (@username)' — username from the member object
-        when we have it, else the stored discord_username."""
+        when we have it, else the stored discord_username. Bot
+        countries get their 🤖 tier label."""
+        from bot import bot_countries as _bc
+        if _bc.is_bot(civ):
+            return f"**{_bc.bot_label(civ)}**"
         name = (civ or {}).get("name") or "Unknown nation"
         username = getattr(user, "name", None) or \
             (civ or {}).get("discord_username")
@@ -218,8 +222,20 @@ class DiplomacyCommands(commands.Cog):
 
     async def _pair_civs(self, ctx, target, verb):
         """(user_id, civ, target_id, target_civ) or None after sending
-        the self / no-civ / same-union error."""
-        user_id, target_id = str(ctx.author.id), str(target.id)
+        the self / no-civ / same-union error. Target may be a Member,
+        <@id>, or a nation name (bot countries)."""
+        from bot import bot_countries as _bc
+        user_id = str(ctx.author.id)
+        if hasattr(target, "id"):
+            target_id = str(target.id)
+        else:
+            target_id, _civ = await asyncio.to_thread(
+                _bc.resolve_target, self.bot.db, target)
+            if not target_id:
+                await self._respond(
+                    ctx, content="❌ No civilization by that name — "
+                                 "check `.bots` / `.leaderboard`.")
+                return None
         if target_id == user_id:
             await self._respond(
                 ctx, content=f"❌ You can't {verb} yourself.")
@@ -231,9 +247,8 @@ class DiplomacyCommands(commands.Cog):
         target_civ = await self.bot.aciv.get_civilization(target_id)
         if not target_civ:
             await self._respond(
-                ctx, content=f"❌ {target.mention} doesn't have a "
-                             "civilization yet — they need `.start <name>` "
-                             "first.")
+                ctx, content="❌ They doesn't have a civilization yet — "
+                             "they need `.start <name>` first.")
             return None
         if self._same_union(civ, target_civ):
             await self._respond(
@@ -292,8 +307,22 @@ class DiplomacyCommands(commands.Cog):
     @commands.cooldown(1, 10, commands.BucketType.user)
     @app_commands.describe(target="Civilization leader to ally with",
                            alliance_name="Name of the alliance")
-    async def propose_alliance(self, ctx, target: Optional[discord.Member] = None,
+    async def propose_alliance(self, ctx, target=None,
                                *, alliance_name: Optional[str] = None):
+        # ".ally Brickistan Iron Pact": split nation name from
+        # alliance name by longest matching civ name.
+        if isinstance(target, str) and alliance_name:
+            from bot import bot_countries as _bc
+            words = f"{target} {alliance_name}".split()
+            for cut in range(len(words) - 1, 0, -1):
+                cand = " ".join(words[:cut])
+                civ = await asyncio.to_thread(
+                    _bc.find_bot_by_name, self.bot.db, cand)
+                if civ and (civ.get("name") or "").lower() \
+                        == cand.lower():
+                    target = cand
+                    alliance_name = " ".join(words[cut:])
+                    break
         if not target or not (alliance_name or "").strip():
             await self._respond(
                 ctx, content="🤝 **Alliance Proposal**\n"
@@ -305,6 +334,11 @@ class DiplomacyCommands(commands.Cog):
         if not pair:
             return
         user_id, civ, target_id, target_civ = pair
+        if isinstance(target, str):
+            from bot import bot_countries as _bc
+            target = _bc._BotMember(target_civ)
+            if target_id.isdigit():
+                target.mention = f"<@{target_id}>"
         if await asyncio.to_thread(self._check_war, user_id, target_id):
             await self._respond(
                 ctx, content="❌ You're at war with them — make peace "
@@ -360,6 +394,17 @@ class DiplomacyCommands(commands.Cog):
                    "`.rejectally` (no ID needed).\n"
                    "Expires in 24 hours."),
             inline=False)
+        from bot import bot_countries as _bc
+        if _bc.is_bot(target_civ):
+            accept = random.random() < _bc.TIERS[
+                _bc.tier_of(target_civ)]["ally_accept"]
+            text = await self._alliance_decision_text(
+                target_id, alliance_id, accept)
+            await self._respond(
+                ctx, content=f"🤖 {_bc.bot_label(target_civ)} "
+                             f"{'accepted' if accept else 'declined'} "
+                             f"your alliance.\n{text}")
+            return
         view = self._proposal_view(
             target_id,
             lambda accept: self._alliance_decision_text(
@@ -622,11 +667,32 @@ class DiplomacyCommands(commands.Cog):
                         for r in RESOURCES],
         request_resource=[app_commands.Choice(name=r, value=r)
                           for r in RESOURCES])
-    async def propose_trade(self, ctx, target: Optional[discord.Member] = None,
+    async def propose_trade(self, ctx, target=None,
                             offer_resource: Optional[str] = None,
-                            offer_amount: Optional[int] = None,
+                            offer_amount=None,
                             request_resource: Optional[str] = None,
-                            request_amount: Optional[int] = None):
+                            request_amount=None):
+        # ".trade Napoleonic France gold 500 food 300": nation names
+        # with spaces shift the fixed args; re-split from the right.
+        if isinstance(target, str) and request_amount is not None \
+                and str(offer_resource).lower() not in RESOURCES:
+            parts = [target, str(offer_resource), str(offer_amount),
+                     str(request_resource), str(request_amount)]
+            try:
+                request_amount = int(parts[-1])
+                request_resource = parts[-2]
+                offer_amount = int(parts[-3])
+                offer_resource = parts[-4]
+                target = " ".join(parts[:-4])
+            except (TypeError, ValueError):
+                pass
+        for _name in ("offer_amount", "request_amount"):
+            _val = locals()[_name]
+            if isinstance(_val, str) and _val.isdigit():
+                if _name == "offer_amount":
+                    offer_amount = int(_val)
+                else:
+                    request_amount = int(_val)
         if not target or not offer_resource or offer_amount is None \
                 or not request_resource or request_amount is None:
             await self._respond(
@@ -660,6 +726,11 @@ class DiplomacyCommands(commands.Cog):
         if not pair:
             return
         user_id, civ, target_id, target_civ = pair
+        if isinstance(target, str):
+            from bot import bot_countries as _bc
+            target = _bc._BotMember(target_civ)
+            if target_id.isdigit():
+                target.mention = f"<@{target_id}>"
         have = (civ.get("resources") or {}).get(offer_resource, 0)
         if have < offer_amount:
             await self._respond(
@@ -712,6 +783,18 @@ class DiplomacyCommands(commands.Cog):
                    "Expires in 24 hours. Both balances are re-checked "
                    "on accept — nothing moves if either side can't pay."),
             inline=False)
+        from bot import bot_countries as _bc
+        if _bc.is_bot(target_civ):
+            fair = offer_amount >= request_amount * 0.8
+            accept = fair and random.random() < _bc.TIERS[
+                _bc.tier_of(target_civ)]["ally_accept"]
+            text = await self._trade_decision_text(
+                target_id, trade_id, accept)
+            await self._respond(
+                ctx, content=f"🤖 {_bc.bot_label(target_civ)} "
+                             f"{'accepted' if accept else 'declined'} "
+                             f"your trade.\n{text}")
+            return
         view = self._proposal_view(
             target_id,
             lambda accept: self._trade_decision_text(
