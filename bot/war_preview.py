@@ -838,6 +838,7 @@ def _scene(data, sides, participants):
         "creep_alpha": creep_alpha, "centers": centers,
         "anchors": anchors, "province_units": province_units,
         "participant_rings": participant_rings,
+        "land_mask": land_mask,
     }
 
 
@@ -1213,6 +1214,147 @@ def _sweep_steps(scene, participants, winner, seed, steps=44):
     return overlays, edges, eff_at
 
 
+def _sea_path(land_mask, start, end):
+    """A* over water cells (half-res) from near start to near end.
+
+    Boats only ever sail on water: land cells are blocked, cells
+    hugging the coast cost extra so fleets stay offshore until the
+    landing. Returns smoothed full-res points or None."""
+    import heapq
+    width, height = land_mask.size
+    small = (max(2, width // 2), max(2, height // 2))
+    mask = land_mask.resize(small, Image.NEAREST)
+    near = mask.filter(ImageFilter.MaxFilter(5))
+    mp, np_ = mask.load(), near.load()
+
+    def nearest_water(point):
+        cx = max(0, min(small[0] - 1, int(point[0] // 2)))
+        cy = max(0, min(small[1] - 1, int(point[1] // 2)))
+        if not mp[cx, cy]:
+            return (cx, cy)
+        best = None
+        for r in range(1, 60):
+            for dy in range(-r, r + 1):
+                for dx in range(-r, r + 1):
+                    x, y = cx + dx, cy + dy
+                    if 0 <= x < small[0] and 0 <= y < small[1] \
+                            and not mp[x, y]:
+                        d = dx * dx + dy * dy
+                        if best is None or d < best[0]:
+                            best = (d, (x, y))
+            if best:
+                return best[1]
+        return None
+
+    src, dst = nearest_water(start), nearest_water(end)
+    if not src or not dst or src == dst:
+        return None
+    open_heap = [(0.0, src)]
+    came, cost = {src: None}, {src: 0.0}
+    while open_heap:
+        _f, cur = heapq.heappop(open_heap)
+        if cur == dst:
+            break
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1),
+                       (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            nxt = (cur[0] + dx, cur[1] + dy)
+            if not (0 <= nxt[0] < small[0]
+                    and 0 <= nxt[1] < small[1]):
+                continue
+            if mp[nxt] and nxt != dst:
+                continue
+            step = math.hypot(dx, dy) * (2.2 if np_[nxt] else 1.0)
+            new_cost = cost[cur] + step
+            if nxt not in cost or new_cost < cost[nxt]:
+                cost[nxt] = new_cost
+                came[nxt] = cur
+                h = math.hypot(nxt[0] - dst[0], nxt[1] - dst[1])
+                heapq.heappush(open_heap, (new_cost + h, nxt))
+    if dst not in came:
+        return None
+    path, cur = [], dst
+    while cur is not None:
+        path.append((cur[0] * 2.0, cur[1] * 2.0))
+        cur = came[cur]
+    path.reverse()
+    # Chaikin smoothing (keeps endpoints), twice.
+    for _ in range(2):
+        smoothed = [path[0]]
+        for a, b in zip(path, path[1:]):
+            smoothed.append((a[0] * 0.75 + b[0] * 0.25,
+                             a[1] * 0.75 + b[1] * 0.25))
+            smoothed.append((a[0] * 0.25 + b[0] * 0.75,
+                             a[1] * 0.25 + b[1] * 0.75))
+        smoothed.append(path[-1])
+        path = smoothed
+    return path
+
+
+def _path_point(path, frac):
+    """Point + heading at arc-length fraction of a polyline."""
+    if not path:
+        return (0, 0), (1, 0)
+    lengths = [math.hypot(b[0] - a[0], b[1] - a[1])
+               for a, b in zip(path, path[1:])]
+    total = sum(lengths) or 1.0
+    target = max(0.0, min(1.0, frac)) * total
+    acc = 0.0
+    for (a, b), seg in zip(zip(path, path[1:]), lengths):
+        if acc + seg >= target:
+            f = (target - acc) / seg if seg else 0
+            point = (_lerp(a[0], b[0], f), _lerp(a[1], b[1], f))
+            heading = ((b[0] - a[0]) / seg if seg else 1.0,
+                       (b[1] - a[1]) / seg if seg else 0.0)
+            return point, heading
+        acc += seg
+    return path[-1], (1.0, 0.0)
+
+
+def _boat_sprite(participant, side_index, size=34):
+    """Drawn boat: hull, mast, sail, side flag at the stern.
+    Drawn facing right; flip for leftward headings."""
+    w, h = size * 2, size
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img, "RGBA")
+    color = _participant_color(participant, side_index)
+    # Sail + mast.
+    draw.polygon([(w * 0.52, h * 0.08), (w * 0.52, h * 0.62),
+                  (w * 0.78, h * 0.62)],
+                 fill=(245, 242, 230, 255),
+                 outline=(30, 34, 40, 255))
+    draw.polygon([(w * 0.48, h * 0.16), (w * 0.48, h * 0.62),
+                  (w * 0.30, h * 0.62)],
+                 fill=color + (255,), outline=(30, 34, 40, 255))
+    draw.line([(w * 0.50, h * 0.04), (w * 0.50, h * 0.68)],
+              fill=(60, 44, 30, 255), width=max(2, size // 12))
+    # Hull.
+    draw.polygon([(w * 0.14, h * 0.64), (w * 0.88, h * 0.64),
+                  (w * 0.76, h * 0.88), (w * 0.28, h * 0.88)],
+                 fill=(84, 58, 38, 255), outline=(24, 18, 12, 255))
+    draw.line([(w * 0.14, h * 0.64), (w * 0.88, h * 0.64)],
+              fill=color + (255,), width=max(2, size // 10))
+    chip = _flag_chip(participant, side_index,
+                      w=max(12, size // 2), h=max(8, size // 3))
+    img.alpha_composite(chip, (int(w * 0.06), int(h * 0.30)))
+    return img
+
+
+def _plane_sprite(participant, side_index, size=30):
+    img = Image.new("RGBA", (size * 2, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img, "RGBA")
+    color = _participant_color(participant, side_index)
+    draw.polygon([(size * 1.9, size * 0.5), (size * 0.7, size * 0.38),
+                  (size * 0.25, size * 0.5), (size * 0.7, size * 0.62)],
+                 fill=(225, 230, 238, 255), outline=(30, 34, 40, 255))
+    draw.polygon([(size * 1.0, size * 0.46), (size * 0.55, size * 0.05),
+                  (size * 0.38, size * 0.05), (size * 0.72, size * 0.46)],
+                 fill=color + (255,), outline=(30, 34, 40, 255))
+    draw.polygon([(size * 1.0, size * 0.54), (size * 0.55, size * 0.95),
+                  (size * 0.38, size * 0.95), (size * 0.72, size * 0.54)],
+                 fill=color + (255,), outline=(30, 34, 40, 255))
+    return img
+
+
 def render_war_preview_gif(data, progress=None):
     """Animated GIF bytes: the full war arc (see module docstring)."""
     sides = list(data.get("sides") or [])
@@ -1309,6 +1451,73 @@ def render_war_preview_gif(data, progress=None):
         front_centroid = (
             sum(p[0] for p in front_points) / len(front_points),
             sum(p[1] for p in front_points) / len(front_points))
+
+    # ---- navy fleets + air flybys --------------------------------
+    # Boats sail a real sea path (A* on water cells) for expedition
+    # wars, naval-tactic battles, or sides fielding a navy.
+    fleets = []
+    try:
+        _naval_battle = any(
+            (b or {}).get("tactic") == "naval"
+            for b in data.get("battles_log") or [])
+        _has_navy = [any((p.get("navy_ships") or 0) > 0
+                         for p in participants[i]) for i in (0, 1)]
+        _expedition = not scene.get("shared_border")
+        if scene.get("land_mask") is not None and (
+                _expedition or _naval_battle or any(_has_navy)):
+            def _closest_pair():
+                sampled = []
+                small = (width // 2, height // 2)
+                for i in (0, 1):
+                    m = scene["side_masks"][i].resize(
+                        small, Image.NEAREST)
+                    mp = m.load()
+                    pts = [(x * 2, y * 2) for y in range(small[1])
+                           for x in range(small[0]) if mp[x, y]]
+                    sampled.append(
+                        pts[::max(1, len(pts) // 300)] or pts)
+                if not sampled[0] or not sampled[1]:
+                    return None
+                return min(
+                    ((a, b) for a in sampled[0] for b in sampled[1]),
+                    key=lambda ab: math.hypot(ab[0][0] - ab[1][0],
+                                              ab[0][1] - ab[1][1]))
+            pair = scene.get("route") or _closest_pair()
+            if pair:
+                sail_sides = []
+                if _expedition:
+                    sail_sides = [winner if winner is not None else 0]
+                else:
+                    sail_sides = [i for i in (0, 1)
+                                  if _has_navy[i] or _naval_battle]
+                boat_size = int(max(26, min(44, 20 + 6 * math.log2(
+                    max(1.0, scene["zoom"] / 3.0)))))
+                for side_index in sail_sides:
+                    start, shore = (pair if side_index == 0
+                                    else (pair[1], pair[0]))
+                    path = _sea_path(scene["land_mask"], start, shore)
+                    if not path or len(path) < 2:
+                        continue
+                    fleets.append({
+                        "side": side_index, "path": path,
+                        "shore": shore,
+                        "sprite": _boat_sprite(
+                            participants[side_index][0], side_index,
+                            size=boat_size),
+                        "chip": _flag_chip(
+                            participants[side_index][0], side_index,
+                            w=20, h=14),
+                        "boats": 5,
+                    })
+    except Exception:
+        logger.exception("fleet setup failed")
+        fleets = []
+    planes = []
+    for i in (0, 1):
+        if any((p.get("planes") or p.get("airforce") or 0) > 0
+               for p in participants[i]):
+            planes.append({"side": i, "sprite": _plane_sprite(
+                participants[i][0], i)})
 
     # Civil-war outbreak: rebel tint spreads from the rebel heartland
     # outward over the opening frames (government colour covers rebel
@@ -1563,7 +1772,7 @@ def render_war_preview_gif(data, progress=None):
         pdraw.rectangle([i * 60, height - 44, i * 60 + 60, height],
                         fill=swatch)
     palette_img = palette_src.quantize(
-        colors=128, method=Image.Quantize.MEDIANCUT)
+        colors=96, method=Image.Quantize.MEDIANCUT)
     marker_shadow = None  # sized per chip in frame render
     header_strip = static.crop((0, 0, width, HEADER_H)).copy()
     footer_strip = static.crop(
@@ -1589,15 +1798,35 @@ def render_war_preview_gif(data, progress=None):
             momentum = _lerp(momentum, 0.0, _ease(sweep_t))
         img = static.copy()
         if outbreak_covers and t < 0.16:
-            k = min(8, int(round((t / 0.16) * 8)))
-            if k < 8:
+            pos = (t / 0.16) * 8
+            k = min(7, int(pos))
+            frac = pos - k
+            if frac > 0.02:
+                img.alpha_composite(Image.blend(
+                    outbreak_covers[k], outbreak_covers[k + 1],
+                    frac))
+            else:
                 img.alpha_composite(outbreak_covers[k])
 
         # Fluid sweep: crossfade precomputed SDF steps.
         if sweep_overlays and advance > 0:
-            k = min(sweep_steps, int(round(advance * sweep_steps)))
+            # Crossfade adjacent SDF steps: the front morphs every
+            # frame instead of jumping step-to-step.
+            pos = advance * sweep_steps
+            k = min(sweep_steps - 1, int(pos))
+            frac = pos - k
             img.alpha_composite(sweep_overlays[k])
-            img.alpha_composite(sweep_edges[k])
+            if frac > 0.02 and k + 1 <= sweep_steps:
+                nxt = sweep_overlays[k + 1].copy()
+                nxt.putalpha(nxt.getchannel("A").point(
+                    lambda v, f=frac: int(v * f)))
+                img.alpha_composite(nxt)
+            edge = sweep_edges[k]
+            if frac > 0.02 and k + 1 <= sweep_steps:
+                edge = Image.blend(
+                    sweep_edges[k].convert("RGBA"),
+                    sweep_edges[k + 1].convert("RGBA"), frac)
+            img.alpha_composite(edge)
         elif abs(momentum) > 0.04 and sweep_t == 0:
             creep_winner = 0 if momentum > 0 else 1
             level = min(1.0, abs(momentum) * 1.25) * \
@@ -1684,6 +1913,109 @@ def render_war_preview_gif(data, progress=None):
                         (cx, cy - 14 * pop), unit["name"],
                         _font(int(capture_font * pop)), fill=GOLD, stroke=3)
 
+        # Navy: boats sail the sea path, land, troops pour ashore.
+        for fleet in fleets:
+            sail = _ease(min(1.0, max(0.0, (t - 0.05) / 0.39)))
+            for bi in range(fleet["boats"]):
+                prog = min(1.0, max(0.0, sail * 1.38 - bi * 0.095))
+                if prog <= 0:
+                    continue
+                (bx, by), (hx, hy) = _path_point(fleet["path"], prog)
+                # Formation offset perpendicular to heading.
+                off = (bi - (fleet["boats"] - 1) / 2) * 23
+                bx += -hy * off
+                by += hx * off
+                bob = math.sin(frame_no * 0.11 + bi * 1.7) * 1.6
+                sprite = fleet["sprite"]
+                if hx < 0:
+                    sprite = sprite.transpose(
+                        Image.Transpose.FLIP_LEFT_RIGHT)
+                fade = 1.0
+                if t > 0.62:
+                    fade = max(0.25, 1.0 - (t - 0.62) / 0.18)
+                if fade < 1.0:
+                    sprite = sprite.copy()
+                    sprite.putalpha(sprite.getchannel("A").point(
+                        lambda v, f=fade: int(v * f)))
+                # Wake: fading V behind the hull.
+                wdraw = ImageDraw.Draw(img, "RGBA")
+                for wk in range(3):
+                    back = 10 + wk * 7
+                    spread = 4 + wk * 5
+                    alpha = int(80 * fade * (1 - wk / 3))
+                    wdraw.line(
+                        [(bx - hx * back - hy * spread,
+                          by - hy * back + hx * spread + bob),
+                         (bx - hx * 6, by - hy * 6 + bob)],
+                        fill=(220, 240, 255, alpha), width=2)
+                    wdraw.line(
+                        [(bx - hx * back + hy * spread,
+                          by - hy * back - hx * spread + bob),
+                         (bx - hx * 6, by - hy * 6 + bob)],
+                        fill=(220, 240, 255, alpha), width=2)
+                img.alpha_composite(
+                    sprite,
+                    (int(bx - sprite.width / 2),
+                     int(by - sprite.height / 2 + bob)))
+            # Landing flash + troops pouring inland.
+            if 0.40 < t < 0.66:
+                sx, sy = fleet["shore"]
+                land_t = min(1.0, max(0.0, (t - 0.42) / 0.08))
+                if land_t < 1.0:
+                    ring_r = 8 + 34 * land_t
+                    fdraw = ImageDraw.Draw(img, "RGBA")
+                    fdraw.ellipse(
+                        [sx - ring_r, sy - ring_r * 0.6,
+                         sx + ring_r, sy + ring_r * 0.6],
+                        outline=(255, 214, 120,
+                                 int(230 * (1 - land_t))), width=3)
+                enemy_anchor = scene["anchors"][1 - fleet["side"]]
+                dx = enemy_anchor[0] - sx
+                dy = enemy_anchor[1] - sy
+                norm = math.hypot(dx, dy) or 1.0
+                for ti in range(8):
+                    tp = _ease(min(1.0, max(
+                        0.0, (t - 0.44) / 0.18 - ti * 0.07)))
+                    if tp <= 0:
+                        continue
+                    spread = (ti - 3.5) * 13
+                    tx_ = sx + dx / norm * 74 * tp - dy / norm * spread * tp
+                    ty_ = sy + dy / norm * 74 * tp + dx / norm * spread * tp
+                    chip = fleet["chip"]
+                    img.alpha_composite(
+                        chip, (int(tx_ - chip.width / 2),
+                               int(ty_ - chip.height / 2)))
+        # Air strikes: plane flybys with contrails.
+        for plane in planes:
+            for k in range(2):
+                fly = ((t * 2.2 + k * 0.5
+                        + plane["side"] * 0.27) % 1.0)
+                if not (0.06 < t < 0.80):
+                    continue
+                start = scene["anchors"][plane["side"]]
+                end = scene["anchors"][1 - plane["side"]]
+                px = _lerp(start[0], end[0], fly)
+                py = _lerp(start[1], end[1], fly) \
+                    - math.sin(math.pi * fly) * 46
+                sprite = plane["sprite"]
+                if end[0] < start[0]:
+                    sprite = sprite.transpose(
+                        Image.Transpose.FLIP_LEFT_RIGHT)
+                cdraw2 = ImageDraw.Draw(img, "RGBA")
+                for wk in range(4):
+                    back = fly - 0.012 * (wk + 1)
+                    if back < 0:
+                        continue
+                    cx_ = _lerp(start[0], end[0], back)
+                    cy_ = _lerp(start[1], end[1], back) \
+                        - math.sin(math.pi * back) * 46
+                    cdraw2.ellipse(
+                        [cx_ - 3, cy_ - 3, cx_ + 3, cy_ + 3],
+                        fill=(240, 246, 255, int(110 * (1 - wk / 4))))
+                img.alpha_composite(
+                    sprite, (int(px - sprite.width / 2),
+                             int(py - sprite.height / 2)))
+
         # Markers flow: deploy to front, then pour/retreat/thin.
         for marker in markers:
             side_index = marker["side"]
@@ -1700,9 +2032,9 @@ def render_war_preview_gif(data, progress=None):
                     0, advance * 1.25 - marker["lag"] * 0.5)))
                 x = _lerp(x, marker["flow"][0], flow)
                 y = _lerp(y, marker["flow"][1], flow)
-            x += math.sin(frame_no * 0.19 + marker["phase"]) * \
+            x += math.sin(frame_no * 0.07 + marker["phase"]) * \
                 marker["wander"]
-            y += math.cos(frame_no * 0.16 + marker["phase"]) * \
+            y += math.cos(frame_no * 0.06 + marker["phase"]) * \
                 marker["wander"] * 0.7
             alpha = 1.0
             if data.get("civil") and side_index == 1 and t < 0.16:
@@ -1738,6 +2070,9 @@ def render_war_preview_gif(data, progress=None):
                 ccy = _lerp(height / 2, front_centroid[1], 0.45)
                 x0 = max(0.0, min(width - cw, ccx - cw / 2))
                 y0 = max(0.0, min(height - ch, ccy - ch / 2))
+                # Crop/resize push-in. (Affine sub-pixel resampling
+                # every frame tripled GIF size; zoom curve is
+                # eased so crop steps are sub-pixel most frames.)
                 img = img.crop((int(x0), int(y0),
                                 int(x0 + cw), int(y0 + ch))) \
                     .resize((width, height), Image.BICUBIC)
@@ -1768,7 +2103,7 @@ def render_war_preview_gif(data, progress=None):
                     and t >= 0.845:
                 continue
             value = soldiers_value(side_index, battle_t, sweep_t)
-            burst = 1 + 0.004 * math.sin(frame_no * 1.14 +
+            burst = 1 + 0.003 * math.sin(frame_no * 0.35 +
                                          side_index * 2.4) * \
                 (1 if 0.06 < t < 0.82 else 0)
             text = f"{max(0, int(round(value * burst))):,}"
@@ -1885,8 +2220,14 @@ def render_war_preview_gif(data, progress=None):
 
         img.alpha_composite(vignette_img)
         if t >= 0.86:
-            card_t = min(1.0, (t - 0.86) / 0.035)
-            img.alpha_composite(card_steps[int(card_t * 6)])
+            card_t = _ease(min(1.0, (t - 0.86) / 0.035))
+            if card_t >= 1.0:
+                img.alpha_composite(card_steps[6])
+            else:
+                faded = card.copy()
+                faded.putalpha(faded.getchannel("A").point(
+                    lambda v, f=card_t: int(v * f)))
+                img.alpha_composite(faded)
         fade = 1.0
         if frame_no < 16:
             fade = frame_no / 16
@@ -1926,7 +2267,7 @@ def render_war_preview_gif(data, progress=None):
     buf = BytesIO()
     frames[0].save(buf, format="GIF", save_all=True,
                    append_images=frames[1:], duration=FRAME_MS,
-                   loop=0, optimize=True)
+                   loop=0, optimize=True)  # uniform 30ms delays; optimize only compresses
     return buf.getvalue()
 
 
@@ -2053,6 +2394,12 @@ def assemble_preview_data(db, war):
             "soldiers": int((civ.get("military") or {})
                             .get("soldiers") or 0),
             "provinces": provinces_by_owner.get(str(uid), []),
+            "navy_ships": int(civ.get("navy_ships") or 0),
+            "planes": int(civ.get("planes")
+                          or (civ.get("airforce") or {}).get(
+                              "planes") or 0)
+            if isinstance(civ.get("airforce"), dict)
+            else int(civ.get("planes") or 0),
         }
 
     sides = []
