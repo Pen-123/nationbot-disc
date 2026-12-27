@@ -254,6 +254,23 @@ class BotsCog(commands.Cog):
                           f"({len(provinces)} provinces, one per "
                           "won battle)" if provinces else "")),
                 inline=False)
+        if len(provinces) > 40:
+            from bot import battle_tactics as _bt2
+            _pen = _bt2.overextension_penalty(civ)
+            embed.add_field(
+                name="📦 Overextended empire",
+                value=(f"{len(provinces)} provinces, but size stops "
+                       f"scaling: income counts like "
+                       f"~{bc.effective_provinces(len(provinces)):.0f} "
+                       f"provinces, recruiting x"
+                       f"{bc.recruit_factor(len(provinces)):.2f}, "
+                       f"expansion x"
+                       f"{bc.expand_factor(len(provinces)):.2f}, and "
+                       f"defense -{int(round(_pen * 100))}%+ far "
+                       f"from its capital "
+                       f"({_bt2.capital_of(civ) or 'unknown'}) — "
+                       f"hit the far edges first."),
+                inline=False)
         if is_bot:
             embed.set_footer(
                 text=f"🤖 Bot country · {tier['dot']} ({tier['label']})"

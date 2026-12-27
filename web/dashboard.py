@@ -37,6 +37,26 @@ app = Flask(__name__)
 app.config['SECRET_KEY'] = os.getenv('FLASK_SECRET_KEY') or secrets.token_hex(32)
 
 
+@app.after_request
+def _gzip_response(response):
+    # The interactive map embeds ~170KB of geometry; gzip cuts
+    # the wire size ~3x over the Cloudflare tunnel to phones.
+    from flask import request as _req
+    if (response.status_code == 200
+            and "gzip" in (_req.headers.get("Accept-Encoding") or "")
+            and response.mimetype in ("text/html",
+                                      "application/json")
+            and not response.headers.get("Content-Encoding")):
+        body = response.get_data()
+        if len(body) > 1024:
+            import gzip as _gzip
+            response.set_data(_gzip.compress(body, compresslevel=6))
+            response.headers["Content-Encoding"] = "gzip"
+            response.headers["Vary"] = "Accept-Encoding"
+            response.headers.pop("Content-Length", None)
+    return response
+
+
 @app.before_request
 def _read_only_guard():
     # The dashboard is public read-only stats (it may be exposed via
@@ -765,6 +785,7 @@ def _ownership_payload():
                 provinces.setdefault(alias.title(), provinces[province])
     owners.sort(key=lambda o: (-o["province_count"], o["name"].casefold()))
     coalitions = []
+    wars = []
     try:
         from bot import coalition as _coal
         if db is not None:
@@ -782,24 +803,109 @@ def _ownership_payload():
                     "members": [str(m) for m in
                                 coal.get("members") or []],
                 })
+            # Ongoing wars for the map wars panel: click a war to
+            # zoom to its theatre. Sides are map owner ids
+            # (union-aware), coalition members included.
+            civ_to_map = {}
+            for map_id in ownership:
+                if map_id.startswith("union:"):
+                    for member in map_id.split(":")[1:]:
+                        civ_to_map[member] = map_id
+                else:
+                    civ_to_map[map_id] = map_id
+            owner_name = {o["id"]: o["name"] for o in owners}
+            coal_by_war = {}
+            for coal in coalitions:
+                coal_by_war.setdefault(
+                    str(coal["war_id"]), []).append(coal)
+            for war in db.get_wars(status="ongoing",
+                                   resolve_names=False) or []:
+                sides = []
+                for principal in (str(war.get("attacker_id")),
+                                  str(war.get("defender_id"))):
+                    member_ids = [principal]
+                    for coal in coal_by_war.get(str(war.get("id")),
+                                                []):
+                        if str(coal["side_principal_id"]) == principal:
+                            member_ids += coal["members"]
+                    map_ids = sorted({civ_to_map[m] for m in member_ids
+                                      if m in civ_to_map})
+                    sides.append({
+                        "owner_ids": map_ids,
+                        "name": " + ".join(
+                            owner_name.get(m, "Unknown")
+                            for m in map_ids) or "Unknown",
+                    })
+                if sides[0]["owner_ids"] and sides[1]["owner_ids"]:
+                    wars.append({
+                        "id": str(war.get("id")),
+                        "name": _war_names.get(str(war.get("id")))
+                        or war.get("war_name") or "War",
+                        "sides": sides,
+                        "score": war.get("war_score"),
+                    })
     except Exception:
         coalitions = []
+        wars = []
     return {"owners": owners, "provinces": provinces,
-            "coalitions": coalitions,
+            "coalitions": coalitions, "wars": wars,
             "unowned_color": "#%02x%02x%02x" % UNOWNED,
             "database_available": db is not None}
 
 
-# Interactive-map geometry: data/map_polygons.json projected server-side
-# to integer SVG path strings in a 1000x645 viewBox (lon -180..180,
-# lat 85..-60, matching bot/map_render.py). ~77 KB embedded vs 140 KB raw
-# JSON; computed once per process.
+# Interactive-map geometry: data/map_polygons.json projected
+# server-side to SVG path strings in a 1600x1032 viewBox
+# (lon -180..180, lat 85..-60, matching bot/map_render.py).
+# Douglas-Peucker simplification only (epsilon 0.85 units):
+# coastlines/borders stay recognizable at deep zoom. The old
+# integer + Manhattan-decimation turned small state provinces
+# into triangles/shards. Coordinates delta-encoded in tenths.
 _MAP_PATHS = None
-_MAP_W, _MAP_H = 1000, 645
+_MAP_W, _MAP_H = 1600, 1032
+
+
+def _simplify_line(points, epsilon):
+    if len(points) <= 2:
+        return points
+    ax, ay = points[0]
+    bx, by = points[-1]
+    dx, dy = bx - ax, by - ay
+    length = (dx * dx + dy * dy) ** 0.5 or 1e-9
+    dmax, index = 0.0, 0
+    for i in range(1, len(points) - 1):
+        x, y = points[i]
+        dist = abs(dy * x - dx * y + bx * ay - by * ax) / length
+        if dist > dmax:
+            dmax, index = dist, i
+    if dmax > epsilon:
+        left = _simplify_line(points[:index + 1], epsilon)
+        right = _simplify_line(points[index:], epsilon)
+        return left[:-1] + right
+    return [points[0], points[-1]]
+
+
+def _simplify_ring(points, epsilon=0.85):
+    """Douglas-Peucker for a closed ring: split at the point
+    farthest from the start, simplify both halves. Keeps ring
+    shape/coastlines, drops collinear jitter only."""
+    if len(points) <= 4:
+        return points
+    if points[0] == points[-1]:
+        points = points[:-1]
+    if len(points) <= 4:
+        return points
+    ax, ay = points[0]
+    far = max(range(1, len(points)),
+              key=lambda i: (points[i][0] - ax) ** 2
+              + (points[i][1] - ay) ** 2)
+    first = _simplify_line(points[:far + 1], epsilon)
+    second = _simplify_line(points[far:] + [points[0]], epsilon)
+    return first[:-1] + second[:-1]
 
 
 def _map_countries():
-    """[{name, paths: ['M..L..Z', ...]}] or [] if the data file is missing."""
+    """[{name, paths: ['M..l..Z', ...]}] delta-encoded in tenths
+    of a map unit, or [] if the data file is missing."""
     global _MAP_PATHS
     if _MAP_PATHS is not None:
         return _MAP_PATHS
@@ -813,29 +919,31 @@ def _map_countries():
         for country in raw:
             paths = []
             for ring in country.get("polygons") or []:
-                points = []
-                last_xy = None
-                for lon, lat in ring:
-                    x = round((lon + 180.0) / 360.0 * _MAP_W)
-                    y = round((85.0 - max(-60.0, min(85.0, lat))) / 145.0 * _MAP_H)
-                    # Decimate sub-pixel jitter: 749 state polygons
-                    # would otherwise embed ~380KB of path text.
-                    if last_xy is not None and \
-                            abs(x - last_xy[0]) + abs(y - last_xy[1]) < 3:
-                        continue
-                    last_xy = (x, y)
-                    points.append(f"{x},{y}")
-                if len(points) >= 3:
-                    # Delta-encode: relative lineto with small
-                    # signed ints, ~40% smaller than absolute.
-                    xy = [tuple(map(int, pt.split(",")))
-                          for pt in points]
-                    parts = [f"M{xy[0][0]},{xy[0][1]}l"]
-                    for (x0, y0), (x1, y1) in zip(xy, xy[1:]):
-                        dx, dy = x1 - x0, y1 - y0
-                        parts.append(f"{dx},{dy}" if dy >= 0
-                                     else f"{dx}{dy}")
-                    paths.append(" ".join(parts) + "Z")
+                points = [((lon + 180.0) / 360.0 * _MAP_W,
+                           (85.0 - max(-60.0, min(85.0, lat)))
+                           / 145.0 * _MAP_H)
+                          for lon, lat in ring]
+                if len(points) < 3:
+                    continue
+                simplified = _simplify_ring(points)
+                if len(simplified) < 3:
+                    simplified = points
+                tenths = [(round(x * 10), round(y * 10))
+                          for x, y in simplified]
+                # Drop consecutive duplicates from rounding.
+                deduped = [tenths[0]]
+                for pt in tenths[1:]:
+                    if pt != deduped[-1]:
+                        deduped.append(pt)
+                if len(deduped) < 3:
+                    continue
+                parts = [f"M{deduped[0][0] / 10:.1f},"
+                         f"{deduped[0][1] / 10:.1f}l"]
+                for (x0, y0), (x1, y1) in zip(deduped, deduped[1:]):
+                    dx, dy = x1 - x0, y1 - y0
+                    parts.append(f"{dx},{dy}" if dy >= 0
+                                 else f"{dx}{dy}")
+                paths.append(" ".join(parts) + "Z")
             if paths:
                 countries.append({"name": country.get("name", "?"),
                                   "paths": paths})
@@ -887,6 +995,7 @@ def interactive_map():
     return render_template(
         'map.html', countries=_map_countries(), owners=payload["owners"],
         provinces=payload["provinces"],
+        wars=payload.get("wars") or [],
         unowned_color=payload["unowned_color"],
         database_available=payload["database_available"],
         map_width=_MAP_W, map_height=_MAP_H,

@@ -212,9 +212,15 @@ def test_map_page_and_ownership_api_seeded(dashboard_client):
     assert b'href="/testland"' in page.data          # legend -> /<slug>
     assert b'id="world-map"' in page.data
     assert b"(France)" in page.data                 # state geometry embedded
-    # Geometry is projected/compact, not the raw 140 KB polygon file.
-    # HOI4 panel/toggle/zoom JS + stats payload; geometry ~120KB of it.
-    assert len(page.data) < 175_000
+    # Geometry is projected/compact, not the raw polygon file.
+    # Canvas map embeds finer geometry (~170KB raw) but gzip
+    # (served over the tunnel) keeps the wire size small.
+    assert len(page.data) < 320_000
+    import gzip as _gzip
+    gz = client.get("/map", headers={"Accept-Encoding": "gzip"})
+    assert gz.headers.get("Content-Encoding") == "gzip"
+    assert len(gz.data) < 175_000
+    assert b"Testland" in _gzip.decompress(gz.data)
 
     payload = client.get("/api/ownership").get_json()
     assert payload["database_available"] is True

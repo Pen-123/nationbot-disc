@@ -254,8 +254,10 @@ def test_map_page_hoi4_panel_and_toggle(dash):
     dashboard, client = dash
     html = client.get("/map").get_data(as_text=True)
     for marker in ('id="mode-flags"', 'id="mode-colors"', 'id="panel"',
-                   "nation-label", "textPath", "refreshLive",
-                   "zoomAt", "pinchDist"):
+                   'id="world-map"', "drawLabels", "refreshLive",
+                   "zoomAt", "pinchDist", "markerClusters",
+                   "computeWarFront", "fitNation"):
+        assert "textPath" not in html  # black-bar labels are gone
         assert marker in html, marker
 
 

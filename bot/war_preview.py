@@ -43,8 +43,15 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 logger = logging.getLogger(__name__)
 
-HEIGHT = 810
-MIN_WIDTH, MAX_WIDTH = 585, 720
+HEIGHT = 810                     # max canvas height
+MIN_HEIGHT = 640
+MIN_WIDTH, MAX_WIDTH = 560, 720
+# Theatre crop (world units, map is 1600x1000): wars whose whole
+# territory fits this span show both nations fully; bigger /
+# scattered empires crop to the contested theatre instead of the
+# whole empire, so the front actually fills the frame.
+THEATRE_FULL_SPAN = 300
+THEATRE_MAX_W, THEATRE_MAX_H = 320, 280
 FPS = 30
 FRAMES = 360                     # 12s at 30fps, full war arc
 FRAME_MS = round(1000 / FPS)
@@ -245,6 +252,163 @@ def _noise_overlay(w, h, seed, strength=26):
     return black
 
 
+def _bbox_of(entries):
+    return (min(e["bbox"][0] for e in entries),
+            min(e["bbox"][1] for e in entries),
+            max(e["bbox"][2] for e in entries),
+            max(e["bbox"][3] for e in entries))
+
+
+def _bbox_gap(a, b):
+    dx = max(b[0] - a[2], a[0] - b[2], 0)
+    dy = max(b[1] - a[3], a[1] - b[3], 0)
+    return math.hypot(dx, dy)
+
+
+def _theatre_bbox(entries, battle_names=(), capital_names=()):
+    """Crop box (world units) for a war.
+
+    entries: [{name, side, bbox, centroid}] for every owned
+    province (largest ring). Small wars show both nations fully.
+    Big/scattered empires crop to the contested theatre: front
+    provinces (touching/near the enemy), battle provinces, then
+    nearby home territory greedily while the span stays capped —
+    British vs Nejd frames Arabia, not Canada-to-Australia."""
+    if not entries:
+        return None
+    full = _bbox_of(entries)
+    if (full[2] - full[0] <= THEATRE_FULL_SPAN
+            and full[3] - full[1] <= THEATRE_FULL_SPAN):
+        return full
+    by_side = [[e for e in entries if e["side"] == i] for i in (0, 1)]
+    if not by_side[0] or not by_side[1]:
+        return full
+    # Front provinces: bbox nearly touches an enemy province
+    # (land border or a narrow-sea hop).
+    front = []
+    for side_index in (0, 1):
+        for entry in by_side[side_index]:
+            if min(_bbox_gap(entry["bbox"], foe["bbox"])
+                   for foe in by_side[1 - side_index]) <= 7:
+                front.append(entry)
+    if not front:
+        # No shared border: theatre is where the two sides come
+        # closest to each other.
+        pair = min(((math.hypot(a["centroid"][0] - b["centroid"][0],
+                                 a["centroid"][1] - b["centroid"][1]),
+                     a, b) for a in by_side[0] for b in by_side[1]),
+                   key=lambda item: item[0])
+        front = [pair[1], pair[2]]
+    seed_box = _bbox_of(front)
+    if (seed_box[2] - seed_box[0] > THEATRE_MAX_W
+            or seed_box[3] - seed_box[1] > THEATRE_MAX_H):
+        # Front sprawls (empire-vs-empire / civil war): frame the
+        # densest stretch of front instead of all of it.
+        def density(entry):
+            cx, cy = entry["centroid"]
+            return sum(1 for other in front
+                       if math.hypot(other["centroid"][0] - cx,
+                                     other["centroid"][1] - cy)
+                       <= 165)
+        seed = max(front, key=density)
+        sx, sy = seed["centroid"]
+        front = [e for e in front
+                 if math.hypot(e["centroid"][0] - sx,
+                               e["centroid"][1] - sy) <= 175]
+        # Both sides must be in frame even if the cluster is not.
+        for side_index in (0, 1):
+            if not any(e["side"] == side_index for e in front):
+                front.append(min(
+                    by_side[side_index],
+                    key=lambda e: math.hypot(
+                        e["centroid"][0] - sx,
+                        e["centroid"][1] - sy)))
+    included = list(front)
+    seen = {id(e) for e in included}
+    box = _bbox_of(included)
+    centre = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+    battle = {str(n).strip().casefold() for n in battle_names if n}
+    capitals = {str(n).strip().casefold()
+                for n in capital_names if n}
+
+    def priority(entry):
+        dist = math.hypot(entry["centroid"][0] - centre[0],
+                          entry["centroid"][1] - centre[1])
+        name = str(entry["name"]).strip().casefold()
+        if name in battle:
+            dist *= 0.35          # where fighting actually happened
+        elif name in capitals:
+            dist *= 0.55          # home capital if it fits the cap
+        return dist
+
+    # Expansion follows adjacency chains out from the front
+    # (depth <= 3 through own provinces), so a scattered empire's
+    # far-flung land across the sea (India for an Arabia war)
+    # never gets greedily pulled into frame.
+    pool = None
+    try:
+        from bot.adjacency import neighbors as _neighbors
+        by_name = {}
+        for entry in entries:
+            by_name.setdefault(
+                str(entry["name"]).strip().casefold(), entry)
+        depth_of = {id(e): 0 for e in included}
+        frontier = list(included)
+        for depth in (1, 2, 3):
+            nxt = []
+            for entry in frontier:
+                for nb in _neighbors(entry["name"]):
+                    other = by_name.get(str(nb).strip().casefold())
+                    if (other is not None
+                            and other["side"] == entry["side"]
+                            and id(other) not in depth_of):
+                        depth_of[id(other)] = depth
+                        nxt.append(other)
+            frontier = nxt
+        if len(depth_of) > len(included):
+            pool = [e for e in entries if id(e) in depth_of]
+    except Exception:
+        pool = None
+    if pool is None:
+        pool = [e for e in entries
+                if math.hypot(e["centroid"][0] - centre[0],
+                              e["centroid"][1] - centre[1]) <= 165]
+    # Battle/capital provinces may sit just off the chain.
+    for entry in entries:
+        name = str(entry["name"]).strip().casefold()
+        if (name in battle or name in capitals) and entry not in pool:
+            pool.append(entry)
+    for entry in sorted(pool, key=priority):
+        if id(entry) in seen:
+            continue
+        trial = (min(box[0], entry["bbox"][0]),
+                 min(box[1], entry["bbox"][1]),
+                 max(box[2], entry["bbox"][2]),
+                 max(box[3], entry["bbox"][3]))
+        if (trial[2] - trial[0] <= THEATRE_MAX_W
+                and trial[3] - trial[1] <= THEATRE_MAX_H):
+            box = trial
+            included.append(entry)
+            seen.add(id(entry))
+    return box
+
+
+def _canvas_size(bw, bh):
+    """Canvas (w, h) whose aspect matches the theatre, so a wide
+    small war fills the frame instead of sitting in a thin band
+    of a fixed portrait canvas (and vice versa)."""
+    aspect = bw / max(1.0, bh)
+    if aspect >= MAX_WIDTH / HEIGHT:
+        width = MAX_WIDTH
+        height = int(round(width / aspect))
+    else:
+        height = HEIGHT
+        width = int(round(height * aspect))
+    width = max(MIN_WIDTH, min(MAX_WIDTH, width)) // 2 * 2
+    height = max(MIN_HEIGHT, min(HEIGHT, height)) // 2 * 2
+    return width, height
+
+
 def _scene(data, sides, participants):
     """Static scene + geometry for one war.
 
@@ -276,34 +440,51 @@ def _scene(data, sides, participants):
         key = _normalize(name)
         return owner.get(key) or owner.get(aliases.get(key, ""))
 
-    # Tight crop around involved provinces (largest ring each, so
-    # overseas scraps don't blow the frame out to the world).
-    involved = []
+    # Theatre crop: front/contested provinces + nearby home
+    # territory (largest ring each, so overseas scraps don't blow
+    # the frame out to the world). See _theatre_bbox.
+    entries = []
     for name, rings in countries:
-        if owner_for(name) is None or not rings:
+        found = owner_for(name)
+        if found is None or not rings:
             continue
         biggest = max(rings, key=lambda r: (
             (max(p[0] for p in r[0]) - min(p[0] for p in r[0]))
             * (max(p[1] for p in r[0]) - min(p[1] for p in r[0]))))
-        involved.extend(biggest[0])
-    if involved:
-        xs = [p[0] for p in involved]
-        ys = [p[1] for p in involved]
-        bw, bh = max(xs) - min(xs), max(ys) - min(ys)
-        cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
-        aspect = max(0.74, min(0.95, (bw * 1.10) / max(1, bh * 1.10)))
-        width = int(round(HEIGHT * aspect)) // 2 * 2
-        width = max(MIN_WIDTH, min(MAX_WIDTH, width))
-        view_h = max(bh * 1.12, bw * 1.12 / (width / HEIGHT))
-        view_w = view_h * width / HEIGHT
-        vx0, vy0 = cx - view_w / 2, cy - view_h / 2
-        # Bias the crop so header/footer bands eat ocean/neutral
-        # land rather than the war itself where possible.
-        vy0 -= view_h * 0.03
+        xs = [p[0] for p in biggest[0]]
+        ys = [p[1] for p in biggest[0]]
+        entries.append({
+            "name": name, "side": found[0],
+            "bbox": (min(xs), min(ys), max(xs), max(ys)),
+            "centroid": (sum(xs) / len(xs), sum(ys) / len(ys)),
+        })
+    battle_names = []
+    for battle in data.get("battles_log") or []:
+        captured = (battle or {}).get("province_captured")
+        if captured:
+            battle_names.extend(
+                part.strip() for part in str(captured).split(","))
+    capital_names = [p.get("capital")
+                     for side in participants for p in side]
+    theatre = _theatre_bbox(entries, battle_names, capital_names)
+    if theatre:
+        bw = max(8.0, theatre[2] - theatre[0])
+        bh = max(8.0, theatre[3] - theatre[1])
+        cx = (theatre[0] + theatre[2]) / 2
+        cy = (theatre[1] + theatre[3]) / 2
+        width, height = _canvas_size(bw, bh)
+        # ~10% padding around the theatre, then fit canvas aspect.
+        pad_w, pad_h = bw * 1.10, bh * 1.10
+        view_w = max(pad_w, pad_h * width / height)
+        view_h = view_w * height / width
+        vx0 = cx - view_w / 2
+        # Theatre centre a touch below frame centre so the header
+        # band eats ocean/neutral land, not the war.
+        vy0 = cy - view_h * 0.52
     else:
-        width = 648
+        width, height = 648, HEIGHT
         vx0, vy0, view_w = 0, 40, 1600
-        view_h = view_w * HEIGHT / width
+        view_h = view_w * height / width
     scale = width / view_w
 
     def tx(point):
@@ -312,7 +493,7 @@ def _scene(data, sides, participants):
     # Static map supersampled 2x, downscaled for antialiased
     # coastlines/borders (host has CPU/RAM to spare).
     SS = 2
-    W2, H2 = width * SS, HEIGHT * SS
+    W2, H2 = width * SS, height * SS
 
     def tx2(point):
         x, y = tx(point)
@@ -346,7 +527,7 @@ def _scene(data, sides, participants):
             if max(p[0] for p in pts) < -30 or \
                     min(p[0] for p in pts) > width + 30 or \
                     max(p[1] for p in pts) < -30 or \
-                    min(p[1] for p in pts) > HEIGHT + 30:
+                    min(p[1] for p in pts) > height + 30:
                 continue
             pts2 = [(x * SS, y * SS) for x, y in pts]
             draw.polygon(pts2, fill=land + (255,))
@@ -383,16 +564,17 @@ def _scene(data, sides, participants):
                     max(p[1] for p in pts) < -60 or \
                     min(p[1] for p in pts) > H2 + 60:
                 continue
-            draw.line(pts + [pts[0]], fill=(20, 26, 22, 70), width=2)
-    img = img.resize((width, HEIGHT), Image.LANCZOS)
-    land_mask = land_mask.resize((width, HEIGHT), Image.BICUBIC)
-    side_masks = [m.resize((width, HEIGHT), Image.BICUBIC)
+            draw.line(pts + [pts[0]], fill=(20, 26, 22, 80),
+                      width=3 if scale >= 5 else 2)
+    img = img.resize((width, height), Image.LANCZOS)
+    land_mask = land_mask.resize((width, height), Image.BICUBIC)
+    side_masks = [m.resize((width, height), Image.BICUBIC)
                   for m in side_masks]
     participant_masks = {
-        k: m.resize((width, HEIGHT), Image.BICUBIC)
+        k: m.resize((width, height), Image.BICUBIC)
         for k, m in participant_masks.items()}
     # Land texture, masked to land.
-    texture = _noise_overlay(width, HEIGHT, 19, 12)
+    texture = _noise_overlay(width, height, 19, 12)
     texture.putalpha(ImageChops.multiply(
         texture.getchannel("A"), land_mask))
     img.alpha_composite(texture)
@@ -405,22 +587,22 @@ def _scene(data, sides, participants):
                 continue
             mask = participant_masks.get(
                 str(participant.get("id"))) or Image.new(
-                    "L", (width, HEIGHT), 0)
+                    "L", (width, height), 0)
             _other = None
             if side_index == 1 and participants[0]:
                 _other = _participant_color(participants[0][0], 0)
             color = _participant_color(participant, side_index,
                                        other=_other)
-            tint = Image.new("RGBA", (width, HEIGHT), color + (255,))
+            tint = Image.new("RGBA", (width, height), color + (255,))
             tint.putalpha(mask.point(lambda v: int(v * 208 / 255)))
             img.alpha_composite(tint)
             flag = _flag_image(participant)
             if flag is not None:
                 tile_w, tile_h = 132, 88
                 tile = _cover(flag, tile_w, tile_h)
-                pattern = Image.new("RGBA", (width, HEIGHT),
+                pattern = Image.new("RGBA", (width, height),
                                     (0, 0, 0, 0))
-                for ty in range(-tile_h, HEIGHT, tile_h):
+                for ty in range(-tile_h, height, tile_h):
                     offset = tile_w // 2 if (ty // tile_h) % 2 else 0
                     for txx in range(-tile_w + offset, width, tile_w):
                         pattern.alpha_composite(tile, (txx, ty))
@@ -429,14 +611,14 @@ def _scene(data, sides, participants):
                 img.alpha_composite(pattern)
             edge = ImageChops.subtract(
                 mask, mask.filter(ImageFilter.MinFilter(3)))
-            edge_img = Image.new("RGBA", (width, HEIGHT),
+            edge_img = Image.new("RGBA", (width, height),
                                  (255, 255, 255, 0))
             edge_img.putalpha(edge.point(lambda v: int(v * 110 / 255)))
             img.alpha_composite(edge_img)
     # Coastline.
     coast = ImageChops.subtract(
         land_mask.filter(ImageFilter.MaxFilter(3)), land_mask)
-    coast_img = Image.new("RGBA", (width, HEIGHT), (8, 16, 28, 0))
+    coast_img = Image.new("RGBA", (width, height), (8, 16, 28, 0))
     coast_img.putalpha(coast.point(lambda v: int(v * 150 / 255)))
     img.alpha_composite(coast_img)
 
@@ -450,17 +632,17 @@ def _scene(data, sides, participants):
         side_masks[0].filter(ImageFilter.MaxFilter(5)),
         side_masks[1].filter(ImageFilter.MaxFilter(5)))
     front_core = ImageChops.multiply(front_core, land_mask)
-    glow = Image.new("RGBA", (width, HEIGHT), (255, 96, 48, 0))
+    glow = Image.new("RGBA", (width, height), (255, 96, 48, 0))
     glow.putalpha(front_band.point(lambda v: 155 if v else 0))
     glow = glow.filter(ImageFilter.GaussianBlur(7))
-    core = Image.new("RGBA", (width, HEIGHT), (255, 214, 150, 0))
+    core = Image.new("RGBA", (width, height), (255, 214, 150, 0))
     core.putalpha(front_core.point(lambda v: 170 if v else 0))
-    front_points = [(x, y) for y in range(0, HEIGHT, 3)
+    front_points = [(x, y) for y in range(0, height, 3)
                     for x in range(0, width, 3)
                     if front_core.getpixel((x, y))]
 
     # Half-res distance fields for markers / creep / anchors.
-    small = (width // 2, HEIGHT // 2)
+    small = (width // 2, height // 2)
     dist = []
     for side_index in (0, 1):
         mask_small = side_masks[side_index].resize(
@@ -484,7 +666,7 @@ def _scene(data, sides, participants):
                         f = 1 - d / band
                         ap[x, y] = int(175 * f * f)
         creep_alpha.append(alpha_small.resize(
-            (width, HEIGHT), Image.BICUBIC)
+            (width, height), Image.BICUBIC)
             .filter(ImageFilter.GaussianBlur(3)))
 
     # Centers + number anchors (inside principal's land, clear of
@@ -501,11 +683,11 @@ def _scene(data, sides, participants):
                 sum(p[1] for p in pts) / len(pts))
         else:
             centers[side_index] = (width * (0.3 if side_index == 0
-                                            else 0.7), HEIGHT * 0.46)
+                                            else 0.7), height * 0.46)
         principal = participants[side_index][0] \
             if participants[side_index] else {}
         rings = participant_rings.get(str(principal.get("id"))) or []
-        pmask = Image.new("L", (width, HEIGHT), 0)
+        pmask = Image.new("L", (width, height), 0)
         pdraw = ImageDraw.Draw(pmask)
         for ring in rings:
             pdraw.polygon(ring, fill=255)
@@ -517,13 +699,13 @@ def _scene(data, sides, participants):
                 if not pp[x, y]:
                     continue
                 fx, fy = x * 2, y * 2
-                if fy < HEADER_H + 66 or fy > HEIGHT - FOOTER_H - 58:
+                if fy < HEADER_H + 66 or fy > height - FOOTER_H - 58:
                     continue
                 if fx < 118 or fx > width - 118:
                     continue
                 score = min(dist[1 - side_index][y][x], 52) * 5.0
                 score -= abs(fx - centers[side_index][0]) * 0.06
-                score -= abs(fy - HEIGHT * 0.52) * 0.015
+                score -= abs(fy - height * 0.52) * 0.015
                 if score > best_score:
                     best, best_score = (fx, fy), score
         anchors[side_index] = best or centers[side_index]
@@ -533,10 +715,11 @@ def _scene(data, sides, participants):
     if math.hypot(ax - bx, ay - by) < 215:
         anchors[0] = (max(118, ax - 70), max(HEADER_H + 70, ay - 56))
         anchors[1] = (min(width - 118, bx + 70),
-                      min(HEIGHT - FOOTER_H - 58, by + 56))
+                      min(height - FOOTER_H - 58, by + 56))
 
     return {
-        "w": width, "static": img, "side_masks": side_masks,
+        "w": width, "h": height, "zoom": scale,
+        "theatre": theatre, "static": img, "side_masks": side_masks,
         "front_glow": glow, "front_core": core,
         "front_points": front_points, "dist": dist,
         "creep_alpha": creep_alpha, "centers": centers,
@@ -568,10 +751,15 @@ def _markers(scene, participants, soldiers_now, seed):
     """Flag unit markers scattered inside own territory near the
     front (distance-band rejection sampling, min separation)."""
     rng = random.Random(seed)
-    width = scene["w"]
+    width, height = scene["w"], scene["h"]
     dist = scene["dist"]
-    small_w, small_h = width // 2, HEIGHT // 2
+    small_w, small_h = width // 2, height // 2
     total_soldiers = max(1, sum(soldiers_now))
+    zoom = scene.get("zoom") or 3.0
+    chip_w = int(max(22, min(34, 18 + 5 * math.log2(
+        max(1.0, zoom / 3.0)))))
+    chip_h = round(chip_w * 2 / 3)
+    min_sep = chip_w * 0.85
     markers = []
     for side_index in (0, 1):
         share = math.sqrt(soldiers_now[side_index] / total_soldiers)
@@ -589,13 +777,13 @@ def _markers(scene, participants, soldiers_now, seed):
         candidates.sort(reverse=True)
         placed = []
         grid = {}
-        cell = 19
+        cell = max(19, int(min_sep) + 2)
         for _key, fx, fy in candidates:
             if len(placed) >= count:
                 break
             jx = fx + rng.uniform(-5, 5)
             jy = fy + rng.uniform(-5, 5)
-            if jy < HEADER_H + 16 or jy > HEIGHT - FOOTER_H - 14:
+            if jy < HEADER_H + 16 or jy > height - FOOTER_H - 14:
                 continue
             if not (8 <= jx < width - 8):
                 continue
@@ -606,7 +794,7 @@ def _markers(scene, participants, soldiers_now, seed):
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
                     for px, py in grid.get((gx + dx, gy + dy), []):
-                        if math.hypot(px - jx, py - jy) < 17:
+                        if math.hypot(px - jx, py - jy) < min_sep:
                             clash = True
             if clash:
                 continue
@@ -619,12 +807,12 @@ def _markers(scene, participants, soldiers_now, seed):
                        for x in range(small_w)
                        if own_mask.getpixel((x * 2, y * 2))
                        and HEADER_H + 16 <= y * 2
-                       <= HEIGHT - FOOTER_H - 14]
+                       <= height - FOOTER_H - 14]
             rng.shuffle(own_pts)
             for fx, fy in own_pts:
                 if len(placed) >= count:
                     break
-                if all(math.hypot(px - fx, py - fy) >= 17
+                if all(math.hypot(px - fx, py - fy) >= min_sep
                        for px, py in placed):
                     placed.append((fx, fy))
             if not placed:
@@ -646,13 +834,14 @@ def _markers(scene, participants, soldiers_now, seed):
             while depth > 4:
                 sx = jx + grad[0] * depth
                 sy = jy + grad[1] * depth
-                if 0 <= sx < width and 0 <= sy < HEIGHT and \
+                if 0 <= sx < width and 0 <= sy < height and \
                         own.getpixel((int(sx), int(sy))):
                     break
                 depth *= 0.55
             markers.append({
                 "side": side_index,
-                "chip": _flag_chip(participant, side_index),
+                "chip": _flag_chip(participant, side_index,
+                                   w=chip_w, h=chip_h),
                 "anchor": (jx, jy), "grad": grad,
                 "start": (jx + grad[0] * depth + rng.uniform(-14, 14),
                           jy + grad[1] * depth + rng.uniform(-14, 14)),
@@ -795,9 +984,9 @@ def _sweep_steps(scene, participants, winner, seed, steps=44):
     among coalition members by nearest member territory) at step
     k/steps, edges[k] the glowing morphing border, and eff_at(x,y)
     the normalised effective distance at a full-res point."""
-    width = scene["w"]
+    width, height = scene["w"], scene["h"]
     loser = 1 - winner
-    small = (width // 2, HEIGHT // 2)
+    small = (width // 2, height // 2)
     dist = scene["dist"]
     loser_small = scene["side_masks"][loser].resize(
         small, Image.NEAREST)
@@ -833,7 +1022,7 @@ def _sweep_steps(scene, participants, winner, seed, steps=44):
     for participant in participants[winner]:
         rings = scene["participant_rings"].get(
             str(participant.get("id"))) or []
-        mask = Image.new("L", (width, HEIGHT), 0)
+        mask = Image.new("L", (width, height), 0)
         mdraw = ImageDraw.Draw(mask)
         for ring in rings:
             mdraw.polygon(ring, fill=255)
@@ -852,12 +1041,12 @@ def _sweep_steps(scene, participants, winner, seed, steps=44):
     layers = []
     for participant in participants[winner]:
         color = _participant_color(participant, winner)
-        layer = Image.new("RGBA", (width, HEIGHT), color + (255,))
+        layer = Image.new("RGBA", (width, height), color + (255,))
         flag = _flag_image(participant)
         if flag is not None:
             tile = _cover(flag, 132, 88)
-            pattern = Image.new("RGBA", (width, HEIGHT), (0, 0, 0, 0))
-            for ty in range(-88, HEIGHT, 88):
+            pattern = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            for ty in range(-88, height, 88):
                 offset = 66 if (ty // 88) % 2 else 0
                 for txx in range(-132 + offset, width, 132):
                     pattern.alpha_composite(tile, (txx, ty))
@@ -867,7 +1056,7 @@ def _sweep_steps(scene, participants, winner, seed, steps=44):
         layers.append(layer)
     # One partitioned tint layer (nearest-member regions), one
     # alpha field per step — no holes at partition boundaries.
-    partitioned = Image.new("RGBA", (width, HEIGHT), (0, 0, 0, 0))
+    partitioned = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     for idx, layer in enumerate(layers):
         region = Image.new("L", small, 0)
         rp = region.load()
@@ -876,7 +1065,7 @@ def _sweep_steps(scene, participants, winner, seed, steps=44):
                 if eff[y][x] is not None and assign[y][x] == idx:
                     rp[x, y] = 255
         piece = layer.copy()
-        piece.putalpha(region.resize((width, HEIGHT), Image.NEAREST))
+        piece.putalpha(region.resize((width, height), Image.NEAREST))
         partitioned.alpha_composite(piece)
     overlays, edges = [], []
     band = max(4.0, eff_max * 0.055)
@@ -897,12 +1086,12 @@ def _sweep_steps(scene, participants, winner, seed, steps=44):
                 if abs(d - radius) < 2.6 and step < steps:
                     edge_px[x, y] = 200
         overlay = partitioned.copy()
-        overlay.putalpha(alpha_small.resize((width, HEIGHT),
+        overlay.putalpha(alpha_small.resize((width, height),
                                             Image.BICUBIC)
                          .filter(ImageFilter.GaussianBlur(2)))
         overlays.append(overlay)
-        edge = Image.new("RGBA", (width, HEIGHT), (255, 150, 70, 0))
-        edge.putalpha(edge_small.resize((width, HEIGHT),
+        edge = Image.new("RGBA", (width, height), (255, 150, 70, 0))
+        edge.putalpha(edge_small.resize((width, height),
                                         Image.BICUBIC)
                       .filter(ImageFilter.GaussianBlur(3)))
         edges.append(edge)
@@ -930,7 +1119,7 @@ def render_war_preview_gif(data, progress=None):
             [side.get("principal") or {}] +
             list(side.get("members") or []))
     scene = _scene(data, sides, participants)
-    width = scene["w"]
+    width, height = scene["w"], scene["h"]
     names = [str((s.get("principal") or {}).get("name") or "Unknown")
              for s in sides]
     points = [int(s.get("points") or 0) for s in sides]
@@ -972,6 +1161,8 @@ def render_war_preview_gif(data, progress=None):
     # same pace (battles phase is the recorded part).
     projected_days = int(total_days * 1.9) + 3
 
+    capture_font = int(max(15, min(
+        20, 13 + 2.2 * math.log2(max(1.0, scene["zoom"] / 3.0)))))
     seed = int(hashlib.md5(
         str(data.get("war_id") or "war").encode()).hexdigest()[:8], 16)
     markers = _markers(scene, participants, soldiers_now, seed)
@@ -998,7 +1189,7 @@ def render_war_preview_gif(data, progress=None):
             if unit["side"] != loser:
                 continue
             cx, cy = unit["centroid"]
-            if not (0 <= cx < width and HEADER_H <= cy < HEIGHT - FOOTER_H):
+            if not (0 <= cx < width and HEADER_H <= cy < height - FOOTER_H):
                 continue
             capture_units.append({
                 "name": unit["name"].split(" (")[0],
@@ -1016,7 +1207,7 @@ def render_war_preview_gif(data, progress=None):
     # land, retreating from the deepest rebel provinces first).
     outbreak_covers = []
     if data.get("civil"):
-        small = (width // 2, HEIGHT // 2)
+        small = (width // 2, height // 2)
         rebel_small = scene["side_masks"][1].resize(
             small, Image.NEAREST)
         rp = rebel_small.load()
@@ -1036,10 +1227,10 @@ def render_war_preview_gif(data, progress=None):
                 for x in range(small[0]):
                     if rp[x, y] and depth[y][x] < threshold:
                         ap[x, y] = 235
-            cover = Image.new("RGBA", (width, HEIGHT),
+            cover = Image.new("RGBA", (width, height),
                               gov_color + (255,))
             cover.putalpha(alpha_small.resize(
-                (width, HEIGHT), Image.BICUBIC).filter(
+                (width, height), Image.BICUBIC).filter(
                 ImageFilter.GaussianBlur(2)))
             outbreak_covers.append(cover)
 
@@ -1062,15 +1253,15 @@ def render_war_preview_gif(data, progress=None):
 
     # Static header/footer bands + names/flags, baked once.
     static = scene["static"]
-    band = Image.new("RGBA", (width, HEIGHT), (0, 0, 0, 0))
+    band = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     bdraw = ImageDraw.Draw(band)
     for y in range(HEADER_H + 26):
         alpha = int(190 * max(0.0, 1 - y / (HEADER_H + 26)))
         bdraw.line([(0, y), (width, y)], fill=(8, 12, 22, alpha))
     for y in range(FOOTER_H + 18):
         alpha = int(200 * (y / (FOOTER_H + 18)))
-        bdraw.line([(0, HEIGHT - FOOTER_H - 18 + y),
-                    (width, HEIGHT - FOOTER_H - 18 + y)],
+        bdraw.line([(0, height - FOOTER_H - 18 + y),
+                    (width, height - FOOTER_H - 18 + y)],
                    fill=(8, 12, 22, alpha))
     static.alpha_composite(band)
     for side_index in (0, 1):
@@ -1088,7 +1279,8 @@ def render_war_preview_gif(data, progress=None):
             mx += 28 if side_index == 0 else -28
     draw = ImageDraw.Draw(static, "RGBA")
     for side_index in (0, 1):
-        name = _fit(draw, names[side_index], _font(20), 168)
+        name = _fit(draw, names[side_index], _font(20),
+                    int(width * 0.30))
         _outlined_text(
             draw,
             (16 if side_index == 0 else width - 16, 74), name,
@@ -1109,12 +1301,12 @@ def render_war_preview_gif(data, progress=None):
     if war_title:
         _outlined_text(draw, (width / 2, 76), war_title, _font(21),
                        fill=GOLD, stroke=3)
-    vignette = Image.new("L", (width, HEIGHT), 0)
+    vignette = Image.new("L", (width, height), 0)
     vdraw = ImageDraw.Draw(vignette)
-    vdraw.ellipse([-width * 0.35, -HEIGHT * 0.30,
-                   width * 1.35, HEIGHT * 1.30], fill=255)
+    vdraw.ellipse([-width * 0.35, -height * 0.30,
+                   width * 1.35, height * 1.30], fill=255)
     vignette = vignette.filter(ImageFilter.GaussianBlur(90))
-    vignette_img = Image.new("RGBA", (width, HEIGHT), (4, 6, 12, 0))
+    vignette_img = Image.new("RGBA", (width, height), (4, 6, 12, 0))
     vignette_img.putalpha(vignette.point(lambda v: 255 - v)
                           .point(lambda v: int(v * 0.42)))
 
@@ -1145,9 +1337,9 @@ def render_war_preview_gif(data, progress=None):
         headline = f"{names[winner]} WINS"
         subline = data.get("war_name") or "The War"
     duration_days = total_days if finished else projected_days
-    card = Image.new("RGBA", (width, HEIGHT), (5, 8, 16, 168))
+    card = Image.new("RGBA", (width, height), (5, 8, 16, 168))
     cdraw = ImageDraw.Draw(card, "RGBA")
-    panel = [width * 0.08, HEIGHT * 0.30, width * 0.92, HEIGHT * 0.72]
+    panel = [width * 0.08, height * 0.30, width * 0.92, height * 0.72]
     cdraw.rounded_rectangle(panel, radius=22,
                             fill=(10, 16, 28, 225),
                             outline=GOLD + (255,), width=3)
@@ -1156,32 +1348,32 @@ def render_war_preview_gif(data, progress=None):
                               w=168, h=112)
         card.alpha_composite(big_flag,
                              (int(width / 2 - 84),
-                              int(HEIGHT * 0.335)))
+                              int(height * 0.335)))
         mx = int(width / 2 + 92)
         for member in participants[winner][1:3]:
             mchip = _flag_chip(member, winner, w=56, h=38)
-            card.alpha_composite(mchip, (mx, int(HEIGHT * 0.36)))
+            card.alpha_composite(mchip, (mx, int(height * 0.36)))
             mx += 62
     else:
         for i in (0, 1):
             chip = _flag_chip(participants[i][0], i, w=120, h=80)
             card.alpha_composite(
                 chip, (int(width / 2 - 132 + i * 144),
-                       int(HEIGHT * 0.35)))
-    _outlined_text(cdraw, (width / 2, HEIGHT * 0.525),
+                       int(height * 0.35)))
+    _outlined_text(cdraw, (width / 2, height * 0.525),
                    _fit(cdraw, headline, _font(38), width * 0.78),
                    _font(38), fill=GOLD, stroke=5)
-    _outlined_text(cdraw, (width / 2, HEIGHT * 0.575),
+    _outlined_text(cdraw, (width / 2, height * 0.575),
                    _fit(cdraw, subline, _font(20), width * 0.78),
                    _font(20), stroke=3)
     stats = (f"Score {points[0]} - {points[1]}   ·   "
              f"{duration_days} days   ·   "
              f"{int(data.get('battles') or 0)} battles")
-    _outlined_text(cdraw, (width / 2, HEIGHT * 0.625), stats,
+    _outlined_text(cdraw, (width / 2, height * 0.625), stats,
                    _font(19), stroke=3)
     casualty_line = (f"Casualties {casualties[0]:,} - "
                      f"{casualties[1]:,}")
-    _outlined_text(cdraw, (width / 2, HEIGHT * 0.668),
+    _outlined_text(cdraw, (width / 2, height * 0.668),
                    casualty_line, _font(18),
                    fill=(255, 170, 150), stroke=3)
     card_steps = []
@@ -1234,14 +1426,14 @@ def render_war_preview_gif(data, progress=None):
     pdraw = ImageDraw.Draw(palette_src)
     for i, swatch in enumerate([GOLD, TEXT, (10, 16, 28),
                                 (255, 170, 150), (255, 150, 70)]):
-        pdraw.rectangle([i * 60, HEIGHT - 44, i * 60 + 60, HEIGHT],
+        pdraw.rectangle([i * 60, height - 44, i * 60 + 60, height],
                         fill=swatch)
     palette_img = palette_src.quantize(
         colors=128, method=Image.Quantize.MEDIANCUT)
-    marker_shadow = Image.new("RGBA", (20, 14), (0, 0, 0, 110))
+    marker_shadow = None  # sized per chip in frame render
     header_strip = static.crop((0, 0, width, HEADER_H)).copy()
     footer_strip = static.crop(
-        (0, HEIGHT - FOOTER_H, width, HEIGHT)).copy()
+        (0, height - FOOTER_H, width, height)).copy()
 
     def _render_frame(frame_no):
         """One quantized frame; pure (reads shared precomputed
@@ -1277,7 +1469,7 @@ def render_war_preview_gif(data, progress=None):
             level = min(1.0, abs(momentum) * 1.25) * \
                 (0.3 + 0.7 * battle_t)
             overlay = Image.new(
-                "RGBA", (width, HEIGHT),
+                "RGBA", (width, height),
                 _participant_color(
                     participants[creep_winner][0], creep_winner)
                 + (255,))
@@ -1340,7 +1532,7 @@ def render_war_preview_gif(data, progress=None):
                     f = 1 - abs(dt - 0.02) / 0.04
                     if f <= 0:
                         continue
-                    flash = Image.new("RGBA", (width, HEIGHT),
+                    flash = Image.new("RGBA", (width, height),
                                       (255, 240, 200, 0))
                     fdraw = ImageDraw.Draw(flash)
                     for ring in unit["rings"]:
@@ -1356,7 +1548,7 @@ def render_war_preview_gif(data, progress=None):
                     _outlined_text(
                         ImageDraw.Draw(img, "RGBA"),
                         (cx, cy - 14 * pop), unit["name"],
-                        _font(int(15 * pop)), fill=GOLD, stroke=3)
+                        _font(int(capture_font * pop)), fill=GOLD, stroke=3)
 
         # Markers flow: deploy to front, then pour/retreat/thin.
         for marker in markers:
@@ -1392,9 +1584,9 @@ def render_war_preview_gif(data, progress=None):
                 chip = chip.copy()
                 chip.putalpha(chip.getchannel("A").point(
                     lambda v, a=alpha: int(v * a)))
-            shadow = marker_shadow if alpha >= 1.0 else \
-                Image.new("RGBA", (chip.width, chip.height),
-                          (0, 0, 0, int(110 * alpha)))
+            shadow = Image.new(
+                "RGBA", (chip.width, chip.height),
+                (0, 0, 0, int(110 * min(1.0, alpha))))
             img.alpha_composite(
                 shadow, (int(x - chip.width / 2) + 2,
                          int(y - chip.height / 2) + 3))
@@ -1404,21 +1596,21 @@ def render_war_preview_gif(data, progress=None):
         # Camera: slow push toward the front, easing back for the
         # end card. Map layer only (text drawn after stays put).
         if front_centroid is not None and t < 0.90:
-            zoom = 1.0 + 0.055 * math.sin(
+            zoom = 1.02 + 0.085 * math.sin(
                 math.pi * min(1.0, t / 0.90)) ** 1.5
             if zoom > 1.004:
-                cw, ch = width / zoom, HEIGHT / zoom
+                cw, ch = width / zoom, height / zoom
                 ccx = _lerp(width / 2, front_centroid[0], 0.45)
-                ccy = _lerp(HEIGHT / 2, front_centroid[1], 0.45)
+                ccy = _lerp(height / 2, front_centroid[1], 0.45)
                 x0 = max(0.0, min(width - cw, ccx - cw / 2))
-                y0 = max(0.0, min(HEIGHT - ch, ccy - ch / 2))
+                y0 = max(0.0, min(height - ch, ccy - ch / 2))
                 img = img.crop((int(x0), int(y0),
                                 int(x0 + cw), int(y0 + ch))) \
-                    .resize((width, HEIGHT), Image.BICUBIC)
+                    .resize((width, height), Image.BICUBIC)
                 # Header/footer (names, flags) stay locked.
                 img.alpha_composite(header_strip, (0, 0))
                 img.alpha_composite(
-                    footer_strip, (0, HEIGHT - FOOTER_H))
+                    footer_strip, (0, height - FOOTER_H))
         draw = ImageDraw.Draw(img, "RGBA")
 
         # Date counter: pacing curve => ticks faster in collapse.
@@ -1449,7 +1641,8 @@ def render_war_preview_gif(data, progress=None):
             shrink = 1.0
             if winner is not None and side_index == loser:
                 shrink = 1.0 - 0.38 * advance
-            font_size = int(42 * shrink)
+            font_size = int((48 if scene["zoom"] >= 6
+                             else 42) * shrink)
             while font_size > 20 and \
                     draw.textlength(text, font=_font(font_size)) > 235:
                 font_size -= 2
@@ -1478,7 +1671,7 @@ def render_war_preview_gif(data, progress=None):
                     cy = _lerp(cy, cy + (cy - oy) * 0.35, advance)
                     cx = max(105, min(width - 105, cx))
                     cy = max(HEADER_H + 60,
-                             min(HEIGHT - FOOTER_H - 52, cy))
+                             min(height - FOOTER_H - 52, cy))
             cx = max(132, min(width - 132, cx))
             img.alpha_composite(rotated, (int(cx - 140),
                                           int(cy - 42)))
@@ -1510,10 +1703,10 @@ def render_war_preview_gif(data, progress=None):
         else:
             phase_label = ""
         if phase_label:
-            _outlined_text(draw, (width / 2, HEIGHT - FOOTER_H - 24),
+            _outlined_text(draw, (width / 2, height - FOOTER_H - 24),
                            phase_label, _font(17), fill=GOLD,
                            stroke=3)
-        strip_y = HEIGHT - FOOTER_H
+        strip_y = height - FOOTER_H
         total_points = max(1, points[0] + points[1])
         share = 0.5 + ((points[0] / total_points if sum(points)
                         else 0.5) - 0.5) * min(1.0, t / 0.82)
@@ -1548,7 +1741,7 @@ def render_war_preview_gif(data, progress=None):
         frame = img.convert("RGB")
         if fade < 1.0:
             frame = Image.blend(
-                Image.new("RGB", (width, HEIGHT), (0, 0, 0)),
+                Image.new("RGB", (width, height), (0, 0, 0)),
                 frame, max(0.0, fade))
         return frame.quantize(
             palette=palette_img, dither=Image.Dither.NONE)

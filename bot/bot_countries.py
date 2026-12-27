@@ -251,7 +251,7 @@ FLAG_DESIGNS = {
 }
 # v6: British historic land += UAE/Yemen/Oman (live bots claim
 # them on identity refresh if free).
-IDENTITY_VERSION = 6
+IDENTITY_VERSION = 7
 
 _RESPAWN_NAMES = [
     "Free City of Hamburg", "Republic of Ragusa", "Kingdom of "
@@ -643,6 +643,7 @@ def _bot_doc(name, tier, color, provinces, now):
         "region": PROVINCE_TO_SUBREGION.get(provinces[0]),
         "black_market_history": {}, "job": "🤖 Bot Country",
         "owned_territories": list(provinces),
+        "capital_province": capital_for(name, provinces),
         "created_at": now, "last_active": now,
         "purchased_cards": [], "victory_achieved": False,
         "discord_username": None, "discord_display_name": None,
@@ -766,6 +767,69 @@ def seed_bots(db, rng=None, force_count=None):
         db._notify_civ_write(None)
         logger.info("Seeded bot countries: %s", ", ".join(seeded))
     return seeded
+
+
+
+
+CAPITAL_KEYWORDS = {
+    "Soviet Union": "Moscow", "British Empire": "Greater London",
+    "German Empire": "Bavaria", "Napoleonic France": "Île-de-France",
+    "Ottoman Empire": "Marmara", "Kingdom of Prussia": "Berlin",
+    "Austrian Empire": "Vienna", "Kingdom of Italy": "Lazio",
+    "Kingdom of Castile": "Madrid", "Qajar Persia": "Tehran",
+    "Mamluk Sultanate": "Cairo", "Kingdom of Egypt": "Cairo",
+    "Emirate of Nejd": "Riyadh",
+    "Polish-Lithuanian Commonwealth": "Masovian",
+}
+
+
+def capital_for(name, owned):
+    """Historic capital province when owned, else first land."""
+    owned = list(owned or [])
+    keyword = CAPITAL_KEYWORDS.get(name)
+    if keyword:
+        for province in owned:
+            if keyword.lower() in province.lower():
+                return province
+    return owned[0] if owned else None
+
+# --- empire-spread balance ---------------------------------------
+# Historic territory stays historic (Soviet 134, British 96), but
+# size stops scaling linearly: past 40 provinces income/recruit
+# diminish hard, army cap flattens, expansion slows, and far-flung
+# provinces defend worse (overextension, bot/battle_tactics.py).
+MEGA_PROVINCES = 40
+
+
+def effective_provinces(n_prov):
+    """Income-equivalent provinces: full to 7, 35% marginal to
+    40, then only 12% — a 134-province empire earns like ~30."""
+    if n_prov <= 7:
+        return float(n_prov)
+    if n_prov <= MEGA_PROVINCES:
+        return 7 + (n_prov - 7) * 0.35
+    return 7 + (MEGA_PROVINCES - 7) * 0.35 \
+        + (n_prov - MEGA_PROVINCES) * 0.12
+
+
+def army_cap(tier_cap, n_prov):
+    """Army cap: +25/province to 40, then +6 — cap stops
+    scaling unfairly with empire size."""
+    return tier_cap + 25 * min(n_prov, MEGA_PROVINCES) \
+        + 6 * max(0, n_prov - MEGA_PROVINCES)
+
+
+def recruit_factor(n_prov):
+    if n_prov <= MEGA_PROVINCES:
+        return 1.0
+    return max(0.45, (MEGA_PROVINCES / n_prov) ** 0.5)
+
+
+def expand_factor(n_prov):
+    """Mega-empires expand slower: 134 prov -> ~0.35x chance."""
+    if n_prov <= MEGA_PROVINCES:
+        return 1.0
+    return max(0.35, MEGA_PROVINCES / n_prov)
 
 
 # ------------------------------------------------------------------ tick
@@ -894,6 +958,8 @@ def tick(db, rng=None, now=None, force=False):
                         "conquered_at": iso_utc(now),
                         "previous_owner": None}
             bot["owned_territories"] = list(dict.fromkeys(owned))
+            bot["capital_province"] = capital_for(
+                bot.get("name"), bot["owned_territories"])
             touch(bot)
 
     # --- staggered schedules: only due bots act -------------------
@@ -948,18 +1014,19 @@ def tick(db, rng=None, now=None, force=False):
         # provinces, then 35% marginal, so Britain/Soviets don't
         # print infinite gold.
         n_prov = len(provinces)
-        eff_prov = n_prov if n_prov <= 7 else 7 + (n_prov - 7) * 0.35
+        eff_prov = effective_provinces(n_prov)
         resources["gold"] = (resources.get("gold", 0) or 0) + round(
             tier["income"] * eff_prov * factor)
         resources["food"] = (resources.get("food", 0) or 0) + round(
             tier["income"] // 2 * eff_prov * factor)
         military = bot.setdefault("military", {})
         soldiers = military.get("soldiers", 0) or 0
-        cap = tier["army_cap"] + 25 * len(provinces)
+        cap = army_cap(tier["army_cap"], len(provinces))
         if soldiers < cap:
             # Fractional recruit carry keeps the hourly rate exact.
             carry = (bot.get("recruit_carry") or 0) \
-                + tier["recruit"] * factor
+                + tier["recruit"] * factor \
+                * recruit_factor(len(provinces))
             gained = int(carry)
             bot["recruit_carry"] = carry - gained
             military["soldiers"] = min(cap, soldiers + gained)
@@ -992,7 +1059,8 @@ def tick(db, rng=None, now=None, force=False):
                 f"({bot['navy_ships']} in its navy).")
         touch(bot)
         # Expand into adjacent unclaimed land (sea only with navy).
-        if rng.random() < 1 - (1 - tier["expand_chance"]) ** factor:
+        if rng.random() < 1 - (1 - tier["expand_chance"]
+                               * expand_factor(len(provinces))) ** factor:
             frontier = []
             for province in provinces:
                 frontier.extend(

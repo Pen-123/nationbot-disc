@@ -232,7 +232,68 @@ def battle_modifiers(attacker_civ, defender_civ, tactic, stance,
     if def_ideology == "pacifist" and stance == "guerrilla":
         dfn *= 1.1
         lines.append("🕊️ Pacifist home defence (+10%)")
+    # Overextension: mega-empires (>40 provinces) defend worse,
+    # especially far from their capital — supply lines stretch.
+    penalty = overextension_penalty(defender_civ, province)
+    if penalty > 0:
+        dfn *= 1 - penalty
+        lines.append(
+            f"📦 Overextended empire: supply lines stretched "
+            f"(-{int(round(penalty * 100))}% defender)")
     return atk, dfn, lines
+
+
+def capital_of(civ):
+    civ = civ or {}
+    owned = civ.get("owned_territories") or []
+    capital = civ.get("capital_province")
+    if capital and capital in owned:
+        return capital
+    return owned[0] if owned else None
+
+
+def _hops_from(start, goal, limit=24):
+    if not start or not goal:
+        return None
+    if start == goal:
+        return 0
+    try:
+        from bot import adjacency
+    except Exception:
+        return None
+    seen = {start}
+    frontier = [start]
+    for hops in range(1, limit + 1):
+        nxt = []
+        for province in frontier:
+            for adj in adjacency.neighbors(province, sea=True):
+                if adj == goal:
+                    return hops
+                if adj not in seen:
+                    seen.add(adj)
+                    nxt.append(adj)
+        frontier = nxt
+        if not frontier:
+            break
+    return None
+
+
+def overextension_penalty(defender_civ, province=None):
+    """0..0.30 defense penalty for >40-province empires:
+    base by size + supply distance from capital."""
+    owned = (defender_civ or {}).get("owned_territories") or []
+    n_prov = len(owned)
+    if n_prov <= 40:
+        return 0.0
+    penalty = min(0.18, (n_prov - 40) * 0.0015)
+    hops = _hops_from(capital_of(defender_civ), province)
+    if hops is not None:
+        penalty += min(0.17, max(0, hops - 3) * 0.018)
+    elif province in owned:
+        # No land/narrow-sea route from the capital at all
+        # (e.g. British Australia): worst supply lines.
+        penalty += 0.12
+    return min(0.30, penalty)
 
 
 def counter_to(tactic):
