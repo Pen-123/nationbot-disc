@@ -2,7 +2,7 @@
 
 Style: full-bleed region-cropped map animation in the spirit of
 classic map-war timelapses — saturated territory tint with the
-nation's solid tint, flag texture barely visible, a frontline that follows the real
+nation's solid tint, one fitted flag per landmass, faint, a frontline that follows the real
 shared border between the two sides, dozens of small flag unit
 markers scattered organically inside each side's territory along
 that front and gliding as momentum shifts, huge outlined troop
@@ -185,6 +185,32 @@ def _flag_chip(participant, side_index, w=20, h=14):
     draw.rectangle([0, 0, w - 1, h - 1], outline=(8, 10, 16, 255),
                    width=1)
     return chip
+
+
+def _flag_landmass_layer(flag, rings, width, height, alpha=18):
+    """Flag fill as ONE fitted flag per contiguous landmass.
+
+    Never tiled, never one flag spanning sea/other nations:
+    Ottoman Libya and Anatolia each get their own crescent fitted
+    to that chunk. Caller masks by territory, so only the parts
+    inside own land show; tiny chunks keep plain tint."""
+    layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    if flag is None or not rings:
+        return layer
+    try:
+        from bot.map_render import landmass_clusters
+        # Rings are canvas px (theatre scale ~2-4x map units).
+        clusters = landmass_clusters(rings, gap=6.0)
+    except Exception:
+        clusters = []
+    for (x0, y0, x1, y1), _group, _area in clusters:
+        w, h = int(round(x1 - x0)), int(round(y1 - y0))
+        if w < 36 or h < 24:
+            continue
+        fitted = _cover(flag, w, h)
+        fitted.putalpha(alpha)
+        layer.alpha_composite(fitted, (int(round(x0)), int(round(y0))))
+    return layer
 
 
 # ---- geometry -----------------------------------------------------------
@@ -579,7 +605,7 @@ def _scene(data, sides, participants):
         texture.getchannel("A"), land_mask))
     img.alpha_composite(texture)
 
-    # Territory: saturated colour, solid tint, flag texture barely visible, borders.
+    # Territory: saturated colour, solid tint, one fitted flag per landmass, faint, borders.
     for side_index in (0, 1):
         for participant in participants[side_index]:
             rings = participant_rings.get(str(participant.get("id")))
@@ -598,16 +624,12 @@ def _scene(data, sides, participants):
             img.alpha_composite(tint)
             flag = _flag_image(participant)
             if flag is not None:
-                tile_w, tile_h = 132, 88
-                tile = _cover(flag, tile_w, tile_h)
-                pattern = Image.new("RGBA", (width, height),
-                                    (0, 0, 0, 0))
-                for ty in range(-tile_h, height, tile_h):
-                    offset = tile_w // 2 if (ty // tile_h) % 2 else 0
-                    for txx in range(-tile_w + offset, width, tile_w):
-                        pattern.alpha_composite(tile, (txx, ty))
-                pattern.putalpha(mask.point(
-                    lambda v: int(v * 18 / 255)))
+                pattern = _flag_landmass_layer(
+                    flag, rings, width, height, alpha=255)
+                # Mask to own territory at faint texture strength.
+                pa = pattern.getchannel("A")
+                pattern.putalpha(ImageChops.multiply(
+                    pa, mask.point(lambda v: int(v * 18 / 255))))
                 img.alpha_composite(pattern)
             edge = ImageChops.subtract(
                 mask, mask.filter(ImageFilter.MinFilter(3)))
@@ -1044,15 +1066,10 @@ def _sweep_steps(scene, participants, winner, seed, steps=44):
         layer = Image.new("RGBA", (width, height), color + (255,))
         flag = _flag_image(participant)
         if flag is not None:
-            tile = _cover(flag, 132, 88)
-            pattern = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-            for ty in range(-88, height, 88):
-                offset = 66 if (ty // 88) % 2 else 0
-                for txx in range(-132 + offset, width, 132):
-                    pattern.alpha_composite(tile, (txx, ty))
-            pattern.putalpha(pattern.getchannel("A").point(
-                lambda v: 18 if v else 0))
-            layer.alpha_composite(pattern)
+            rings = scene["participant_rings"].get(
+                str(participant.get("id"))) or []
+            layer.alpha_composite(_flag_landmass_layer(
+                flag, rings, width, height, alpha=18))
         layers.append(layer)
     # One partitioned tint layer (nearest-member regions), one
     # alpha field per step — no holes at partition boundaries.

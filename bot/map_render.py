@@ -8,6 +8,7 @@ with Pillow — no geopandas/matplotlib/numpy at runtime.
 import colorsys
 import json
 import logging
+import math
 import os
 import threading
 from io import BytesIO
@@ -125,72 +126,93 @@ def _project(lon, lat):
     return (x, y)
 
 
-def _flag_clusters(rings, gap=30):
-    """Group a nation's rings into contiguous-ish clusters.
+def _ring_area(points):
+    return abs(sum(
+        points[i][0] * points[(i + 1) % len(points)][1]
+        - points[(i + 1) % len(points)][0] * points[i][1]
+        for i in range(len(points)))) / 2.0
 
-    One flag is stretched over each cluster's bounding box and masked
-    by its polygons. A contiguous nation gets exactly one flag; a
-    scattered empire (Britain + Canada + India + Australia) gets one
-    readable flag per landmass instead of meaningless slices of a
-    planet-wide stretch. Rings within `gap` px merge into one cluster.
-    Returns [(bbox, [rings]), ...]."""
-    boxes = []
-    for points in rings:
-        xs = [pt[0] for pt in points]
-        ys = [pt[1] for pt in points]
-        boxes.append(((min(xs), min(ys), max(xs), max(ys)), points))
-    clusters = []  # [bbox, [points]]
-    for bbox, points in boxes:
-        merged = None
-        for cluster in clusters:
-            cb = cluster[0]
-            if not (bbox[2] < cb[0] - gap or bbox[0] > cb[2] + gap
-                    or bbox[3] < cb[1] - gap or bbox[1] > cb[3] + gap):
-                merged = cluster
-                break
-        if merged is None:
-            clusters.append([list(bbox), [points]])
-        else:
-            merged[0] = [min(merged[0][0], bbox[0]),
-                         min(merged[0][1], bbox[1]),
-                         max(merged[0][2], bbox[2]),
-                         max(merged[0][3], bbox[3])]
-            merged[1].append(points)
-    # A late ring can bridge two clusters; merge until stable.
-    changed = True
-    while changed:
-        changed = False
-        for i in range(len(clusters)):
-            for j in range(i + 1, len(clusters)):
-                a, b = clusters[i][0], clusters[j][0]
-                if not (b[2] < a[0] - gap or b[0] > a[2] + gap
-                        or b[3] < a[1] - gap or b[1] > a[3] + gap):
-                    clusters[i][0] = [min(a[0], b[0]), min(a[1], b[1]),
-                                      max(a[2], b[2]), max(a[3], b[3])]
-                    clusters[i][1].extend(clusters[j][1])
-                    del clusters[j]
-                    changed = True
-                    break
-            if changed:
-                break
-    return [(tuple(c[0]), c[1]) for c in clusters]
+
+def landmass_clusters(rings, gap=1.8):
+    """Group rings into CONTIGUOUS landmasses, largest first.
+
+    Two rings join only when their actual polygons touch or come
+    within `gap` px (a narrow strait) — never merely because their
+    bounding boxes overlap. That distinction is the whole point:
+    Ottoman Libya and Anatolia have overlapping bboxes (Egypt sits
+    between them), and bbox clustering stretched one flag / one
+    label axis across Egypt. With true adjacency, Libya, Anatolia
+    and the Hijaz are separate landmasses, Castile's Sardinia is
+    separate from Spain, Britain separate from Ireland, and each
+    British landmass (Canada/India/Australia/...) stands alone.
+    Returns [(bbox, [rings], polygon_area), ...] sorted by area."""
+    rings = [r for r in (rings or []) if r and len(r) >= 3]
+    if not rings:
+        return []
+    parent = list(range(len(rings)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def union(a, b):
+        a, b = find(a), find(b)
+        if a != b:
+            parent[a] = b
+
+    # Vertex-proximity union via a spatial grid: adjacent provinces
+    # share border vertices (or near-identical simplified ones).
+    cell = max(float(gap), 1.0)
+    grid = {}
+    for i, ring in enumerate(rings):
+        for x, y in ring:
+            gx, gy = int(x // cell), int(y // cell)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for j, qx, qy in grid.get((gx + dx, gy + dy), ()):
+                        if j != i and (x - qx) ** 2 + (y - qy) ** 2 \
+                                <= gap * gap:
+                            union(i, j)
+            grid.setdefault((gx, gy), []).append((i, x, y))
+    groups = {}
+    for i, ring in enumerate(rings):
+        groups.setdefault(find(i), []).append(ring)
+    out = []
+    for group in groups.values():
+        xs = [p[0] for r in group for p in r]
+        ys = [p[1] for r in group for p in r]
+        out.append(((min(xs), min(ys), max(xs), max(ys)), group,
+                    sum(_ring_area(r) for r in group)))
+    out.sort(key=lambda t: -t[2])
+    return out
+
+
+def _flag_clusters(rings, gap=1.8):
+    """Back-compat wrapper: [(bbox, rings)] per contiguous landmass."""
+    return [(bbox, group)
+            for bbox, group, _area in landmass_clusters(rings, gap)]
 
 
 # Below this a stretched flag is mush; keep the solid colour instead
 # (the legend chip still shows that nation's flag).
-FLAG_MIN_W, FLAG_MIN_H = 44, 26
+FLAG_MIN_W, FLAG_MIN_H = 30, 20
 
 
 def _paint_flags(image, owned_rings, flags, colors):
-    """Paint each nation's flag clipped into its territory clusters."""
+    """Paint ONE flag per contiguous landmass, fitted to that
+    landmass's bbox and masked by its polygons — never one flag
+    spanning sea or another nation (Ottoman crescent over Libya
+    AND Anatolia separately, not smeared across Egypt)."""
     for map_id, rings in owned_rings.items():
         flag = flags.get(map_id)
         if flag is None or not rings:
             continue
-        for (x0, y0, x1, y1), cluster in _flag_clusters(rings):
+        for (x0, y0, x1, y1), cluster, _area in landmass_clusters(rings):
             w, h = int(round(x1 - x0)), int(round(y1 - y0))
             if w < FLAG_MIN_W or h < FLAG_MIN_H:
-                continue  # tiny nation: solid colour fallback
+                continue  # tiny chunk: solid colour fallback
             ix, iy = int(round(x0)), int(round(y0))
             mask = Image.new("L", (w, h), 0)
             mdraw = ImageDraw.Draw(mask)
@@ -201,107 +223,277 @@ def _paint_flags(image, owned_rings, flags, colors):
             image.paste(stretched, (ix, iy), mask)
 
 
-def label_geometry(rings):
-    """HOI4-style label placement for a nation's rings.
+def _landmass_mask(bbox, rings):
+    """Raster mask of one landmass (crop-local), for label runs."""
+    x0, y0, x1, y1 = bbox
+    w = max(1, int(math.ceil(x1 - x0)) + 2)
+    h = max(1, int(math.ceil(y1 - y0)) + 2)
+    mask = Image.new("L", (w, h), 0)
+    draw = ImageDraw.Draw(mask)
+    for points in rings:
+        draw.polygon([(px - x0 + 1, py - y0 + 1) for px, py in points],
+                     fill=255)
+    return mask
 
-    Principal-axis (PCA) fit over the largest landmass cluster:
-    returns dict(cx, cy, angle_deg, length, width) where length is
-    the extent along the axis and width across it, or None when the
-    territory is too small to label. Angle is flipped into
-    [-90, 90] so text never reads upside down. Recomputed from the
-    current borders on every render, so labels follow conquests."""
-    import math
-    best = None
-    for (x0, y0, x1, y1), cluster in _flag_clusters(rings):
-        area = (x1 - x0) * (y1 - y0)
-        if best is None or area > best[0]:
-            best = (area, cluster)
-    if best is None:
+
+def _label_run(bbox, rings, name_len):
+    """Best verified-inside label segment for ONE landmass.
+
+    Rasterises the landmass, then for a few candidate angles
+    (principal axis, horizontal, PCA±20°) finds the longest run of
+    inside pixels along a straight line, with the land thickness
+    across that run. The returned centreline is sampled back
+    against the mask and shrunk until every centreline sample is
+    inside own land — the label path can never cross another
+    nation or the sea. Returns geometry dict or None."""
+    mask = _landmass_mask(bbox, rings)
+    px = mask.load()
+    mw, mh = mask.size
+    step = max(2, round((mw * mh) ** 0.5 / 200))
+    inside = [(x + bbox[0] - 1, y + bbox[1] - 1)
+              for y in range(0, mh, step) for x in range(0, mw, step)
+              if px[x, y]]
+    if len(inside) < 12:
         return None
-    points = [pt for ring in best[1] for pt in ring]
-    if len(points) < 3:
-        return None
-    cx = sum(p[0] for p in points) / len(points)
-    cy = sum(p[1] for p in points) / len(points)
-    sxx = sum((p[0] - cx) ** 2 for p in points) / len(points)
-    syy = sum((p[1] - cy) ** 2 for p in points) / len(points)
-    sxy = sum((p[0] - cx) * (p[1] - cy) for p in points) / len(points)
-    angle = 0.5 * math.atan2(2 * sxy, sxx - syy)
-    # atan2 half-angle can pick the minor axis; choose the direction
-    # with the larger variance along it.
+    # Principal axis over inside pixels (area-weighted, not vertices).
+    cx = sum(p[0] for p in inside) / len(inside)
+    cy = sum(p[1] for p in inside) / len(inside)
+    sxx = sum((p[0] - cx) ** 2 for p in inside) / len(inside)
+    syy = sum((p[1] - cy) ** 2 for p in inside) / len(inside)
+    sxy = sum((p[0] - cx) * (p[1] - cy) for p in inside) / len(inside)
+    pca = 0.5 * math.atan2(2 * sxy, sxx - syy)
+
     def variance(a):
         ca, sa = math.cos(a), math.sin(a)
         return sxx * ca * ca + 2 * sxy * ca * sa + syy * sa * sa
-    if variance(angle + math.pi / 2) > variance(angle):
-        angle += math.pi / 2
-    while angle > math.pi / 2:
-        angle -= math.pi
-    while angle < -math.pi / 2:
-        angle += math.pi
-    ca, sa = math.cos(angle), math.sin(angle)
-    along = [(p[0] - cx) * ca + (p[1] - cy) * sa for p in points]
-    across = [-(p[0] - cx) * sa + (p[1] - cy) * ca for p in points]
-    length = max(along) - min(along)
-    width = max(across) - min(across)
-    # Centre on the axis midpoint, not the vertex centroid (dense
-    # coastlines drag the centroid off the landmass middle).
-    mid_along = (max(along) + min(along)) / 2
-    mid_across = (max(across) + min(across)) / 2
-    return {
-        "cx": cx + mid_along * ca - mid_across * sa,
-        "cy": cy + mid_along * sa + mid_across * ca,
-        "angle_deg": math.degrees(angle),
-        "length": length,
-        "width": width,
-    }
+    if variance(pca + math.pi / 2) > variance(pca):
+        pca += math.pi / 2
+    candidates = []
+    for ang in [pca, 0.0] + [math.radians(d)
+                             for d in range(-75, 76, 15)]:
+        while ang > math.pi / 2:
+            ang -= math.pi
+        while ang < -math.pi / 2:
+            ang += math.pi
+        if abs(ang) > math.radians(86):
+            continue
+        if all(abs(ang - c) > 0.06 for c in candidates):
+            candidates.append(ang)
+
+    def inside_at(x, y):
+        ix, iy = int(round(x - bbox[0] + 1)), int(round(y - bbox[1] + 1))
+        return 0 <= ix < mw and 0 <= iy < mh and bool(px[ix, iy])
+
+    found = []
+    bin_w = 4.0
+    for angle in candidates:
+        ca, sa = math.cos(angle), math.sin(angle)
+        bins = {}
+        for x, y in inside:
+            along = (x - cx) * ca + (y - cy) * sa
+            across = -(x - cx) * sa + (y - cy) * ca
+            bins.setdefault(int(math.floor(across / bin_w)),
+                            []).append(along)
+        for b in bins:
+            bins[b].sort()
+        for b, alongs in bins.items():
+            # Longest consecutive run (allow one sampled gap).
+            run_start = prev = alongs[0]
+            runs = []
+            for a in alongs[1:]:
+                if a - prev > step * 2.6:
+                    runs.append((run_start, prev))
+                    run_start = a
+                prev = a
+            runs.append((run_start, prev))
+            for a0, a1 in runs:
+                length = a1 - a0
+                if length < 38:
+                    continue
+                # Land thickness across the run's central stretch.
+                lo, hi = a0 + length * 0.2, a1 - length * 0.2
+                need = max(2, int((hi - lo) / step * 0.55))
+                thick = [b]
+                for d in (1, -1):
+                    bb = b + d
+                    while bb in bins and sum(
+                            1 for a in bins[bb] if lo <= a <= hi) >= need:
+                        thick.append(bb)
+                        bb += d
+                width = (max(thick) - min(thick) + 1) * bin_w
+                across_mid = (b + 0.5) * bin_w  # stay on the run line
+                if width < 8:
+                    continue
+                # Long names can stack on two lines, so effective
+                # length demand is roughly half the name.
+                eff_len = min(name_len, name_len // 2 + 2)
+                font_est = min(34.0, width * 0.62,
+                               length / max(1.0, eff_len * 0.62))
+                score = ((length * 1.6 + min(width, 48.0))
+                         * (1 - 0.12 * abs(math.sin(angle))))
+                if True:
+                    mid = (a0 + a1) / 2
+                    found.append((score, {
+                        "cx": cx + mid * ca - across_mid * sa,
+                        "cy": cy + mid * sa + across_mid * ca,
+                        "angle_deg": math.degrees(angle),
+                        "length": length * 0.94,
+                        "width": width,
+                        "_font": font_est,
+                    }))
+    if not found:
+        return None
+    found.sort(key=lambda t: -t[0])
+    # Verify top candidates; keep the best whose centreline
+    # actually stays inside (some diagonal runs cross notches).
+    best = None
+    seen = []
+    for _score, cand in found:
+        key = (round(cand["cx"] / 14), round(cand["cy"] / 14),
+               round(cand["angle_deg"] / 14))
+        if key in seen:
+            continue
+        seen.append(key)
+        if len(seen) > 16:
+            break
+        geom = dict(cand)
+        # Verify: label centreline sampled every 3px must ALL be
+        # inside this landmass; shrink until true. (Glyph edges
+        # may kiss a border on small land; the path itself — the
+        # thing that crossed Egypt — never leaves own land.)
+        angle = math.radians(geom["angle_deg"])
+        ca, sa = math.cos(angle), math.sin(angle)
+        verified = False
+        for _ in range(10):
+            ok = True
+            n = max(2, int(geom["length"] / 3))
+            for i in range(n + 1):
+                t = -geom["length"] / 2 + geom["length"] * i / n
+                if not inside_at(geom["cx"] + t * ca,
+                                 geom["cy"] + t * sa):
+                    ok = False
+                    break
+            if ok:
+                verified = True
+                break
+            geom["length"] *= 0.85
+        if not verified or geom["length"] < 34:
+            continue
+        score = (geom["length"] * 1.6 + min(geom["width"], 48.0)) * \
+            (1 - 0.12 * abs(math.sin(angle)))
+        if best is None or score > best[0]:
+            best = (score, geom)
+    return best[1] if best else None
+
+
+def label_geometries(rings, name=None, max_labels=3):
+    """Verified label geometry per contiguous landmass, largest
+    landmass first. Extra landmasses only when substantial
+    (>=22% of the largest) so empires get Canada/India/Australia
+    labels but not a label on every island scrap."""
+    name_len = max(4, len(str(name or "").strip()) or 10)
+    landmasses = landmass_clusters(rings)
+    if not landmasses:
+        return []
+    largest = landmasses[0][2] or 1.0
+    out = []
+    for bbox, group, area in landmasses:
+        if out and area < 0.22 * largest:
+            break
+        if len(out) >= max_labels:
+            break
+        geom = _label_run(bbox, group, name_len)
+        if geom is not None:
+            geom["area"] = area
+            out.append(geom)
+    return out
+
+
+def label_geometry(rings, name=None):
+    """Primary (largest-landmass) verified label geometry or None.
+    Angle in [-90, 90] so text never reads upside down."""
+    geoms = label_geometries(rings, name=name, max_labels=1)
+    return geoms[0] if geoms else None
 
 
 def _draw_hoi4_label(image, name, geom):
-    """Uppercase name stretched (letter-spacing) along the land axis,
-    rotated to fit, only when it genuinely fits."""
+    """Uppercase name along the verified inside-land segment.
+
+    Single line stretched (letter-spacing) when it fits; long
+    names on small land stack on two balanced lines instead of
+    spilling over neighbours. Hidden when neither fits readably."""
     label = str(name or "").strip().upper()[:32]
     if not label or geom is None:
         return False
     length, width = geom["length"], geom["width"]
-    if length < 64 or width < 15:
+    if length < 36 or width < 10:
         return False
-    # Font scales with territory: capped by width (must fit across
-    # the land) and by length per character.
-    size = int(max(11, min(46, width * 0.52,
-                           length / max(4.2, len(label) * 0.66))))
-    font = _font(size)
     probe = ImageDraw.Draw(image)
-    natural = probe.textlength(label, font=font)
-    target = min(length * 0.80, natural * 2.6)
-    if natural > length * 0.94:
-        # Try shrinking once before giving up (long names, small land).
-        size = int(size * (length * 0.9) / natural)
-        if size < 10:
-            return False
-        font = _font(size)
-        natural = probe.textlength(label, font=font)
-        target = min(length * 0.80, natural * 2.6)
-    tracking = max(0.0, (target - natural) / max(1, len(label) - 1))
+
+    def fit(lines, max_size):
+        size = int(max_size)
+        while size >= 9:
+            font = _font(size)
+            if max(probe.textlength(t, font=font) for t in lines) \
+                    <= length * 0.98:
+                return size, font
+            size -= 1
+        return None, None
+
+    # Try 1/2/3 balanced lines; prefer fewer lines unless stacking
+    # buys a much more readable size (KINGDOM / OF / CASTILE).
+    words = label.replace("-", "- ").split()
+    options = []
+    for n_lines in (1, 2, 3):
+        if n_lines > len(words):
+            break
+        if n_lines == 1:
+            cand = [label]
+        else:
+            # Balanced contiguous word groups.
+            cand, start = [], 0
+            for li in range(n_lines):
+                remaining = len(words) - start
+                take = max(1, round(remaining / (n_lines - li)))
+                cand.append(" ".join(words[start:start + take]))
+                start += take
+        cap = min(40, width * (0.62, 0.46, 0.34)[n_lines - 1])
+        cand_size, cand_font = fit(cand, cap)
+        if cand_size is not None:
+            options.append((cand_size - (n_lines - 1) * 2.5,
+                            cand, cand_size, cand_font))
+    if not options:
+        return False
+    _score, lines, size, font = max(options, key=lambda t: t[0])
+    naturals = [probe.textlength(t, font=font) for t in lines]
+    target = min(length * 0.94, max(naturals) * 1.9)
     pad = size
     layer_w = int(target + pad * 2 + 4)
-    layer_h = int(size * 2.2)
+    line_h = size * 1.18
+    layer_h = int(line_h * len(lines) + size * 0.9)
     layer = Image.new("RGBA", (layer_w, layer_h), (0, 0, 0, 0))
     ldraw = ImageDraw.Draw(layer)
-    x = pad
-    for ch in label:
-        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            ldraw.text((x + dx, layer_h / 2 + dy), ch,
-                       fill=(18, 22, 28, 235), font=font, anchor="lm")
-        ldraw.text((x, layer_h / 2), ch, fill=(255, 255, 255, 242),
-                   font=font, anchor="lm")
-        x += ldraw.textlength(ch, font=font) + tracking
+    for li, text in enumerate(lines):
+        natural = naturals[li]
+        tracking = max(0.0, (target - natural)
+                       / max(1, len(text) - 1)) if len(lines) == 1 \
+            else max(0.0, min(3.0, (target - natural)
+                              / max(1, len(text) - 1)))
+        x = (layer_w - (natural + tracking * (len(text) - 1))) / 2
+        y = layer_h / 2 + (li - (len(lines) - 1) / 2) * line_h
+        for ch in text:
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                ldraw.text((x + dx, y + dy), ch,
+                           fill=(18, 22, 28, 235), font=font, anchor="lm")
+            ldraw.text((x, y), ch, fill=(255, 255, 255, 242),
+                       font=font, anchor="lm")
+            x += ldraw.textlength(ch, font=font) + tracking
     rotated = layer.rotate(-geom["angle_deg"], expand=True,
                            resample=Image.BICUBIC)
     image.paste(rotated,
                 (int(geom["cx"] - rotated.width / 2),
                  int(geom["cy"] - rotated.height / 2)), rotated)
     return True
-
 
 MAP_MODES = ("colors", "flags")
 
@@ -458,17 +650,52 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
                     draw.ellipse([cx - 4, cy - 4, cx + 4, cy + 4],
                                  outline=(232, 197, 90), width=2)
 
-    # HOI4-style nation names: stretched along each territory's
-    # principal axis, sized to the land, only when they fit.
-    # Biggest nations first so small labels never paint over them.
+    # HOI4-style nation names: one per contiguous landmass,
+    # stretched along a segment verified inside that landmass
+    # (never over another nation/sea — Ottoman label no longer
+    # crosses Egypt). Biggest nations first; labels that would
+    # collide with an already-drawn bigger one are skipped.
     label_order = sorted(
         owned_rings.items(),
         key=lambda kv: -len(ownership[kv[0]].get("provinces") or []))
+    drawn_labels = []  # (cx, cy, half_len, half_h, angle_rad)
+
+    def _seg_dist(p, a, b):
+        vx, vy = b[0] - a[0], b[1] - a[1]
+        t = max(0.0, min(1.0, ((p[0] - a[0]) * vx + (p[1] - a[1]) * vy)
+                         / max(1.0, vx * vx + vy * vy)))
+        return math.hypot(p[0] - (a[0] + t * vx), p[1] - (a[1] + t * vy))
+
+    def _collides(geom):
+        ang = math.radians(geom["angle_deg"])
+        ca, sa = math.cos(ang), math.sin(ang)
+        hl = geom["length"] / 2
+        a = (geom["cx"] - hl * ca, geom["cy"] - hl * sa)
+        b = (geom["cx"] + hl * ca, geom["cy"] + hl * sa)
+        for cx, cy, ohl, hh, oang in drawn_labels:
+            oca, osa = math.cos(oang), math.sin(oang)
+            oa = (cx - ohl * oca, cy - ohl * osa)
+            ob = (cx + ohl * oca, cy + ohl * osa)
+            dist = min(_seg_dist(a, oa, ob), _seg_dist(b, oa, ob),
+                       _seg_dist(oa, a, b), _seg_dist(ob, a, b),
+                       _seg_dist((geom["cx"], geom["cy"]), oa, ob))
+            if dist < max(10.0, min(16.0,
+                    (min(geom.get("_font", 12), 20) + min(hh, 20))
+                    * 0.55)):
+                return True
+        return False
+
     for map_id, rings in label_order:
+        name = ownership[map_id].get("name") or map_id
         try:
-            _draw_hoi4_label(
-                image, ownership[map_id].get("name") or map_id,
-                label_geometry(rings))
+            for geom in label_geometries(rings, name=name):
+                if _collides(geom):
+                    continue
+                if _draw_hoi4_label(image, name, geom):
+                    drawn_labels.append((
+                        geom["cx"], geom["cy"], geom["length"] / 2,
+                        geom.get("_font", 12),
+                        math.radians(geom["angle_deg"])))
         except Exception:
             logger.warning("map label failed for %s", map_id)
     draw = ImageDraw.Draw(image, "RGBA")

@@ -175,83 +175,206 @@ function ownerInfoFor(name) {
 }
 function ownerById(id) { return OWNERS.find(o => String(o.id) === String(id)); }
 
-// ---- clusters: one flag / label / marker per landmass ----
-function clustersFor(ownerId) {
+// ---- landmasses: one flag / label / marker per CONTIGUOUS chunk ----
+// Provinces join only when their polygons actually touch or come
+// within a narrow strait (1.8 map units) — never because bounding
+// boxes overlap. Ottoman Libya / Anatolia / Hijaz are separate
+// landmasses (Egypt between them), Castile's Sardinia separate
+// from Spain, Britain separate from Ireland. One flag instance
+// fitted per landmass; labels verified inside that landmass.
+function clustersFor(owner) {
   const mine = provinces.filter(p => {
     const info = ownerInfoFor(p.name);
-    return info && String(info.owner_id) === String(ownerId) && !info.rebel;
+    return info && String(info.owner_id) === String(owner.id) && !info.rebel;
   });
-  const gap = 16, clusters = [];
-  for (const p of mine) {
-    let hit = clusters.find(cl =>
-      !(p.bbox.x1 < cl.bbox.x0 - gap || p.bbox.x0 > cl.bbox.x1 + gap ||
-        p.bbox.y1 < cl.bbox.y0 - gap || p.bbox.y0 > cl.bbox.y1 + gap));
-    if (!hit) { hit = {bbox: {...p.bbox}, provinces: []}; clusters.push(hit); }
-    hit.provinces.push(p);
-    hit.bbox.x0 = Math.min(hit.bbox.x0, p.bbox.x0);
-    hit.bbox.y0 = Math.min(hit.bbox.y0, p.bbox.y0);
-    hit.bbox.x1 = Math.max(hit.bbox.x1, p.bbox.x1);
-    hit.bbox.y1 = Math.max(hit.bbox.y1, p.bbox.y1);
-  }
-  let changed = true;
-  while (changed) {
-    changed = false;
-    outer: for (let i = 0; i < clusters.length; i++)
-      for (let j = i + 1; j < clusters.length; j++) {
-        const a = clusters[i].bbox, b = clusters[j].bbox;
-        if (!(b.x1 < a.x0 - gap || b.x0 > a.x1 + gap ||
-              b.y1 < a.y0 - gap || b.y0 > a.y1 + gap)) {
-          a.x0 = Math.min(a.x0, b.x0); a.y0 = Math.min(a.y0, b.y0);
-          a.x1 = Math.max(a.x1, b.x1); a.y1 = Math.max(a.y1, b.y1);
-          clusters[i].provinces.push(...clusters[j].provinces);
-          clusters.splice(j, 1); changed = true; break outer;
-        }
+  const parent = mine.map((_, i) => i);
+  const find = a => { while (parent[a] !== a) {
+    parent[a] = parent[parent[a]]; a = parent[a]; } return a; };
+  const union = (a, b) => { a = find(a); b = find(b);
+    if (a !== b) parent[a] = b; };
+  const gapT = 10;              // 1 map unit (tenths); Britain/Ireland separate
+  const grid = new Map();
+  mine.forEach((p, i) => {
+    for (const ring of p.rings) for (const [x, y] of ring) {
+      const gx = Math.floor(x / gapT), gy = Math.floor(y / gapT);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        const cell = grid.get((gx + dx) + "," + (gy + dy));
+        if (cell) for (const [j, qx, qy] of cell)
+          if (j !== i && (x - qx) ** 2 + (y - qy) ** 2 <= gapT * gapT)
+            union(i, j);
       }
-  }
-  for (const cl of clusters) {
-    cl.path = new Path2D();
-    let sx = 0, sy = 0;
-    for (const p of cl.provinces) {
-      cl.path.addPath(p.path);
-      sx += p.centroid[0]; sy += p.centroid[1];
+      const key = gx + "," + gy;
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push([i, x, y]);
     }
-    cl.centroid = [sx / cl.provinces.length, sy / cl.provinces.length];
-    cl.label = labelGeometry(cl);
+  });
+  const groups = new Map();
+  mine.forEach((p, i) => {
+    const root = find(i);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(p);
+  });
+  const clusters = [];
+  for (const group of groups.values()) {
+    const cl = {provinces: group, path: new Path2D(), area: 0,
+                bbox: {x0: 1e18, y0: 1e18, x1: -1e18, y1: -1e18}};
+    let sx = 0, sy = 0;
+    for (const p of group) {
+      cl.path.addPath(p.path);
+      cl.bbox.x0 = Math.min(cl.bbox.x0, p.bbox.x0);
+      cl.bbox.y0 = Math.min(cl.bbox.y0, p.bbox.y0);
+      cl.bbox.x1 = Math.max(cl.bbox.x1, p.bbox.x1);
+      cl.bbox.y1 = Math.max(cl.bbox.y1, p.bbox.y1);
+      sx += p.centroid[0]; sy += p.centroid[1];
+      for (const ring of p.rings) {          // shoelace area
+        let a = 0;
+        for (let i = 0; i < ring.length; i++) {
+          const [x1, y1] = ring[i];
+          const [x2, y2] = ring[(i + 1) % ring.length];
+          a += x1 * y2 - x2 * y1;
+        }
+        cl.area += Math.abs(a) / 200;        // tenths -> units^2
+      }
+    }
+    cl.centroid = [sx / group.length, sy / group.length];
+    cl.label = null;
+    clusters.push(cl);
   }
+  clusters.sort((a, b) => b.area - a.area);  // largest landmass first
+  // Labels only where they can draw: largest + substantial
+  // landmasses (keeps rebuild fast on iPad).
+  clusters.forEach((cl, i) => {
+    if (i < 3 && (i === 0 || cl.area >= 0.22 * clusters[0].area))
+      cl.label = labelGeometry(cl, owner.name);
+  });
   return clusters;
 }
-function labelGeometry(cluster) {
-  const pts = [];
-  for (const p of cluster.provinces)
-    for (const ring of p.rings)
-      for (let i = 0; i < ring.length; i += 2)
-        pts.push([ring[i][0] / 10, ring[i][1] / 10]);
-  if (pts.length < 3) return null;
-  const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
-  const cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+// Verified-inside label segment for ONE landmass: rasterise it,
+// find the longest straight run of inside pixels at a few angles,
+// then sample the centreline back against the mask and shrink
+// until every sample is inside own land. The label path can
+// never cross another nation or the sea (Ottoman != over Egypt).
+function labelGeometry(cluster, name) {
+  const b = cluster.bbox;
+  const w = Math.max(1, Math.ceil(b.x1 - b.x0) + 2);
+  const h = Math.max(1, Math.ceil(b.y1 - b.y0) + 2);
+  const mc = document.createElement("canvas");
+  mc.width = w; mc.height = h;
+  const mctx = mc.getContext("2d", {willReadFrequently: true});
+  mctx.translate(-b.x0 + 1, -b.y0 + 1);
+  mctx.fillStyle = "#fff";
+  mctx.fill(cluster.path);
+  let data;
+  try { data = mctx.getImageData(0, 0, w, h).data; }
+  catch (e) { return null; }
+  const insideAt = (x, y) => {
+    const ix = Math.round(x - b.x0 + 1), iy = Math.round(y - b.y0 + 1);
+    return ix >= 0 && iy >= 0 && ix < w && iy < h &&
+           data[(iy * w + ix) * 4 + 3] > 40;
+  };
+  const step = Math.max(2, Math.round(Math.sqrt(w * h) / 200)), inside = [];
+  for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step)
+    if (data[(y * w + x) * 4 + 3] > 40)
+      inside.push([x + b.x0 - 1, y + b.y0 - 1]);
+  if (inside.length < 12) return null;
+  const cx = inside.reduce((s, p) => s + p[0], 0) / inside.length;
+  const cy = inside.reduce((s, p) => s + p[1], 0) / inside.length;
   let sxx = 0, syy = 0, sxy = 0;
-  for (const p of pts) {
+  for (const p of inside) {
     sxx += (p[0] - cx) ** 2; syy += (p[1] - cy) ** 2;
     sxy += (p[0] - cx) * (p[1] - cy);
   }
-  sxx /= pts.length; syy /= pts.length; sxy /= pts.length;
-  let angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  sxx /= inside.length; syy /= inside.length; sxy /= inside.length;
+  let pca = 0.5 * Math.atan2(2 * sxy, sxx - syy);
   const variance = a => sxx * Math.cos(a) ** 2 +
     2 * sxy * Math.cos(a) * Math.sin(a) + syy * Math.sin(a) ** 2;
-  if (variance(angle + Math.PI / 2) > variance(angle)) angle += Math.PI / 2;
-  while (angle > Math.PI / 2) angle -= Math.PI;
-  while (angle < -Math.PI / 2) angle += Math.PI;
-  const ca = Math.cos(angle), sa = Math.sin(angle);
-  let aMin = 1e18, aMax = -1e18, cMin = 1e18, cMax = -1e18;
-  for (const p of pts) {
-    const along = (p[0] - cx) * ca + (p[1] - cy) * sa;
-    const across = -(p[0] - cx) * sa + (p[1] - cy) * ca;
-    aMin = Math.min(aMin, along); aMax = Math.max(aMax, along);
-    cMin = Math.min(cMin, across); cMax = Math.max(cMax, across);
+  if (variance(pca + Math.PI / 2) > variance(pca)) pca += Math.PI / 2;
+  const angles = [];
+  for (let ang of [pca, 0, ...Array.from({length: 11},
+        (_, i) => (i * 15 - 75) * Math.PI / 180)]) {
+    while (ang > Math.PI / 2) ang -= Math.PI;
+    while (ang < -Math.PI / 2) ang += Math.PI;
+    if (Math.abs(ang) > 86 * Math.PI / 180) continue;
+    if (angles.every(c => Math.abs(ang - c) > 0.06)) angles.push(ang);
   }
-  const midA = (aMin + aMax) / 2, midC = (cMin + cMax) / 2;
-  return {cx: cx + midA * ca - midC * sa, cy: cy + midA * sa + midC * ca,
-          angle, length: aMax - aMin, width: cMax - cMin};
+  const found = [];
+  const binW = 4;
+  for (const angle of angles) {
+    const ca = Math.cos(angle), sa = Math.sin(angle);
+    const bins = new Map();
+    for (const [x, y] of inside) {
+      const along = (x - cx) * ca + (y - cy) * sa;
+      const across = -(x - cx) * sa + (y - cy) * ca;
+      const key = Math.floor(across / binW);
+      if (!bins.has(key)) bins.set(key, []);
+      bins.get(key).push(along);
+    }
+    for (const arr of bins.values()) arr.sort((m, n) => m - n);
+    for (const [bin, alongs] of bins) {
+      let runStart = alongs[0], prev = alongs[0];
+      const runs = [];
+      for (const a of alongs.slice(1)) {
+        if (a - prev > step * 2.6) { runs.push([runStart, prev]);
+                                     runStart = a; }
+        prev = a;
+      }
+      runs.push([runStart, prev]);
+      for (const [a0, a1] of runs) {
+        const length = a1 - a0;
+        if (length < 38) continue;
+        const lo = a0 + length * 0.2, hi = a1 - length * 0.2;
+        const need = Math.max(2, (hi - lo) / step * 0.55);
+        const thick = [bin];
+        for (const d of [1, -1]) {
+          let bb = bin + d;
+          while (bins.has(bb) &&
+                 bins.get(bb).filter(a => a >= lo && a <= hi).length >= need) {
+            thick.push(bb); bb += d;
+          }
+        }
+        const width = (Math.max(...thick) - Math.min(...thick) + 1) * binW;
+        if (width < 8) continue;
+        const acrossMid = (bin + 0.5) * binW;   // stay on the run line
+        const mid = (a0 + a1) / 2;
+        const score = (length * 1.6 + Math.min(width, 48)) *
+                      (1 - 0.12 * Math.abs(Math.sin(angle)));
+        found.push([score, {
+          cx: cx + mid * ca - acrossMid * sa,
+          cy: cy + mid * sa + acrossMid * ca,
+          angle, length: length * 0.94, width}]);
+      }
+    }
+  }
+  found.sort((m, n) => n[0] - m[0]);
+  let best = null;
+  const seen = new Set();
+  for (const [, cand] of found) {
+    const key = [Math.round(cand.cx / 14), Math.round(cand.cy / 14),
+                 Math.round(cand.angle * 57.3 / 14)].join(",");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (seen.size > 16) break;
+    const geom = {...cand};
+    const ca = Math.cos(geom.angle), sa = Math.sin(geom.angle);
+    let verified = false;
+    for (let shrink = 0; shrink < 10; shrink++) {
+      let ok = true;
+      const n = Math.max(2, Math.floor(geom.length / 3));
+      for (let i = 0; i <= n; i++) {
+        const t = -geom.length / 2 + geom.length * i / n;
+        if (!insideAt(geom.cx + t * ca, geom.cy + t * sa)) {
+          ok = false; break;
+        }
+      }
+      if (ok) { verified = true; break; }
+      geom.length *= 0.85;
+    }
+    if (!verified || geom.length < 34) continue;
+    const score = (geom.length * 1.6 + Math.min(geom.width, 48)) *
+                  (1 - 0.12 * Math.abs(Math.sin(geom.angle)));
+    if (!best || score > best[0]) best = [score, geom];
+  }
+  return best ? best[1] : null;
 }
 
 // ---- derived layers rebuilt when ownership changes ----
@@ -262,7 +385,7 @@ function rebuildDerived() {
   rebuildProvinceIndex();
   ownerClusters = new Map();
   for (const owner of OWNERS) {
-    ownerClusters.set(String(owner.id), clustersFor(owner.id));
+    ownerClusters.set(String(owner.id), clustersFor(owner));
     if (owner.flag && !flagImages.has(String(owner.id))) {
       const img = new Image();
       img.onload = () => { if (mode === "flags") render(); };
@@ -349,10 +472,7 @@ function fitNation(ownerId) {
     {x0: 1e18, y0: 1e18, x1: -1e18, y1: -1e18});
   // Scattered empire: frame its biggest landmass, not the planet.
   if (bbox.x1 - bbox.x0 > 760 || bbox.y1 - bbox.y0 > 560) {
-    const biggest = clusters.reduce((a, b) =>
-      ((b.bbox.x1 - b.bbox.x0) * (b.bbox.y1 - b.bbox.y0) >
-       (a.bbox.x1 - a.bbox.x0) * (a.bbox.y1 - a.bbox.y0)) ? b : a);
-    fitBBox(biggest.bbox);
+    fitBBox(clusters[0].bbox);  // largest landmass (area-sorted)
   } else fitBBox(bbox);
 }
 
@@ -468,10 +588,9 @@ function drawLabels(px, dpr) {
   const sorted = [...OWNERS].sort(
     (a, b) => b.province_count - a.province_count);
   for (const owner of sorted) {
-    const clusters = [...(ownerClusters.get(String(owner.id)) || [])]
-      .sort((a, b) => (b.bbox.x1 - b.bbox.x0) * (b.bbox.y1 - b.bbox.y0) -
-                      (a.bbox.x1 - a.bbox.x0) * (a.bbox.y1 - a.bbox.y0))
-      .slice(0, 3);
+    const all = ownerClusters.get(String(owner.id)) || [];
+    const clusters = all.filter((cl, i) =>
+      i === 0 || cl.area >= 0.22 * (all[0] ? all[0].area : 0)).slice(0, 3);
     const name = String(owner.name || "").toUpperCase();
     if (!name) continue;
     for (const cl of clusters) {
@@ -522,9 +641,7 @@ function markerClusters() {
   for (const owner of OWNERS) {
     const clusters = ownerClusters.get(String(owner.id)) || [];
     if (!clusters.length) continue;
-    const biggest = clusters.reduce((a, b) =>
-      ((b.bbox.x1 - b.bbox.x0) * (b.bbox.y1 - b.bbox.y0) >
-       (a.bbox.x1 - a.bbox.x0) * (a.bbox.y1 - a.bbox.y0)) ? b : a);
+    const biggest = clusters[0];  // area-sorted
     const screenW = (biggest.bbox.x1 - biggest.bbox.x0) * px;
     const screenH = (biggest.bbox.y1 - biggest.bbox.y0) * px;
     if (screenW < 34 || screenH < 22)

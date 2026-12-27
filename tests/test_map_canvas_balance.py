@@ -185,3 +185,15 @@ def test_warpreview_theatre_crop_small_and_scattered():
     assert theatre[3] - theatre[1] <= 300
     # Arabia in frame, Canada (x < 450) and Australia out.
     assert theatre[0] > 700
+
+
+def test_map_template_landmass_labels_not_bbox_clusters():
+    html = open("web/templates/map.html").read()
+    # True landmass grouping (polygon proximity union-find), not
+    # bbox-overlap merging that spanned Ottoman Libya->Turkey.
+    assert "gapT = 10" in html
+    assert "cl.bbox.x0 - gap" not in html
+    # Label centreline verified against a raster mask of the
+    # landmass before it can draw.
+    assert "insideAt" in html and "getImageData" in html
+    assert "largest landmass first" in html

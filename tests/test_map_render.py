@@ -86,7 +86,7 @@ def test_flags_mode_paints_flag_not_solid_color():
                        "flag_image_b64": _flag_b64((200, 30, 30))}}
     colors_png = render_map_png(ownership, mode="colors")
     flags_png = render_map_png(ownership, mode="flags")
-    assert pixel(colors_png, 90, 60) == (0, 255, 0)
+    assert has_color_near(colors_png, 90, 60, (0, 255, 0))
     # Flag red clipped into the territory (label may cover centre;
     # sample off-centre Siberia).
     assert pixel(flags_png, 130, 66) == (200, 30, 30)
@@ -187,3 +187,93 @@ def test_tunnel_start_graceful_when_disabled(monkeypatch):
     monkeypatch.delenv("DASHBOARD_URL", raising=False)
     monkeypatch.delenv("WEBSITE_URL", raising=False)
     assert start_tunnel_async(5000) is False
+
+
+# ---- landmass labels/flags (Ottoman-over-Egypt bug, 2026-12-27) ----
+
+def _rings_for(provinces):
+    from bot.map_render import _load_projected, _normalize
+    from bot.regions import expand_owned
+    countries = {}
+    for name, country_rings in _load_projected():
+        countries.setdefault(_normalize(name), country_rings)
+        countries.setdefault(name, country_rings)
+    rings = []
+    for province in expand_owned(provinces):
+        for pts, _c in countries.get(_normalize(province)) or \
+                countries.get(province) or []:
+            rings.append(pts)
+    return rings
+
+
+def _centreline_inside(geom, rings):
+    """Every centreline sample inside own polygons (mask check)."""
+    import math
+    from PIL import Image as _Image, ImageDraw as _Draw
+    mask = _Image.new("L", (1600, 1032), 0)
+    draw = _Draw.Draw(mask)
+    for ring in rings:
+        if len(ring) >= 3:
+            draw.polygon(ring, fill=255)
+    px = mask.load()
+    inside = 0
+    ang = math.radians(geom["angle_deg"])
+    for i in range(41):
+        t = -geom["length"] / 2 + geom["length"] * i / 40
+        x = int(geom["cx"] + t * math.cos(ang))
+        y = int(geom["cy"] + t * math.sin(ang))
+        if 0 <= x < 1600 and 0 <= y < 1032 and px[x, y]:
+            inside += 1
+    return inside >= 37  # >=90% (raster edge tolerance)
+
+
+def test_ottoman_landmasses_separate_libya_from_anatolia():
+    from bot.bot_countries import historic_provinces
+    from bot.map_render import landmass_clusters, label_geometries
+    rings = _rings_for(historic_provinces("Ottoman Empire"))
+    clusters = landmass_clusters(rings)
+    # Libya, Anatolia/Iraq, Hijaz/Yemen: no cluster bbox spans
+    # across Egypt (x ~905-960, y ~400-470 in map units).
+    assert len(clusters) >= 3
+    for (x0, y0, x1, y1), _group, _area in clusters:
+        spans_egypt = x0 < 905 and x1 > 960 and y0 < 400 and y1 > 470
+        assert not spans_egypt
+    geoms = label_geometries(rings, name="Ottoman Empire")
+    assert len(geoms) >= 2  # Libya + Anatolia each labelled
+    for geom in geoms:
+        assert _centreline_inside(geom, rings)
+        # Label centre is not over Egypt.
+        assert not (905 < geom["cx"] < 960 and 400 < geom["cy"] < 470)
+
+
+def test_castile_sardinia_separate_label_on_spain():
+    from bot.bot_countries import historic_provinces
+    from bot.map_render import landmass_clusters, label_geometries
+    rings = _rings_for(historic_provinces("Kingdom of Castile"))
+    clusters = landmass_clusters(rings)
+    assert len(clusters) >= 3  # Spain, Sardinia, Sicily/islands
+    spain = clusters[0][0]
+    assert spain[2] < 840  # largest landmass is Spain, not spanning sea
+    geoms = label_geometries(rings, name="Kingdom of Castile")
+    assert geoms
+    assert _centreline_inside(geoms[0], rings)
+    assert geoms[0]["cx"] < 840  # on Spain, not Sardinia
+
+
+def test_british_landmasses_each_own_flag_chunk():
+    from bot.bot_countries import historic_provinces
+    from bot.map_render import landmass_clusters
+    rings = _rings_for(historic_provinces("British Empire"))
+    clusters = landmass_clusters(rings)
+    big = [c for c in clusters if c[2] > 5000]
+    assert len(big) >= 3  # Canada, Australia, India separate
+    # Britain and Ireland are separate landmasses too.
+    europe = [c[0] for c in clusters
+              if 740 < c[0][0] < 860 and 200 < c[0][1] < 330]
+    assert len(europe) >= 2
+
+
+def test_warpreview_flag_fill_not_tiled():
+    src = open("bot/war_preview.py").read()
+    assert "_flag_landmass_layer" in src
+    assert "tile_w" not in src and "_cover(flag, 132" not in src
