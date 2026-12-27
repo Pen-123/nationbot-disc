@@ -253,6 +253,8 @@ HELP_CATEGORIES = {
         "acceptpeace": "Accept a peace/ceasefire offer (no ID needed)",
         "rejectpeace": "Reject a peace/ceasefire offer (no ID needed)",
         "simplepeace": "Simple permanent peace, no terms (alias: .sp)",
+        "forcepeace": "🏳️ Force peace: captured ≥60% of their start land + lead +30, no consent, vs bots too",
+        "force": "🏳️ .force peace <nation> — two-word spelling of .forcepeace",
         "ceasefire": "Propose a ceasefire: .ceasefire @player 24",
         "breakceasefire": "Break a ceasefire (-15 happiness, war resumes)",
         "ceasefires": "List active ceasefires",

@@ -26,7 +26,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from bot import war_score
+from bot import force_peace, war_score
 from bot.battle_report import battle_report_file
 from bot.views import AuthorOnlyView, ProposalView
 
@@ -99,6 +99,7 @@ class WarsView(AuthorOnlyView):
             self.remove_item(self.offer_button)
             self.remove_item(self.tribute_button)
             self.remove_item(self.white_button)
+            self.remove_item(self.force_peace_button)
         if incoming_offer is None:
             # No incoming offer: drop the accept/decline row entirely.
             self.remove_item(self.accept_incoming_button)
@@ -139,6 +140,40 @@ class WarsView(AuthorOnlyView):
                        style=discord.ButtonStyle.secondary, emoji="🏳️", row=1)
     async def white_button(self, interaction, button):
         await self._send_offer(interaction, "white")
+
+    @discord.ui.button(label="Force Peace",
+                       style=discord.ButtonStyle.danger,
+                       emoji="🏳️", row=1)
+    async def force_peace_button(self, interaction, button):
+        war = self.wars[self.selected] if self.wars else None
+        if not war or war.get("civil"):
+            await interaction.response.send_message(
+                "🏴 No force peace in a civil war — reclaim your "
+                "territories with `.reclaim`.", ephemeral=True)
+            return
+        if not war.get("is_principal"):
+            await interaction.response.send_message(
+                "⚔️ Only the war's principals can force peace — "
+                "you're a coalition co-belligerent; your separate "
+                "peace is `.coalition leave`.", ephemeral=True)
+            return
+        progress = war.get("force_peace") or {}
+        if not progress.get("eligible"):
+            missing = "; ".join(progress.get("missing") or [])
+            await interaction.response.send_message(
+                f"🏳️ Not force-peaceable yet vs "
+                f"**{war.get('opponent_name')}**: captured "
+                f"{progress.get('captured', 0)}/"
+                f"{progress.get('denominator', 0)} "
+                f"({progress.get('fraction', 0):.0%}), score lead "
+                f"{progress.get('lead', 0):+d}, they hold "
+                f"{progress.get('enemy_left', 0)} province(s)."
+                + (f"\nStill need: {missing}." if missing else ""),
+                ephemeral=True)
+            return
+        await self.cog.execute_force_peace(
+            interaction, str(interaction.user.id),
+            war["opponent_id"])
 
     @discord.ui.button(label="Accept Incoming Offer",
                        style=discord.ButtonStyle.success, emoji="✅", row=2)
@@ -244,6 +279,17 @@ class WarDepthCog(commands.Cog):
             tribute = war_score.suggested_tribute(lead, opp_gold)
             goodwill = min(war_score.GOODWILL_MAX,
                            war_score.suggested_tribute(-lead, my_gold))
+            is_principal = user_id in (
+                str(war.get("attacker_id")),
+                str(war.get("defender_id")))
+            fp_progress = None
+            if is_principal:
+                try:
+                    fp_progress = force_peace.eligibility(
+                        self.db, war, user_id, opponent_id,
+                        my_civ, opponent_civ)
+                except Exception:
+                    logger.exception("force peace eligibility failed")
             rows.append({
                 "war": war,
                 "opponent_id": opponent_id,
@@ -255,9 +301,8 @@ class WarDepthCog(commands.Cog):
                 "lead": lead,
                 "suggested_tribute": tribute,
                 "suggested_goodwill": goodwill,
-                "is_principal": user_id in (
-                    str(war.get("attacker_id")),
-                    str(war.get("defender_id"))),
+                "is_principal": is_principal,
+                "force_peace": fp_progress,
                 "my_side_size": len(sides.get(my_principal, [])),
                 "opp_side_size": len(sides.get(opponent_id, [])),
                 "coalition_members": [
@@ -345,6 +390,16 @@ class WarDepthCog(commands.Cog):
                            f"`.warpreview {row['war'].get('id')}`"),
                     inline=False)
                 continue
+            fp_line = ""
+            fp = row.get("force_peace") or {}
+            if fp.get("eligible"):
+                fp_line = (
+                    f"\n🏳️ **Force peace available!** You captured "
+                    f"{fp['captured']}/{fp['denominator']} "
+                    f"({fp['fraction']:.0%}) of their war-start land, "
+                    f"lead {fp['lead']:+d} — end it now with "
+                    f"`.forcepeace {row['opponent_name']}` "
+                    f"(you keep the land, no consent needed).")
             embed.add_field(
                 name=(f"⚔️ {row['war'].get('war_name') or 'The War'}"
                       f" — vs {vs_name}"),
@@ -353,7 +408,8 @@ class WarDepthCog(commands.Cog):
                        f"**{row['suggested_tribute']:,} gold** · "
                        f"goodwill offer: "
                        f"**{row['suggested_goodwill']:,} gold** · "
-                       f"watch: `.warpreview {row['war'].get('id')}`"),
+                       f"watch: `.warpreview {row['war'].get('id')}`"
+                       f"{fp_line}"),
                 inline=False)
         if incoming:
             offer = incoming[-1]
@@ -376,6 +432,289 @@ class WarDepthCog(commands.Cog):
                         incoming_offer=incoming[-1] if incoming else None)
         message = await self._respond(ctx, embed=embed, view=view)
         view.message = message
+
+    # ------------------------------------------------------- force peace
+    def _force_peace_embed(self, my_name, enemy_name, war, progress):
+        eligible = progress.get("eligible")
+        embed = discord.Embed(
+            title=(f"🏳️ Force Peace — {my_name} vs {enemy_name}"),
+            description=(
+                f"**{war.get('war_name') or 'The War'}**\n"
+                + ("You're winning hard enough to end this war "
+                   "**without their consent** — even if they keep "
+                   "declining peace."
+                   if eligible else
+                   "Not yet — force peace needs a real beating: "
+                   "captured ≥60% of their war-start provinces with "
+                   f"a war-score lead of +{force_peace.SCORE_LEAD_MIN}, "
+                   "or them down to "
+                   f"≤{force_peace.ENEMY_LEFT_MAX} provinces while "
+                   "you lead on score.")),
+            color=discord.Color.green() if eligible
+            else discord.Color.orange())
+        embed.add_field(
+            name="Territory captured",
+            value=(f"**{progress['captured']}/{progress['denominator']}**"
+                   f" provinces ({progress['fraction']:.0%}) of their "
+                   f"war-start land"
+                   + (" *(estimated — war predates snapshots)*"
+                      if progress.get("estimated") else "")
+                   + f"\nThey still hold **{progress['enemy_left']}** "
+                     f"province(s)"),
+            inline=False)
+        embed.add_field(
+            name="War score",
+            value=(f"**{progress['my_points']}–"
+                   f"{progress['enemy_points']}** "
+                   f"(your lead **{progress['lead']:+d}**)"),
+            inline=False)
+        if eligible:
+            embed.add_field(
+                name="Terms (forced, no consent needed)",
+                value=("War ends immediately · you **keep all "
+                       "captured territory** · no tribute either way "
+                       f"· {force_peace.TRUCE_HOURS}h truce so they "
+                       "can't instantly redeclare · coalitions "
+                       "dissolve"),
+                inline=False)
+        elif progress.get("missing"):
+            embed.add_field(
+                name="Still need",
+                value="\n".join(f"• {m}" for m in progress["missing"]),
+                inline=False)
+        return embed
+
+    async def execute_force_peace(self, source, user_id, enemy_id):
+        """Run core force_peace + announce. source: ctx or interaction."""
+        result = await asyncio.to_thread(
+            force_peace.force_peace, self.db, user_id, enemy_id)
+        channel = getattr(source, "channel", None)
+        if result.get("status") != "ok":
+            reason = result.get("reason")
+            texts = {
+                "no_war": "❌ You're no longer at war with them.",
+                "coalition_member": "⚔️ Only the war's principals can "
+                                    "force peace — your separate peace "
+                                    "is `.coalition leave`.",
+                "civil_war": "🏴 No force peace in a civil war — "
+                             "reclaim with `.reclaim`.",
+                "not_eligible": "🏳️ Not eligible anymore — the war "
+                                "changed. Run `.forcepeace` to see "
+                                "your progress.",
+            }
+            text = texts.get(reason, "❌ Force peace failed — try again.")
+            interaction = getattr(source, "interaction", source)
+            if hasattr(interaction, "response"):
+                if not interaction.response.is_done():
+                    await interaction.response.send_message(
+                        text, ephemeral=True)
+                else:
+                    await interaction.followup.send(text, ephemeral=True)
+            else:
+                await self._respond(source, content=text)
+            return result
+        war = result["war"]
+        progress = result["progress"]
+        enemy_civ = await asyncio.to_thread(
+            self.db.get_civilization, enemy_id) or {}
+        from bot import bot_countries as _bc
+        embed = discord.Embed(
+            title=f"🏳️ {war.get('war_name') or 'The War'} — "
+                  f"FORCED PEACE",
+            description=(
+                f"**{result['winner_name']}** forced **"
+                f"{result['loser_name']}** to capitulate. "
+                f"{result['winner_name']} captured "
+                f"**{progress['captured']}/{progress['denominator']}** "
+                f"({progress['fraction']:.0%}) of their war-start "
+                f"territory and keeps it all. No tribute. "
+                f"{result['loser_name']} is left with "
+                f"**{progress['enemy_left']}** province(s)."),
+            color=discord.Color.green())
+        embed.add_field(
+            name="Truce",
+            value=f"{result['truce_hours']}h — neither side can "
+                  f"redeclare or attack until it expires "
+                  f"(`.ceasefires`).",
+            inline=False)
+        mentions = [f"<@{user_id}>"]
+        if not _bc.is_bot(enemy_civ):
+            mentions.append(f"<@{enemy_id}>")
+        content = " ".join(mentions) + " 🏳️ **Forced peace!**"
+        if channel is not None:
+            await channel.send(content=content, embed=embed)
+        else:
+            await self._respond(source, content=content, embed=embed)
+        return result
+
+    @commands.hybrid_command(name="forcepeace",
+                             aliases=["force_peace"])
+    @app_commands.describe(
+        target="Nation you're beating (name or @player); "
+               "omit if you have one war")
+    async def force_peace_cmd(self, ctx, *, target: Optional[str] = None):
+        """Force peace when winning: captured ≥60% + score lead, no consent."""
+        user_id = str(ctx.author.id)
+        my_civ = await asyncio.to_thread(
+            self.db.get_civilization, user_id)
+        if not my_civ:
+            await self._respond(
+                ctx, content="❌ You need a civilization first! "
+                             "Use `.start`")
+            return
+        confirm = False
+        if target and not isinstance(target, str):
+            target = str(getattr(target, "id", target))
+        if target:
+            words = target.strip().split()
+            if words and words[-1].lower() == "confirm":
+                confirm = True
+                target = " ".join(words[:-1]) or None
+        enemy_id = None
+        if target:
+            from bot import bot_reactions as _br
+            resolved = await asyncio.to_thread(
+                _br.resolve_target_arg, self.db, target)
+            if not resolved:
+                from bot import bot_countries as _bc
+                hint = await asyncio.to_thread(
+                    _bc.did_you_mean, self.db, target)
+                await self._respond(
+                    ctx, content="❌ No civilization by that name — "
+                                 "check `.bots` / `.leaderboard`."
+                                 + hint)
+                return
+            enemy_id = str(resolved.id)
+        else:
+            rows = await asyncio.to_thread(self._war_rows, user_id)
+            principal = [r for r in rows if r.get("is_principal")
+                         and not r.get("civil")]
+            civil = [r for r in rows if r.get("civil")]
+            if len(principal) == 1:
+                enemy_id = principal[0]["opponent_id"]
+            elif len(principal) > 1:
+                names = ", ".join(
+                    f"**{r['opponent_name']}**" for r in principal)
+                await self._respond(
+                    ctx, content="🏳️ **Force Peace** — which war? "
+                                 f"You're a principal vs {names}. "
+                                 "Use `.forcepeace <nation>`.")
+                return
+            elif civil:
+                await self._respond(
+                    ctx, content="🏴 Your only war is a civil war — "
+                                 "no force peace against rebels; "
+                                 "reclaim with `.reclaim` "
+                                 "(status: `.civilwar`).")
+                return
+            else:
+                await self._respond(
+                    ctx, content="🕊️ You're not a principal in any "
+                                 "war, so there's no peace to force. "
+                                 "Usage: `.forcepeace <nation>`")
+                return
+        if enemy_id == user_id:
+            await self._respond(
+                ctx, content="❌ You can't force peace with yourself.")
+            return
+        enemy_civ = await asyncio.to_thread(
+            self.db.get_civilization, enemy_id)
+        if not enemy_civ:
+            await self._respond(
+                ctx, content="❌ They don't have a civilization yet.")
+            return
+        members = [str(m) for m in
+                   ((my_civ.get("union") or {}).get("members") or [])]
+        if enemy_id in members:
+            await self._respond(
+                ctx, content="❌ They're in your union — you already "
+                             "share one nation.")
+            return
+        war, coalition_war = await asyncio.to_thread(
+            force_peace.find_principal_war, self.db, user_id, enemy_id)
+        if war is None:
+            if coalition_war is not None:
+                await self._respond(
+                    ctx, content="⚔️ You're fighting them as a "
+                                 "coalition co-belligerent — only the "
+                                 "war's principals can force peace. "
+                                 "Your separate peace is "
+                                 "`.coalition leave`.")
+            else:
+                await self._respond(
+                    ctx, content=f"❌ You're not at war with "
+                                 f"**{enemy_civ.get('name')}**, so "
+                                 f"there's no peace to force.")
+            return
+        if force_peace.is_civil(war):
+            await self._respond(
+                ctx, content="🏴 No force peace in a civil war — "
+                             "reclaim with `.reclaim`.")
+            return
+        progress = await asyncio.to_thread(
+            force_peace.eligibility, self.db, war, user_id, enemy_id,
+            my_civ, enemy_civ)
+        embed = self._force_peace_embed(
+            my_civ.get("name") or "You",
+            enemy_civ.get("name") or "Unknown", war, progress)
+        if not progress["eligible"]:
+            await self._respond(ctx, embed=embed)
+            return
+        if confirm:
+            await self.execute_force_peace(ctx, user_id, enemy_id)
+            return
+        cog = self
+
+        class ConfirmView(AuthorOnlyView):
+            def __init__(self):
+                super().__init__(ctx.author.id, timeout=300)
+                self.done = False
+
+            @discord.ui.button(label="Force Peace Now",
+                               style=discord.ButtonStyle.danger,
+                               emoji="🏳️")
+            async def confirm_button(self, interaction, button):
+                if self.done:
+                    await interaction.response.send_message(
+                        "Already done.", ephemeral=True)
+                    return
+                self.done = True
+                self.disable_all()
+                await interaction.response.defer()
+                if self.message is not None:
+                    try:
+                        await self.message.edit(view=self)
+                    except discord.HTTPException:
+                        pass
+                await cog.execute_force_peace(
+                    interaction, user_id, enemy_id)
+
+            @discord.ui.button(label="Not Yet",
+                               style=discord.ButtonStyle.secondary)
+            async def cancel_button(self, interaction, button):
+                self.done = True
+                self.disable_all()
+                await interaction.response.edit_message(
+                    content="🏳️ Force peace cancelled — war goes on.",
+                    embed=None, view=self)
+
+        view = ConfirmView()
+        message = await self._respond(ctx, embed=embed, view=view)
+        view.message = message
+
+    @commands.command(name="force")
+    async def force_two_word(self, ctx, *, arg: Optional[str] = None):
+        """`.force peace <nation>` — two-word spelling of .forcepeace."""
+        text = (arg or "").strip()
+        if text.lower() == "peace" or text.lower().startswith("peace "):
+            target = text[5:].strip() or None
+            await self.force_peace_cmd.callback(self, ctx, target=target)
+            return
+        await self._respond(
+            ctx, content="🏳️ Usage: `.force peace <nation>` "
+                         "(same as `.forcepeace <nation>`) — force "
+                         "peace when you've captured ≥60% of their "
+                         "war-start land and lead on war score.")
 
     @commands.hybrid_command(name="lastbattle")
     async def lastbattle(self, ctx):

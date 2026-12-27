@@ -257,6 +257,14 @@ def migrate_regions(db, civs=None, territories=None, force=False):
                     if translated != war[key]:
                         war[key] = translated
                         changed = True
+            start_provinces = war.get("start_provinces")
+            if isinstance(start_provinces, dict):
+                translated_sp = {
+                    uid: _translate_list(provs or [])
+                    for uid, provs in start_provinces.items()}
+                if translated_sp != start_provinces:
+                    war["start_provinces"] = translated_sp
+                    changed = True
             civil = war.get("civil")
             if isinstance(civil, dict):
                 for key in ("loyalist_territories",

@@ -1355,10 +1355,13 @@ def tick(db, rng=None, now=None, force=False):
                 db, str(bot["user_id"]), str(target["user_id"]))
         except Exception:
             fields = {}
+        from bot import force_peace as _fp
         war = {"attacker_id": str(bot["user_id"]),
                "defender_id": str(target["user_id"]),
                "war_type": "standard", "declared_at": iso_utc(now),
-               "ended_at": None, "result": "ongoing", **fields}
+               "ended_at": None, "result": "ongoing", **fields,
+               **_fp.start_snapshot(str(bot["user_id"]), bot,
+                                    str(target["user_id"]), target)}
         dirty_wars[war_id] = war
         ongoing.append(dict(war, id=war_id))
         war_pairs.add(pair)

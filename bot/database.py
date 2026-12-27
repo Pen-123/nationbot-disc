@@ -1587,6 +1587,15 @@ class Database:
             from bot import war_names
             fields = war_names.name_new_war(
                 self, attacker_id, defender_id)
+            # War-start province snapshot (force-peace eligibility:
+            # captured >= 60% of the enemy's starting land).
+            try:
+                from bot import force_peace as _fp
+                fields = {**fields, **_fp.start_snapshot(
+                    attacker_id, self.get_civilization(attacker_id),
+                    defender_id, self.get_civilization(defender_id))}
+            except Exception:
+                logger.exception("war start snapshot failed")
             doc_ref = self.client.collection("wars").document()
             doc_ref.set({
                 "attacker_id": attacker_id,
