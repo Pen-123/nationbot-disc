@@ -400,9 +400,9 @@ class TerritoryCog(commands.Cog):
 
     @staticmethod
     def _match_country(country):
-        """State-aware: "Bavaria" -> "Bavaria (Germany)",
-        "Germany" -> capital state Berlin (expand states one by
-        one from there)."""
+        """Region-aware: "Bavaria" -> "Bavaria (Germany)",
+        "Germany" -> capital region Brandenburg (expand regions
+        one by one from there)."""
         from bot.regions import resolve_province
         return resolve_province(country)
         needle = country.strip().lower()

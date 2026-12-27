@@ -17,7 +17,7 @@ from datetime import timedelta
 
 from bot import adjacency
 from bot.regions import (ALL_PROVINCES, PROVINCE_TO_SUBREGION,
-                         expand_legacy_province, states_of)
+                         states_of, translate_province)
 from bot.utils import iso_utc, parse_iso_utc, utcnow
 
 logger = logging.getLogger(__name__)
@@ -41,21 +41,21 @@ TIERS = {
     "easy": {
         "dot": "🟢", "label": "EASY", "color": 0x2ECC71,
         "provinces": 2, "soldiers": 35, "army_cap": 140,
-        "gold": 800, "income": 60, "recruit": 3,
+        "gold": 800, "income": 110, "recruit": 3,
         "expand_chance": 0.10, "aggression": 0.0,
         "loot_mult": 0.6, "ally_accept": 0.85, "tech": 1,
     },
     "medium": {
         "dot": "🟡", "label": "MEDIUM", "color": 0xF1C40F,
         "provinces": 4, "soldiers": 350, "army_cap": 900,
-        "gold": 3000, "income": 180, "recruit": 15,
+        "gold": 3000, "income": 320, "recruit": 15,
         "expand_chance": 0.25, "aggression": 0.05,
         "loot_mult": 1.0, "ally_accept": 0.5, "tech": 2,
     },
     "hard": {
         "dot": "🔴", "label": "HARD", "color": 0xE74C3C,
         "provinces": 7, "soldiers": 1500, "army_cap": 5000,
-        "gold": 12000, "income": 500, "recruit": 50,
+        "gold": 12000, "income": 900, "recruit": 50,
         "expand_chance": 0.45, "aggression": 0.12,
         "loot_mult": 1.8, "ally_accept": 0.2, "tech": 4,
     },
@@ -94,26 +94,22 @@ ROSTER = [
 # state provinces. Seed order is HARD -> MEDIUM -> EASY.
 HISTORIC_LAND = {
     # Polish partitions split (no double-claim): Prussia gets
-    # East Prussia + Posen + Brandenburg/Berlin core; German
-    # Empire gets the remaining German states + West Prussia
-    # (Gdansk corridor) + Upper/Lower Silesia. Commonwealth gets
-    # the remaining Polish-Lithuanian lands.
+    # Brandenburg + East Prussia + Greater Poland; German Empire
+    # gets the rest of Germany + Pomerania (West Prussia) +
+    # Silesia (incl. Upper Silesia). Commonwealth gets Central /
+    # Eastern / Lesser Poland.
     "German Empire": ["Bavaria (Germany)", "Saxony (Germany)",
                       "Baden-Württemberg (Germany)",
-                      "Hesse (Germany)", "Lower Saxony (Germany)",
-                      "North Rhine-Westphalia (Germany)",
-                      "Rhineland-Palatinate (Germany)",
-                      "Thuringia (Germany)", "Saxony-Anhalt (Germany)",
-                      "Schleswig-Holstein (Germany)",
-                      "Mecklenburg (Germany)", "Saarland (Germany)",
-                      "Hamburg (Germany)", "Bremen (Germany)",
-                      "Pomerania (Poland)", "Silesia (Poland)",
-                      "Opole (Poland)", "Lower Silesia (Poland)",
-                      "West Pomerania (Poland)"],
+                      "Rhineland (Germany)",
+                      "Central Germany (Germany)",
+                      "Hanover (Germany)",
+                      "Pomerania (Poland)",
+                      "Silesia (Poland)"],
     "Napoleonic France": ["France", "Belgium", "Netherlands",
                           "Luxembourg", "Piedmont (Italy)",
-                          "Liguria (Italy)", "Tuscany (Italy)",
-                          "Lazio (Italy)", "Catalonia (Spain)"],
+                          "Liguria (Italy)",
+                          "Central Italy (Italy)",
+                          "Catalonia (Spain)"],
     "British Empire": ["United Kingdom", "Ireland", "Canada",
                        "India", "Australia", "New Zealand",
                        "Pakistan", "Bangladesh", "Sri Lanka",
@@ -126,35 +122,27 @@ HISTORIC_LAND = {
                        "United Arab Emirates", "Yemen", "Oman"],
     "Ottoman Empire": ["Turkey", "Iraq", "Syria", "Lebanon",
                        "Palestine", "Jordan", "Yemen", "Libya",
-                       "Makkah (Saudi Arabia)",
-                       "Al Madinah (Saudi Arabia)"],
+                       "Hejaz (Saudi Arabia)"],
     "Soviet Union": ["Russia", "Ukraine", "Belarus", "Kazakhstan",
                      "Uzbekistan", "Turkmenistan", "Kyrgyzstan",
                      "Tajikistan", "Georgia", "Armenia",
                      "Azerbaijan", "Moldova", "Estonia", "Latvia",
                      "Lithuania"],
     "Kingdom of Prussia": ["Brandenburg (Germany)",
-                           "Berlin (Germany)",
-                           "Warmia-Masuria (Poland)",
-                           "Kaliningrad (Russia)",
+                           "East Prussia (Poland)",
                            "Greater Poland (Poland)"],
     "Austrian Empire": ["Austria", "Hungary", "Czechia",
                         "Slovakia", "Croatia", "Slovenia",
                         "Bosnia and Herzegovina"],
     "Polish-Lithuanian Commonwealth": [
-        "Masovian Voivodeship (Poland)",
-        "Lesser Poland (Poland)", "Lublin (Poland)",
-        "Podlaskie (Poland)",
-        "Podkarpackie Voivodeship (Poland)",
-        "Świętokrzyskie Voivodeship (Poland)",
-        "Łódź (Poland)", "Lubusz (Poland)",
-        "Kuyavia-Pomerania (Poland)", "Lithuania", "Ukraine",
+        "Central Poland (Poland)", "Eastern Poland (Poland)",
+        "Lesser Poland (Poland)", "Lithuania", "Ukraine",
         "Belarus", "Latvia"],
     # Mamluks hold the Levant; Egypt proper belongs to the
     # Kingdom of Egypt core (below) so "Egypt" is actually in
     # Egypt on the map (Aahil, 2026-12-27).
     "Mamluk Sultanate": ["Syria", "Lebanon", "Palestine",
-                         "Jordan", "Makkah (Saudi Arabia)"],
+                         "Jordan", "Hejaz (Saudi Arabia)"],
     "Kingdom of Castile": ["Spain", "Sicily (Italy)",
                            "Sardinia (Italy)"],
     "Kingdom of Italy": ["Italy", "Libya", "Eritrea", "Somalia"],
@@ -162,23 +150,22 @@ HISTORIC_LAND = {
     "Republic of Venice": ["Veneto (Italy)", "Croatia",
                            "Montenegro", "Albania"],
     "Republic of Genoa": ["Liguria (Italy)", "Corsica (France)"],
-    "Kingdom of Naples": ["Campania (Italy)", "Calabria (Italy)",
-                          "Apulia (Italy)", "Basilicata (Italy)",
-                          "Abruzzo (Italy)", "Molise (Italy)"],
+    "Kingdom of Naples": ["Southern Italy (Italy)"],
     "Emirate of Granada": ["Andalusia (Spain)", "Morocco"],
     "Kingdom of Cyprus": ["Cyprus", "N. Cyprus"],
-    "Duchy of Savoy": ["Piedmont (Italy)", "Aosta Valley (Italy)",
-                       "Sardinia (Italy)", "Switzerland"],
+    "Duchy of Savoy": ["Piedmont (Italy)", "Sardinia (Italy)",
+                       "Switzerland"],
     "Kingdom of Egypt": ["Egypt"],
     "Emirate of Nejd": ["Saudi Arabia", "Qatar"],
 }
 
 
 def historic_provinces(name):
-    """Historic land expanded to state provinces."""
+    """Historic land expanded to region provinces."""
     out = []
     for entry in HISTORIC_LAND.get(name) or []:
-        out.extend(states_of(entry) or [entry])
+        out.extend(states_of(entry)
+                   or [translate_province(entry)])
     return [p for p in dict.fromkeys(out) if p in ALL_PROVINCES]
 
 
@@ -192,63 +179,46 @@ def historic_provinces(name):
 CORE_LAND = {
     "Republic of Venice": ["Veneto (Italy)"],
     "Republic of Genoa": ["Liguria (Italy)", "Corsica (France)"],
-    "Kingdom of Naples": ["Campania (Italy)", "Calabria (Italy)",
-                          "Apulia (Italy)", "Basilicata (Italy)",
-                          "Abruzzo (Italy)", "Molise (Italy)"],
+    "Kingdom of Naples": ["Southern Italy (Italy)"],
     "Emirate of Granada": ["Andalusia (Spain)", "Morocco"],
     "Kingdom of Cyprus": ["Cyprus", "N. Cyprus"],
-    "Duchy of Savoy": ["Piedmont (Italy)", "Aosta Valley (Italy)",
-                       "Sardinia (Italy)"],
+    "Duchy of Savoy": ["Piedmont (Italy)", "Sardinia (Italy)"],
     "Kingdom of Prussia": ["Brandenburg (Germany)",
-                           "Berlin (Germany)",
-                           "Warmia-Masuria (Poland)",
+                           "East Prussia (Poland)",
                            "Greater Poland (Poland)"],
     "Austrian Empire": ["Austria", "Hungary", "Czechia",
                         "Slovakia", "Croatia", "Slovenia",
                         "Bosnia and Herzegovina"],
     "Polish-Lithuanian Commonwealth": [
-        "Masovian Voivodeship (Poland)",
-        "Lesser Poland (Poland)", "Lublin (Poland)",
-        "Podlaskie (Poland)",
-        "Podkarpackie Voivodeship (Poland)",
-        "Świętokrzyskie Voivodeship (Poland)",
-        "Łódź (Poland)", "Lubusz (Poland)",
-        "Kuyavia-Pomerania (Poland)"],
+        "Central Poland (Poland)", "Eastern Poland (Poland)",
+        "Lesser Poland (Poland)"],
     "Mamluk Sultanate": ["Syria", "Lebanon", "Palestine",
                          "Jordan"],
-    "Kingdom of Castile": ['Aragón (Spain)', 'Asturias (Spain)', 'Balearic Islands (Spain)', 'Basque Country (Spain)', 'Canary Islands (Spain)', 'Cantabria (Spain)', 'Castile and León (Spain)', 'Castile-La Mancha (Spain)', 'Catalonia (Spain)', 'Ceuta (Spain)', 'Extremadura (Spain)', 'Foral de Navarra (Spain)', 'Galicia (Spain)', 'La Rioja (Spain)', 'Madrid (Spain)', 'Melilla (Spain)', 'Murcia (Spain)', 'Valenciana (Spain)'],
+    "Kingdom of Castile": ["Northern Spain (Spain)",
+                           "Castile (Spain)",
+                           "Catalonia (Spain)",
+                           "Valencia (Spain)",
+                           "Canary Islands (Spain)"],
     "German Empire": ["Bavaria (Germany)", "Saxony (Germany)",
                       "Baden-Württemberg (Germany)",
-                      "Hesse (Germany)", "Lower Saxony (Germany)",
-                      "North Rhine-Westphalia (Germany)",
-                      "Rhineland-Palatinate (Germany)",
-                      "Thuringia (Germany)",
-                      "Saxony-Anhalt (Germany)",
-                      "Schleswig-Holstein (Germany)",
-                      "Mecklenburg (Germany)", "Saarland (Germany)",
-                      "Hamburg (Germany)", "Bremen (Germany)"],
-    "Napoleonic France": ['Auvergne-Rhône-Alpes (France)', 'Bourgogne-Franche-Comté (France)', 'Brittany (France)', 'Centre-Val de Loire (France)', 'Grand Est (France)', 'Hauts-de-France (France)', 'Normandy (France)', 'Nouvelle-Aquitaine (France)', 'Occitanie (France)', 'Pays de la Loire (France)', "Provence-Alpes-Côte-d'Azur (France)", 'Île-de-France (France)'],
+                      "Rhineland (Germany)",
+                      "Central Germany (Germany)",
+                      "Hanover (Germany)"],
+    "Napoleonic France": ["Paris (France)",
+                          "Northern France (France)",
+                          "Western France (France)",
+                          "Eastern France (France)",
+                          "Southern France (France)"],
     "British Empire": ["United Kingdom", "Ireland"],
     "Ottoman Empire": ["Turkey"],
     "Soviet Union": ["Russia"],
     "Kingdom of Italy": ["Lombardy (Italy)",
-                         "Emilia-Romagna (Italy)",
-                         "Friuli (Italy)", "Trentino (Italy)",
-                         "Tuscany (Italy)", "Lazio (Italy)",
-                         "Umbria (Italy)", "Marche (Italy)"],
+                         "Central Italy (Italy)"],
     "Qajar Persia": ["Iran"],
     "Kingdom of Egypt": ["Egypt"],
-    "Emirate of Nejd": ["'Asir (Saudi Arabia)",
-                        "Al-Baha (Saudi Arabia)",
-                        "Al-Jowf (Saudi Arabia)",
-                        "Al-Qassim (Saudi Arabia)",
-                        "East (Saudi Arabia)",
-                        "Ha'il (Saudi Arabia)",
-                        "Jazan (Saudi Arabia)",
-                        "Najran (Saudi Arabia)",
-                        "Northern Borders (Saudi Arabia)",
-                        "Riyadh (Saudi Arabia)",
-                        "Tabuk (Saudi Arabia)"],
+    "Emirate of Nejd": ["Nejd (Saudi Arabia)",
+                        "Eastern Arabia (Saudi Arabia)",
+                        "Asir (Saudi Arabia)"],
 }
 
 
@@ -256,7 +226,8 @@ def core_provinces(name):
     """Core/home provinces expanded to state provinces."""
     out = []
     for entry in CORE_LAND.get(name) or []:
-        out.extend(states_of(entry) or [entry])
+        out.extend(states_of(entry)
+                   or [translate_province(entry)])
     return [p for p in dict.fromkeys(out) if p in ALL_PROVINCES]
 
 # Pre-rename names (silly + brief fictional rosters, 2026-12-27).
@@ -338,7 +309,10 @@ FLAG_DESIGNS = {
 # v8: core-first seeding; live bots repatriate core provinces
 # held by other BOTS (never players) once on identity refresh,
 # so Kingdom of Egypt actually gets Egypt from the Mamluks.
-IDENTITY_VERSION = 8
+# v9: region merge (745 -> 292 provinces); identity refresh
+# re-claims free historic regions + resets capital_province
+# after bot/region_migration.py translates live ownership.
+IDENTITY_VERSION = 9
 
 _RESPAWN_NAMES = [
     "Free City of Hamburg", "Republic of Ragusa", "Kingdom of "
@@ -702,11 +676,11 @@ def _scaled_start(tier, province_count):
     EASY historic bots stay beatable."""
     t = TIERS[tier]
     baseline = {"easy": 3, "medium": 5, "hard": 7}[tier]
-    per = {"easy": 6, "medium": 8, "hard": 10}[tier]
+    per = {"easy": 12, "medium": 25, "hard": 35}[tier]
     extra = max(0, province_count - baseline)
     soldiers = min(t["soldiers"] + per * extra,
                    {"easy": 120, "medium": 700, "hard": 3200}[tier])
-    gold = min(t["gold"] + 150 * extra,
+    gold = min(t["gold"] + 500 * extra,
                {"easy": 4000, "medium": 15000, "hard": 40000}[tier])
     return soldiers, gold
 
@@ -760,6 +734,8 @@ def seed_bots(db, rng=None, force_count=None):
     cfg = get_config(db)
     if not cfg["enabled"]:
         return []
+    from bot.region_migration import migrate_regions
+    migrate_regions(db)
     target = force_count if force_count is not None \
         else cfg["target_count"]
     civs = db.get_all_civilizations() or []
@@ -871,14 +847,17 @@ def seed_bots(db, rng=None, force_count=None):
 
 
 CAPITAL_KEYWORDS = {
-    "Soviet Union": "Moscow", "British Empire": "Greater London",
-    "German Empire": "Bavaria", "Napoleonic France": "Île-de-France",
-    "Ottoman Empire": "Marmara", "Kingdom of Prussia": "Berlin",
-    "Austrian Empire": "Vienna", "Kingdom of Italy": "Lazio",
-    "Kingdom of Castile": "Madrid", "Qajar Persia": "Tehran",
+    "Soviet Union": "Moscow Region",
+    "British Empire": "Southern England",
+    "German Empire": "Bavaria", "Napoleonic France": "Paris",
+    "Ottoman Empire": "Western Turkey",
+    "Kingdom of Prussia": "Brandenburg",
+    "Austrian Empire": "Vienna",
+    "Kingdom of Italy": "Central Italy",
+    "Kingdom of Castile": "Castile", "Qajar Persia": "Tehran",
     "Mamluk Sultanate": "Syria", "Kingdom of Egypt": "Cairo",
-    "Emirate of Nejd": "Riyadh",
-    "Polish-Lithuanian Commonwealth": "Masovian",
+    "Emirate of Nejd": "Nejd",
+    "Polish-Lithuanian Commonwealth": "Central Poland",
 }
 
 
@@ -893,29 +872,31 @@ def capital_for(name, owned):
     return owned[0] if owned else None
 
 # --- empire-spread balance ---------------------------------------
-# Historic territory stays historic (Soviet 134, British 96), but
-# size stops scaling linearly: past 40 provinces income/recruit
-# diminish hard, army cap flattens, expansion slows, and far-flung
-# provinces defend worse (overextension, bot/battle_tactics.py).
-MEGA_PROVINCES = 40
+# Region merge (2026-12-27): Soviet 134 states -> 29 regions,
+# British 94 -> ~41. Thresholds rescaled 40 -> 15 regions and
+# per-region values raised (~4 old states per region) so income
+# and army caps land near their pre-merge levels, while size
+# still stops scaling linearly past MEGA_PROVINCES.
+MEGA_PROVINCES = 15
 
 
 def effective_provinces(n_prov):
-    """Income-equivalent provinces: full to 7, 35% marginal to
-    40, then only 12% — a 134-province empire earns like ~30."""
-    if n_prov <= 7:
+    """Income-equivalent provinces: full to 4, 60% marginal to
+    15, then 25% — a 29-region Soviet Union earns like ~14
+    (at the raised tier income, ~pre-merge gold)."""
+    if n_prov <= 4:
         return float(n_prov)
     if n_prov <= MEGA_PROVINCES:
-        return 7 + (n_prov - 7) * 0.35
-    return 7 + (MEGA_PROVINCES - 7) * 0.35 \
-        + (n_prov - MEGA_PROVINCES) * 0.12
+        return 4 + (n_prov - 4) * 0.6
+    return 4 + (MEGA_PROVINCES - 4) * 0.6 \
+        + (n_prov - MEGA_PROVINCES) * 0.25
 
 
 def army_cap(tier_cap, n_prov):
-    """Army cap: +25/province to 40, then +6 — cap stops
-    scaling unfairly with empire size."""
-    return tier_cap + 25 * min(n_prov, MEGA_PROVINCES) \
-        + 6 * max(0, n_prov - MEGA_PROVINCES)
+    """Army cap: +60/region to 15, then +15 — Soviet cap ~6.1k,
+    British ~6.3k, near pre-merge levels."""
+    return tier_cap + 60 * min(n_prov, MEGA_PROVINCES) \
+        + 15 * max(0, n_prov - MEGA_PROVINCES)
 
 
 def recruit_factor(n_prov):
@@ -925,7 +906,8 @@ def recruit_factor(n_prov):
 
 
 def expand_factor(n_prov):
-    """Mega-empires expand slower: 134 prov -> ~0.35x chance."""
+    """Mega-empires expand slower: 29 regions -> ~0.52x chance,
+    41 -> ~0.37x."""
     if n_prov <= MEGA_PROVINCES:
         return 1.0
     return max(0.35, MEGA_PROVINCES / n_prov)
@@ -963,6 +945,8 @@ def tick(db, rng=None, now=None, force=False):
     if not cfg["enabled"]:
         return {"events": [], "writes": 0}
     civs = db.get_all_civilizations() or []  # fresh: tick writes invalidate bulk cache
+    from bot.region_migration import migrate_regions
+    _migration = migrate_regions(db, civs=civs)
     bots = [c for c in civs if is_bot(c)]
     if not bots:
         # Clean slate (e.g. right after .fullreset): reseed the
@@ -1016,7 +1000,7 @@ def tick(db, rng=None, now=None, force=False):
     except Exception:
         logger.exception("bot tick: coalitions read failed")
 
-    events = []
+    events = list(_migration.get("events") or [])
     dirty_civs = {}
     dirty_territories = {}
     dirty_wars = {}
@@ -1024,26 +1008,6 @@ def tick(db, rng=None, now=None, force=False):
     def touch(civ):
         dirty_civs[str(civ["user_id"])] = civ
         return civ
-
-    # --- state-province migration (idempotent) ------------------
-    # Existing owner of a subdivided country keeps ALL its states.
-    for civ in civs:
-        owned = civ.get("owned_territories") or []
-        expanded = []
-        for province in owned:
-            expanded.extend(expand_legacy_province(province))
-        expanded = list(dict.fromkeys(expanded))
-        if expanded != owned:
-            civ["owned_territories"] = expanded
-            for province in expanded:
-                if province not in claimed:
-                    dirty_territories[province] = {
-                        "owner_id": str(civ["user_id"]),
-                        "conquered_at": iso_utc(now),
-                        "previous_owner": None}
-                claimed.add(province)
-                by_province[province] = civ
-            touch(civ)
 
     # --- identity fix-up (idempotent, every wake-up) -------------
     roster_colors = {name: color for name, _t, _h, color in ROSTER}
@@ -1169,8 +1133,8 @@ def tick(db, rng=None, now=None, force=False):
         if not provinces:
             continue  # wiped; respawn handled below
         resources = bot.setdefault("resources", {})
-        # Diminishing income for huge empires: full rate to 7
-        # provinces, then 35% marginal, so Britain/Soviets don't
+        # Diminishing income for huge empires: full rate to 4
+        # regions, then 60%/25% marginal, so Britain/Soviets don't
         # print infinite gold.
         n_prov = len(provinces)
         eff_prov = effective_provinces(n_prov)

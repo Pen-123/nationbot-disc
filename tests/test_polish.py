@@ -226,12 +226,12 @@ def test_map_page_and_ownership_api_seeded(dashboard_client):
     assert payload["database_available"] is True
     owners = {o["name"]: o for o in payload["owners"]}
     assert owners["Testland"]["slug"] == "testland"
-    assert owners["Testland"]["province_count"] == 29  # France 13 + Germany 16 states
+    assert owners["Testland"]["province_count"] == 13  # France 6 + Germany 7 regions
     assert owners["Testland"]["color"].startswith("#")
     # Union members share one legend entry; slug points at a member civ.
-    assert owners["Iberian Union"]["province_count"] == 39  # Spain 19 + Italy 20 states
+    assert owners["Iberian Union"]["province_count"] == 14  # Spain 6 + Italy 8 regions
     assert owners["Iberian Union"]["slug"] in {"other-empire", "poorland"}
-    france = payload["provinces"]["Île-de-France (France)"]
+    france = payload["provinces"]["Paris (France)"]
     assert france["owner_name"] == "Testland" and france["slug"] == "testland"
     assert france["rebel"] is False
 

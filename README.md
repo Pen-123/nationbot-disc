@@ -130,18 +130,23 @@ Pillow-only equirectangular rendering of the pre-simplified polygons in
 labels on large territories, legend flag chips, gold outline for the
 viewing player, darker shading for rebel-held provinces.
 
-## State-level provinces & historic bot nations
+## Region provinces & historic bot nations
 
-26 big countries are subdivided into attackable states (745 provinces
-total): Germany, United States, Russia, China, India, Brazil, Canada,
-Australia, France, United Kingdom, Spain, Italy, Turkey, Iran, Iraq,
-Egypt, Saudi Arabia, Poland, Ukraine, Austria, Japan, Mexico, Argentina,
-Indonesia, Pakistan, Kazakhstan. Provinces are named `"Bavaria (Germany)"`;
-`.expand Bavaria` claims that state, `.expand Germany` claims a bordering
-German state (capital Berlin if reachable). Existing owners of a country
-keep all its states (migrated on tick). Regenerate with
-`tools/generate_states.py` (Natural Earth admin-1; see its docstring —
-it refuses to run on already-subdivided polygons).
+26 big countries are split into ~4-8 big attackable regions each
+(292 provinces total; merged from 745 state provinces on 2026-12-27
+because conquering state-by-state was too slow): Germany, United
+States, Russia, China, India, Brazil, Canada, Australia, France,
+United Kingdom, Spain, Italy, Turkey, Iran, Iraq, Egypt, Saudi
+Arabia, Poland, Ukraine, Austria, Japan, Mexico, Argentina,
+Indonesia, Pakistan, Kazakhstan. Provinces are named
+`"Bavaria (Germany)"`; `.expand Bavaria` claims that region,
+`.expand Germany` claims a bordering German region (capital
+Brandenburg if reachable). Live worlds migrate automatically on
+startup/tick (`bot/region_migration.py`): player-held land beats
+bots, majority wins between players with gold compensation for
+absorbed states, no fullreset needed. Region groupings live in
+`tools/generate_regions.py`; the old-state -> region mapping is
+committed as `data/region_members.json`.
 
 20 historic bot nations (🤖, EASY/MEDIUM/HARD) seed into their historic
 territory when free — Soviet Union, British Empire, Ottoman Empire,

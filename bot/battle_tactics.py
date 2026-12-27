@@ -232,7 +232,7 @@ def battle_modifiers(attacker_civ, defender_civ, tactic, stance,
     if def_ideology == "pacifist" and stance == "guerrilla":
         dfn *= 1.1
         lines.append("🕊️ Pacifist home defence (+10%)")
-    # Overextension: mega-empires (>40 provinces) defend worse,
+    # Overextension: mega-empires (>15 regions) defend worse,
     # especially far from their capital — supply lines stretch.
     penalty = overextension_penalty(defender_civ, province)
     if penalty > 0:
@@ -279,16 +279,17 @@ def _hops_from(start, goal, limit=24):
 
 
 def overextension_penalty(defender_civ, province=None):
-    """0..0.30 defense penalty for >40-province empires:
-    base by size + supply distance from capital."""
+    """0..0.30 defense penalty for >15-region empires (region
+    merge rescale; Soviet 29 / British ~41): base by size +
+    supply distance from capital."""
     owned = (defender_civ or {}).get("owned_territories") or []
     n_prov = len(owned)
-    if n_prov <= 40:
+    if n_prov <= 15:
         return 0.0
-    penalty = min(0.18, (n_prov - 40) * 0.0015)
+    penalty = min(0.18, (n_prov - 15) * 0.006)
     hops = _hops_from(capital_of(defender_civ), province)
     if hops is not None:
-        penalty += min(0.17, max(0, hops - 3) * 0.018)
+        penalty += min(0.17, max(0, hops - 2) * 0.03)
     elif province in owned:
         # No land/narrow-sea route from the capital at all
         # (e.g. British Australia): worst supply lines.

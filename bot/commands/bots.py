@@ -40,8 +40,14 @@ class BotsCog(commands.Cog):
             await self.bot.wait_until_ready()
         except Exception:
             pass
-        # Seed once at startup (idempotent), then tick.
+        # Region migration first (state -> region ownership,
+        # idempotent), then seed once at startup, then tick.
         try:
+            from bot.region_migration import migrate_regions
+            migration = await asyncio.to_thread(
+                migrate_regions, self.db)
+            for event in migration.get("events") or []:
+                logger.info("region migration: %s", event)
             seeded = await asyncio.to_thread(bc.seed_bots, self.db)
             if seeded:
                 logger.info("Seeded bot countries: %s", seeded)

@@ -557,7 +557,7 @@ def test_conquer_territory_transfer(world, fake_client):
         assert ok is True
         assert fake_client.data["territories"]["Spain"]["owner_id"] == "111"
         owned111 = fake_client.data["civilizations"]["111"]["owned_territories"]
-        assert "Madrid (Spain)" in owned111  # legacy parent = all states
+        assert "Castile (Spain)" in owned111  # legacy parent = all regions
         assert not any(p.endswith("(Spain)") for p in
                        fake_client.data["civilizations"]["222"]["owned_territories"])
 

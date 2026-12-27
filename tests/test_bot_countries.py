@@ -197,8 +197,8 @@ def test_core_land_disjoint_and_egypt_in_egypt(db):
     bc.seed_bots(db, rng=random.Random(1))
     bots = {b["name"]: b for b in bc.list_bots(db)}
     egypt = bots["Kingdom of Egypt"]["owned_territories"]
-    # Egypt actually holds Egypt (all 27 states), not Sudan.
-    assert sum(p.endswith("(Egypt)") for p in egypt) == 27
+    # Egypt actually holds Egypt (all 5 regions), not Sudan.
+    assert sum(p.endswith("(Egypt)") for p in egypt) == 5
     assert "Sudan" not in egypt
     mamluk = bots["Mamluk Sultanate"]["owned_territories"]
     assert set(mamluk) == {"Syria", "Lebanon", "Palestine",
@@ -209,7 +209,7 @@ def test_core_land_disjoint_and_egypt_in_egypt(db):
             bot["owned_territories"]), name
 
 
-def test_identity_v8_repatriates_core_from_bot_not_player(db):
+def test_identity_repatriates_core_from_bot_not_player(db):
     bc.seed_bots(db, rng=random.Random(1))
     bots = {b["name"]: b for b in bc.list_bots(db)}
     egypt, mamluk = bots["Kingdom of Egypt"], bots["Mamluk Sultanate"]
@@ -232,7 +232,7 @@ def test_identity_v8_repatriates_core_from_bot_not_player(db):
     mamluk = db.get_civilization(mamluk["user_id"])
     assert "Cairo (Egypt)" not in egypt["owned_territories"]
     assert sum(p.endswith("(Egypt)")
-               for p in egypt["owned_territories"]) == 26
+               for p in egypt["owned_territories"]) == 4
     assert "Sudan" in egypt["owned_territories"]  # keeps its land
     assert not any(p.endswith("(Egypt)")
                    for p in mamluk["owned_territories"])

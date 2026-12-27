@@ -12,7 +12,8 @@ import os
 from collections import deque
 
 from bot.regions import (ALL_PROVINCES, PROVINCE_TO_SUBREGION,
-                         SUBREGION_DATA, expand_owned)
+                         SUBREGION_DATA, expand_owned,
+                         translate_province)
 
 # Narrow-sea crossings (strait / short hop). Symmetric.
 _SEA_PAIRS = [
@@ -87,9 +88,28 @@ _SEA_PAIRS = [
      "New South Wales (Australia)"),
     ("Macquarie Island (Australia)", "Tasmania (Australia)"),
     ("Tasmania (Australia)", "Victoria (Australia)"),
+    # Region-level links (post region merge): Sulawesi's member
+    # states only bordered each other in the state data.
+    ("Sulawesi (Indonesia)", "Kalimantan (Indonesia)"),
+    ("Sulawesi (Indonesia)", "Lesser Sunda (Indonesia)"),
+    ("Sulawesi (Indonesia)", "Maluku (Indonesia)"),
+    ("Java (Indonesia)", "Sumatra (Indonesia)"),
+    ("Java (Indonesia)", "Kalimantan (Indonesia)"),
+    # Island chains inside one region (contiguity documentation;
+    # these drop out of SEA_LINKS as same-region pairs).
+    ("Bali (Indonesia)", "West Nusa Tenggara (Indonesia)"),
+    ("Andaman and Nicobar Islands (India)",
+     "Tamil Nadu (India)"),
+    ("Newfoundland and Labrador (Canada)",
+     "Nova Scotia (Canada)"),
+    ("Melilla (Spain)", "Andalusia (Spain)"),
+    ("Tierra del Fuego (Argentina)", "Santa Cruz (Argentina)"),
 ]
 SEA_LINKS = {}
 for _a, _b in _SEA_PAIRS:
+    # Pairs were written against old state names; translate to
+    # regions (pairs inside one region drop out).
+    _a, _b = translate_province(_a), translate_province(_b)
     if _a in ALL_PROVINCES and _b in ALL_PROVINCES and _a != _b:
         SEA_LINKS.setdefault(_a, set()).add(_b)
         SEA_LINKS.setdefault(_b, set()).add(_a)
@@ -279,8 +299,8 @@ def range_ok(kind, owned_a, owned_b, has_navy=False, has_port=False):
     land capture = shared LAND border only; overseas/sea capture
     requires a navy (naval landing on a coastal, sea-adjacent
     province); air strikes damage only and capture nothing.
-    naval/blockade fleet actions: sea-adjacent or within 8 state hops
-    (~3 old country hops). air: within 8 state hops or neighbouring subregion.
+    naval/blockade fleet actions: sea-adjacent or within 5 region hops.
+    air: within 5 region hops or neighbouring subregion.
 
     Port (one-time 5k build, bot/port.py): the expedition fleet
     reaches ANY country — land/declare/stealth/siege/naval/blockade
@@ -299,15 +319,15 @@ def range_ok(kind, owned_a, owned_b, has_navy=False, has_port=False):
                 return True, "naval landing (sea-adjacent, navy)"
             return False, "sea crossing needs a navy"
         return False, "no land border"
-    dist = hops(owned_a, owned_b, max_hops=9)
+    dist = hops(owned_a, owned_b, max_hops=6)
     if kind in ("naval", "blockade"):
         if sea_borders(owned_a, owned_b):
             return True, "sea-adjacent"
-        if dist is not None and dist <= 8:
+        if dist is not None and dist <= 5:
             return True, f"sea range ({dist} hops)"
         return False, "out of naval range"
     if kind == "air":
-        if dist is not None and dist <= 8:
+        if dist is not None and dist <= 5:
             return True, f"air range ({dist} hops)"
         if same_or_neighbour_subregion(owned_a, owned_b):
             return True, "neighbouring region"

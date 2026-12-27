@@ -1,0 +1,6000 @@
+{
+ "version": 1,
+ "regions": {
+  "Bavaria (Germany)": {
+   "parent": "Germany",
+   "members": [
+    "Bavaria (Germany)"
+   ]
+  },
+  "Baden-Württemberg (Germany)": {
+   "parent": "Germany",
+   "members": [
+    "Baden-Württemberg (Germany)"
+   ]
+  },
+  "Rhineland (Germany)": {
+   "parent": "Germany",
+   "members": [
+    "North Rhine-Westphalia (Germany)",
+    "Rhineland-Palatinate (Germany)",
+    "Saarland (Germany)"
+   ]
+  },
+  "Central Germany (Germany)": {
+   "parent": "Germany",
+   "members": [
+    "Hesse (Germany)",
+    "Thuringia (Germany)"
+   ]
+  },
+  "Saxony (Germany)": {
+   "parent": "Germany",
+   "members": [
+    "Saxony (Germany)",
+    "Saxony-Anhalt (Germany)"
+   ]
+  },
+  "Brandenburg (Germany)": {
+   "parent": "Germany",
+   "members": [
+    "Brandenburg (Germany)",
+    "Berlin (Germany)"
+   ]
+  },
+  "Hanover (Germany)": {
+   "parent": "Germany",
+   "members": [
+    "Lower Saxony (Germany)",
+    "Bremen (Germany)",
+    "Hamburg (Germany)",
+    "Schleswig-Holstein (Germany)",
+    "Mecklenburg (Germany)"
+   ]
+  },
+  "Northeast (United States)": {
+   "parent": "United States",
+   "members": [
+    "Maine (United States)",
+    "New Hampshire (United States)",
+    "Vermont (United States)",
+    "Massachusetts (United States)",
+    "Rhode Island (United States)",
+    "Connecticut (United States)",
+    "New York (United States)",
+    "New Jersey (United States)",
+    "Pennsylvania (United States)"
+   ]
+  },
+  "Southeast (United States)": {
+   "parent": "United States",
+   "members": [
+    "Delaware (United States)",
+    "Maryland (United States)",
+    "Virginia (United States)",
+    "West Virginia (United States)",
+    "Kentucky (United States)",
+    "Tennessee (United States)",
+    "North Carolina (United States)",
+    "South Carolina (United States)",
+    "Georgia (United States)",
+    "Florida (United States)",
+    "Alabama (United States)",
+    "Mississippi (United States)"
+   ]
+  },
+  "Midwest (United States)": {
+   "parent": "United States",
+   "members": [
+    "Ohio (United States)",
+    "Michigan (United States)",
+    "Indiana (United States)",
+    "Illinois (United States)",
+    "Wisconsin (United States)",
+    "Minnesota (United States)",
+    "Iowa (United States)",
+    "Missouri (United States)"
+   ]
+  },
+  "Texas (United States)": {
+   "parent": "United States",
+   "members": [
+    "Texas (United States)",
+    "Oklahoma (United States)",
+    "Arkansas (United States)",
+    "Louisiana (United States)"
+   ]
+  },
+  "Great Plains (United States)": {
+   "parent": "United States",
+   "members": [
+    "North Dakota (United States)",
+    "South Dakota (United States)",
+    "Nebraska (United States)",
+    "Kansas (United States)"
+   ]
+  },
+  "Mountain West (United States)": {
+   "parent": "United States",
+   "members": [
+    "Montana (United States)",
+    "Wyoming (United States)",
+    "Colorado (United States)",
+    "Utah (United States)",
+    "Nevada (United States)",
+    "Idaho (United States)",
+    "Arizona (United States)",
+    "New Mexico (United States)"
+   ]
+  },
+  "Pacific (United States)": {
+   "parent": "United States",
+   "members": [
+    "California (United States)",
+    "Oregon (United States)",
+    "Washington (United States)",
+    "Hawaii (United States)"
+   ]
+  },
+  "Alaska (United States)": {
+   "parent": "United States",
+   "members": [
+    "Alaska (United States)"
+   ]
+  },
+  "Northwest Russia (Russia)": {
+   "parent": "Russia",
+   "members": [
+    "Leningrad (Russia)",
+    "Saint Petersburg (Russia)",
+    "Novgorod (Russia)",
+    "Pskov (Russia)",
+    "Karelia (Russia)",
+    "Murmansk (Russia)",
+    "Arkhangelsk (Russia)",
+    "Nenets Autonomous Okrug (Russia)",
+    "Komi Republic (Russia)",
+    "Vologda (Russia)",
+    "Kaliningrad (Russia)"
+   ]
+  },
+  "Moscow Region (Russia)": {
+   "parent": "Russia",
+   "members": [
+    "Moscow (Russia)",
+    "Tver (Russia)",
+    "Yaroslavl (Russia)",
+    "Kostroma (Russia)",
+    "Ivanovo (Russia)",
+    "Vladimir (Russia)",
+    "Ryazan (Russia)",
+    "Tula (Russia)",
+    "Kaluga (Russia)",
+    "Bryansk (Russia)",
+    "Oryol (Russia)",
+    "Kursk (Russia)",
+    "Belgorod (Russia)",
+    "Voronezh (Russia)",
+    "Tambov (Russia)",
+    "Lipetsk (Russia)",
+    "Smolensk (Russia)"
+   ]
+  },
+  "Volga (Russia)": {
+   "parent": "Russia",
+   "members": [
+    "Nizhny Novgorod (Russia)",
+    "Kirov (Russia)",
+    "Mari El Republic (Russia)",
+    "Chuvash Republic (Russia)",
+    "Republic of Mordovia (Russia)",
+    "Penza (Russia)",
+    "Ulyanovsk (Russia)",
+    "Samara (Russia)",
+    "Saratov (Russia)",
+    "Volgograd (Russia)",
+    "Astrakhan (Russia)",
+    "Republic of Kalmykia (Russia)",
+    "Republic of Tatarstan (Russia)",
+    "Bashkortostan (Russia)",
+    "Udmurt Republic (Russia)"
+   ]
+  },
+  "Caucasus (Russia)": {
+   "parent": "Russia",
+   "members": [
+    "Rostov (Russia)",
+    "Krasnodar Krai (Russia)",
+    "Republic of Adygea (Russia)",
+    "Stavropol Krai (Russia)",
+    "Karachay-Cherkess Republic (Russia)",
+    "Kabardino-Balkaria (Russia)",
+    "Republic of North Ossetia-Alania (Russia)",
+    "Republic of Ingushetia (Russia)",
+    "Chechen Republic (Russia)",
+    "Republic of Dagestan (Russia)",
+    "Autonomous Republic of Crimea (Russia)",
+    "Sevastopol (Russia)"
+   ]
+  },
+  "Urals (Russia)": {
+   "parent": "Russia",
+   "members": [
+    "Perm Krai (Russia)",
+    "Sverdlovsk (Russia)",
+    "Chelyabinsk (Russia)",
+    "Kurgan (Russia)",
+    "Tyumen (Russia)",
+    "Khanty-Mansi Autonomous Okrug (Russia)",
+    "Yamalo-Nenets Autonomous Okrug (Russia)",
+    "Orenburg (Russia)"
+   ]
+  },
+  "West Siberia (Russia)": {
+   "parent": "Russia",
+   "members": [
+    "Omsk (Russia)",
+    "Novosibirsk (Russia)",
+    "Tomsk (Russia)",
+    "Kemerovo (Russia)",
+    "Altai Republic (Russia)",
+    "Republic of Khakassia (Russia)",
+    "Tuva Republic (Russia)"
+   ]
+  },
+  "East Siberia (Russia)": {
+   "parent": "Russia",
+   "members": [
+    "Krasnoyarsk Krai (Russia)",
+    "Irkutsk (Russia)",
+    "Republic of Buryatia (Russia)",
+    "Zabaykalsky Krai (Russia)",
+    "Sakha Republic (Russia)"
+   ]
+  },
+  "Far East (Russia)": {
+   "parent": "Russia",
+   "members": [
+    "Amur (Russia)",
+    "Jewish (Russia)",
+    "Khabarovsk Krai (Russia)",
+    "Primorsky Krai (Russia)",
+    "Sakhalin (Russia)",
+    "Magadan (Russia)",
+    "Kamchatka Krai (Russia)",
+    "Chukotka Autonomous Okrug (Russia)"
+   ]
+  },
+  "North China (China)": {
+   "parent": "China",
+   "members": [
+    "Beijing (China)",
+    "Tianjin (China)",
+    "Hebei (China)",
+    "Shanxi (China)",
+    "Inner Mongolia (China)"
+   ]
+  },
+  "Manchuria (China)": {
+   "parent": "China",
+   "members": [
+    "Heilongjiang (China)",
+    "Jilin (China)",
+    "Liaoning (China)"
+   ]
+  },
+  "East China (China)": {
+   "parent": "China",
+   "members": [
+    "Shandong (China)",
+    "Jiangsu (China)",
+    "Shanghai (China)",
+    "Anhui (China)",
+    "Zhejiang (China)",
+    "Fujian (China)",
+    "Jiangxi (China)"
+   ]
+  },
+  "Central China (China)": {
+   "parent": "China",
+   "members": [
+    "Henan (China)",
+    "Hubei (China)",
+    "Hunan (China)"
+   ]
+  },
+  "South China (China)": {
+   "parent": "China",
+   "members": [
+    "Guangdong (China)",
+    "Guangxi (China)",
+    "Hainan (China)",
+    "Paracel Islands (China)"
+   ]
+  },
+  "Southwest China (China)": {
+   "parent": "China",
+   "members": [
+    "Chongqing (China)",
+    "Sichuan (China)",
+    "Guizhou (China)",
+    "Yunnan (China)",
+    "Tibet (China)"
+   ]
+  },
+  "Northwest China (China)": {
+   "parent": "China",
+   "members": [
+    "Shaanxi (China)",
+    "Gansu (China)",
+    "Ningxia (China)",
+    "Qinghai (China)",
+    "Xinjiang (China)"
+   ]
+  },
+  "North India (India)": {
+   "parent": "India",
+   "members": [
+    "Delhi (India)",
+    "Haryana (India)",
+    "Punjab (India)",
+    "Himachal Pradesh (India)",
+    "Uttarakhand (India)",
+    "Uttar Pradesh (India)",
+    "Rajasthan (India)",
+    "Jammu and Kashmir (India)",
+    "Ladakh (India)",
+    "Chandigarh (India)"
+   ]
+  },
+  "Central India (India)": {
+   "parent": "India",
+   "members": [
+    "Madhya Pradesh (India)",
+    "Chhattisgarh (India)"
+   ]
+  },
+  "West India (India)": {
+   "parent": "India",
+   "members": [
+    "Gujarat (India)",
+    "Maharashtra (India)",
+    "Goa (India)",
+    "Dadra and Nagar Haveli and Daman and Diu (India)"
+   ]
+  },
+  "East India (India)": {
+   "parent": "India",
+   "members": [
+    "Bihar (India)",
+    "Jharkhand (India)",
+    "Odisha (India)",
+    "West Bengal (India)",
+    "Sikkim (India)"
+   ]
+  },
+  "Northeast India (India)": {
+   "parent": "India",
+   "members": [
+    "Assam (India)",
+    "Arunachal Pradesh (India)",
+    "Manipur (India)",
+    "Meghalaya (India)",
+    "Mizoram (India)",
+    "Nagaland (India)",
+    "Tripura (India)"
+   ]
+  },
+  "South India (India)": {
+   "parent": "India",
+   "members": [
+    "Andhra Pradesh (India)",
+    "Telangana (India)",
+    "Karnataka (India)",
+    "Kerala (India)",
+    "Tamil Nadu (India)",
+    "Puducherry (India)",
+    "Andaman and Nicobar Islands (India)",
+    "Lakshadweep (India)"
+   ]
+  },
+  "North Brazil (Brazil)": {
+   "parent": "Brazil",
+   "members": [
+    "Acre (Brazil)",
+    "Amazonas (Brazil)",
+    "Roraima (Brazil)",
+    "Rondônia (Brazil)",
+    "Pará (Brazil)",
+    "Amapá (Brazil)",
+    "Tocantins (Brazil)"
+   ]
+  },
+  "Northeast Brazil (Brazil)": {
+   "parent": "Brazil",
+   "members": [
+    "Maranhão (Brazil)",
+    "Piauí (Brazil)",
+    "Ceará (Brazil)",
+    "Rio Grande do Norte (Brazil)",
+    "Paraíba (Brazil)",
+    "Pernambuco (Brazil)",
+    "Alagoas (Brazil)",
+    "Sergipe (Brazil)",
+    "Bahia (Brazil)"
+   ]
+  },
+  "Central Brazil (Brazil)": {
+   "parent": "Brazil",
+   "members": [
+    "Mato Grosso (Brazil)",
+    "Mato Grosso do Sul (Brazil)",
+    "Goiás (Brazil)",
+    "Federal (Brazil)"
+   ]
+  },
+  "Southeast Brazil (Brazil)": {
+   "parent": "Brazil",
+   "members": [
+    "Minas Gerais (Brazil)",
+    "Espírito Santo (Brazil)",
+    "Rio de Janeiro (Brazil)",
+    "São Paulo (Brazil)"
+   ]
+  },
+  "South Brazil (Brazil)": {
+   "parent": "Brazil",
+   "members": [
+    "Paraná (Brazil)",
+    "Santa Catarina (Brazil)",
+    "Rio Grande do Sul (Brazil)"
+   ]
+  },
+  "Atlantic Canada (Canada)": {
+   "parent": "Canada",
+   "members": [
+    "New Brunswick (Canada)",
+    "Nova Scotia (Canada)",
+    "Prince Edward Island (Canada)",
+    "Newfoundland and Labrador (Canada)"
+   ]
+  },
+  "Quebec (Canada)": {
+   "parent": "Canada",
+   "members": [
+    "Quebec (Canada)"
+   ]
+  },
+  "Ontario (Canada)": {
+   "parent": "Canada",
+   "members": [
+    "Ontario (Canada)"
+   ]
+  },
+  "Prairies (Canada)": {
+   "parent": "Canada",
+   "members": [
+    "Manitoba (Canada)",
+    "Saskatchewan (Canada)",
+    "Alberta (Canada)"
+   ]
+  },
+  "British Columbia (Canada)": {
+   "parent": "Canada",
+   "members": [
+    "British Columbia (Canada)"
+   ]
+  },
+  "Northern Canada (Canada)": {
+   "parent": "Canada",
+   "members": [
+    "Yukon (Canada)",
+    "Northwest Territories (Canada)",
+    "Nunavut (Canada)"
+   ]
+  },
+  "Western Australia (Australia)": {
+   "parent": "Australia",
+   "members": [
+    "Western Australia (Australia)"
+   ]
+  },
+  "Northern Australia (Australia)": {
+   "parent": "Australia",
+   "members": [
+    "Northern Territory (Australia)"
+   ]
+  },
+  "Queensland (Australia)": {
+   "parent": "Australia",
+   "members": [
+    "Queensland (Australia)"
+   ]
+  },
+  "New South Wales (Australia)": {
+   "parent": "Australia",
+   "members": [
+    "New South Wales (Australia)",
+    "Australian Capital Territory (Australia)",
+    "Jervis Bay Territory (Australia)",
+    "Lord Howe Island (Australia)"
+   ]
+  },
+  "Victoria (Australia)": {
+   "parent": "Australia",
+   "members": [
+    "Victoria (Australia)",
+    "Tasmania (Australia)",
+    "Macquarie Island (Australia)"
+   ]
+  },
+  "South Australia (Australia)": {
+   "parent": "Australia",
+   "members": [
+    "South Australia (Australia)"
+   ]
+  },
+  "Paris (France)": {
+   "parent": "France",
+   "members": [
+    "Île-de-France (France)",
+    "Centre-Val de Loire (France)"
+   ]
+  },
+  "Northern France (France)": {
+   "parent": "France",
+   "members": [
+    "Hauts-de-France (France)",
+    "Normandy (France)"
+   ]
+  },
+  "Western France (France)": {
+   "parent": "France",
+   "members": [
+    "Brittany (France)",
+    "Pays de la Loire (France)",
+    "Nouvelle-Aquitaine (France)"
+   ]
+  },
+  "Eastern France (France)": {
+   "parent": "France",
+   "members": [
+    "Grand Est (France)",
+    "Bourgogne-Franche-Comté (France)"
+   ]
+  },
+  "Southern France (France)": {
+   "parent": "France",
+   "members": [
+    "Occitanie (France)",
+    "Provence-Alpes-Côte-d'Azur (France)",
+    "Auvergne-Rhône-Alpes (France)"
+   ]
+  },
+  "Corsica (France)": {
+   "parent": "France",
+   "members": [
+    "Corsica (France)"
+   ]
+  },
+  "Scotland (United Kingdom)": {
+   "parent": "United Kingdom",
+   "members": [
+    "Scotland (United Kingdom)"
+   ]
+  },
+  "Wales (United Kingdom)": {
+   "parent": "United Kingdom",
+   "members": [
+    "Wales (United Kingdom)"
+   ]
+  },
+  "Northern Ireland (United Kingdom)": {
+   "parent": "United Kingdom",
+   "members": [
+    "Northern Ireland (United Kingdom)"
+   ]
+  },
+  "Northern England (United Kingdom)": {
+   "parent": "United Kingdom",
+   "members": [
+    "North East (United Kingdom)",
+    "North West (United Kingdom)",
+    "Yorkshire and the Humber (United Kingdom)"
+   ]
+  },
+  "Southern England (United Kingdom)": {
+   "parent": "United Kingdom",
+   "members": [
+    "Greater London (United Kingdom)",
+    "South East (United Kingdom)",
+    "South West (United Kingdom)",
+    "East (United Kingdom)",
+    "East Midlands (United Kingdom)",
+    "West Midlands (United Kingdom)"
+   ]
+  },
+  "Northern Spain (Spain)": {
+   "parent": "Spain",
+   "members": [
+    "Galicia (Spain)",
+    "Asturias (Spain)",
+    "Cantabria (Spain)",
+    "Basque Country (Spain)",
+    "Foral de Navarra (Spain)",
+    "La Rioja (Spain)"
+   ]
+  },
+  "Castile (Spain)": {
+   "parent": "Spain",
+   "members": [
+    "Castile and León (Spain)",
+    "Castile-La Mancha (Spain)",
+    "Madrid (Spain)",
+    "Extremadura (Spain)"
+   ]
+  },
+  "Catalonia (Spain)": {
+   "parent": "Spain",
+   "members": [
+    "Catalonia (Spain)",
+    "Aragón (Spain)"
+   ]
+  },
+  "Valencia (Spain)": {
+   "parent": "Spain",
+   "members": [
+    "Valenciana (Spain)",
+    "Balearic Islands (Spain)"
+   ]
+  },
+  "Andalusia (Spain)": {
+   "parent": "Spain",
+   "members": [
+    "Andalusia (Spain)",
+    "Murcia (Spain)",
+    "Ceuta (Spain)",
+    "Melilla (Spain)"
+   ]
+  },
+  "Canary Islands (Spain)": {
+   "parent": "Spain",
+   "members": [
+    "Canary Islands (Spain)"
+   ]
+  },
+  "Piedmont (Italy)": {
+   "parent": "Italy",
+   "members": [
+    "Piedmont (Italy)",
+    "Aosta Valley (Italy)"
+   ]
+  },
+  "Liguria (Italy)": {
+   "parent": "Italy",
+   "members": [
+    "Liguria (Italy)"
+   ]
+  },
+  "Veneto (Italy)": {
+   "parent": "Italy",
+   "members": [
+    "Veneto (Italy)",
+    "Friuli (Italy)",
+    "Trentino (Italy)"
+   ]
+  },
+  "Lombardy (Italy)": {
+   "parent": "Italy",
+   "members": [
+    "Lombardy (Italy)",
+    "Emilia-Romagna (Italy)"
+   ]
+  },
+  "Central Italy (Italy)": {
+   "parent": "Italy",
+   "members": [
+    "Tuscany (Italy)",
+    "Lazio (Italy)",
+    "Umbria (Italy)",
+    "Marche (Italy)"
+   ]
+  },
+  "Southern Italy (Italy)": {
+   "parent": "Italy",
+   "members": [
+    "Campania (Italy)",
+    "Calabria (Italy)",
+    "Apulia (Italy)",
+    "Basilicata (Italy)",
+    "Abruzzo (Italy)",
+    "Molise (Italy)"
+   ]
+  },
+  "Sardinia (Italy)": {
+   "parent": "Italy",
+   "members": [
+    "Sardinia (Italy)"
+   ]
+  },
+  "Sicily (Italy)": {
+   "parent": "Italy",
+   "members": [
+    "Sicily (Italy)"
+   ]
+  },
+  "Western Turkey (Turkey)": {
+   "parent": "Turkey",
+   "members": [
+    "Marmara (Turkey)",
+    "Aegean (Turkey)"
+   ]
+  },
+  "Central Anatolia (Turkey)": {
+   "parent": "Turkey",
+   "members": [
+    "Central Anatolia (Turkey)",
+    "Mediterranean (Turkey)"
+   ]
+  },
+  "Black Sea (Turkey)": {
+   "parent": "Turkey",
+   "members": [
+    "Black Sea (Turkey)"
+   ]
+  },
+  "Eastern Anatolia (Turkey)": {
+   "parent": "Turkey",
+   "members": [
+    "Eastern Anatolia (Turkey)",
+    "Southeastern Anatolia (Turkey)"
+   ]
+  },
+  "Northwest Iran (Iran)": {
+   "parent": "Iran",
+   "members": [
+    "East Azerbaijan (Iran)",
+    "West Azerbaijan (Iran)",
+    "Ardabil (Iran)",
+    "Zanjan (Iran)",
+    "Gilan (Iran)"
+   ]
+  },
+  "Tehran (Iran)": {
+   "parent": "Iran",
+   "members": [
+    "Tehran (Iran)",
+    "Alborz (Iran)",
+    "Qazvin (Iran)",
+    "Qom (Iran)",
+    "Markazi (Iran)",
+    "Hamadan (Iran)"
+   ]
+  },
+  "Northeast Iran (Iran)": {
+   "parent": "Iran",
+   "members": [
+    "Golestan (Iran)",
+    "Mazandaran (Iran)",
+    "Semnan (Iran)",
+    "North Khorasan (Iran)",
+    "Razavi Khorasan (Iran)",
+    "South Khorasan (Iran)"
+   ]
+  },
+  "Western Iran (Iran)": {
+   "parent": "Iran",
+   "members": [
+    "Kurdistan (Iran)",
+    "Kermanshah (Iran)",
+    "Ilam (Iran)",
+    "Lorestan (Iran)",
+    "Khuzestan (Iran)",
+    "Chaharmahal and Bakhtiari (Iran)",
+    "Kohgiluyeh and Boyer-Ahmad (Iran)"
+   ]
+  },
+  "Southern Iran (Iran)": {
+   "parent": "Iran",
+   "members": [
+    "Fars (Iran)",
+    "Bushehr (Iran)",
+    "Hormozgan (Iran)"
+   ]
+  },
+  "Eastern Iran (Iran)": {
+   "parent": "Iran",
+   "members": [
+    "Isfahan (Iran)",
+    "Yazd (Iran)",
+    "Kerman (Iran)",
+    "Sistan and Baluchestan (Iran)"
+   ]
+  },
+  "Kurdistan (Iraq)": {
+   "parent": "Iraq",
+   "members": [
+    "Duhok (Iraq)",
+    "Erbil (Iraq)",
+    "Sulaymaniyah (Iraq)",
+    "Kirkuk (Iraq)"
+   ]
+  },
+  "Northern Iraq (Iraq)": {
+   "parent": "Iraq",
+   "members": [
+    "Nineveh (Iraq)",
+    "Saladin (Iraq)",
+    "Diyala (Iraq)"
+   ]
+  },
+  "Central Iraq (Iraq)": {
+   "parent": "Iraq",
+   "members": [
+    "Baghdad (Iraq)",
+    "Babylon (Iraq)",
+    "Karbala (Iraq)",
+    "Najaf (Iraq)",
+    "Al-Qādisiyyah (Iraq)",
+    "Wasit (Iraq)",
+    "Al Anbar (Iraq)"
+   ]
+  },
+  "Southern Iraq (Iraq)": {
+   "parent": "Iraq",
+   "members": [
+    "Basra (Iraq)",
+    "Maysan (Iraq)",
+    "Dhi Qar (Iraq)",
+    "Al Muthanna (Iraq)"
+   ]
+  },
+  "Cairo (Egypt)": {
+   "parent": "Egypt",
+   "members": [
+    "Cairo (Egypt)",
+    "Giza (Egypt)",
+    "Qalyubia (Egypt)",
+    "Monufia (Egypt)",
+    "Gharbia (Egypt)",
+    "Dakahlia (Egypt)",
+    "Kafr el-Sheikh (Egypt)",
+    "Beheira (Egypt)",
+    "Alexandria (Egypt)",
+    "Damietta (Egypt)",
+    "Port Said (Egypt)",
+    "Ismailia (Egypt)",
+    "Suez (Egypt)",
+    "Al Sharqia (Egypt)",
+    "Faiyum (Egypt)",
+    "Beni Suef (Egypt)"
+   ]
+  },
+  "Middle Egypt (Egypt)": {
+   "parent": "Egypt",
+   "members": [
+    "Minya (Egypt)",
+    "Asyut (Egypt)",
+    "Sohag (Egypt)"
+   ]
+  },
+  "Upper Egypt (Egypt)": {
+   "parent": "Egypt",
+   "members": [
+    "Qena (Egypt)",
+    "Luxor (Egypt)",
+    "Aswan (Egypt)",
+    "Red Sea (Egypt)"
+   ]
+  },
+  "Western Desert (Egypt)": {
+   "parent": "Egypt",
+   "members": [
+    "Matrouh (Egypt)",
+    "New Valley (Egypt)"
+   ]
+  },
+  "Sinai (Egypt)": {
+   "parent": "Egypt",
+   "members": [
+    "North Sinai (Egypt)",
+    "South Sinai (Egypt)"
+   ]
+  },
+  "Hejaz (Saudi Arabia)": {
+   "parent": "Saudi Arabia",
+   "members": [
+    "Makkah (Saudi Arabia)",
+    "Al Madinah (Saudi Arabia)",
+    "Tabuk (Saudi Arabia)"
+   ]
+  },
+  "Nejd (Saudi Arabia)": {
+   "parent": "Saudi Arabia",
+   "members": [
+    "Riyadh (Saudi Arabia)",
+    "Al-Qassim (Saudi Arabia)",
+    "Ha'il (Saudi Arabia)",
+    "Northern Borders (Saudi Arabia)",
+    "Al-Jowf (Saudi Arabia)"
+   ]
+  },
+  "Eastern Arabia (Saudi Arabia)": {
+   "parent": "Saudi Arabia",
+   "members": [
+    "East (Saudi Arabia)"
+   ]
+  },
+  "Asir (Saudi Arabia)": {
+   "parent": "Saudi Arabia",
+   "members": [
+    "'Asir (Saudi Arabia)",
+    "Al-Baha (Saudi Arabia)",
+    "Jazan (Saudi Arabia)",
+    "Najran (Saudi Arabia)"
+   ]
+  },
+  "Pomerania (Poland)": {
+   "parent": "Poland",
+   "members": [
+    "Pomerania (Poland)",
+    "West Pomerania (Poland)",
+    "Lubusz (Poland)"
+   ]
+  },
+  "Greater Poland (Poland)": {
+   "parent": "Poland",
+   "members": [
+    "Greater Poland (Poland)",
+    "Kuyavia-Pomerania (Poland)"
+   ]
+  },
+  "East Prussia (Poland)": {
+   "parent": "Poland",
+   "members": [
+    "Warmia-Masuria (Poland)"
+   ]
+  },
+  "Central Poland (Poland)": {
+   "parent": "Poland",
+   "members": [
+    "Masovian Voivodeship (Poland)",
+    "Łódź (Poland)"
+   ]
+  },
+  "Eastern Poland (Poland)": {
+   "parent": "Poland",
+   "members": [
+    "Podlaskie (Poland)",
+    "Lublin (Poland)",
+    "Podkarpackie Voivodeship (Poland)",
+    "Świętokrzyskie Voivodeship (Poland)"
+   ]
+  },
+  "Silesia (Poland)": {
+   "parent": "Poland",
+   "members": [
+    "Silesia (Poland)",
+    "Opole (Poland)",
+    "Lower Silesia (Poland)"
+   ]
+  },
+  "Lesser Poland (Poland)": {
+   "parent": "Poland",
+   "members": [
+    "Lesser Poland (Poland)"
+   ]
+  },
+  "Western Ukraine (Ukraine)": {
+   "parent": "Ukraine",
+   "members": [
+    "Lviv (Ukraine)",
+    "Volyn (Ukraine)",
+    "Rivne (Ukraine)",
+    "Ternopil (Ukraine)",
+    "Ivano-Frankivsk (Ukraine)",
+    "Zakarpattia (Ukraine)",
+    "Chernivtsi (Ukraine)",
+    "Khmelnytskyi (Ukraine)",
+    "Vinnytsia (Ukraine)"
+   ]
+  },
+  "Central Ukraine (Ukraine)": {
+   "parent": "Ukraine",
+   "members": [
+    "Kyiv (Ukraine)",
+    "Zhytomyr (Ukraine)",
+    "Cherkasy (Ukraine)",
+    "Kirovohrad (Ukraine)",
+    "Poltava (Ukraine)",
+    "Chernihiv (Ukraine)",
+    "Sumy (Ukraine)"
+   ]
+  },
+  "Eastern Ukraine (Ukraine)": {
+   "parent": "Ukraine",
+   "members": [
+    "Kharkiv (Ukraine)",
+    "Donetsk (Ukraine)",
+    "Luhansk (Ukraine)",
+    "Dnipropetrovsk (Ukraine)",
+    "Zaporizhzhia (Ukraine)"
+   ]
+  },
+  "Southern Ukraine (Ukraine)": {
+   "parent": "Ukraine",
+   "members": [
+    "Odessa (Ukraine)",
+    "Mykolaiv (Ukraine)",
+    "Kherson (Ukraine)"
+   ]
+  },
+  "Vienna (Austria)": {
+   "parent": "Austria",
+   "members": [
+    "Vienna (Austria)",
+    "Lower Austria (Austria)",
+    "Burgenland (Austria)"
+   ]
+  },
+  "Southern Austria (Austria)": {
+   "parent": "Austria",
+   "members": [
+    "Styria (Austria)",
+    "Carinthia (Austria)"
+   ]
+  },
+  "Upper Austria (Austria)": {
+   "parent": "Austria",
+   "members": [
+    "Upper Austria (Austria)",
+    "Salzburg (Austria)"
+   ]
+  },
+  "Tyrol (Austria)": {
+   "parent": "Austria",
+   "members": [
+    "Tyrol (Austria)",
+    "Vorarlberg (Austria)"
+   ]
+  },
+  "Hokkaido (Japan)": {
+   "parent": "Japan",
+   "members": [
+    "Hokkaido (Japan)"
+   ]
+  },
+  "Tohoku (Japan)": {
+   "parent": "Japan",
+   "members": [
+    "Tohoku (Japan)"
+   ]
+  },
+  "Central Japan (Japan)": {
+   "parent": "Japan",
+   "members": [
+    "Kanto (Japan)",
+    "Chubu (Japan)"
+   ]
+  },
+  "Western Japan (Japan)": {
+   "parent": "Japan",
+   "members": [
+    "Kinki (Japan)",
+    "Chugoku (Japan)",
+    "Shikoku (Japan)"
+   ]
+  },
+  "Kyushu (Japan)": {
+   "parent": "Japan",
+   "members": [
+    "Kyushu (Japan)",
+    "Nagasaki Prefecture (Japan)",
+    "Saga Prefecture (Japan)",
+    "Okinawa (Japan)"
+   ]
+  },
+  "Northern Mexico (Mexico)": {
+   "parent": "Mexico",
+   "members": [
+    "Baja California (Mexico)",
+    "Baja California Sur (Mexico)",
+    "Sonora (Mexico)",
+    "Chihuahua (Mexico)",
+    "Coahuila (Mexico)",
+    "Nuevo León (Mexico)",
+    "Tamaulipas (Mexico)"
+   ]
+  },
+  "Western Mexico (Mexico)": {
+   "parent": "Mexico",
+   "members": [
+    "Sinaloa (Mexico)",
+    "Nayarit (Mexico)",
+    "Jalisco (Mexico)",
+    "Colima (Mexico)",
+    "Michoacán (Mexico)"
+   ]
+  },
+  "Central Mexico (Mexico)": {
+   "parent": "Mexico",
+   "members": [
+    "Durango (Mexico)",
+    "Zacatecas (Mexico)",
+    "Aguascalientes (Mexico)",
+    "San Luis Potosí (Mexico)",
+    "Guanajuato (Mexico)",
+    "Querétaro (Mexico)",
+    "Hidalgo (Mexico)",
+    "Mexico (Mexico)",
+    "State of Mexico (Mexico)",
+    "Morelos (Mexico)",
+    "Puebla (Mexico)",
+    "Tlaxcala (Mexico)",
+    "Veracruz (Mexico)"
+   ]
+  },
+  "Southern Mexico (Mexico)": {
+   "parent": "Mexico",
+   "members": [
+    "Guerrero (Mexico)",
+    "Oaxaca (Mexico)",
+    "Chiapas (Mexico)",
+    "Tabasco (Mexico)"
+   ]
+  },
+  "Yucatán (Mexico)": {
+   "parent": "Mexico",
+   "members": [
+    "Campeche (Mexico)",
+    "Yucatán (Mexico)",
+    "Quintana Roo (Mexico)"
+   ]
+  },
+  "Northern Argentina (Argentina)": {
+   "parent": "Argentina",
+   "members": [
+    "Salta (Argentina)",
+    "Jujuy (Argentina)",
+    "Formosa (Argentina)",
+    "Chaco (Argentina)",
+    "Misiones (Argentina)",
+    "Corrientes (Argentina)",
+    "Entre Ríos (Argentina)",
+    "Tucumán (Argentina)",
+    "Santiago del Estero (Argentina)"
+   ]
+  },
+  "Central Argentina (Argentina)": {
+   "parent": "Argentina",
+   "members": [
+    "Córdoba (Argentina)",
+    "Santa Fe (Argentina)",
+    "La Rioja (Argentina)",
+    "Catamarca (Argentina)",
+    "San Juan (Argentina)",
+    "Mendoza (Argentina)",
+    "San Luis (Argentina)",
+    "La Pampa (Argentina)"
+   ]
+  },
+  "Buenos Aires (Argentina)": {
+   "parent": "Argentina",
+   "members": [
+    "Buenos Aires (Argentina)"
+   ]
+  },
+  "Patagonia (Argentina)": {
+   "parent": "Argentina",
+   "members": [
+    "Neuquén (Argentina)",
+    "Río Negro (Argentina)",
+    "Chubut (Argentina)",
+    "Santa Cruz (Argentina)",
+    "Tierra del Fuego (Argentina)"
+   ]
+  },
+  "Sumatra (Indonesia)": {
+   "parent": "Indonesia",
+   "members": [
+    "Aceh (Indonesia)",
+    "North Sumatra (Indonesia)",
+    "West Sumatra (Indonesia)",
+    "South Sumatra (Indonesia)",
+    "Riau (Indonesia)",
+    "Riau Islands (Indonesia)",
+    "Jambi (Indonesia)",
+    "Bengkulu (Indonesia)",
+    "Lampung (Indonesia)",
+    "Bangka Belitung Islands (Indonesia)"
+   ]
+  },
+  "Java (Indonesia)": {
+   "parent": "Indonesia",
+   "members": [
+    "Jakarta (Indonesia)",
+    "Banten (Indonesia)",
+    "West Java (Indonesia)",
+    "Central Java (Indonesia)",
+    "East Java (Indonesia)",
+    "Yogyakarta (Indonesia)"
+   ]
+  },
+  "Kalimantan (Indonesia)": {
+   "parent": "Indonesia",
+   "members": [
+    "West Kalimantan (Indonesia)",
+    "Central Kalimantan (Indonesia)",
+    "South Kalimantan (Indonesia)",
+    "East Kalimantan (Indonesia)"
+   ]
+  },
+  "Sulawesi (Indonesia)": {
+   "parent": "Indonesia",
+   "members": [
+    "North Sulawesi (Indonesia)",
+    "Central Sulawesi (Indonesia)",
+    "South Sulawesi (Indonesia)",
+    "Southeast Sulawesi (Indonesia)",
+    "West Sulawesi (Indonesia)",
+    "Gorontalo (Indonesia)"
+   ]
+  },
+  "Lesser Sunda (Indonesia)": {
+   "parent": "Indonesia",
+   "members": [
+    "Bali (Indonesia)",
+    "West Nusa Tenggara (Indonesia)",
+    "East Nusa Tenggara (Indonesia)"
+   ]
+  },
+  "Maluku (Indonesia)": {
+   "parent": "Indonesia",
+   "members": [
+    "Maluku (Indonesia)",
+    "North Maluku (Indonesia)"
+   ]
+  },
+  "Papua (Indonesia)": {
+   "parent": "Indonesia",
+   "members": [
+    "Papua (Indonesia)",
+    "West Papua (Indonesia)"
+   ]
+  },
+  "Punjab (Pakistan)": {
+   "parent": "Pakistan",
+   "members": [
+    "Punjab (Pakistan)",
+    "Islamabad Capital Territory (Pakistan)"
+   ]
+  },
+  "Sindh (Pakistan)": {
+   "parent": "Pakistan",
+   "members": [
+    "Sindh (Pakistan)"
+   ]
+  },
+  "Balochistan (Pakistan)": {
+   "parent": "Pakistan",
+   "members": [
+    "Balochistan (Pakistan)"
+   ]
+  },
+  "Northern Pakistan (Pakistan)": {
+   "parent": "Pakistan",
+   "members": [
+    "Khyber Pakhtunkhwa (Pakistan)",
+    "Federally Administered Tribal Areas (Pakistan)",
+    "Gilgit-Baltistan (Pakistan)",
+    "Azad Kashmir (Pakistan)"
+   ]
+  },
+  "Western Kazakhstan (Kazakhstan)": {
+   "parent": "Kazakhstan",
+   "members": [
+    "West Kazakhstan (Kazakhstan)",
+    "Atyrau (Kazakhstan)",
+    "Mangystau (Kazakhstan)",
+    "Aktobe (Kazakhstan)"
+   ]
+  },
+  "Northern Kazakhstan (Kazakhstan)": {
+   "parent": "Kazakhstan",
+   "members": [
+    "North Kazakhstan (Kazakhstan)",
+    "Kostanay (Kazakhstan)",
+    "Pavlodar (Kazakhstan)",
+    "Akmola (Kazakhstan)",
+    "Nur-Sultan (Kazakhstan)"
+   ]
+  },
+  "Central Kazakhstan (Kazakhstan)": {
+   "parent": "Kazakhstan",
+   "members": [
+    "Karaganda (Kazakhstan)"
+   ]
+  },
+  "Southern Kazakhstan (Kazakhstan)": {
+   "parent": "Kazakhstan",
+   "members": [
+    "Kyzylorda (Kazakhstan)",
+    "Turkistan (Kazakhstan)",
+    "Jambyl (Kazakhstan)",
+    "Almaty (Kazakhstan)"
+   ]
+  },
+  "Eastern Kazakhstan (Kazakhstan)": {
+   "parent": "Kazakhstan",
+   "members": [
+    "East Kazakhstan (Kazakhstan)"
+   ]
+  }
+ },
+ "old_to_region": {
+  "Bavaria (Germany)": "Bavaria (Germany)",
+  "Baden-Württemberg (Germany)": "Baden-Württemberg (Germany)",
+  "North Rhine-Westphalia (Germany)": "Rhineland (Germany)",
+  "Rhineland-Palatinate (Germany)": "Rhineland (Germany)",
+  "Saarland (Germany)": "Rhineland (Germany)",
+  "Hesse (Germany)": "Central Germany (Germany)",
+  "Thuringia (Germany)": "Central Germany (Germany)",
+  "Saxony (Germany)": "Saxony (Germany)",
+  "Saxony-Anhalt (Germany)": "Saxony (Germany)",
+  "Brandenburg (Germany)": "Brandenburg (Germany)",
+  "Berlin (Germany)": "Brandenburg (Germany)",
+  "Lower Saxony (Germany)": "Hanover (Germany)",
+  "Bremen (Germany)": "Hanover (Germany)",
+  "Hamburg (Germany)": "Hanover (Germany)",
+  "Schleswig-Holstein (Germany)": "Hanover (Germany)",
+  "Mecklenburg (Germany)": "Hanover (Germany)",
+  "Maine (United States)": "Northeast (United States)",
+  "New Hampshire (United States)": "Northeast (United States)",
+  "Vermont (United States)": "Northeast (United States)",
+  "Massachusetts (United States)": "Northeast (United States)",
+  "Rhode Island (United States)": "Northeast (United States)",
+  "Connecticut (United States)": "Northeast (United States)",
+  "New York (United States)": "Northeast (United States)",
+  "New Jersey (United States)": "Northeast (United States)",
+  "Pennsylvania (United States)": "Northeast (United States)",
+  "Delaware (United States)": "Southeast (United States)",
+  "Maryland (United States)": "Southeast (United States)",
+  "Virginia (United States)": "Southeast (United States)",
+  "West Virginia (United States)": "Southeast (United States)",
+  "Kentucky (United States)": "Southeast (United States)",
+  "Tennessee (United States)": "Southeast (United States)",
+  "North Carolina (United States)": "Southeast (United States)",
+  "South Carolina (United States)": "Southeast (United States)",
+  "Georgia (United States)": "Southeast (United States)",
+  "Florida (United States)": "Southeast (United States)",
+  "Alabama (United States)": "Southeast (United States)",
+  "Mississippi (United States)": "Southeast (United States)",
+  "Ohio (United States)": "Midwest (United States)",
+  "Michigan (United States)": "Midwest (United States)",
+  "Indiana (United States)": "Midwest (United States)",
+  "Illinois (United States)": "Midwest (United States)",
+  "Wisconsin (United States)": "Midwest (United States)",
+  "Minnesota (United States)": "Midwest (United States)",
+  "Iowa (United States)": "Midwest (United States)",
+  "Missouri (United States)": "Midwest (United States)",
+  "Texas (United States)": "Texas (United States)",
+  "Oklahoma (United States)": "Texas (United States)",
+  "Arkansas (United States)": "Texas (United States)",
+  "Louisiana (United States)": "Texas (United States)",
+  "North Dakota (United States)": "Great Plains (United States)",
+  "South Dakota (United States)": "Great Plains (United States)",
+  "Nebraska (United States)": "Great Plains (United States)",
+  "Kansas (United States)": "Great Plains (United States)",
+  "Montana (United States)": "Mountain West (United States)",
+  "Wyoming (United States)": "Mountain West (United States)",
+  "Colorado (United States)": "Mountain West (United States)",
+  "Utah (United States)": "Mountain West (United States)",
+  "Nevada (United States)": "Mountain West (United States)",
+  "Idaho (United States)": "Mountain West (United States)",
+  "Arizona (United States)": "Mountain West (United States)",
+  "New Mexico (United States)": "Mountain West (United States)",
+  "California (United States)": "Pacific (United States)",
+  "Oregon (United States)": "Pacific (United States)",
+  "Washington (United States)": "Pacific (United States)",
+  "Hawaii (United States)": "Pacific (United States)",
+  "Alaska (United States)": "Alaska (United States)",
+  "Leningrad (Russia)": "Northwest Russia (Russia)",
+  "Saint Petersburg (Russia)": "Northwest Russia (Russia)",
+  "Novgorod (Russia)": "Northwest Russia (Russia)",
+  "Pskov (Russia)": "Northwest Russia (Russia)",
+  "Karelia (Russia)": "Northwest Russia (Russia)",
+  "Murmansk (Russia)": "Northwest Russia (Russia)",
+  "Arkhangelsk (Russia)": "Northwest Russia (Russia)",
+  "Nenets Autonomous Okrug (Russia)": "Northwest Russia (Russia)",
+  "Komi Republic (Russia)": "Northwest Russia (Russia)",
+  "Vologda (Russia)": "Northwest Russia (Russia)",
+  "Kaliningrad (Russia)": "Northwest Russia (Russia)",
+  "Moscow (Russia)": "Moscow Region (Russia)",
+  "Tver (Russia)": "Moscow Region (Russia)",
+  "Yaroslavl (Russia)": "Moscow Region (Russia)",
+  "Kostroma (Russia)": "Moscow Region (Russia)",
+  "Ivanovo (Russia)": "Moscow Region (Russia)",
+  "Vladimir (Russia)": "Moscow Region (Russia)",
+  "Ryazan (Russia)": "Moscow Region (Russia)",
+  "Tula (Russia)": "Moscow Region (Russia)",
+  "Kaluga (Russia)": "Moscow Region (Russia)",
+  "Bryansk (Russia)": "Moscow Region (Russia)",
+  "Oryol (Russia)": "Moscow Region (Russia)",
+  "Kursk (Russia)": "Moscow Region (Russia)",
+  "Belgorod (Russia)": "Moscow Region (Russia)",
+  "Voronezh (Russia)": "Moscow Region (Russia)",
+  "Tambov (Russia)": "Moscow Region (Russia)",
+  "Lipetsk (Russia)": "Moscow Region (Russia)",
+  "Smolensk (Russia)": "Moscow Region (Russia)",
+  "Nizhny Novgorod (Russia)": "Volga (Russia)",
+  "Kirov (Russia)": "Volga (Russia)",
+  "Mari El Republic (Russia)": "Volga (Russia)",
+  "Chuvash Republic (Russia)": "Volga (Russia)",
+  "Republic of Mordovia (Russia)": "Volga (Russia)",
+  "Penza (Russia)": "Volga (Russia)",
+  "Ulyanovsk (Russia)": "Volga (Russia)",
+  "Samara (Russia)": "Volga (Russia)",
+  "Saratov (Russia)": "Volga (Russia)",
+  "Volgograd (Russia)": "Volga (Russia)",
+  "Astrakhan (Russia)": "Volga (Russia)",
+  "Republic of Kalmykia (Russia)": "Volga (Russia)",
+  "Republic of Tatarstan (Russia)": "Volga (Russia)",
+  "Bashkortostan (Russia)": "Volga (Russia)",
+  "Udmurt Republic (Russia)": "Volga (Russia)",
+  "Rostov (Russia)": "Caucasus (Russia)",
+  "Krasnodar Krai (Russia)": "Caucasus (Russia)",
+  "Republic of Adygea (Russia)": "Caucasus (Russia)",
+  "Stavropol Krai (Russia)": "Caucasus (Russia)",
+  "Karachay-Cherkess Republic (Russia)": "Caucasus (Russia)",
+  "Kabardino-Balkaria (Russia)": "Caucasus (Russia)",
+  "Republic of North Ossetia-Alania (Russia)": "Caucasus (Russia)",
+  "Republic of Ingushetia (Russia)": "Caucasus (Russia)",
+  "Chechen Republic (Russia)": "Caucasus (Russia)",
+  "Republic of Dagestan (Russia)": "Caucasus (Russia)",
+  "Autonomous Republic of Crimea (Russia)": "Caucasus (Russia)",
+  "Sevastopol (Russia)": "Caucasus (Russia)",
+  "Perm Krai (Russia)": "Urals (Russia)",
+  "Sverdlovsk (Russia)": "Urals (Russia)",
+  "Chelyabinsk (Russia)": "Urals (Russia)",
+  "Kurgan (Russia)": "Urals (Russia)",
+  "Tyumen (Russia)": "Urals (Russia)",
+  "Khanty-Mansi Autonomous Okrug (Russia)": "Urals (Russia)",
+  "Yamalo-Nenets Autonomous Okrug (Russia)": "Urals (Russia)",
+  "Orenburg (Russia)": "Urals (Russia)",
+  "Omsk (Russia)": "West Siberia (Russia)",
+  "Novosibirsk (Russia)": "West Siberia (Russia)",
+  "Tomsk (Russia)": "West Siberia (Russia)",
+  "Kemerovo (Russia)": "West Siberia (Russia)",
+  "Altai Republic (Russia)": "West Siberia (Russia)",
+  "Republic of Khakassia (Russia)": "West Siberia (Russia)",
+  "Tuva Republic (Russia)": "West Siberia (Russia)",
+  "Krasnoyarsk Krai (Russia)": "East Siberia (Russia)",
+  "Irkutsk (Russia)": "East Siberia (Russia)",
+  "Republic of Buryatia (Russia)": "East Siberia (Russia)",
+  "Zabaykalsky Krai (Russia)": "East Siberia (Russia)",
+  "Sakha Republic (Russia)": "East Siberia (Russia)",
+  "Amur (Russia)": "Far East (Russia)",
+  "Jewish (Russia)": "Far East (Russia)",
+  "Khabarovsk Krai (Russia)": "Far East (Russia)",
+  "Primorsky Krai (Russia)": "Far East (Russia)",
+  "Sakhalin (Russia)": "Far East (Russia)",
+  "Magadan (Russia)": "Far East (Russia)",
+  "Kamchatka Krai (Russia)": "Far East (Russia)",
+  "Chukotka Autonomous Okrug (Russia)": "Far East (Russia)",
+  "Beijing (China)": "North China (China)",
+  "Tianjin (China)": "North China (China)",
+  "Hebei (China)": "North China (China)",
+  "Shanxi (China)": "North China (China)",
+  "Inner Mongolia (China)": "North China (China)",
+  "Heilongjiang (China)": "Manchuria (China)",
+  "Jilin (China)": "Manchuria (China)",
+  "Liaoning (China)": "Manchuria (China)",
+  "Shandong (China)": "East China (China)",
+  "Jiangsu (China)": "East China (China)",
+  "Shanghai (China)": "East China (China)",
+  "Anhui (China)": "East China (China)",
+  "Zhejiang (China)": "East China (China)",
+  "Fujian (China)": "East China (China)",
+  "Jiangxi (China)": "East China (China)",
+  "Henan (China)": "Central China (China)",
+  "Hubei (China)": "Central China (China)",
+  "Hunan (China)": "Central China (China)",
+  "Guangdong (China)": "South China (China)",
+  "Guangxi (China)": "South China (China)",
+  "Hainan (China)": "South China (China)",
+  "Paracel Islands (China)": "South China (China)",
+  "Chongqing (China)": "Southwest China (China)",
+  "Sichuan (China)": "Southwest China (China)",
+  "Guizhou (China)": "Southwest China (China)",
+  "Yunnan (China)": "Southwest China (China)",
+  "Tibet (China)": "Southwest China (China)",
+  "Shaanxi (China)": "Northwest China (China)",
+  "Gansu (China)": "Northwest China (China)",
+  "Ningxia (China)": "Northwest China (China)",
+  "Qinghai (China)": "Northwest China (China)",
+  "Xinjiang (China)": "Northwest China (China)",
+  "Delhi (India)": "North India (India)",
+  "Haryana (India)": "North India (India)",
+  "Punjab (India)": "North India (India)",
+  "Himachal Pradesh (India)": "North India (India)",
+  "Uttarakhand (India)": "North India (India)",
+  "Uttar Pradesh (India)": "North India (India)",
+  "Rajasthan (India)": "North India (India)",
+  "Jammu and Kashmir (India)": "North India (India)",
+  "Ladakh (India)": "North India (India)",
+  "Chandigarh (India)": "North India (India)",
+  "Madhya Pradesh (India)": "Central India (India)",
+  "Chhattisgarh (India)": "Central India (India)",
+  "Gujarat (India)": "West India (India)",
+  "Maharashtra (India)": "West India (India)",
+  "Goa (India)": "West India (India)",
+  "Dadra and Nagar Haveli and Daman and Diu (India)": "West India (India)",
+  "Bihar (India)": "East India (India)",
+  "Jharkhand (India)": "East India (India)",
+  "Odisha (India)": "East India (India)",
+  "West Bengal (India)": "East India (India)",
+  "Sikkim (India)": "East India (India)",
+  "Assam (India)": "Northeast India (India)",
+  "Arunachal Pradesh (India)": "Northeast India (India)",
+  "Manipur (India)": "Northeast India (India)",
+  "Meghalaya (India)": "Northeast India (India)",
+  "Mizoram (India)": "Northeast India (India)",
+  "Nagaland (India)": "Northeast India (India)",
+  "Tripura (India)": "Northeast India (India)",
+  "Andhra Pradesh (India)": "South India (India)",
+  "Telangana (India)": "South India (India)",
+  "Karnataka (India)": "South India (India)",
+  "Kerala (India)": "South India (India)",
+  "Tamil Nadu (India)": "South India (India)",
+  "Puducherry (India)": "South India (India)",
+  "Andaman and Nicobar Islands (India)": "South India (India)",
+  "Lakshadweep (India)": "South India (India)",
+  "Acre (Brazil)": "North Brazil (Brazil)",
+  "Amazonas (Brazil)": "North Brazil (Brazil)",
+  "Roraima (Brazil)": "North Brazil (Brazil)",
+  "Rondônia (Brazil)": "North Brazil (Brazil)",
+  "Pará (Brazil)": "North Brazil (Brazil)",
+  "Amapá (Brazil)": "North Brazil (Brazil)",
+  "Tocantins (Brazil)": "North Brazil (Brazil)",
+  "Maranhão (Brazil)": "Northeast Brazil (Brazil)",
+  "Piauí (Brazil)": "Northeast Brazil (Brazil)",
+  "Ceará (Brazil)": "Northeast Brazil (Brazil)",
+  "Rio Grande do Norte (Brazil)": "Northeast Brazil (Brazil)",
+  "Paraíba (Brazil)": "Northeast Brazil (Brazil)",
+  "Pernambuco (Brazil)": "Northeast Brazil (Brazil)",
+  "Alagoas (Brazil)": "Northeast Brazil (Brazil)",
+  "Sergipe (Brazil)": "Northeast Brazil (Brazil)",
+  "Bahia (Brazil)": "Northeast Brazil (Brazil)",
+  "Mato Grosso (Brazil)": "Central Brazil (Brazil)",
+  "Mato Grosso do Sul (Brazil)": "Central Brazil (Brazil)",
+  "Goiás (Brazil)": "Central Brazil (Brazil)",
+  "Federal (Brazil)": "Central Brazil (Brazil)",
+  "Minas Gerais (Brazil)": "Southeast Brazil (Brazil)",
+  "Espírito Santo (Brazil)": "Southeast Brazil (Brazil)",
+  "Rio de Janeiro (Brazil)": "Southeast Brazil (Brazil)",
+  "São Paulo (Brazil)": "Southeast Brazil (Brazil)",
+  "Paraná (Brazil)": "South Brazil (Brazil)",
+  "Santa Catarina (Brazil)": "South Brazil (Brazil)",
+  "Rio Grande do Sul (Brazil)": "South Brazil (Brazil)",
+  "New Brunswick (Canada)": "Atlantic Canada (Canada)",
+  "Nova Scotia (Canada)": "Atlantic Canada (Canada)",
+  "Prince Edward Island (Canada)": "Atlantic Canada (Canada)",
+  "Newfoundland and Labrador (Canada)": "Atlantic Canada (Canada)",
+  "Quebec (Canada)": "Quebec (Canada)",
+  "Ontario (Canada)": "Ontario (Canada)",
+  "Manitoba (Canada)": "Prairies (Canada)",
+  "Saskatchewan (Canada)": "Prairies (Canada)",
+  "Alberta (Canada)": "Prairies (Canada)",
+  "British Columbia (Canada)": "British Columbia (Canada)",
+  "Yukon (Canada)": "Northern Canada (Canada)",
+  "Northwest Territories (Canada)": "Northern Canada (Canada)",
+  "Nunavut (Canada)": "Northern Canada (Canada)",
+  "Western Australia (Australia)": "Western Australia (Australia)",
+  "Northern Territory (Australia)": "Northern Australia (Australia)",
+  "Queensland (Australia)": "Queensland (Australia)",
+  "New South Wales (Australia)": "New South Wales (Australia)",
+  "Australian Capital Territory (Australia)": "New South Wales (Australia)",
+  "Jervis Bay Territory (Australia)": "New South Wales (Australia)",
+  "Lord Howe Island (Australia)": "New South Wales (Australia)",
+  "Victoria (Australia)": "Victoria (Australia)",
+  "Tasmania (Australia)": "Victoria (Australia)",
+  "Macquarie Island (Australia)": "Victoria (Australia)",
+  "South Australia (Australia)": "South Australia (Australia)",
+  "Île-de-France (France)": "Paris (France)",
+  "Centre-Val de Loire (France)": "Paris (France)",
+  "Hauts-de-France (France)": "Northern France (France)",
+  "Normandy (France)": "Northern France (France)",
+  "Brittany (France)": "Western France (France)",
+  "Pays de la Loire (France)": "Western France (France)",
+  "Nouvelle-Aquitaine (France)": "Western France (France)",
+  "Grand Est (France)": "Eastern France (France)",
+  "Bourgogne-Franche-Comté (France)": "Eastern France (France)",
+  "Occitanie (France)": "Southern France (France)",
+  "Provence-Alpes-Côte-d'Azur (France)": "Southern France (France)",
+  "Auvergne-Rhône-Alpes (France)": "Southern France (France)",
+  "Corsica (France)": "Corsica (France)",
+  "Scotland (United Kingdom)": "Scotland (United Kingdom)",
+  "Wales (United Kingdom)": "Wales (United Kingdom)",
+  "Northern Ireland (United Kingdom)": "Northern Ireland (United Kingdom)",
+  "North East (United Kingdom)": "Northern England (United Kingdom)",
+  "North West (United Kingdom)": "Northern England (United Kingdom)",
+  "Yorkshire and the Humber (United Kingdom)": "Northern England (United Kingdom)",
+  "Greater London (United Kingdom)": "Southern England (United Kingdom)",
+  "South East (United Kingdom)": "Southern England (United Kingdom)",
+  "South West (United Kingdom)": "Southern England (United Kingdom)",
+  "East (United Kingdom)": "Southern England (United Kingdom)",
+  "East Midlands (United Kingdom)": "Southern England (United Kingdom)",
+  "West Midlands (United Kingdom)": "Southern England (United Kingdom)",
+  "Galicia (Spain)": "Northern Spain (Spain)",
+  "Asturias (Spain)": "Northern Spain (Spain)",
+  "Cantabria (Spain)": "Northern Spain (Spain)",
+  "Basque Country (Spain)": "Northern Spain (Spain)",
+  "Foral de Navarra (Spain)": "Northern Spain (Spain)",
+  "La Rioja (Spain)": "Northern Spain (Spain)",
+  "Castile and León (Spain)": "Castile (Spain)",
+  "Castile-La Mancha (Spain)": "Castile (Spain)",
+  "Madrid (Spain)": "Castile (Spain)",
+  "Extremadura (Spain)": "Castile (Spain)",
+  "Catalonia (Spain)": "Catalonia (Spain)",
+  "Aragón (Spain)": "Catalonia (Spain)",
+  "Valenciana (Spain)": "Valencia (Spain)",
+  "Balearic Islands (Spain)": "Valencia (Spain)",
+  "Andalusia (Spain)": "Andalusia (Spain)",
+  "Murcia (Spain)": "Andalusia (Spain)",
+  "Ceuta (Spain)": "Andalusia (Spain)",
+  "Melilla (Spain)": "Andalusia (Spain)",
+  "Canary Islands (Spain)": "Canary Islands (Spain)",
+  "Piedmont (Italy)": "Piedmont (Italy)",
+  "Aosta Valley (Italy)": "Piedmont (Italy)",
+  "Liguria (Italy)": "Liguria (Italy)",
+  "Veneto (Italy)": "Veneto (Italy)",
+  "Friuli (Italy)": "Veneto (Italy)",
+  "Trentino (Italy)": "Veneto (Italy)",
+  "Lombardy (Italy)": "Lombardy (Italy)",
+  "Emilia-Romagna (Italy)": "Lombardy (Italy)",
+  "Tuscany (Italy)": "Central Italy (Italy)",
+  "Lazio (Italy)": "Central Italy (Italy)",
+  "Umbria (Italy)": "Central Italy (Italy)",
+  "Marche (Italy)": "Central Italy (Italy)",
+  "Campania (Italy)": "Southern Italy (Italy)",
+  "Calabria (Italy)": "Southern Italy (Italy)",
+  "Apulia (Italy)": "Southern Italy (Italy)",
+  "Basilicata (Italy)": "Southern Italy (Italy)",
+  "Abruzzo (Italy)": "Southern Italy (Italy)",
+  "Molise (Italy)": "Southern Italy (Italy)",
+  "Sardinia (Italy)": "Sardinia (Italy)",
+  "Sicily (Italy)": "Sicily (Italy)",
+  "Marmara (Turkey)": "Western Turkey (Turkey)",
+  "Aegean (Turkey)": "Western Turkey (Turkey)",
+  "Central Anatolia (Turkey)": "Central Anatolia (Turkey)",
+  "Mediterranean (Turkey)": "Central Anatolia (Turkey)",
+  "Black Sea (Turkey)": "Black Sea (Turkey)",
+  "Eastern Anatolia (Turkey)": "Eastern Anatolia (Turkey)",
+  "Southeastern Anatolia (Turkey)": "Eastern Anatolia (Turkey)",
+  "East Azerbaijan (Iran)": "Northwest Iran (Iran)",
+  "West Azerbaijan (Iran)": "Northwest Iran (Iran)",
+  "Ardabil (Iran)": "Northwest Iran (Iran)",
+  "Zanjan (Iran)": "Northwest Iran (Iran)",
+  "Gilan (Iran)": "Northwest Iran (Iran)",
+  "Tehran (Iran)": "Tehran (Iran)",
+  "Alborz (Iran)": "Tehran (Iran)",
+  "Qazvin (Iran)": "Tehran (Iran)",
+  "Qom (Iran)": "Tehran (Iran)",
+  "Markazi (Iran)": "Tehran (Iran)",
+  "Hamadan (Iran)": "Tehran (Iran)",
+  "Golestan (Iran)": "Northeast Iran (Iran)",
+  "Mazandaran (Iran)": "Northeast Iran (Iran)",
+  "Semnan (Iran)": "Northeast Iran (Iran)",
+  "North Khorasan (Iran)": "Northeast Iran (Iran)",
+  "Razavi Khorasan (Iran)": "Northeast Iran (Iran)",
+  "South Khorasan (Iran)": "Northeast Iran (Iran)",
+  "Kurdistan (Iran)": "Western Iran (Iran)",
+  "Kermanshah (Iran)": "Western Iran (Iran)",
+  "Ilam (Iran)": "Western Iran (Iran)",
+  "Lorestan (Iran)": "Western Iran (Iran)",
+  "Khuzestan (Iran)": "Western Iran (Iran)",
+  "Chaharmahal and Bakhtiari (Iran)": "Western Iran (Iran)",
+  "Kohgiluyeh and Boyer-Ahmad (Iran)": "Western Iran (Iran)",
+  "Fars (Iran)": "Southern Iran (Iran)",
+  "Bushehr (Iran)": "Southern Iran (Iran)",
+  "Hormozgan (Iran)": "Southern Iran (Iran)",
+  "Isfahan (Iran)": "Eastern Iran (Iran)",
+  "Yazd (Iran)": "Eastern Iran (Iran)",
+  "Kerman (Iran)": "Eastern Iran (Iran)",
+  "Sistan and Baluchestan (Iran)": "Eastern Iran (Iran)",
+  "Duhok (Iraq)": "Kurdistan (Iraq)",
+  "Erbil (Iraq)": "Kurdistan (Iraq)",
+  "Sulaymaniyah (Iraq)": "Kurdistan (Iraq)",
+  "Kirkuk (Iraq)": "Kurdistan (Iraq)",
+  "Nineveh (Iraq)": "Northern Iraq (Iraq)",
+  "Saladin (Iraq)": "Northern Iraq (Iraq)",
+  "Diyala (Iraq)": "Northern Iraq (Iraq)",
+  "Baghdad (Iraq)": "Central Iraq (Iraq)",
+  "Babylon (Iraq)": "Central Iraq (Iraq)",
+  "Karbala (Iraq)": "Central Iraq (Iraq)",
+  "Najaf (Iraq)": "Central Iraq (Iraq)",
+  "Al-Qādisiyyah (Iraq)": "Central Iraq (Iraq)",
+  "Wasit (Iraq)": "Central Iraq (Iraq)",
+  "Al Anbar (Iraq)": "Central Iraq (Iraq)",
+  "Basra (Iraq)": "Southern Iraq (Iraq)",
+  "Maysan (Iraq)": "Southern Iraq (Iraq)",
+  "Dhi Qar (Iraq)": "Southern Iraq (Iraq)",
+  "Al Muthanna (Iraq)": "Southern Iraq (Iraq)",
+  "Cairo (Egypt)": "Cairo (Egypt)",
+  "Giza (Egypt)": "Cairo (Egypt)",
+  "Qalyubia (Egypt)": "Cairo (Egypt)",
+  "Monufia (Egypt)": "Cairo (Egypt)",
+  "Gharbia (Egypt)": "Cairo (Egypt)",
+  "Dakahlia (Egypt)": "Cairo (Egypt)",
+  "Kafr el-Sheikh (Egypt)": "Cairo (Egypt)",
+  "Beheira (Egypt)": "Cairo (Egypt)",
+  "Alexandria (Egypt)": "Cairo (Egypt)",
+  "Damietta (Egypt)": "Cairo (Egypt)",
+  "Port Said (Egypt)": "Cairo (Egypt)",
+  "Ismailia (Egypt)": "Cairo (Egypt)",
+  "Suez (Egypt)": "Cairo (Egypt)",
+  "Al Sharqia (Egypt)": "Cairo (Egypt)",
+  "Faiyum (Egypt)": "Cairo (Egypt)",
+  "Beni Suef (Egypt)": "Cairo (Egypt)",
+  "Minya (Egypt)": "Middle Egypt (Egypt)",
+  "Asyut (Egypt)": "Middle Egypt (Egypt)",
+  "Sohag (Egypt)": "Middle Egypt (Egypt)",
+  "Qena (Egypt)": "Upper Egypt (Egypt)",
+  "Luxor (Egypt)": "Upper Egypt (Egypt)",
+  "Aswan (Egypt)": "Upper Egypt (Egypt)",
+  "Red Sea (Egypt)": "Upper Egypt (Egypt)",
+  "Matrouh (Egypt)": "Western Desert (Egypt)",
+  "New Valley (Egypt)": "Western Desert (Egypt)",
+  "North Sinai (Egypt)": "Sinai (Egypt)",
+  "South Sinai (Egypt)": "Sinai (Egypt)",
+  "Makkah (Saudi Arabia)": "Hejaz (Saudi Arabia)",
+  "Al Madinah (Saudi Arabia)": "Hejaz (Saudi Arabia)",
+  "Tabuk (Saudi Arabia)": "Hejaz (Saudi Arabia)",
+  "Riyadh (Saudi Arabia)": "Nejd (Saudi Arabia)",
+  "Al-Qassim (Saudi Arabia)": "Nejd (Saudi Arabia)",
+  "Ha'il (Saudi Arabia)": "Nejd (Saudi Arabia)",
+  "Northern Borders (Saudi Arabia)": "Nejd (Saudi Arabia)",
+  "Al-Jowf (Saudi Arabia)": "Nejd (Saudi Arabia)",
+  "East (Saudi Arabia)": "Eastern Arabia (Saudi Arabia)",
+  "'Asir (Saudi Arabia)": "Asir (Saudi Arabia)",
+  "Al-Baha (Saudi Arabia)": "Asir (Saudi Arabia)",
+  "Jazan (Saudi Arabia)": "Asir (Saudi Arabia)",
+  "Najran (Saudi Arabia)": "Asir (Saudi Arabia)",
+  "Pomerania (Poland)": "Pomerania (Poland)",
+  "West Pomerania (Poland)": "Pomerania (Poland)",
+  "Lubusz (Poland)": "Pomerania (Poland)",
+  "Greater Poland (Poland)": "Greater Poland (Poland)",
+  "Kuyavia-Pomerania (Poland)": "Greater Poland (Poland)",
+  "Warmia-Masuria (Poland)": "East Prussia (Poland)",
+  "Masovian Voivodeship (Poland)": "Central Poland (Poland)",
+  "Łódź (Poland)": "Central Poland (Poland)",
+  "Podlaskie (Poland)": "Eastern Poland (Poland)",
+  "Lublin (Poland)": "Eastern Poland (Poland)",
+  "Podkarpackie Voivodeship (Poland)": "Eastern Poland (Poland)",
+  "Świętokrzyskie Voivodeship (Poland)": "Eastern Poland (Poland)",
+  "Silesia (Poland)": "Silesia (Poland)",
+  "Opole (Poland)": "Silesia (Poland)",
+  "Lower Silesia (Poland)": "Silesia (Poland)",
+  "Lesser Poland (Poland)": "Lesser Poland (Poland)",
+  "Lviv (Ukraine)": "Western Ukraine (Ukraine)",
+  "Volyn (Ukraine)": "Western Ukraine (Ukraine)",
+  "Rivne (Ukraine)": "Western Ukraine (Ukraine)",
+  "Ternopil (Ukraine)": "Western Ukraine (Ukraine)",
+  "Ivano-Frankivsk (Ukraine)": "Western Ukraine (Ukraine)",
+  "Zakarpattia (Ukraine)": "Western Ukraine (Ukraine)",
+  "Chernivtsi (Ukraine)": "Western Ukraine (Ukraine)",
+  "Khmelnytskyi (Ukraine)": "Western Ukraine (Ukraine)",
+  "Vinnytsia (Ukraine)": "Western Ukraine (Ukraine)",
+  "Kyiv (Ukraine)": "Central Ukraine (Ukraine)",
+  "Zhytomyr (Ukraine)": "Central Ukraine (Ukraine)",
+  "Cherkasy (Ukraine)": "Central Ukraine (Ukraine)",
+  "Kirovohrad (Ukraine)": "Central Ukraine (Ukraine)",
+  "Poltava (Ukraine)": "Central Ukraine (Ukraine)",
+  "Chernihiv (Ukraine)": "Central Ukraine (Ukraine)",
+  "Sumy (Ukraine)": "Central Ukraine (Ukraine)",
+  "Kharkiv (Ukraine)": "Eastern Ukraine (Ukraine)",
+  "Donetsk (Ukraine)": "Eastern Ukraine (Ukraine)",
+  "Luhansk (Ukraine)": "Eastern Ukraine (Ukraine)",
+  "Dnipropetrovsk (Ukraine)": "Eastern Ukraine (Ukraine)",
+  "Zaporizhzhia (Ukraine)": "Eastern Ukraine (Ukraine)",
+  "Odessa (Ukraine)": "Southern Ukraine (Ukraine)",
+  "Mykolaiv (Ukraine)": "Southern Ukraine (Ukraine)",
+  "Kherson (Ukraine)": "Southern Ukraine (Ukraine)",
+  "Vienna (Austria)": "Vienna (Austria)",
+  "Lower Austria (Austria)": "Vienna (Austria)",
+  "Burgenland (Austria)": "Vienna (Austria)",
+  "Styria (Austria)": "Southern Austria (Austria)",
+  "Carinthia (Austria)": "Southern Austria (Austria)",
+  "Upper Austria (Austria)": "Upper Austria (Austria)",
+  "Salzburg (Austria)": "Upper Austria (Austria)",
+  "Tyrol (Austria)": "Tyrol (Austria)",
+  "Vorarlberg (Austria)": "Tyrol (Austria)",
+  "Hokkaido (Japan)": "Hokkaido (Japan)",
+  "Tohoku (Japan)": "Tohoku (Japan)",
+  "Kanto (Japan)": "Central Japan (Japan)",
+  "Chubu (Japan)": "Central Japan (Japan)",
+  "Kinki (Japan)": "Western Japan (Japan)",
+  "Chugoku (Japan)": "Western Japan (Japan)",
+  "Shikoku (Japan)": "Western Japan (Japan)",
+  "Kyushu (Japan)": "Kyushu (Japan)",
+  "Nagasaki Prefecture (Japan)": "Kyushu (Japan)",
+  "Saga Prefecture (Japan)": "Kyushu (Japan)",
+  "Okinawa (Japan)": "Kyushu (Japan)",
+  "Baja California (Mexico)": "Northern Mexico (Mexico)",
+  "Baja California Sur (Mexico)": "Northern Mexico (Mexico)",
+  "Sonora (Mexico)": "Northern Mexico (Mexico)",
+  "Chihuahua (Mexico)": "Northern Mexico (Mexico)",
+  "Coahuila (Mexico)": "Northern Mexico (Mexico)",
+  "Nuevo León (Mexico)": "Northern Mexico (Mexico)",
+  "Tamaulipas (Mexico)": "Northern Mexico (Mexico)",
+  "Sinaloa (Mexico)": "Western Mexico (Mexico)",
+  "Nayarit (Mexico)": "Western Mexico (Mexico)",
+  "Jalisco (Mexico)": "Western Mexico (Mexico)",
+  "Colima (Mexico)": "Western Mexico (Mexico)",
+  "Michoacán (Mexico)": "Western Mexico (Mexico)",
+  "Durango (Mexico)": "Central Mexico (Mexico)",
+  "Zacatecas (Mexico)": "Central Mexico (Mexico)",
+  "Aguascalientes (Mexico)": "Central Mexico (Mexico)",
+  "San Luis Potosí (Mexico)": "Central Mexico (Mexico)",
+  "Guanajuato (Mexico)": "Central Mexico (Mexico)",
+  "Querétaro (Mexico)": "Central Mexico (Mexico)",
+  "Hidalgo (Mexico)": "Central Mexico (Mexico)",
+  "Mexico (Mexico)": "Central Mexico (Mexico)",
+  "State of Mexico (Mexico)": "Central Mexico (Mexico)",
+  "Morelos (Mexico)": "Central Mexico (Mexico)",
+  "Puebla (Mexico)": "Central Mexico (Mexico)",
+  "Tlaxcala (Mexico)": "Central Mexico (Mexico)",
+  "Veracruz (Mexico)": "Central Mexico (Mexico)",
+  "Guerrero (Mexico)": "Southern Mexico (Mexico)",
+  "Oaxaca (Mexico)": "Southern Mexico (Mexico)",
+  "Chiapas (Mexico)": "Southern Mexico (Mexico)",
+  "Tabasco (Mexico)": "Southern Mexico (Mexico)",
+  "Campeche (Mexico)": "Yucatán (Mexico)",
+  "Yucatán (Mexico)": "Yucatán (Mexico)",
+  "Quintana Roo (Mexico)": "Yucatán (Mexico)",
+  "Salta (Argentina)": "Northern Argentina (Argentina)",
+  "Jujuy (Argentina)": "Northern Argentina (Argentina)",
+  "Formosa (Argentina)": "Northern Argentina (Argentina)",
+  "Chaco (Argentina)": "Northern Argentina (Argentina)",
+  "Misiones (Argentina)": "Northern Argentina (Argentina)",
+  "Corrientes (Argentina)": "Northern Argentina (Argentina)",
+  "Entre Ríos (Argentina)": "Northern Argentina (Argentina)",
+  "Tucumán (Argentina)": "Northern Argentina (Argentina)",
+  "Santiago del Estero (Argentina)": "Northern Argentina (Argentina)",
+  "Córdoba (Argentina)": "Central Argentina (Argentina)",
+  "Santa Fe (Argentina)": "Central Argentina (Argentina)",
+  "La Rioja (Argentina)": "Central Argentina (Argentina)",
+  "Catamarca (Argentina)": "Central Argentina (Argentina)",
+  "San Juan (Argentina)": "Central Argentina (Argentina)",
+  "Mendoza (Argentina)": "Central Argentina (Argentina)",
+  "San Luis (Argentina)": "Central Argentina (Argentina)",
+  "La Pampa (Argentina)": "Central Argentina (Argentina)",
+  "Buenos Aires (Argentina)": "Buenos Aires (Argentina)",
+  "Neuquén (Argentina)": "Patagonia (Argentina)",
+  "Río Negro (Argentina)": "Patagonia (Argentina)",
+  "Chubut (Argentina)": "Patagonia (Argentina)",
+  "Santa Cruz (Argentina)": "Patagonia (Argentina)",
+  "Tierra del Fuego (Argentina)": "Patagonia (Argentina)",
+  "Aceh (Indonesia)": "Sumatra (Indonesia)",
+  "North Sumatra (Indonesia)": "Sumatra (Indonesia)",
+  "West Sumatra (Indonesia)": "Sumatra (Indonesia)",
+  "South Sumatra (Indonesia)": "Sumatra (Indonesia)",
+  "Riau (Indonesia)": "Sumatra (Indonesia)",
+  "Riau Islands (Indonesia)": "Sumatra (Indonesia)",
+  "Jambi (Indonesia)": "Sumatra (Indonesia)",
+  "Bengkulu (Indonesia)": "Sumatra (Indonesia)",
+  "Lampung (Indonesia)": "Sumatra (Indonesia)",
+  "Bangka Belitung Islands (Indonesia)": "Sumatra (Indonesia)",
+  "Jakarta (Indonesia)": "Java (Indonesia)",
+  "Banten (Indonesia)": "Java (Indonesia)",
+  "West Java (Indonesia)": "Java (Indonesia)",
+  "Central Java (Indonesia)": "Java (Indonesia)",
+  "East Java (Indonesia)": "Java (Indonesia)",
+  "Yogyakarta (Indonesia)": "Java (Indonesia)",
+  "West Kalimantan (Indonesia)": "Kalimantan (Indonesia)",
+  "Central Kalimantan (Indonesia)": "Kalimantan (Indonesia)",
+  "South Kalimantan (Indonesia)": "Kalimantan (Indonesia)",
+  "East Kalimantan (Indonesia)": "Kalimantan (Indonesia)",
+  "North Sulawesi (Indonesia)": "Sulawesi (Indonesia)",
+  "Central Sulawesi (Indonesia)": "Sulawesi (Indonesia)",
+  "South Sulawesi (Indonesia)": "Sulawesi (Indonesia)",
+  "Southeast Sulawesi (Indonesia)": "Sulawesi (Indonesia)",
+  "West Sulawesi (Indonesia)": "Sulawesi (Indonesia)",
+  "Gorontalo (Indonesia)": "Sulawesi (Indonesia)",
+  "Bali (Indonesia)": "Lesser Sunda (Indonesia)",
+  "West Nusa Tenggara (Indonesia)": "Lesser Sunda (Indonesia)",
+  "East Nusa Tenggara (Indonesia)": "Lesser Sunda (Indonesia)",
+  "Maluku (Indonesia)": "Maluku (Indonesia)",
+  "North Maluku (Indonesia)": "Maluku (Indonesia)",
+  "Papua (Indonesia)": "Papua (Indonesia)",
+  "West Papua (Indonesia)": "Papua (Indonesia)",
+  "Punjab (Pakistan)": "Punjab (Pakistan)",
+  "Islamabad Capital Territory (Pakistan)": "Punjab (Pakistan)",
+  "Sindh (Pakistan)": "Sindh (Pakistan)",
+  "Balochistan (Pakistan)": "Balochistan (Pakistan)",
+  "Khyber Pakhtunkhwa (Pakistan)": "Northern Pakistan (Pakistan)",
+  "Federally Administered Tribal Areas (Pakistan)": "Northern Pakistan (Pakistan)",
+  "Gilgit-Baltistan (Pakistan)": "Northern Pakistan (Pakistan)",
+  "Azad Kashmir (Pakistan)": "Northern Pakistan (Pakistan)",
+  "West Kazakhstan (Kazakhstan)": "Western Kazakhstan (Kazakhstan)",
+  "Atyrau (Kazakhstan)": "Western Kazakhstan (Kazakhstan)",
+  "Mangystau (Kazakhstan)": "Western Kazakhstan (Kazakhstan)",
+  "Aktobe (Kazakhstan)": "Western Kazakhstan (Kazakhstan)",
+  "North Kazakhstan (Kazakhstan)": "Northern Kazakhstan (Kazakhstan)",
+  "Kostanay (Kazakhstan)": "Northern Kazakhstan (Kazakhstan)",
+  "Pavlodar (Kazakhstan)": "Northern Kazakhstan (Kazakhstan)",
+  "Akmola (Kazakhstan)": "Northern Kazakhstan (Kazakhstan)",
+  "Nur-Sultan (Kazakhstan)": "Northern Kazakhstan (Kazakhstan)",
+  "Karaganda (Kazakhstan)": "Central Kazakhstan (Kazakhstan)",
+  "Kyzylorda (Kazakhstan)": "Southern Kazakhstan (Kazakhstan)",
+  "Turkistan (Kazakhstan)": "Southern Kazakhstan (Kazakhstan)",
+  "Jambyl (Kazakhstan)": "Southern Kazakhstan (Kazakhstan)",
+  "Almaty (Kazakhstan)": "Southern Kazakhstan (Kazakhstan)",
+  "East Kazakhstan (Kazakhstan)": "Eastern Kazakhstan (Kazakhstan)"
+ },
+ "member_adjacency": {
+  "Santa Fe (Argentina)": [
+   "Buenos Aires (Argentina)",
+   "Chaco (Argentina)",
+   "Corrientes (Argentina)",
+   "Córdoba (Argentina)",
+   "Entre Ríos (Argentina)",
+   "Santiago del Estero (Argentina)"
+  ],
+  "Karnataka (India)": [
+   "Andhra Pradesh (India)",
+   "Goa (India)",
+   "Kerala (India)",
+   "Maharashtra (India)",
+   "Puducherry (India)",
+   "Tamil Nadu (India)",
+   "Telangana (India)"
+  ],
+  "Jewish (Russia)": [
+   "Amur (Russia)",
+   "Heilongjiang (China)",
+   "Khabarovsk Krai (Russia)"
+  ],
+  "Ceuta (Spain)": [
+   "Andalusia (Spain)",
+   "Morocco"
+  ],
+  "Baja California (Mexico)": [
+   "Arizona (United States)",
+   "Baja California Sur (Mexico)",
+   "California (United States)",
+   "Sonora (Mexico)"
+  ],
+  "Andalusia (Spain)": [
+   "Castile-La Mancha (Spain)",
+   "Ceuta (Spain)",
+   "Extremadura (Spain)",
+   "Murcia (Spain)",
+   "Portugal"
+  ],
+  "North Sinai (Egypt)": [
+   "Al-Jowf (Saudi Arabia)",
+   "Ismailia (Egypt)",
+   "Israel",
+   "Jordan",
+   "Port Said (Egypt)",
+   "South Sinai (Egypt)",
+   "Suez (Egypt)"
+  ],
+  "Al Anbar (Iraq)": [
+   "Babylon (Iraq)",
+   "Baghdad (Iraq)",
+   "Diyala (Iraq)",
+   "Jordan",
+   "Karbala (Iraq)",
+   "Najaf (Iraq)",
+   "Nineveh (Iraq)",
+   "Northern Borders (Saudi Arabia)",
+   "Saladin (Iraq)",
+   "Syria"
+  ],
+  "Khuzestan (Iran)": [
+   "Basra (Iraq)",
+   "Bushehr (Iran)",
+   "Chaharmahal and Bakhtiari (Iran)",
+   "Fars (Iran)",
+   "Ilam (Iran)",
+   "Isfahan (Iran)",
+   "Kohgiluyeh and Boyer-Ahmad (Iran)",
+   "Lorestan (Iran)",
+   "Maysan (Iraq)"
+  ],
+  "Idaho (United States)": [
+   "British Columbia (Canada)",
+   "Montana (United States)",
+   "Oregon (United States)",
+   "Utah (United States)",
+   "Washington (United States)"
+  ],
+  "Podkarpackie Voivodeship (Poland)": [
+   "Lesser Poland (Poland)",
+   "Lublin (Poland)",
+   "Lviv (Ukraine)",
+   "Slovakia",
+   "Zakarpattia (Ukraine)",
+   "Świętokrzyskie Voivodeship (Poland)"
+  ],
+  "West Sulawesi (Indonesia)": [
+   "Central Sulawesi (Indonesia)",
+   "South Sulawesi (Indonesia)"
+  ],
+  "Indiana (United States)": [
+   "Illinois (United States)",
+   "Kentucky (United States)",
+   "Ohio (United States)"
+  ],
+  "Dadra and Nagar Haveli and Daman and Diu (India)": [
+   "Gujarat (India)",
+   "Maharashtra (India)"
+  ],
+  "Ternopil (Ukraine)": [
+   "Chernivtsi (Ukraine)",
+   "Ivano-Frankivsk (Ukraine)",
+   "Khmelnytskyi (Ukraine)",
+   "Lviv (Ukraine)",
+   "Rivne (Ukraine)"
+  ],
+  "Tehran (Iran)": [
+   "Alborz (Iran)",
+   "Markazi (Iran)",
+   "Mazandaran (Iran)",
+   "Qom (Iran)",
+   "Semnan (Iran)"
+  ],
+  "Greater London (United Kingdom)": [
+   "East (United Kingdom)",
+   "South East (United Kingdom)"
+  ],
+  "Tabasco (Mexico)": [
+   "Campeche (Mexico)",
+   "Chiapas (Mexico)",
+   "Guatemala",
+   "Veracruz (Mexico)"
+  ],
+  "Pernambuco (Brazil)": [
+   "Alagoas (Brazil)",
+   "Bahia (Brazil)",
+   "Ceará (Brazil)",
+   "Paraíba (Brazil)",
+   "Piauí (Brazil)"
+  ],
+  "Federal (Brazil)": [
+   "Goiás (Brazil)",
+   "Minas Gerais (Brazil)"
+  ],
+  "Central Sulawesi (Indonesia)": [
+   "Gorontalo (Indonesia)",
+   "South Sulawesi (Indonesia)",
+   "Southeast Sulawesi (Indonesia)",
+   "West Sulawesi (Indonesia)"
+  ],
+  "Arizona (United States)": [
+   "Baja California (Mexico)",
+   "California (United States)",
+   "Chihuahua (Mexico)",
+   "Colorado (United States)",
+   "Nevada (United States)",
+   "New Mexico (United States)",
+   "Sonora (Mexico)",
+   "Utah (United States)"
+  ],
+  "Querétaro (Mexico)": [
+   "Guanajuato (Mexico)",
+   "Hidalgo (Mexico)",
+   "Michoacán (Mexico)",
+   "San Luis Potosí (Mexico)",
+   "State of Mexico (Mexico)"
+  ],
+  "Świętokrzyskie Voivodeship (Poland)": [
+   "Lesser Poland (Poland)",
+   "Lublin (Poland)",
+   "Masovian Voivodeship (Poland)",
+   "Podkarpackie Voivodeship (Poland)",
+   "Silesia (Poland)",
+   "Łódź (Poland)"
+  ],
+  "Campania (Italy)": [
+   "Apulia (Italy)",
+   "Basilicata (Italy)",
+   "Calabria (Italy)",
+   "Lazio (Italy)",
+   "Molise (Italy)"
+  ],
+  "Stavropol Krai (Russia)": [
+   "Chechen Republic (Russia)",
+   "Kabardino-Balkaria (Russia)",
+   "Karachay-Cherkess Republic (Russia)",
+   "Krasnodar Krai (Russia)",
+   "Republic of Dagestan (Russia)",
+   "Republic of Ingushetia (Russia)",
+   "Republic of Kalmykia (Russia)",
+   "Republic of North Ossetia-Alania (Russia)",
+   "Rostov (Russia)"
+  ],
+  "Kirkuk (Iraq)": [
+   "Erbil (Iraq)",
+   "Saladin (Iraq)",
+   "Sulaymaniyah (Iraq)"
+  ],
+  "Beijing (China)": [
+   "Hebei (China)",
+   "Tianjin (China)"
+  ],
+  "South Sinai (Egypt)": [
+   "Al-Jowf (Saudi Arabia)",
+   "Israel",
+   "Jordan",
+   "North Sinai (Egypt)",
+   "Suez (Egypt)",
+   "Tabuk (Saudi Arabia)"
+  ],
+  "Erbil (Iraq)": [
+   "Duhok (Iraq)",
+   "Kirkuk (Iraq)",
+   "Nineveh (Iraq)",
+   "Saladin (Iraq)",
+   "Southeastern Anatolia (Turkey)",
+   "Sulaymaniyah (Iraq)",
+   "West Azerbaijan (Iran)"
+  ],
+  "Samara (Russia)": [
+   "Orenburg (Russia)",
+   "Republic of Tatarstan (Russia)",
+   "Saratov (Russia)",
+   "Ulyanovsk (Russia)",
+   "West Kazakhstan (Kazakhstan)"
+  ],
+  "Colima (Mexico)": [
+   "Jalisco (Mexico)",
+   "Michoacán (Mexico)"
+  ],
+  "Ningxia (China)": [
+   "Gansu (China)",
+   "Inner Mongolia (China)",
+   "Shaanxi (China)"
+  ],
+  "West Azerbaijan (Iran)": [
+   "Armenia",
+   "Azerbaijan",
+   "East Azerbaijan (Iran)",
+   "Eastern Anatolia (Turkey)",
+   "Erbil (Iraq)",
+   "Kurdistan (Iran)",
+   "Southeastern Anatolia (Turkey)",
+   "Sulaymaniyah (Iraq)",
+   "Zanjan (Iran)"
+  ],
+  "Kermanshah (Iran)": [
+   "Diyala (Iraq)",
+   "Hamadan (Iran)",
+   "Ilam (Iran)",
+   "Kurdistan (Iran)",
+   "Lorestan (Iran)",
+   "Sulaymaniyah (Iraq)"
+  ],
+  "Ohio (United States)": [
+   "Indiana (United States)",
+   "Kentucky (United States)",
+   "Michigan (United States)",
+   "Ontario (Canada)",
+   "Pennsylvania (United States)",
+   "West Virginia (United States)"
+  ],
+  "Beni Suef (Egypt)": [
+   "Faiyum (Egypt)",
+   "Giza (Egypt)",
+   "Minya (Egypt)",
+   "Red Sea (Egypt)"
+  ],
+  "East (United Kingdom)": [
+   "East Midlands (United Kingdom)",
+   "Greater London (United Kingdom)",
+   "North East (United Kingdom)",
+   "North West (United Kingdom)",
+   "Scotland (United Kingdom)",
+   "South East (United Kingdom)",
+   "South West (United Kingdom)"
+  ],
+  "Shaanxi (China)": [
+   "Chongqing (China)",
+   "Gansu (China)",
+   "Henan (China)",
+   "Hubei (China)",
+   "Inner Mongolia (China)",
+   "Ningxia (China)",
+   "Shanxi (China)",
+   "Sichuan (China)"
+  ],
+  "Nouvelle-Aquitaine (France)": [
+   "Aragón (Spain)",
+   "Auvergne-Rhône-Alpes (France)",
+   "Basque Country (Spain)",
+   "Centre-Val de Loire (France)",
+   "Foral de Navarra (Spain)",
+   "Occitanie (France)",
+   "Pays de la Loire (France)"
+  ],
+  "Jervis Bay Territory (Australia)": [
+   "New South Wales (Australia)"
+  ],
+  "Ceará (Brazil)": [
+   "Paraíba (Brazil)",
+   "Pernambuco (Brazil)",
+   "Piauí (Brazil)",
+   "Rio Grande do Norte (Brazil)"
+  ],
+  "Kafr el-Sheikh (Egypt)": [
+   "Beheira (Egypt)",
+   "Dakahlia (Egypt)",
+   "Damietta (Egypt)",
+   "Gharbia (Egypt)"
+  ],
+  "Cherkasy (Ukraine)": [
+   "Chernihiv (Ukraine)",
+   "Kirovohrad (Ukraine)",
+   "Kyiv (Ukraine)",
+   "Poltava (Ukraine)",
+   "Vinnytsia (Ukraine)"
+  ],
+  "Jazan (Saudi Arabia)": [
+   "'Asir (Saudi Arabia)",
+   "Makkah (Saudi Arabia)",
+   "Yemen"
+  ],
+  "'Asir (Saudi Arabia)": [
+   "Al-Baha (Saudi Arabia)",
+   "Jazan (Saudi Arabia)",
+   "Makkah (Saudi Arabia)",
+   "Najran (Saudi Arabia)",
+   "Riyadh (Saudi Arabia)",
+   "Yemen"
+  ],
+  "Southeastern Anatolia (Turkey)": [
+   "Central Anatolia (Turkey)",
+   "Duhok (Iraq)",
+   "Eastern Anatolia (Turkey)",
+   "Erbil (Iraq)",
+   "Mediterranean (Turkey)",
+   "Nineveh (Iraq)",
+   "Syria",
+   "West Azerbaijan (Iran)"
+  ],
+  "Yazd (Iran)": [
+   "Fars (Iran)",
+   "Isfahan (Iran)",
+   "Kerman (Iran)",
+   "Razavi Khorasan (Iran)",
+   "Semnan (Iran)",
+   "South Khorasan (Iran)"
+  ],
+  "Northern Borders (Saudi Arabia)": [
+   "Al Anbar (Iraq)",
+   "Al Muthanna (Iraq)",
+   "Al-Jowf (Saudi Arabia)",
+   "Basra (Iraq)",
+   "East (Saudi Arabia)",
+   "Ha'il (Saudi Arabia)",
+   "Jordan",
+   "Kuwait",
+   "Riyadh (Saudi Arabia)"
+  ],
+  "Hunan (China)": [
+   "Chongqing (China)",
+   "Guangdong (China)",
+   "Guangxi (China)",
+   "Guizhou (China)",
+   "Hubei (China)",
+   "Jiangxi (China)"
+  ],
+  "Mato Grosso (Brazil)": [
+   "Amazonas (Brazil)",
+   "Bolivia",
+   "Goiás (Brazil)",
+   "Mato Grosso do Sul (Brazil)",
+   "Pará (Brazil)",
+   "Rondônia (Brazil)",
+   "Tocantins (Brazil)"
+  ],
+  "Sakha Republic (Russia)": [
+   "Amur (Russia)",
+   "Chukotka Autonomous Okrug (Russia)",
+   "Irkutsk (Russia)",
+   "Khabarovsk Krai (Russia)",
+   "Krasnoyarsk Krai (Russia)",
+   "Magadan (Russia)",
+   "Zabaykalsky Krai (Russia)"
+  ],
+  "Diyala (Iraq)": [
+   "Al Anbar (Iraq)",
+   "Babylon (Iraq)",
+   "Baghdad (Iraq)",
+   "Ilam (Iran)",
+   "Kermanshah (Iran)",
+   "Saladin (Iraq)",
+   "Sulaymaniyah (Iraq)",
+   "Wasit (Iraq)"
+  ],
+  "Bengkulu (Indonesia)": [
+   "Jambi (Indonesia)",
+   "Lampung (Indonesia)",
+   "South Sumatra (Indonesia)",
+   "West Sumatra (Indonesia)"
+  ],
+  "Baghdad (Iraq)": [
+   "Al Anbar (Iraq)",
+   "Babylon (Iraq)",
+   "Diyala (Iraq)",
+   "Saladin (Iraq)",
+   "Wasit (Iraq)"
+  ],
+  "Fars (Iran)": [
+   "Bushehr (Iran)",
+   "Hormozgan (Iran)",
+   "Isfahan (Iran)",
+   "Kerman (Iran)",
+   "Khuzestan (Iran)",
+   "Kohgiluyeh and Boyer-Ahmad (Iran)",
+   "Yazd (Iran)"
+  ],
+  "Delhi (India)": [
+   "Haryana (India)",
+   "Uttar Pradesh (India)"
+  ],
+  "Rio Grande do Sul (Brazil)": [
+   "Corrientes (Argentina)",
+   "Misiones (Argentina)",
+   "Santa Catarina (Brazil)",
+   "Uruguay"
+  ],
+  "Buenos Aires (Argentina)": [
+   "Córdoba (Argentina)",
+   "Entre Ríos (Argentina)",
+   "Río Negro (Argentina)",
+   "Santa Fe (Argentina)",
+   "Uruguay"
+  ],
+  "Moscow (Russia)": [
+   "Kaluga (Russia)",
+   "Ryazan (Russia)",
+   "Smolensk (Russia)",
+   "Tula (Russia)",
+   "Tver (Russia)",
+   "Vladimir (Russia)",
+   "Yaroslavl (Russia)"
+  ],
+  "Nizhny Novgorod (Russia)": [
+   "Chuvash Republic (Russia)",
+   "Ivanovo (Russia)",
+   "Kirov (Russia)",
+   "Kostroma (Russia)",
+   "Mari El Republic (Russia)",
+   "Republic of Mordovia (Russia)",
+   "Ryazan (Russia)",
+   "Vladimir (Russia)"
+  ],
+  "Republic of Khakassia (Russia)": [
+   "Altai Republic (Russia)",
+   "Kemerovo (Russia)",
+   "Krasnoyarsk Krai (Russia)",
+   "Tuva Republic (Russia)"
+  ],
+  "Wyoming (United States)": [
+   "Montana (United States)",
+   "Nebraska (United States)",
+   "South Dakota (United States)",
+   "Utah (United States)"
+  ],
+  "South West (United Kingdom)": [
+   "East (United Kingdom)",
+   "North East (United Kingdom)",
+   "North West (United Kingdom)",
+   "Scotland (United Kingdom)",
+   "South East (United Kingdom)",
+   "Wales (United Kingdom)",
+   "West Midlands (United Kingdom)"
+  ],
+  "Calabria (Italy)": [
+   "Basilicata (Italy)",
+   "Campania (Italy)",
+   "Sicily (Italy)"
+  ],
+  "Henan (China)": [
+   "Anhui (China)",
+   "Hebei (China)",
+   "Hubei (China)",
+   "Shaanxi (China)",
+   "Shandong (China)",
+   "Shanxi (China)"
+  ],
+  "Hidalgo (Mexico)": [
+   "Puebla (Mexico)",
+   "Querétaro (Mexico)",
+   "San Luis Potosí (Mexico)",
+   "State of Mexico (Mexico)",
+   "Tlaxcala (Mexico)",
+   "Veracruz (Mexico)"
+  ],
+  "Hormozgan (Iran)": [
+   "Bushehr (Iran)",
+   "Fars (Iran)",
+   "Kerman (Iran)",
+   "Sistan and Baluchestan (Iran)"
+  ],
+  "Tamil Nadu (India)": [
+   "Andhra Pradesh (India)",
+   "Karnataka (India)",
+   "Kerala (India)",
+   "Puducherry (India)"
+  ],
+  "Extremadura (Spain)": [
+   "Andalusia (Spain)",
+   "Castile and León (Spain)",
+   "Castile-La Mancha (Spain)",
+   "Portugal"
+  ],
+  "Friuli (Italy)": [
+   "Carinthia (Austria)",
+   "Croatia",
+   "Slovenia",
+   "Tyrol (Austria)",
+   "Veneto (Italy)"
+  ],
+  "North Rhine-Westphalia (Germany)": [
+   "Belgium",
+   "Hesse (Germany)",
+   "Lower Saxony (Germany)",
+   "Netherlands",
+   "Rhineland-Palatinate (Germany)"
+  ],
+  "Roraima (Brazil)": [
+   "Amazonas (Brazil)",
+   "Guyana",
+   "Pará (Brazil)",
+   "Venezuela"
+  ],
+  "Port Said (Egypt)": [
+   "Al Sharqia (Egypt)",
+   "Dakahlia (Egypt)",
+   "Damietta (Egypt)",
+   "Ismailia (Egypt)",
+   "North Sinai (Egypt)"
+  ],
+  "Tohoku (Japan)": [
+   "Chubu (Japan)",
+   "Hokkaido (Japan)",
+   "Kanto (Japan)"
+  ],
+  "Thuringia (Germany)": [
+   "Bavaria (Germany)",
+   "Hesse (Germany)",
+   "Lower Saxony (Germany)",
+   "Saxony (Germany)",
+   "Saxony-Anhalt (Germany)"
+  ],
+  "Oaxaca (Mexico)": [
+   "Chiapas (Mexico)",
+   "Guerrero (Mexico)",
+   "Puebla (Mexico)",
+   "Veracruz (Mexico)"
+  ],
+  "Queensland (Australia)": [
+   "New South Wales (Australia)",
+   "Northern Territory (Australia)",
+   "South Australia (Australia)"
+  ],
+  "Shikoku (Japan)": [
+   "Chugoku (Japan)",
+   "Kinki (Japan)",
+   "Kyushu (Japan)"
+  ],
+  "Kohgiluyeh and Boyer-Ahmad (Iran)": [
+   "Bushehr (Iran)",
+   "Chaharmahal and Bakhtiari (Iran)",
+   "Fars (Iran)",
+   "Isfahan (Iran)",
+   "Khuzestan (Iran)"
+  ],
+  "Quintana Roo (Mexico)": [
+   "Belize",
+   "Campeche (Mexico)",
+   "Guatemala",
+   "Yucatán (Mexico)"
+  ],
+  "Khabarovsk Krai (Russia)": [
+   "Amur (Russia)",
+   "Heilongjiang (China)",
+   "Jewish (Russia)",
+   "Magadan (Russia)",
+   "Primorsky Krai (Russia)",
+   "Sakha Republic (Russia)",
+   "Sakhalin (Russia)"
+  ],
+  "Hamadan (Iran)": [
+   "Kermanshah (Iran)",
+   "Kurdistan (Iran)",
+   "Lorestan (Iran)",
+   "Markazi (Iran)",
+   "Qazvin (Iran)",
+   "Zanjan (Iran)"
+  ],
+  "Occitanie (France)": [
+   "Aragón (Spain)",
+   "Auvergne-Rhône-Alpes (France)",
+   "Catalonia (Spain)",
+   "Nouvelle-Aquitaine (France)",
+   "Provence-Alpes-Côte-d'Azur (France)"
+  ],
+  "Rio de Janeiro (Brazil)": [
+   "Espírito Santo (Brazil)",
+   "Minas Gerais (Brazil)",
+   "São Paulo (Brazil)"
+  ],
+  "Karbala (Iraq)": [
+   "Al Anbar (Iraq)",
+   "Babylon (Iraq)",
+   "Najaf (Iraq)"
+  ],
+  "North Carolina (United States)": [
+   "Georgia (United States)",
+   "South Carolina (United States)",
+   "Tennessee (United States)",
+   "Virginia (United States)"
+  ],
+  "North Kazakhstan (Kazakhstan)": [
+   "Akmola (Kazakhstan)",
+   "Kostanay (Kazakhstan)",
+   "Kurgan (Russia)",
+   "Omsk (Russia)",
+   "Pavlodar (Kazakhstan)",
+   "Tyumen (Russia)"
+  ],
+  "Komi Republic (Russia)": [
+   "Arkhangelsk (Russia)",
+   "Khanty-Mansi Autonomous Okrug (Russia)",
+   "Kirov (Russia)",
+   "Nenets Autonomous Okrug (Russia)",
+   "Perm Krai (Russia)",
+   "Sverdlovsk (Russia)",
+   "Yamalo-Nenets Autonomous Okrug (Russia)"
+  ],
+  "Córdoba (Argentina)": [
+   "Buenos Aires (Argentina)",
+   "Catamarca (Argentina)",
+   "La Pampa (Argentina)",
+   "La Rioja (Argentina)",
+   "San Luis (Argentina)",
+   "Santa Fe (Argentina)",
+   "Santiago del Estero (Argentina)"
+  ],
+  "Lampung (Indonesia)": [
+   "Bengkulu (Indonesia)",
+   "South Sumatra (Indonesia)"
+  ],
+  "Newfoundland and Labrador (Canada)": [
+   "Quebec (Canada)"
+  ],
+  "South Carolina (United States)": [
+   "Georgia (United States)",
+   "North Carolina (United States)"
+  ],
+  "Lesser Poland (Poland)": [
+   "Podkarpackie Voivodeship (Poland)",
+   "Silesia (Poland)",
+   "Slovakia",
+   "Świętokrzyskie Voivodeship (Poland)"
+  ],
+  "Islamabad Capital Territory (Pakistan)": [
+   "Khyber Pakhtunkhwa (Pakistan)",
+   "Punjab (Pakistan)"
+  ],
+  "Republic of Mordovia (Russia)": [
+   "Chuvash Republic (Russia)",
+   "Nizhny Novgorod (Russia)",
+   "Penza (Russia)",
+   "Ryazan (Russia)",
+   "Tambov (Russia)",
+   "Ulyanovsk (Russia)"
+  ],
+  "California (United States)": [
+   "Arizona (United States)",
+   "Baja California (Mexico)",
+   "Nevada (United States)",
+   "Oregon (United States)"
+  ],
+  "Louisiana (United States)": [
+   "Arkansas (United States)",
+   "Mississippi (United States)",
+   "Texas (United States)"
+  ],
+  "Jambyl (Kazakhstan)": [
+   "Almaty (Kazakhstan)",
+   "Karaganda (Kazakhstan)",
+   "Kyrgyzstan",
+   "Turkistan (Kazakhstan)",
+   "Uzbekistan"
+  ],
+  "Podlaskie (Poland)": [
+   "Belarus",
+   "Kaliningrad (Russia)",
+   "Lithuania",
+   "Lublin (Poland)",
+   "Masovian Voivodeship (Poland)",
+   "Warmia-Masuria (Poland)"
+  ],
+  "Hainan (China)": [
+   "Guangdong (China)"
+  ],
+  "Gharbia (Egypt)": [
+   "Al Sharqia (Egypt)",
+   "Beheira (Egypt)",
+   "Dakahlia (Egypt)",
+   "Kafr el-Sheikh (Egypt)",
+   "Monufia (Egypt)",
+   "Qalyubia (Egypt)"
+  ],
+  "Isfahan (Iran)": [
+   "Chaharmahal and Bakhtiari (Iran)",
+   "Fars (Iran)",
+   "Khuzestan (Iran)",
+   "Kohgiluyeh and Boyer-Ahmad (Iran)",
+   "Lorestan (Iran)",
+   "Markazi (Iran)",
+   "Qom (Iran)",
+   "Semnan (Iran)",
+   "Yazd (Iran)"
+  ],
+  "Luhansk (Ukraine)": [
+   "Belgorod (Russia)",
+   "Donetsk (Ukraine)",
+   "Kharkiv (Ukraine)",
+   "Rostov (Russia)",
+   "Voronezh (Russia)"
+  ],
+  "Bourgogne-Franche-Comté (France)": [
+   "Auvergne-Rhône-Alpes (France)",
+   "Centre-Val de Loire (France)",
+   "Grand Est (France)",
+   "Switzerland",
+   "Île-de-France (France)"
+  ],
+  "Volyn (Ukraine)": [
+   "Belarus",
+   "Lublin (Poland)",
+   "Lviv (Ukraine)",
+   "Rivne (Ukraine)"
+  ],
+  "Opole (Poland)": [
+   "Czechia",
+   "Greater Poland (Poland)",
+   "Lower Silesia (Poland)",
+   "Silesia (Poland)",
+   "Łódź (Poland)"
+  ],
+  "Kurdistan (Iran)": [
+   "Hamadan (Iran)",
+   "Kermanshah (Iran)",
+   "Sulaymaniyah (Iraq)",
+   "West Azerbaijan (Iran)",
+   "Zanjan (Iran)"
+  ],
+  "Apulia (Italy)": [
+   "Basilicata (Italy)",
+   "Campania (Italy)",
+   "Molise (Italy)"
+  ],
+  "Nenets Autonomous Okrug (Russia)": [
+   "Arkhangelsk (Russia)",
+   "Komi Republic (Russia)",
+   "Yamalo-Nenets Autonomous Okrug (Russia)"
+  ],
+  "Uttar Pradesh (India)": [
+   "Bihar (India)",
+   "Chhattisgarh (India)",
+   "Delhi (India)",
+   "Haryana (India)",
+   "Himachal Pradesh (India)",
+   "Jharkhand (India)",
+   "Madhya Pradesh (India)",
+   "Nepal",
+   "Rajasthan (India)",
+   "Uttarakhand (India)"
+  ],
+  "Tamaulipas (Mexico)": [
+   "Coahuila (Mexico)",
+   "Nuevo León (Mexico)",
+   "San Luis Potosí (Mexico)",
+   "Texas (United States)",
+   "Veracruz (Mexico)"
+  ],
+  "Azad Kashmir (Pakistan)": [
+   "Gilgit-Baltistan (Pakistan)",
+   "Jammu and Kashmir (India)",
+   "Khyber Pakhtunkhwa (Pakistan)",
+   "Ladakh (India)",
+   "Punjab (Pakistan)"
+  ],
+  "Beheira (Egypt)": [
+   "Alexandria (Egypt)",
+   "Gharbia (Egypt)",
+   "Giza (Egypt)",
+   "Kafr el-Sheikh (Egypt)",
+   "Matrouh (Egypt)",
+   "Monufia (Egypt)",
+   "Qalyubia (Egypt)"
+  ],
+  "Oryol (Russia)": [
+   "Bryansk (Russia)",
+   "Kaluga (Russia)",
+   "Kursk (Russia)",
+   "Lipetsk (Russia)",
+   "Tula (Russia)"
+  ],
+  "Primorsky Krai (Russia)": [
+   "Heilongjiang (China)",
+   "Jilin (China)",
+   "Khabarovsk Krai (Russia)",
+   "North Korea"
+  ],
+  "Alexandria (Egypt)": [
+   "Beheira (Egypt)",
+   "Matrouh (Egypt)"
+  ],
+  "Lviv (Ukraine)": [
+   "Ivano-Frankivsk (Ukraine)",
+   "Lublin (Poland)",
+   "Podkarpackie Voivodeship (Poland)",
+   "Rivne (Ukraine)",
+   "Slovakia",
+   "Ternopil (Ukraine)",
+   "Volyn (Ukraine)",
+   "Zakarpattia (Ukraine)"
+  ],
+  "Manipur (India)": [
+   "Assam (India)",
+   "Mizoram (India)",
+   "Myanmar",
+   "Nagaland (India)"
+  ],
+  "Lower Austria (Austria)": [
+   "Burgenland (Austria)",
+   "Czechia",
+   "Hungary",
+   "Slovakia",
+   "Styria (Austria)",
+   "Upper Austria (Austria)",
+   "Vienna (Austria)"
+  ],
+  "Punjab (India)": [
+   "Chandigarh (India)",
+   "Haryana (India)",
+   "Himachal Pradesh (India)",
+   "Jammu and Kashmir (India)",
+   "Punjab (Pakistan)",
+   "Rajasthan (India)"
+  ],
+  "Saxony-Anhalt (Germany)": [
+   "Brandenburg (Germany)",
+   "Lower Saxony (Germany)",
+   "Saxony (Germany)",
+   "Thuringia (Germany)"
+  ],
+  "Rhineland-Palatinate (Germany)": [
+   "Baden-Württemberg (Germany)",
+   "Belgium",
+   "Grand Est (France)",
+   "Hesse (Germany)",
+   "Luxembourg",
+   "North Rhine-Westphalia (Germany)",
+   "Saarland (Germany)"
+  ],
+  "Southeast Sulawesi (Indonesia)": [
+   "Central Sulawesi (Indonesia)",
+   "South Sulawesi (Indonesia)"
+  ],
+  "Tianjin (China)": [
+   "Beijing (China)",
+   "Hebei (China)"
+  ],
+  "Karaganda (Kazakhstan)": [
+   "Akmola (Kazakhstan)",
+   "Aktobe (Kazakhstan)",
+   "Almaty (Kazakhstan)",
+   "East Kazakhstan (Kazakhstan)",
+   "Jambyl (Kazakhstan)",
+   "Kostanay (Kazakhstan)",
+   "Kyzylorda (Kazakhstan)",
+   "Pavlodar (Kazakhstan)",
+   "Turkistan (Kazakhstan)"
+  ],
+  "Dakahlia (Egypt)": [
+   "Al Sharqia (Egypt)",
+   "Damietta (Egypt)",
+   "Gharbia (Egypt)",
+   "Ismailia (Egypt)",
+   "Kafr el-Sheikh (Egypt)",
+   "Monufia (Egypt)",
+   "Port Said (Egypt)",
+   "Qalyubia (Egypt)"
+  ],
+  "Île-de-France (France)": [
+   "Bourgogne-Franche-Comté (France)",
+   "Centre-Val de Loire (France)",
+   "Grand Est (France)",
+   "Hauts-de-France (France)",
+   "Normandy (France)"
+  ],
+  "Rhode Island (United States)": [
+   "Connecticut (United States)",
+   "Massachusetts (United States)"
+  ],
+  "Kentucky (United States)": [
+   "Illinois (United States)",
+   "Indiana (United States)",
+   "Missouri (United States)",
+   "Ohio (United States)",
+   "Tennessee (United States)",
+   "Virginia (United States)",
+   "West Virginia (United States)"
+  ],
+  "Kherson (Ukraine)": [
+   "Autonomous Republic of Crimea (Russia)",
+   "Dnipropetrovsk (Ukraine)",
+   "Mykolaiv (Ukraine)",
+   "Zaporizhzhia (Ukraine)"
+  ],
+  "West Virginia (United States)": [
+   "Kentucky (United States)",
+   "Maryland (United States)",
+   "Ohio (United States)",
+   "Pennsylvania (United States)",
+   "Virginia (United States)"
+  ],
+  "Normandy (France)": [
+   "Brittany (France)",
+   "Centre-Val de Loire (France)",
+   "Hauts-de-France (France)",
+   "Pays de la Loire (France)",
+   "Île-de-France (France)"
+  ],
+  "Rostov (Russia)": [
+   "Donetsk (Ukraine)",
+   "Krasnodar Krai (Russia)",
+   "Luhansk (Ukraine)",
+   "Republic of Kalmykia (Russia)",
+   "Stavropol Krai (Russia)",
+   "Volgograd (Russia)",
+   "Voronezh (Russia)"
+  ],
+  "Ismailia (Egypt)": [
+   "Al Sharqia (Egypt)",
+   "Cairo (Egypt)",
+   "Dakahlia (Egypt)",
+   "North Sinai (Egypt)",
+   "Port Said (Egypt)",
+   "Suez (Egypt)"
+  ],
+  "Auvergne-Rhône-Alpes (France)": [
+   "Aosta Valley (Italy)",
+   "Bourgogne-Franche-Comté (France)",
+   "Centre-Val de Loire (France)",
+   "Nouvelle-Aquitaine (France)",
+   "Occitanie (France)",
+   "Piedmont (Italy)",
+   "Provence-Alpes-Côte-d'Azur (France)",
+   "Switzerland"
+  ],
+  "Alborz (Iran)": [
+   "Markazi (Iran)",
+   "Mazandaran (Iran)",
+   "Qazvin (Iran)",
+   "Tehran (Iran)"
+  ],
+  "Sichuan (China)": [
+   "Chongqing (China)",
+   "Gansu (China)",
+   "Guizhou (China)",
+   "Qinghai (China)",
+   "Shaanxi (China)",
+   "Tibet (China)",
+   "Yunnan (China)"
+  ],
+  "Republic of Buryatia (Russia)": [
+   "Irkutsk (Russia)",
+   "Mongolia",
+   "Tuva Republic (Russia)",
+   "Zabaykalsky Krai (Russia)"
+  ],
+  "Rajasthan (India)": [
+   "Gujarat (India)",
+   "Haryana (India)",
+   "Madhya Pradesh (India)",
+   "Punjab (India)",
+   "Punjab (Pakistan)",
+   "Sindh (Pakistan)",
+   "Uttar Pradesh (India)"
+  ],
+  "Zakarpattia (Ukraine)": [
+   "Hungary",
+   "Ivano-Frankivsk (Ukraine)",
+   "Lviv (Ukraine)",
+   "Podkarpackie Voivodeship (Poland)",
+   "Romania",
+   "Slovakia"
+  ],
+  "Saint Petersburg (Russia)": [
+   "Leningrad (Russia)"
+  ],
+  "Veracruz (Mexico)": [
+   "Chiapas (Mexico)",
+   "Hidalgo (Mexico)",
+   "Oaxaca (Mexico)",
+   "Puebla (Mexico)",
+   "San Luis Potosí (Mexico)",
+   "Tabasco (Mexico)",
+   "Tamaulipas (Mexico)"
+  ],
+  "Haryana (India)": [
+   "Chandigarh (India)",
+   "Delhi (India)",
+   "Himachal Pradesh (India)",
+   "Punjab (India)",
+   "Rajasthan (India)",
+   "Uttar Pradesh (India)",
+   "Uttarakhand (India)"
+  ],
+  "Centre-Val de Loire (France)": [
+   "Auvergne-Rhône-Alpes (France)",
+   "Bourgogne-Franche-Comté (France)",
+   "Normandy (France)",
+   "Nouvelle-Aquitaine (France)",
+   "Pays de la Loire (France)",
+   "Île-de-France (France)"
+  ],
+  "Castile and León (Spain)": [
+   "Aragón (Spain)",
+   "Asturias (Spain)",
+   "Basque Country (Spain)",
+   "Cantabria (Spain)",
+   "Castile-La Mancha (Spain)",
+   "Extremadura (Spain)",
+   "Foral de Navarra (Spain)",
+   "Galicia (Spain)",
+   "La Rioja (Spain)",
+   "Madrid (Spain)",
+   "Portugal"
+  ],
+  "Santiago del Estero (Argentina)": [
+   "Catamarca (Argentina)",
+   "Chaco (Argentina)",
+   "Córdoba (Argentina)",
+   "Salta (Argentina)",
+   "Santa Fe (Argentina)",
+   "Tucumán (Argentina)"
+  ],
+  "Yukon (Canada)": [
+   "Alaska (United States)",
+   "British Columbia (Canada)",
+   "Northwest Territories (Canada)"
+  ],
+  "Greater Poland (Poland)": [
+   "Kuyavia-Pomerania (Poland)",
+   "Lower Silesia (Poland)",
+   "Lubusz (Poland)",
+   "Opole (Poland)",
+   "Pomerania (Poland)",
+   "West Pomerania (Poland)",
+   "Łódź (Poland)"
+  ],
+  "Monufia (Egypt)": [
+   "Al Sharqia (Egypt)",
+   "Beheira (Egypt)",
+   "Cairo (Egypt)",
+   "Dakahlia (Egypt)",
+   "Gharbia (Egypt)",
+   "Giza (Egypt)",
+   "Qalyubia (Egypt)"
+  ],
+  "Federally Administered Tribal Areas (Pakistan)": [
+   "Afghanistan",
+   "Balochistan (Pakistan)",
+   "Khyber Pakhtunkhwa (Pakistan)",
+   "Punjab (Pakistan)"
+  ],
+  "Veneto (Italy)": [
+   "Carinthia (Austria)",
+   "Emilia-Romagna (Italy)",
+   "Friuli (Italy)",
+   "Lombardy (Italy)",
+   "Trentino (Italy)",
+   "Tyrol (Austria)"
+  ],
+  "Chugoku (Japan)": [
+   "Kinki (Japan)",
+   "Kyushu (Japan)",
+   "Shikoku (Japan)"
+  ],
+  "Bushehr (Iran)": [
+   "Fars (Iran)",
+   "Hormozgan (Iran)",
+   "Khuzestan (Iran)",
+   "Kohgiluyeh and Boyer-Ahmad (Iran)"
+  ],
+  "Yogyakarta (Indonesia)": [
+   "Central Java (Indonesia)",
+   "East Java (Indonesia)"
+  ],
+  "Kabardino-Balkaria (Russia)": [
+   "Georgia",
+   "Karachay-Cherkess Republic (Russia)",
+   "Republic of Ingushetia (Russia)",
+   "Republic of North Ossetia-Alania (Russia)",
+   "Stavropol Krai (Russia)"
+  ],
+  "Rivne (Ukraine)": [
+   "Belarus",
+   "Khmelnytskyi (Ukraine)",
+   "Lviv (Ukraine)",
+   "Ternopil (Ukraine)",
+   "Volyn (Ukraine)",
+   "Zhytomyr (Ukraine)"
+  ],
+  "Corsica (France)": [
+   "Sardinia (Italy)"
+  ],
+  "Shanxi (China)": [
+   "Hebei (China)",
+   "Henan (China)",
+   "Inner Mongolia (China)",
+   "Shaanxi (China)"
+  ],
+  "Aceh (Indonesia)": [
+   "North Sumatra (Indonesia)"
+  ],
+  "Sevastopol (Russia)": [
+   "Autonomous Republic of Crimea (Russia)"
+  ],
+  "Lubusz (Poland)": [
+   "Brandenburg (Germany)",
+   "Greater Poland (Poland)",
+   "Lower Silesia (Poland)",
+   "Saxony (Germany)",
+   "West Pomerania (Poland)"
+  ],
+  "Belgorod (Russia)": [
+   "Kharkiv (Ukraine)",
+   "Kursk (Russia)",
+   "Luhansk (Ukraine)",
+   "Sumy (Ukraine)",
+   "Voronezh (Russia)"
+  ],
+  "Michigan (United States)": [
+   "Illinois (United States)",
+   "Minnesota (United States)",
+   "Ohio (United States)",
+   "Ontario (Canada)",
+   "Wisconsin (United States)"
+  ],
+  "Ilam (Iran)": [
+   "Diyala (Iraq)",
+   "Kermanshah (Iran)",
+   "Khuzestan (Iran)",
+   "Lorestan (Iran)",
+   "Maysan (Iraq)",
+   "Wasit (Iraq)"
+  ],
+  "Durango (Mexico)": [
+   "Chihuahua (Mexico)",
+   "Coahuila (Mexico)",
+   "Jalisco (Mexico)",
+   "Nayarit (Mexico)",
+   "Sinaloa (Mexico)",
+   "Zacatecas (Mexico)"
+  ],
+  "Emilia-Romagna (Italy)": [
+   "Liguria (Italy)",
+   "Lombardy (Italy)",
+   "Marche (Italy)",
+   "Piedmont (Italy)",
+   "Tuscany (Italy)",
+   "Umbria (Italy)",
+   "Veneto (Italy)"
+  ],
+  "Red Sea (Egypt)": [
+   "Aswan (Egypt)",
+   "Asyut (Egypt)",
+   "Beni Suef (Egypt)",
+   "Faiyum (Egypt)",
+   "Giza (Egypt)",
+   "Minya (Egypt)",
+   "New Valley (Egypt)",
+   "Qena (Egypt)",
+   "Sohag (Egypt)",
+   "Sudan",
+   "Suez (Egypt)"
+  ],
+  "Nevada (United States)": [
+   "Arizona (United States)",
+   "California (United States)",
+   "Utah (United States)"
+  ],
+  "Volgograd (Russia)": [
+   "Astrakhan (Russia)",
+   "Republic of Kalmykia (Russia)",
+   "Rostov (Russia)",
+   "Saratov (Russia)",
+   "Voronezh (Russia)",
+   "West Kazakhstan (Kazakhstan)"
+  ],
+  "Gansu (China)": [
+   "Inner Mongolia (China)",
+   "Mongolia",
+   "Ningxia (China)",
+   "Qinghai (China)",
+   "Shaanxi (China)",
+   "Sichuan (China)",
+   "Xinjiang (China)"
+  ],
+  "Kostroma (Russia)": [
+   "Ivanovo (Russia)",
+   "Kirov (Russia)",
+   "Nizhny Novgorod (Russia)",
+   "Vologda (Russia)",
+   "Yaroslavl (Russia)"
+  ],
+  "Giza (Egypt)": [
+   "Al Sharqia (Egypt)",
+   "Beheira (Egypt)",
+   "Beni Suef (Egypt)",
+   "Cairo (Egypt)",
+   "Faiyum (Egypt)",
+   "Matrouh (Egypt)",
+   "Minya (Egypt)",
+   "Monufia (Egypt)",
+   "Qalyubia (Egypt)",
+   "Red Sea (Egypt)",
+   "Suez (Egypt)"
+  ],
+  "Yamalo-Nenets Autonomous Okrug (Russia)": [
+   "Khanty-Mansi Autonomous Okrug (Russia)",
+   "Komi Republic (Russia)",
+   "Krasnoyarsk Krai (Russia)",
+   "Nenets Autonomous Okrug (Russia)"
+  ],
+  "Ladakh (India)": [
+   "Azad Kashmir (Pakistan)",
+   "Gilgit-Baltistan (Pakistan)",
+   "Himachal Pradesh (India)",
+   "Jammu and Kashmir (India)",
+   "Tibet (China)",
+   "Xinjiang (China)"
+  ],
+  "Grand Est (France)": [
+   "Baden-Württemberg (Germany)",
+   "Belgium",
+   "Bourgogne-Franche-Comté (France)",
+   "Hauts-de-France (France)",
+   "Luxembourg",
+   "Rhineland-Palatinate (Germany)",
+   "Saarland (Germany)",
+   "Switzerland",
+   "Île-de-France (France)"
+  ],
+  "Sakhalin (Russia)": [
+   "Hokkaido (Japan)",
+   "Kamchatka Krai (Russia)",
+   "Khabarovsk Krai (Russia)"
+  ],
+  "Victoria (Australia)": [
+   "New South Wales (Australia)",
+   "South Australia (Australia)"
+  ],
+  "Tucumán (Argentina)": [
+   "Catamarca (Argentina)",
+   "Salta (Argentina)",
+   "Santiago del Estero (Argentina)"
+  ],
+  "Aosta Valley (Italy)": [
+   "Auvergne-Rhône-Alpes (France)",
+   "Piedmont (Italy)",
+   "Switzerland"
+  ],
+  "Santa Cruz (Argentina)": [
+   "Chile",
+   "Chubut (Argentina)"
+  ],
+  "Shandong (China)": [
+   "Anhui (China)",
+   "Hebei (China)",
+   "Henan (China)",
+   "Jiangsu (China)"
+  ],
+  "Pennsylvania (United States)": [
+   "Delaware (United States)",
+   "Maryland (United States)",
+   "New Jersey (United States)",
+   "New York (United States)",
+   "Ohio (United States)",
+   "West Virginia (United States)"
+  ],
+  "Krasnodar Krai (Russia)": [
+   "Autonomous Republic of Crimea (Russia)",
+   "Georgia",
+   "Karachay-Cherkess Republic (Russia)",
+   "Republic of Adygea (Russia)",
+   "Rostov (Russia)",
+   "Stavropol Krai (Russia)"
+  ],
+  "Jiangsu (China)": [
+   "Anhui (China)",
+   "Shandong (China)",
+   "Shanghai (China)",
+   "Zhejiang (China)"
+  ],
+  "Astrakhan (Russia)": [
+   "Atyrau (Kazakhstan)",
+   "Republic of Kalmykia (Russia)",
+   "Volgograd (Russia)",
+   "West Kazakhstan (Kazakhstan)"
+  ],
+  "Penza (Russia)": [
+   "Republic of Mordovia (Russia)",
+   "Ryazan (Russia)",
+   "Saratov (Russia)",
+   "Tambov (Russia)",
+   "Ulyanovsk (Russia)"
+  ],
+  "Trentino (Italy)": [
+   "Lombardy (Italy)",
+   "Salzburg (Austria)",
+   "Switzerland",
+   "Tyrol (Austria)",
+   "Veneto (Italy)"
+  ],
+  "Inner Mongolia (China)": [
+   "Gansu (China)",
+   "Hebei (China)",
+   "Heilongjiang (China)",
+   "Jilin (China)",
+   "Liaoning (China)",
+   "Mongolia",
+   "Ningxia (China)",
+   "Shaanxi (China)",
+   "Shanxi (China)",
+   "Zabaykalsky Krai (Russia)"
+  ],
+  "Ontario (Canada)": [
+   "Manitoba (Canada)",
+   "Michigan (United States)",
+   "Minnesota (United States)",
+   "New York (United States)",
+   "Ohio (United States)",
+   "Quebec (Canada)"
+  ],
+  "Chelyabinsk (Russia)": [
+   "Bashkortostan (Russia)",
+   "Kostanay (Kazakhstan)",
+   "Kurgan (Russia)",
+   "Orenburg (Russia)",
+   "Sverdlovsk (Russia)"
+  ],
+  "Sikkim (India)": [
+   "Bhutan",
+   "Nepal",
+   "Tibet (China)",
+   "West Bengal (India)"
+  ],
+  "Golestan (Iran)": [
+   "Mazandaran (Iran)",
+   "North Khorasan (Iran)",
+   "Semnan (Iran)",
+   "Turkmenistan"
+  ],
+  "Ulyanovsk (Russia)": [
+   "Chuvash Republic (Russia)",
+   "Penza (Russia)",
+   "Republic of Mordovia (Russia)",
+   "Republic of Tatarstan (Russia)",
+   "Samara (Russia)",
+   "Saratov (Russia)"
+  ],
+  "Puebla (Mexico)": [
+   "Guerrero (Mexico)",
+   "Hidalgo (Mexico)",
+   "Morelos (Mexico)",
+   "Oaxaca (Mexico)",
+   "State of Mexico (Mexico)",
+   "Tlaxcala (Mexico)",
+   "Veracruz (Mexico)"
+  ],
+  "Chernihiv (Ukraine)": [
+   "Belarus",
+   "Bryansk (Russia)",
+   "Cherkasy (Ukraine)",
+   "Kyiv (Ukraine)",
+   "Poltava (Ukraine)",
+   "Sumy (Ukraine)"
+  ],
+  "East Kazakhstan (Kazakhstan)": [
+   "Almaty (Kazakhstan)",
+   "Altai Republic (Russia)",
+   "Karaganda (Kazakhstan)",
+   "Pavlodar (Kazakhstan)",
+   "Xinjiang (China)"
+  ],
+  "Republic of Tatarstan (Russia)": [
+   "Bashkortostan (Russia)",
+   "Chuvash Republic (Russia)",
+   "Kirov (Russia)",
+   "Mari El Republic (Russia)",
+   "Orenburg (Russia)",
+   "Samara (Russia)",
+   "Udmurt Republic (Russia)",
+   "Ulyanovsk (Russia)"
+  ],
+  "Odisha (India)": [
+   "Andhra Pradesh (India)",
+   "Chhattisgarh (India)",
+   "Jharkhand (India)",
+   "Telangana (India)",
+   "West Bengal (India)"
+  ],
+  "Al-Jowf (Saudi Arabia)": [
+   "Ha'il (Saudi Arabia)",
+   "Israel",
+   "Jordan",
+   "North Sinai (Egypt)",
+   "Northern Borders (Saudi Arabia)",
+   "South Sinai (Egypt)",
+   "Tabuk (Saudi Arabia)"
+  ],
+  "Chongqing (China)": [
+   "Guizhou (China)",
+   "Hubei (China)",
+   "Hunan (China)",
+   "Shaanxi (China)",
+   "Sichuan (China)"
+  ],
+  "Qena (Egypt)": [
+   "Aswan (Egypt)",
+   "Luxor (Egypt)",
+   "New Valley (Egypt)",
+   "Red Sea (Egypt)",
+   "Sohag (Egypt)"
+  ],
+  "Salzburg (Austria)": [
+   "Bavaria (Germany)",
+   "Carinthia (Austria)",
+   "Styria (Austria)",
+   "Trentino (Italy)",
+   "Tyrol (Austria)",
+   "Upper Austria (Austria)"
+  ],
+  "West Papua (Indonesia)": [
+   "Papua (Indonesia)"
+  ],
+  "Kharkiv (Ukraine)": [
+   "Belgorod (Russia)",
+   "Dnipropetrovsk (Ukraine)",
+   "Donetsk (Ukraine)",
+   "Luhansk (Ukraine)",
+   "Poltava (Ukraine)",
+   "Sumy (Ukraine)"
+  ],
+  "Quebec (Canada)": [
+   "Maine (United States)",
+   "New Brunswick (Canada)",
+   "New Hampshire (United States)",
+   "New York (United States)",
+   "Newfoundland and Labrador (Canada)",
+   "Ontario (Canada)",
+   "Vermont (United States)"
+  ],
+  "South Australia (Australia)": [
+   "Northern Territory (Australia)",
+   "Queensland (Australia)",
+   "Victoria (Australia)",
+   "Western Australia (Australia)"
+  ],
+  "Iowa (United States)": [
+   "Illinois (United States)",
+   "Minnesota (United States)",
+   "Missouri (United States)",
+   "Nebraska (United States)",
+   "South Dakota (United States)",
+   "Wisconsin (United States)"
+  ],
+  "Suez (Egypt)": [
+   "Al Sharqia (Egypt)",
+   "Cairo (Egypt)",
+   "Giza (Egypt)",
+   "Ismailia (Egypt)",
+   "North Sinai (Egypt)",
+   "Red Sea (Egypt)",
+   "South Sinai (Egypt)"
+  ],
+  "Assam (India)": [
+   "Arunachal Pradesh (India)",
+   "Bangladesh",
+   "Bhutan",
+   "Manipur (India)",
+   "Meghalaya (India)",
+   "Mizoram (India)",
+   "Nagaland (India)",
+   "Tripura (India)",
+   "West Bengal (India)"
+  ],
+  "Qinghai (China)": [
+   "Gansu (China)",
+   "Sichuan (China)",
+   "Tibet (China)",
+   "Xinjiang (China)"
+  ],
+  "Tocantins (Brazil)": [
+   "Bahia (Brazil)",
+   "Goiás (Brazil)",
+   "Maranhão (Brazil)",
+   "Mato Grosso (Brazil)",
+   "Pará (Brazil)",
+   "Piauí (Brazil)"
+  ],
+  "Lower Silesia (Poland)": [
+   "Czechia",
+   "Greater Poland (Poland)",
+   "Lubusz (Poland)",
+   "Opole (Poland)",
+   "Saxony (Germany)"
+  ],
+  "Kinki (Japan)": [
+   "Chubu (Japan)",
+   "Chugoku (Japan)",
+   "Shikoku (Japan)"
+  ],
+  "Río Negro (Argentina)": [
+   "Buenos Aires (Argentina)",
+   "Chile",
+   "Chubut (Argentina)",
+   "La Pampa (Argentina)",
+   "Mendoza (Argentina)",
+   "Neuquén (Argentina)"
+  ],
+  "São Paulo (Brazil)": [
+   "Mato Grosso do Sul (Brazil)",
+   "Minas Gerais (Brazil)",
+   "Paraná (Brazil)",
+   "Rio de Janeiro (Brazil)"
+  ],
+  "Catalonia (Spain)": [
+   "Aragón (Spain)",
+   "Occitanie (France)",
+   "Valenciana (Spain)"
+  ],
+  "Łódź (Poland)": [
+   "Greater Poland (Poland)",
+   "Kuyavia-Pomerania (Poland)",
+   "Masovian Voivodeship (Poland)",
+   "Opole (Poland)",
+   "Silesia (Poland)",
+   "Świętokrzyskie Voivodeship (Poland)"
+  ],
+  "Marche (Italy)": [
+   "Abruzzo (Italy)",
+   "Emilia-Romagna (Italy)",
+   "Lazio (Italy)",
+   "Tuscany (Italy)",
+   "Umbria (Italy)"
+  ],
+  "Kaliningrad (Russia)": [
+   "Lithuania",
+   "Podlaskie (Poland)",
+   "Pomerania (Poland)",
+   "Warmia-Masuria (Poland)"
+  ],
+  "Sulaymaniyah (Iraq)": [
+   "Diyala (Iraq)",
+   "Erbil (Iraq)",
+   "Kermanshah (Iran)",
+   "Kirkuk (Iraq)",
+   "Kurdistan (Iran)",
+   "Saladin (Iraq)",
+   "West Azerbaijan (Iran)"
+  ],
+  "Kerman (Iran)": [
+   "Fars (Iran)",
+   "Hormozgan (Iran)",
+   "Sistan and Baluchestan (Iran)",
+   "South Khorasan (Iran)",
+   "Yazd (Iran)"
+  ],
+  "Kerala (India)": [
+   "Karnataka (India)",
+   "Puducherry (India)",
+   "Tamil Nadu (India)"
+  ],
+  "Yunnan (China)": [
+   "Guangxi (China)",
+   "Guizhou (China)",
+   "Laos",
+   "Myanmar",
+   "Sichuan (China)",
+   "Tibet (China)",
+   "Vietnam"
+  ],
+  "Maysan (Iraq)": [
+   "Basra (Iraq)",
+   "Dhi Qar (Iraq)",
+   "Ilam (Iran)",
+   "Khuzestan (Iran)",
+   "Wasit (Iraq)"
+  ],
+  "British Columbia (Canada)": [
+   "Alaska (United States)",
+   "Alberta (Canada)",
+   "Idaho (United States)",
+   "Washington (United States)",
+   "Yukon (Canada)"
+  ],
+  "Orenburg (Russia)": [
+   "Aktobe (Kazakhstan)",
+   "Bashkortostan (Russia)",
+   "Chelyabinsk (Russia)",
+   "Kostanay (Kazakhstan)",
+   "Republic of Tatarstan (Russia)",
+   "Samara (Russia)",
+   "Saratov (Russia)",
+   "West Kazakhstan (Kazakhstan)"
+  ],
+  "Novosibirsk (Russia)": [
+   "Altai Republic (Russia)",
+   "Kemerovo (Russia)",
+   "Omsk (Russia)",
+   "Pavlodar (Kazakhstan)",
+   "Tomsk (Russia)"
+  ],
+  "Aragón (Spain)": [
+   "Castile and León (Spain)",
+   "Castile-La Mancha (Spain)",
+   "Catalonia (Spain)",
+   "Foral de Navarra (Spain)",
+   "La Rioja (Spain)",
+   "Nouvelle-Aquitaine (France)",
+   "Occitanie (France)",
+   "Valenciana (Spain)"
+  ],
+  "Dhi Qar (Iraq)": [
+   "Al Muthanna (Iraq)",
+   "Al-Qādisiyyah (Iraq)",
+   "Basra (Iraq)",
+   "Maysan (Iraq)",
+   "Wasit (Iraq)"
+  ],
+  "Jakarta (Indonesia)": [
+   "Banten (Indonesia)",
+   "West Java (Indonesia)"
+  ],
+  "Massachusetts (United States)": [
+   "Connecticut (United States)",
+   "New Hampshire (United States)",
+   "New York (United States)",
+   "Rhode Island (United States)",
+   "Vermont (United States)"
+  ],
+  "North Sulawesi (Indonesia)": [
+   "Gorontalo (Indonesia)"
+  ],
+  "Goiás (Brazil)": [
+   "Bahia (Brazil)",
+   "Federal (Brazil)",
+   "Mato Grosso (Brazil)",
+   "Mato Grosso do Sul (Brazil)",
+   "Minas Gerais (Brazil)",
+   "Tocantins (Brazil)"
+  ],
+  "Florida (United States)": [
+   "Alabama (United States)",
+   "Georgia (United States)"
+  ],
+  "Zanjan (Iran)": [
+   "Ardabil (Iran)",
+   "East Azerbaijan (Iran)",
+   "Gilan (Iran)",
+   "Hamadan (Iran)",
+   "Kurdistan (Iran)",
+   "Qazvin (Iran)",
+   "West Azerbaijan (Iran)"
+  ],
+  "Jharkhand (India)": [
+   "Bangladesh",
+   "Bihar (India)",
+   "Chhattisgarh (India)",
+   "Odisha (India)",
+   "Uttar Pradesh (India)",
+   "West Bengal (India)"
+  ],
+  "Mykolaiv (Ukraine)": [
+   "Dnipropetrovsk (Ukraine)",
+   "Kherson (Ukraine)",
+   "Kirovohrad (Ukraine)",
+   "Odessa (Ukraine)"
+  ],
+  "Nur-Sultan (Kazakhstan)": [
+   "Akmola (Kazakhstan)"
+  ],
+  "East Azerbaijan (Iran)": [
+   "Ardabil (Iran)",
+   "Armenia",
+   "Azerbaijan",
+   "West Azerbaijan (Iran)",
+   "Zanjan (Iran)"
+  ],
+  "Najaf (Iraq)": [
+   "Al Anbar (Iraq)",
+   "Al Muthanna (Iraq)",
+   "Al-Qādisiyyah (Iraq)",
+   "Babylon (Iraq)",
+   "Karbala (Iraq)"
+  ],
+  "Aktobe (Kazakhstan)": [
+   "Atyrau (Kazakhstan)",
+   "Karaganda (Kazakhstan)",
+   "Kostanay (Kazakhstan)",
+   "Kyzylorda (Kazakhstan)",
+   "Mangystau (Kazakhstan)",
+   "Orenburg (Russia)",
+   "Uzbekistan",
+   "West Kazakhstan (Kazakhstan)"
+  ],
+  "Republic of Adygea (Russia)": [
+   "Krasnodar Krai (Russia)"
+  ],
+  "East Midlands (United Kingdom)": [
+   "East (United Kingdom)",
+   "North West (United Kingdom)",
+   "South East (United Kingdom)",
+   "West Midlands (United Kingdom)",
+   "Yorkshire and the Humber (United Kingdom)"
+  ],
+  "Texas (United States)": [
+   "Arkansas (United States)",
+   "Chihuahua (Mexico)",
+   "Coahuila (Mexico)",
+   "Louisiana (United States)",
+   "New Mexico (United States)",
+   "Nuevo León (Mexico)",
+   "Oklahoma (United States)",
+   "Tamaulipas (Mexico)"
+  ],
+  "Mississippi (United States)": [
+   "Alabama (United States)",
+   "Arkansas (United States)",
+   "Louisiana (United States)",
+   "Tennessee (United States)"
+  ],
+  "Bashkortostan (Russia)": [
+   "Chelyabinsk (Russia)",
+   "Orenburg (Russia)",
+   "Perm Krai (Russia)",
+   "Republic of Tatarstan (Russia)",
+   "Sverdlovsk (Russia)",
+   "Udmurt Republic (Russia)"
+  ],
+  "Piedmont (Italy)": [
+   "Aosta Valley (Italy)",
+   "Auvergne-Rhône-Alpes (France)",
+   "Emilia-Romagna (Italy)",
+   "Liguria (Italy)",
+   "Lombardy (Italy)",
+   "Provence-Alpes-Côte-d'Azur (France)",
+   "Switzerland"
+  ],
+  "South Kalimantan (Indonesia)": [
+   "Central Kalimantan (Indonesia)",
+   "East Kalimantan (Indonesia)"
+  ],
+  "Bavaria (Germany)": [
+   "Baden-Württemberg (Germany)",
+   "Czechia",
+   "Hesse (Germany)",
+   "Salzburg (Austria)",
+   "Saxony (Germany)",
+   "Switzerland",
+   "Thuringia (Germany)",
+   "Tyrol (Austria)",
+   "Upper Austria (Austria)",
+   "Vorarlberg (Austria)"
+  ],
+  "Nuevo León (Mexico)": [
+   "Coahuila (Mexico)",
+   "San Luis Potosí (Mexico)",
+   "Tamaulipas (Mexico)",
+   "Texas (United States)",
+   "Zacatecas (Mexico)"
+  ],
+  "East (Saudi Arabia)": [
+   "Al Muthanna (Iraq)",
+   "Basra (Iraq)",
+   "Ha'il (Saudi Arabia)",
+   "Kuwait",
+   "Najran (Saudi Arabia)",
+   "Northern Borders (Saudi Arabia)",
+   "Oman",
+   "Qatar",
+   "Riyadh (Saudi Arabia)",
+   "United Arab Emirates",
+   "Yemen"
+  ],
+  "New Valley (Egypt)": [
+   "Aswan (Egypt)",
+   "Asyut (Egypt)",
+   "Luxor (Egypt)",
+   "Matrouh (Egypt)",
+   "Qena (Egypt)",
+   "Red Sea (Egypt)",
+   "Sohag (Egypt)",
+   "Sudan"
+  ],
+  "San Juan (Argentina)": [
+   "Chile",
+   "La Rioja (Argentina)",
+   "Mendoza (Argentina)",
+   "San Luis (Argentina)"
+  ],
+  "Maine (United States)": [
+   "New Brunswick (Canada)",
+   "New Hampshire (United States)",
+   "Quebec (Canada)"
+  ],
+  "West Kazakhstan (Kazakhstan)": [
+   "Aktobe (Kazakhstan)",
+   "Astrakhan (Russia)",
+   "Atyrau (Kazakhstan)",
+   "Orenburg (Russia)",
+   "Samara (Russia)",
+   "Saratov (Russia)",
+   "Volgograd (Russia)"
+  ],
+  "Fujian (China)": [
+   "Guangdong (China)",
+   "Jiangxi (China)",
+   "Zhejiang (China)"
+  ],
+  "Cairo (Egypt)": [
+   "Al Sharqia (Egypt)",
+   "Giza (Egypt)",
+   "Ismailia (Egypt)",
+   "Monufia (Egypt)",
+   "Qalyubia (Egypt)",
+   "Suez (Egypt)"
+  ],
+  "Mato Grosso do Sul (Brazil)": [
+   "Bolivia",
+   "Goiás (Brazil)",
+   "Mato Grosso (Brazil)",
+   "Minas Gerais (Brazil)",
+   "Paraguay",
+   "Paraná (Brazil)",
+   "São Paulo (Brazil)"
+  ],
+  "Kamchatka Krai (Russia)": [
+   "Chukotka Autonomous Okrug (Russia)",
+   "Magadan (Russia)",
+   "Sakhalin (Russia)"
+  ],
+  "Donetsk (Ukraine)": [
+   "Dnipropetrovsk (Ukraine)",
+   "Kharkiv (Ukraine)",
+   "Luhansk (Ukraine)",
+   "Rostov (Russia)",
+   "Zaporizhzhia (Ukraine)"
+  ],
+  "Chubu (Japan)": [
+   "Kanto (Japan)",
+   "Kinki (Japan)",
+   "Tohoku (Japan)"
+  ],
+  "Riau (Indonesia)": [
+   "Jambi (Indonesia)",
+   "North Sumatra (Indonesia)",
+   "Riau Islands (Indonesia)",
+   "West Sumatra (Indonesia)"
+  ],
+  "Riyadh (Saudi Arabia)": [
+   "'Asir (Saudi Arabia)",
+   "Al Madinah (Saudi Arabia)",
+   "Al-Qassim (Saudi Arabia)",
+   "East (Saudi Arabia)",
+   "Ha'il (Saudi Arabia)",
+   "Makkah (Saudi Arabia)",
+   "Najran (Saudi Arabia)",
+   "Northern Borders (Saudi Arabia)"
+  ],
+  "Nineveh (Iraq)": [
+   "Al Anbar (Iraq)",
+   "Duhok (Iraq)",
+   "Erbil (Iraq)",
+   "Saladin (Iraq)",
+   "Southeastern Anatolia (Turkey)",
+   "Syria"
+  ],
+  "Meghalaya (India)": [
+   "Assam (India)",
+   "Bangladesh"
+  ],
+  "Semnan (Iran)": [
+   "Golestan (Iran)",
+   "Isfahan (Iran)",
+   "Mazandaran (Iran)",
+   "North Khorasan (Iran)",
+   "Qom (Iran)",
+   "Razavi Khorasan (Iran)",
+   "Tehran (Iran)",
+   "Yazd (Iran)"
+  ],
+  "Vladimir (Russia)": [
+   "Ivanovo (Russia)",
+   "Moscow (Russia)",
+   "Nizhny Novgorod (Russia)",
+   "Ryazan (Russia)",
+   "Tver (Russia)",
+   "Yaroslavl (Russia)"
+  ],
+  "Tambov (Russia)": [
+   "Lipetsk (Russia)",
+   "Penza (Russia)",
+   "Republic of Mordovia (Russia)",
+   "Ryazan (Russia)",
+   "Saratov (Russia)",
+   "Voronezh (Russia)"
+  ],
+  "Vologda (Russia)": [
+   "Arkhangelsk (Russia)",
+   "Karelia (Russia)",
+   "Kirov (Russia)",
+   "Kostroma (Russia)",
+   "Leningrad (Russia)",
+   "Novgorod (Russia)",
+   "Tver (Russia)",
+   "Yaroslavl (Russia)"
+  ],
+  "North East (United Kingdom)": [
+   "East (United Kingdom)",
+   "North West (United Kingdom)",
+   "Scotland (United Kingdom)",
+   "South West (United Kingdom)",
+   "Yorkshire and the Humber (United Kingdom)"
+  ],
+  "South Dakota (United States)": [
+   "Iowa (United States)",
+   "Minnesota (United States)",
+   "Montana (United States)",
+   "Nebraska (United States)",
+   "North Dakota (United States)",
+   "Wyoming (United States)"
+  ],
+  "Saxony (Germany)": [
+   "Bavaria (Germany)",
+   "Brandenburg (Germany)",
+   "Czechia",
+   "Lower Silesia (Poland)",
+   "Lubusz (Poland)",
+   "Saxony-Anhalt (Germany)",
+   "Thuringia (Germany)"
+  ],
+  "Ivanovo (Russia)": [
+   "Kostroma (Russia)",
+   "Nizhny Novgorod (Russia)",
+   "Vladimir (Russia)",
+   "Yaroslavl (Russia)"
+  ],
+  "Aguascalientes (Mexico)": [
+   "Jalisco (Mexico)",
+   "Zacatecas (Mexico)"
+  ],
+  "Alaska (United States)": [
+   "British Columbia (Canada)",
+   "Yukon (Canada)"
+  ],
+  "Wales (United Kingdom)": [
+   "North West (United Kingdom)",
+   "South West (United Kingdom)",
+   "West Midlands (United Kingdom)"
+  ],
+  "Prince Edward Island (Canada)": [
+   "New Brunswick (Canada)",
+   "Nova Scotia (Canada)"
+  ],
+  "Hesse (Germany)": [
+   "Baden-Württemberg (Germany)",
+   "Bavaria (Germany)",
+   "Lower Saxony (Germany)",
+   "North Rhine-Westphalia (Germany)",
+   "Rhineland-Palatinate (Germany)",
+   "Thuringia (Germany)"
+  ],
+  "Paraná (Brazil)": [
+   "Mato Grosso do Sul (Brazil)",
+   "Misiones (Argentina)",
+   "Paraguay",
+   "Santa Catarina (Brazil)",
+   "São Paulo (Brazil)"
+  ],
+  "Wisconsin (United States)": [
+   "Illinois (United States)",
+   "Iowa (United States)",
+   "Michigan (United States)",
+   "Minnesota (United States)"
+  ],
+  "Tyrol (Austria)": [
+   "Bavaria (Germany)",
+   "Carinthia (Austria)",
+   "Friuli (Italy)",
+   "Salzburg (Austria)",
+   "Switzerland",
+   "Trentino (Italy)",
+   "Veneto (Italy)",
+   "Vorarlberg (Austria)"
+  ],
+  "Zhejiang (China)": [
+   "Anhui (China)",
+   "Fujian (China)",
+   "Jiangsu (China)",
+   "Jiangxi (China)",
+   "Shanghai (China)"
+  ],
+  "Montana (United States)": [
+   "Idaho (United States)",
+   "North Dakota (United States)",
+   "Saskatchewan (Canada)",
+   "South Dakota (United States)",
+   "Wyoming (United States)"
+  ],
+  "San Luis Potosí (Mexico)": [
+   "Coahuila (Mexico)",
+   "Guanajuato (Mexico)",
+   "Hidalgo (Mexico)",
+   "Jalisco (Mexico)",
+   "Nuevo León (Mexico)",
+   "Querétaro (Mexico)",
+   "Tamaulipas (Mexico)",
+   "Veracruz (Mexico)",
+   "Zacatecas (Mexico)"
+  ],
+  "Alagoas (Brazil)": [
+   "Bahia (Brazil)",
+   "Pernambuco (Brazil)",
+   "Sergipe (Brazil)"
+  ],
+  "Khyber Pakhtunkhwa (Pakistan)": [
+   "Afghanistan",
+   "Azad Kashmir (Pakistan)",
+   "Federally Administered Tribal Areas (Pakistan)",
+   "Gilgit-Baltistan (Pakistan)",
+   "Islamabad Capital Territory (Pakistan)",
+   "Punjab (Pakistan)"
+  ],
+  "Sonora (Mexico)": [
+   "Arizona (United States)",
+   "Baja California (Mexico)",
+   "Chihuahua (Mexico)",
+   "New Mexico (United States)",
+   "Sinaloa (Mexico)"
+  ],
+  "Tibet (China)": [
+   "Arunachal Pradesh (India)",
+   "Bhutan",
+   "Himachal Pradesh (India)",
+   "Ladakh (India)",
+   "Myanmar",
+   "Nepal",
+   "Qinghai (China)",
+   "Sichuan (China)",
+   "Sikkim (India)",
+   "Uttarakhand (India)",
+   "Xinjiang (China)",
+   "Yunnan (China)"
+  ],
+  "Bremen (Germany)": [
+   "Lower Saxony (Germany)"
+  ],
+  "Khmelnytskyi (Ukraine)": [
+   "Chernivtsi (Ukraine)",
+   "Moldova",
+   "Rivne (Ukraine)",
+   "Ternopil (Ukraine)",
+   "Vinnytsia (Ukraine)",
+   "Zhytomyr (Ukraine)"
+  ],
+  "Chaco (Argentina)": [
+   "Corrientes (Argentina)",
+   "Formosa (Argentina)",
+   "Paraguay",
+   "Salta (Argentina)",
+   "Santa Fe (Argentina)",
+   "Santiago del Estero (Argentina)"
+  ],
+  "Basra (Iraq)": [
+   "Al Muthanna (Iraq)",
+   "Dhi Qar (Iraq)",
+   "East (Saudi Arabia)",
+   "Khuzestan (Iran)",
+   "Kuwait",
+   "Maysan (Iraq)",
+   "Northern Borders (Saudi Arabia)"
+  ],
+  "Nagasaki Prefecture (Japan)": [
+   "Kyushu (Japan)",
+   "Saga Prefecture (Japan)"
+  ],
+  "Bahia (Brazil)": [
+   "Alagoas (Brazil)",
+   "Espírito Santo (Brazil)",
+   "Goiás (Brazil)",
+   "Maranhão (Brazil)",
+   "Minas Gerais (Brazil)",
+   "Pernambuco (Brazil)",
+   "Piauí (Brazil)",
+   "Sergipe (Brazil)",
+   "Tocantins (Brazil)"
+  ],
+  "Andhra Pradesh (India)": [
+   "Chhattisgarh (India)",
+   "Karnataka (India)",
+   "Odisha (India)",
+   "Puducherry (India)",
+   "Tamil Nadu (India)",
+   "Telangana (India)"
+  ],
+  "Oklahoma (United States)": [
+   "Arkansas (United States)",
+   "Kansas (United States)",
+   "Missouri (United States)",
+   "New Mexico (United States)",
+   "Texas (United States)"
+  ],
+  "Liaoning (China)": [
+   "Hebei (China)",
+   "Inner Mongolia (China)",
+   "Jilin (China)",
+   "North Korea"
+  ],
+  "Krasnoyarsk Krai (Russia)": [
+   "Irkutsk (Russia)",
+   "Kemerovo (Russia)",
+   "Khanty-Mansi Autonomous Okrug (Russia)",
+   "Republic of Khakassia (Russia)",
+   "Sakha Republic (Russia)",
+   "Tomsk (Russia)",
+   "Tuva Republic (Russia)",
+   "Yamalo-Nenets Autonomous Okrug (Russia)"
+  ],
+  "Warmia-Masuria (Poland)": [
+   "Kaliningrad (Russia)",
+   "Kuyavia-Pomerania (Poland)",
+   "Lithuania",
+   "Masovian Voivodeship (Poland)",
+   "Podlaskie (Poland)",
+   "Pomerania (Poland)"
+  ],
+  "Valenciana (Spain)": [
+   "Aragón (Spain)",
+   "Castile-La Mancha (Spain)",
+   "Catalonia (Spain)",
+   "Murcia (Spain)"
+  ],
+  "Markazi (Iran)": [
+   "Alborz (Iran)",
+   "Hamadan (Iran)",
+   "Isfahan (Iran)",
+   "Lorestan (Iran)",
+   "Qazvin (Iran)",
+   "Qom (Iran)",
+   "Tehran (Iran)"
+  ],
+  "South Sumatra (Indonesia)": [
+   "Bangka Belitung Islands (Indonesia)",
+   "Bengkulu (Indonesia)",
+   "Jambi (Indonesia)",
+   "Lampung (Indonesia)"
+  ],
+  "Kanto (Japan)": [
+   "Chubu (Japan)",
+   "Tohoku (Japan)"
+  ],
+  "Chihuahua (Mexico)": [
+   "Arizona (United States)",
+   "Coahuila (Mexico)",
+   "Durango (Mexico)",
+   "New Mexico (United States)",
+   "Sinaloa (Mexico)",
+   "Sonora (Mexico)",
+   "Texas (United States)"
+  ],
+  "Almaty (Kazakhstan)": [
+   "East Kazakhstan (Kazakhstan)",
+   "Jambyl (Kazakhstan)",
+   "Karaganda (Kazakhstan)",
+   "Kyrgyzstan",
+   "Xinjiang (China)"
+  ],
+  "Voronezh (Russia)": [
+   "Belgorod (Russia)",
+   "Kursk (Russia)",
+   "Lipetsk (Russia)",
+   "Luhansk (Ukraine)",
+   "Rostov (Russia)",
+   "Saratov (Russia)",
+   "Tambov (Russia)",
+   "Volgograd (Russia)"
+  ],
+  "Basilicata (Italy)": [
+   "Apulia (Italy)",
+   "Calabria (Italy)",
+   "Campania (Italy)"
+  ],
+  "Puducherry (India)": [
+   "Andhra Pradesh (India)",
+   "Karnataka (India)",
+   "Kerala (India)",
+   "Tamil Nadu (India)"
+  ],
+  "Chernivtsi (Ukraine)": [
+   "Ivano-Frankivsk (Ukraine)",
+   "Khmelnytskyi (Ukraine)",
+   "Moldova",
+   "Romania",
+   "Ternopil (Ukraine)",
+   "Vinnytsia (Ukraine)"
+  ],
+  "Styria (Austria)": [
+   "Burgenland (Austria)",
+   "Carinthia (Austria)",
+   "Hungary",
+   "Lower Austria (Austria)",
+   "Salzburg (Austria)",
+   "Slovenia",
+   "Upper Austria (Austria)"
+  ],
+  "Minas Gerais (Brazil)": [
+   "Bahia (Brazil)",
+   "Espírito Santo (Brazil)",
+   "Federal (Brazil)",
+   "Goiás (Brazil)",
+   "Mato Grosso do Sul (Brazil)",
+   "Rio de Janeiro (Brazil)",
+   "São Paulo (Brazil)"
+  ],
+  "Chechen Republic (Russia)": [
+   "Georgia",
+   "Republic of Dagestan (Russia)",
+   "Republic of Ingushetia (Russia)",
+   "Republic of North Ossetia-Alania (Russia)",
+   "Stavropol Krai (Russia)"
+  ],
+  "Karelia (Russia)": [
+   "Arkhangelsk (Russia)",
+   "Finland",
+   "Leningrad (Russia)",
+   "Murmansk (Russia)",
+   "Vologda (Russia)"
+  ],
+  "La Rioja (Argentina)": [
+   "Catamarca (Argentina)",
+   "Chile",
+   "Córdoba (Argentina)",
+   "San Juan (Argentina)",
+   "San Luis (Argentina)"
+  ],
+  "Zaporizhzhia (Ukraine)": [
+   "Dnipropetrovsk (Ukraine)",
+   "Donetsk (Ukraine)",
+   "Kherson (Ukraine)"
+  ],
+  "West Midlands (United Kingdom)": [
+   "East Midlands (United Kingdom)",
+   "North West (United Kingdom)",
+   "South East (United Kingdom)",
+   "South West (United Kingdom)",
+   "Wales (United Kingdom)"
+  ],
+  "Baja California Sur (Mexico)": [
+   "Baja California (Mexico)"
+  ],
+  "Baden-Württemberg (Germany)": [
+   "Bavaria (Germany)",
+   "Grand Est (France)",
+   "Hesse (Germany)",
+   "Rhineland-Palatinate (Germany)",
+   "Switzerland",
+   "Vorarlberg (Austria)"
+  ],
+  "New South Wales (Australia)": [
+   "Australian Capital Territory (Australia)",
+   "Jervis Bay Territory (Australia)",
+   "Queensland (Australia)",
+   "Victoria (Australia)"
+  ],
+  "North Dakota (United States)": [
+   "Manitoba (Canada)",
+   "Minnesota (United States)",
+   "Montana (United States)",
+   "Saskatchewan (Canada)",
+   "South Dakota (United States)"
+  ],
+  "Nebraska (United States)": [
+   "Colorado (United States)",
+   "Iowa (United States)",
+   "Kansas (United States)",
+   "Missouri (United States)",
+   "South Dakota (United States)",
+   "Wyoming (United States)"
+  ],
+  "Misiones (Argentina)": [
+   "Corrientes (Argentina)",
+   "Paraguay",
+   "Paraná (Brazil)",
+   "Rio Grande do Sul (Brazil)",
+   "Santa Catarina (Brazil)"
+  ],
+  "Mizoram (India)": [
+   "Assam (India)",
+   "Bangladesh",
+   "Manipur (India)",
+   "Myanmar",
+   "Tripura (India)"
+  ],
+  "Campeche (Mexico)": [
+   "Belize",
+   "Chiapas (Mexico)",
+   "Guatemala",
+   "Quintana Roo (Mexico)",
+   "Tabasco (Mexico)",
+   "Yucatán (Mexico)"
+  ],
+  "Ha'il (Saudi Arabia)": [
+   "Al Madinah (Saudi Arabia)",
+   "Al-Jowf (Saudi Arabia)",
+   "Al-Qassim (Saudi Arabia)",
+   "East (Saudi Arabia)",
+   "Northern Borders (Saudi Arabia)",
+   "Riyadh (Saudi Arabia)",
+   "Tabuk (Saudi Arabia)"
+  ],
+  "Espírito Santo (Brazil)": [
+   "Bahia (Brazil)",
+   "Minas Gerais (Brazil)",
+   "Rio de Janeiro (Brazil)"
+  ],
+  "Lombardy (Italy)": [
+   "Emilia-Romagna (Italy)",
+   "Liguria (Italy)",
+   "Piedmont (Italy)",
+   "Switzerland",
+   "Trentino (Italy)",
+   "Veneto (Italy)"
+  ],
+  "Saratov (Russia)": [
+   "Orenburg (Russia)",
+   "Penza (Russia)",
+   "Samara (Russia)",
+   "Tambov (Russia)",
+   "Ulyanovsk (Russia)",
+   "Volgograd (Russia)",
+   "Voronezh (Russia)",
+   "West Kazakhstan (Kazakhstan)"
+  ],
+  "Chaharmahal and Bakhtiari (Iran)": [
+   "Isfahan (Iran)",
+   "Khuzestan (Iran)",
+   "Kohgiluyeh and Boyer-Ahmad (Iran)"
+  ],
+  "Odessa (Ukraine)": [
+   "Kirovohrad (Ukraine)",
+   "Moldova",
+   "Mykolaiv (Ukraine)",
+   "Romania",
+   "Vinnytsia (Ukraine)"
+  ],
+  "Wasit (Iraq)": [
+   "Al-Qādisiyyah (Iraq)",
+   "Babylon (Iraq)",
+   "Baghdad (Iraq)",
+   "Dhi Qar (Iraq)",
+   "Diyala (Iraq)",
+   "Ilam (Iran)",
+   "Maysan (Iraq)"
+  ],
+  "Saskatchewan (Canada)": [
+   "Alberta (Canada)",
+   "Manitoba (Canada)",
+   "Montana (United States)",
+   "North Dakota (United States)",
+   "Northwest Territories (Canada)"
+  ],
+  "Maharashtra (India)": [
+   "Chhattisgarh (India)",
+   "Dadra and Nagar Haveli and Daman and Diu (India)",
+   "Goa (India)",
+   "Gujarat (India)",
+   "Karnataka (India)",
+   "Madhya Pradesh (India)",
+   "Telangana (India)"
+  ],
+  "East Kalimantan (Indonesia)": [
+   "Central Kalimantan (Indonesia)",
+   "Malaysia",
+   "South Kalimantan (Indonesia)",
+   "West Kalimantan (Indonesia)"
+  ],
+  "Brandenburg (Germany)": [
+   "Berlin (Germany)",
+   "Lower Saxony (Germany)",
+   "Lubusz (Poland)",
+   "Mecklenburg (Germany)",
+   "Saxony (Germany)",
+   "Saxony-Anhalt (Germany)",
+   "West Pomerania (Poland)"
+  ],
+  "Al Sharqia (Egypt)": [
+   "Cairo (Egypt)",
+   "Dakahlia (Egypt)",
+   "Damietta (Egypt)",
+   "Gharbia (Egypt)",
+   "Giza (Egypt)",
+   "Ismailia (Egypt)",
+   "Monufia (Egypt)",
+   "Port Said (Egypt)",
+   "Qalyubia (Egypt)",
+   "Suez (Egypt)"
+  ],
+  "Sardinia (Italy)": [
+   "Corsica (France)"
+  ],
+  "Central Anatolia (Turkey)": [
+   "Aegean (Turkey)",
+   "Black Sea (Turkey)",
+   "Eastern Anatolia (Turkey)",
+   "Marmara (Turkey)",
+   "Mediterranean (Turkey)",
+   "Southeastern Anatolia (Turkey)"
+  ],
+  "Tuscany (Italy)": [
+   "Emilia-Romagna (Italy)",
+   "Lazio (Italy)",
+   "Liguria (Italy)",
+   "Marche (Italy)",
+   "Umbria (Italy)"
+  ],
+  "Leningrad (Russia)": [
+   "Estonia",
+   "Finland",
+   "Karelia (Russia)",
+   "Novgorod (Russia)",
+   "Pskov (Russia)",
+   "Saint Petersburg (Russia)",
+   "Vologda (Russia)"
+  ],
+  "Minnesota (United States)": [
+   "Iowa (United States)",
+   "Manitoba (Canada)",
+   "Michigan (United States)",
+   "North Dakota (United States)",
+   "Ontario (Canada)",
+   "South Dakota (United States)",
+   "Wisconsin (United States)"
+  ],
+  "Jilin (China)": [
+   "Heilongjiang (China)",
+   "Inner Mongolia (China)",
+   "Liaoning (China)",
+   "North Korea",
+   "Primorsky Krai (Russia)"
+  ],
+  "Basque Country (Spain)": [
+   "Cantabria (Spain)",
+   "Castile and León (Spain)",
+   "Foral de Navarra (Spain)",
+   "La Rioja (Spain)",
+   "Nouvelle-Aquitaine (France)"
+  ],
+  "Oregon (United States)": [
+   "California (United States)",
+   "Idaho (United States)",
+   "Washington (United States)"
+  ],
+  "Pará (Brazil)": [
+   "Amapá (Brazil)",
+   "Amazonas (Brazil)",
+   "Guyana",
+   "Maranhão (Brazil)",
+   "Mato Grosso (Brazil)",
+   "Roraima (Brazil)",
+   "Suriname",
+   "Tocantins (Brazil)"
+  ],
+  "Himachal Pradesh (India)": [
+   "Haryana (India)",
+   "Jammu and Kashmir (India)",
+   "Ladakh (India)",
+   "Punjab (India)",
+   "Tibet (China)",
+   "Uttar Pradesh (India)",
+   "Uttarakhand (India)"
+  ],
+  "Sindh (Pakistan)": [
+   "Balochistan (Pakistan)",
+   "Gujarat (India)",
+   "Punjab (Pakistan)",
+   "Rajasthan (India)"
+  ],
+  "Tula (Russia)": [
+   "Kaluga (Russia)",
+   "Lipetsk (Russia)",
+   "Moscow (Russia)",
+   "Oryol (Russia)",
+   "Ryazan (Russia)"
+  ],
+  "Lorestan (Iran)": [
+   "Hamadan (Iran)",
+   "Ilam (Iran)",
+   "Isfahan (Iran)",
+   "Kermanshah (Iran)",
+   "Khuzestan (Iran)",
+   "Markazi (Iran)"
+  ],
+  "Maranhão (Brazil)": [
+   "Bahia (Brazil)",
+   "Pará (Brazil)",
+   "Piauí (Brazil)",
+   "Tocantins (Brazil)"
+  ],
+  "Central Java (Indonesia)": [
+   "East Java (Indonesia)",
+   "West Java (Indonesia)",
+   "Yogyakarta (Indonesia)"
+  ],
+  "Illinois (United States)": [
+   "Indiana (United States)",
+   "Iowa (United States)",
+   "Kentucky (United States)",
+   "Michigan (United States)",
+   "Missouri (United States)",
+   "Wisconsin (United States)"
+  ],
+  "Washington (United States)": [
+   "British Columbia (Canada)",
+   "Idaho (United States)",
+   "Maryland (United States)",
+   "Oregon (United States)",
+   "Virginia (United States)"
+  ],
+  "Vorarlberg (Austria)": [
+   "Baden-Württemberg (Germany)",
+   "Bavaria (Germany)",
+   "Switzerland",
+   "Tyrol (Austria)"
+  ],
+  "Tripura (India)": [
+   "Assam (India)",
+   "Bangladesh",
+   "Mizoram (India)"
+  ],
+  "Damietta (Egypt)": [
+   "Al Sharqia (Egypt)",
+   "Dakahlia (Egypt)",
+   "Kafr el-Sheikh (Egypt)",
+   "Port Said (Egypt)"
+  ],
+  "Smolensk (Russia)": [
+   "Belarus",
+   "Bryansk (Russia)",
+   "Kaluga (Russia)",
+   "Moscow (Russia)",
+   "Pskov (Russia)",
+   "Tver (Russia)"
+  ],
+  "Najran (Saudi Arabia)": [
+   "'Asir (Saudi Arabia)",
+   "East (Saudi Arabia)",
+   "Riyadh (Saudi Arabia)",
+   "Yemen"
+  ],
+  "Republic of Dagestan (Russia)": [
+   "Azerbaijan",
+   "Chechen Republic (Russia)",
+   "Georgia",
+   "Republic of Kalmykia (Russia)",
+   "Stavropol Krai (Russia)"
+  ],
+  "Provence-Alpes-Côte-d'Azur (France)": [
+   "Auvergne-Rhône-Alpes (France)",
+   "Liguria (Italy)",
+   "Occitanie (France)",
+   "Piedmont (Italy)"
+  ],
+  "Arkansas (United States)": [
+   "Louisiana (United States)",
+   "Mississippi (United States)",
+   "Missouri (United States)",
+   "Oklahoma (United States)",
+   "Tennessee (United States)",
+   "Texas (United States)"
+  ],
+  "Scotland (United Kingdom)": [
+   "East (United Kingdom)",
+   "North East (United Kingdom)",
+   "South West (United Kingdom)"
+  ],
+  "Georgia (United States)": [
+   "Alabama (United States)",
+   "Florida (United States)",
+   "North Carolina (United States)",
+   "South Carolina (United States)"
+  ],
+  "San Luis (Argentina)": [
+   "Córdoba (Argentina)",
+   "La Pampa (Argentina)",
+   "La Rioja (Argentina)",
+   "Mendoza (Argentina)",
+   "San Juan (Argentina)"
+  ],
+  "Asturias (Spain)": [
+   "Cantabria (Spain)",
+   "Castile and León (Spain)",
+   "Galicia (Spain)"
+  ],
+  "Omsk (Russia)": [
+   "Khanty-Mansi Autonomous Okrug (Russia)",
+   "North Kazakhstan (Kazakhstan)",
+   "Novosibirsk (Russia)",
+   "Pavlodar (Kazakhstan)",
+   "Tomsk (Russia)",
+   "Tyumen (Russia)"
+  ],
+  "South East (United Kingdom)": [
+   "East (United Kingdom)",
+   "East Midlands (United Kingdom)",
+   "Greater London (United Kingdom)",
+   "South West (United Kingdom)",
+   "West Midlands (United Kingdom)"
+  ],
+  "Murcia (Spain)": [
+   "Andalusia (Spain)",
+   "Castile-La Mancha (Spain)",
+   "Valenciana (Spain)"
+  ],
+  "Tuva Republic (Russia)": [
+   "Altai Republic (Russia)",
+   "Irkutsk (Russia)",
+   "Krasnoyarsk Krai (Russia)",
+   "Mongolia",
+   "Republic of Buryatia (Russia)",
+   "Republic of Khakassia (Russia)"
+  ],
+  "Burgenland (Austria)": [
+   "Hungary",
+   "Lower Austria (Austria)",
+   "Slovakia",
+   "Slovenia",
+   "Styria (Austria)"
+  ],
+  "Pskov (Russia)": [
+   "Belarus",
+   "Estonia",
+   "Latvia",
+   "Leningrad (Russia)",
+   "Novgorod (Russia)",
+   "Smolensk (Russia)",
+   "Tver (Russia)"
+  ],
+  "Catamarca (Argentina)": [
+   "Chile",
+   "Córdoba (Argentina)",
+   "La Rioja (Argentina)",
+   "Salta (Argentina)",
+   "Santiago del Estero (Argentina)",
+   "Tucumán (Argentina)"
+  ],
+  "Vermont (United States)": [
+   "Massachusetts (United States)",
+   "New Hampshire (United States)",
+   "New York (United States)",
+   "Quebec (Canada)"
+  ],
+  "Hebei (China)": [
+   "Beijing (China)",
+   "Henan (China)",
+   "Inner Mongolia (China)",
+   "Liaoning (China)",
+   "Shandong (China)",
+   "Shanxi (China)",
+   "Tianjin (China)"
+  ],
+  "Neuquén (Argentina)": [
+   "Chile",
+   "La Pampa (Argentina)",
+   "Mendoza (Argentina)",
+   "Río Negro (Argentina)"
+  ],
+  "Kaluga (Russia)": [
+   "Bryansk (Russia)",
+   "Moscow (Russia)",
+   "Oryol (Russia)",
+   "Smolensk (Russia)",
+   "Tula (Russia)"
+  ],
+  "New Hampshire (United States)": [
+   "Maine (United States)",
+   "Massachusetts (United States)",
+   "Quebec (Canada)",
+   "Vermont (United States)"
+  ],
+  "Yorkshire and the Humber (United Kingdom)": [
+   "East Midlands (United Kingdom)",
+   "North East (United Kingdom)",
+   "North West (United Kingdom)"
+  ],
+  "Jammu and Kashmir (India)": [
+   "Azad Kashmir (Pakistan)",
+   "Gilgit-Baltistan (Pakistan)",
+   "Himachal Pradesh (India)",
+   "Ladakh (India)",
+   "Punjab (India)",
+   "Punjab (Pakistan)"
+  ],
+  "Khanty-Mansi Autonomous Okrug (Russia)": [
+   "Komi Republic (Russia)",
+   "Krasnoyarsk Krai (Russia)",
+   "Omsk (Russia)",
+   "Sverdlovsk (Russia)",
+   "Tomsk (Russia)",
+   "Tyumen (Russia)",
+   "Yamalo-Nenets Autonomous Okrug (Russia)"
+  ],
+  "Kyzylorda (Kazakhstan)": [
+   "Aktobe (Kazakhstan)",
+   "Karaganda (Kazakhstan)",
+   "Turkistan (Kazakhstan)",
+   "Uzbekistan"
+  ],
+  "Alberta (Canada)": [
+   "British Columbia (Canada)",
+   "Saskatchewan (Canada)"
+  ],
+  "New Jersey (United States)": [
+   "Delaware (United States)",
+   "New York (United States)",
+   "Pennsylvania (United States)"
+  ],
+  "Qazvin (Iran)": [
+   "Alborz (Iran)",
+   "Gilan (Iran)",
+   "Hamadan (Iran)",
+   "Markazi (Iran)",
+   "Mazandaran (Iran)",
+   "Zanjan (Iran)"
+  ],
+  "Sinaloa (Mexico)": [
+   "Chihuahua (Mexico)",
+   "Durango (Mexico)",
+   "Nayarit (Mexico)",
+   "Sonora (Mexico)"
+  ],
+  "Ryazan (Russia)": [
+   "Lipetsk (Russia)",
+   "Moscow (Russia)",
+   "Nizhny Novgorod (Russia)",
+   "Penza (Russia)",
+   "Republic of Mordovia (Russia)",
+   "Tambov (Russia)",
+   "Tula (Russia)",
+   "Vladimir (Russia)"
+  ],
+  "Chuvash Republic (Russia)": [
+   "Mari El Republic (Russia)",
+   "Nizhny Novgorod (Russia)",
+   "Republic of Mordovia (Russia)",
+   "Republic of Tatarstan (Russia)",
+   "Ulyanovsk (Russia)"
+  ],
+  "Guangxi (China)": [
+   "Guangdong (China)",
+   "Guizhou (China)",
+   "Hunan (China)",
+   "Vietnam",
+   "Yunnan (China)"
+  ],
+  "Saga Prefecture (Japan)": [
+   "Kyushu (Japan)",
+   "Nagasaki Prefecture (Japan)"
+  ],
+  "Punjab (Pakistan)": [
+   "Azad Kashmir (Pakistan)",
+   "Balochistan (Pakistan)",
+   "Federally Administered Tribal Areas (Pakistan)",
+   "Islamabad Capital Territory (Pakistan)",
+   "Jammu and Kashmir (India)",
+   "Khyber Pakhtunkhwa (Pakistan)",
+   "Punjab (India)",
+   "Rajasthan (India)",
+   "Sindh (Pakistan)"
+  ],
+  "Sicily (Italy)": [
+   "Calabria (Italy)"
+  ],
+  "Alabama (United States)": [
+   "Florida (United States)",
+   "Georgia (United States)",
+   "Mississippi (United States)"
+  ],
+  "Delaware (United States)": [
+   "Maryland (United States)",
+   "New Jersey (United States)",
+   "Pennsylvania (United States)"
+  ],
+  "Mexico (Mexico)": [
+   "Morelos (Mexico)",
+   "State of Mexico (Mexico)"
+  ],
+  "Kirov (Russia)": [
+   "Arkhangelsk (Russia)",
+   "Komi Republic (Russia)",
+   "Kostroma (Russia)",
+   "Mari El Republic (Russia)",
+   "Nizhny Novgorod (Russia)",
+   "Perm Krai (Russia)",
+   "Republic of Tatarstan (Russia)",
+   "Udmurt Republic (Russia)",
+   "Vologda (Russia)"
+  ],
+  "Akmola (Kazakhstan)": [
+   "Karaganda (Kazakhstan)",
+   "Kostanay (Kazakhstan)",
+   "North Kazakhstan (Kazakhstan)",
+   "Nur-Sultan (Kazakhstan)",
+   "Pavlodar (Kazakhstan)"
+  ],
+  "Kyushu (Japan)": [
+   "Chugoku (Japan)",
+   "Nagasaki Prefecture (Japan)",
+   "Saga Prefecture (Japan)",
+   "Shikoku (Japan)"
+  ],
+  "East Nusa Tenggara (Indonesia)": [
+   "Timor-Leste"
+  ],
+  "Galicia (Spain)": [
+   "Asturias (Spain)",
+   "Castile and León (Spain)",
+   "Portugal"
+  ],
+  "Riau Islands (Indonesia)": [
+   "Malaysia",
+   "Riau (Indonesia)"
+  ],
+  "North Khorasan (Iran)": [
+   "Golestan (Iran)",
+   "Razavi Khorasan (Iran)",
+   "Semnan (Iran)",
+   "Turkmenistan"
+  ],
+  "Kyiv (Ukraine)": [
+   "Belarus",
+   "Cherkasy (Ukraine)",
+   "Chernihiv (Ukraine)",
+   "Poltava (Ukraine)",
+   "Vinnytsia (Ukraine)",
+   "Zhytomyr (Ukraine)"
+  ],
+  "New Brunswick (Canada)": [
+   "Maine (United States)",
+   "Nova Scotia (Canada)",
+   "Prince Edward Island (Canada)",
+   "Quebec (Canada)"
+  ],
+  "Upper Austria (Austria)": [
+   "Bavaria (Germany)",
+   "Czechia",
+   "Lower Austria (Austria)",
+   "Salzburg (Austria)",
+   "Styria (Austria)"
+  ],
+  "Rondônia (Brazil)": [
+   "Acre (Brazil)",
+   "Amazonas (Brazil)",
+   "Bolivia",
+   "Mato Grosso (Brazil)"
+  ],
+  "Shanghai (China)": [
+   "Jiangsu (China)",
+   "Zhejiang (China)"
+  ],
+  "Balochistan (Pakistan)": [
+   "Afghanistan",
+   "Federally Administered Tribal Areas (Pakistan)",
+   "Punjab (Pakistan)",
+   "Sindh (Pakistan)",
+   "Sistan and Baluchestan (Iran)"
+  ],
+  "Virginia (United States)": [
+   "Kentucky (United States)",
+   "Maryland (United States)",
+   "North Carolina (United States)",
+   "Washington (United States)",
+   "West Virginia (United States)"
+  ],
+  "Colorado (United States)": [
+   "Arizona (United States)",
+   "Kansas (United States)",
+   "Nebraska (United States)",
+   "New Mexico (United States)",
+   "Utah (United States)"
+  ],
+  "South Sulawesi (Indonesia)": [
+   "Central Sulawesi (Indonesia)",
+   "Southeast Sulawesi (Indonesia)",
+   "West Sulawesi (Indonesia)"
+  ],
+  "North Sumatra (Indonesia)": [
+   "Aceh (Indonesia)",
+   "Riau (Indonesia)",
+   "West Sumatra (Indonesia)"
+  ],
+  "Abruzzo (Italy)": [
+   "Lazio (Italy)",
+   "Marche (Italy)",
+   "Molise (Italy)",
+   "Umbria (Italy)"
+  ],
+  "Lublin (Poland)": [
+   "Belarus",
+   "Lviv (Ukraine)",
+   "Masovian Voivodeship (Poland)",
+   "Podkarpackie Voivodeship (Poland)",
+   "Podlaskie (Poland)",
+   "Volyn (Ukraine)",
+   "Świętokrzyskie Voivodeship (Poland)"
+  ],
+  "Chhattisgarh (India)": [
+   "Andhra Pradesh (India)",
+   "Jharkhand (India)",
+   "Madhya Pradesh (India)",
+   "Maharashtra (India)",
+   "Odisha (India)",
+   "Telangana (India)",
+   "Uttar Pradesh (India)"
+  ],
+  "Manitoba (Canada)": [
+   "Minnesota (United States)",
+   "North Dakota (United States)",
+   "Northwest Territories (Canada)",
+   "Ontario (Canada)",
+   "Saskatchewan (Canada)"
+  ],
+  "Poltava (Ukraine)": [
+   "Cherkasy (Ukraine)",
+   "Chernihiv (Ukraine)",
+   "Dnipropetrovsk (Ukraine)",
+   "Kharkiv (Ukraine)",
+   "Kirovohrad (Ukraine)",
+   "Kyiv (Ukraine)",
+   "Sumy (Ukraine)"
+  ],
+  "Zabaykalsky Krai (Russia)": [
+   "Amur (Russia)",
+   "Inner Mongolia (China)",
+   "Irkutsk (Russia)",
+   "Mongolia",
+   "Republic of Buryatia (Russia)",
+   "Sakha Republic (Russia)"
+  ],
+  "Irkutsk (Russia)": [
+   "Krasnoyarsk Krai (Russia)",
+   "Republic of Buryatia (Russia)",
+   "Sakha Republic (Russia)",
+   "Tuva Republic (Russia)",
+   "Zabaykalsky Krai (Russia)"
+  ],
+  "Madrid (Spain)": [
+   "Castile and León (Spain)",
+   "Castile-La Mancha (Spain)"
+  ],
+  "Tlaxcala (Mexico)": [
+   "Hidalgo (Mexico)",
+   "Puebla (Mexico)",
+   "State of Mexico (Mexico)"
+  ],
+  "New Mexico (United States)": [
+   "Arizona (United States)",
+   "Chihuahua (Mexico)",
+   "Colorado (United States)",
+   "Oklahoma (United States)",
+   "Sonora (Mexico)",
+   "Texas (United States)",
+   "Utah (United States)"
+  ],
+  "Aswan (Egypt)": [
+   "New Valley (Egypt)",
+   "Qena (Egypt)",
+   "Red Sea (Egypt)"
+  ],
+  "Pomerania (Poland)": [
+   "Greater Poland (Poland)",
+   "Kaliningrad (Russia)",
+   "Kuyavia-Pomerania (Poland)",
+   "Warmia-Masuria (Poland)",
+   "West Pomerania (Poland)"
+  ],
+  "Makkah (Saudi Arabia)": [
+   "'Asir (Saudi Arabia)",
+   "Al Madinah (Saudi Arabia)",
+   "Al-Baha (Saudi Arabia)",
+   "Jazan (Saudi Arabia)",
+   "Riyadh (Saudi Arabia)"
+  ],
+  "Ivano-Frankivsk (Ukraine)": [
+   "Chernivtsi (Ukraine)",
+   "Lviv (Ukraine)",
+   "Romania",
+   "Ternopil (Ukraine)",
+   "Zakarpattia (Ukraine)"
+  ],
+  "Faiyum (Egypt)": [
+   "Beni Suef (Egypt)",
+   "Giza (Egypt)",
+   "Red Sea (Egypt)"
+  ],
+  "Uttarakhand (India)": [
+   "Haryana (India)",
+   "Himachal Pradesh (India)",
+   "Nepal",
+   "Tibet (China)",
+   "Uttar Pradesh (India)"
+  ],
+  "Arkhangelsk (Russia)": [
+   "Karelia (Russia)",
+   "Kirov (Russia)",
+   "Komi Republic (Russia)",
+   "Nenets Autonomous Okrug (Russia)",
+   "Vologda (Russia)"
+  ],
+  "Maryland (United States)": [
+   "Delaware (United States)",
+   "Pennsylvania (United States)",
+   "Virginia (United States)",
+   "Washington (United States)",
+   "West Virginia (United States)"
+  ],
+  "West Java (Indonesia)": [
+   "Banten (Indonesia)",
+   "Central Java (Indonesia)",
+   "Jakarta (Indonesia)"
+  ],
+  "Jambi (Indonesia)": [
+   "Bengkulu (Indonesia)",
+   "Riau (Indonesia)",
+   "South Sumatra (Indonesia)",
+   "West Sumatra (Indonesia)"
+  ],
+  "Berlin (Germany)": [
+   "Brandenburg (Germany)"
+  ],
+  "Northern Ireland (United Kingdom)": [
+   "Ireland"
+  ],
+  "Mediterranean (Turkey)": [
+   "Aegean (Turkey)",
+   "Central Anatolia (Turkey)",
+   "Southeastern Anatolia (Turkey)",
+   "Syria"
+  ],
+  "Utah (United States)": [
+   "Arizona (United States)",
+   "Colorado (United States)",
+   "Idaho (United States)",
+   "Nevada (United States)",
+   "New Mexico (United States)",
+   "Wyoming (United States)"
+  ],
+  "Connecticut (United States)": [
+   "Massachusetts (United States)",
+   "New York (United States)",
+   "Rhode Island (United States)"
+  ],
+  "Mangystau (Kazakhstan)": [
+   "Aktobe (Kazakhstan)",
+   "Atyrau (Kazakhstan)",
+   "Turkmenistan",
+   "Uzbekistan"
+  ],
+  "Qalyubia (Egypt)": [
+   "Al Sharqia (Egypt)",
+   "Beheira (Egypt)",
+   "Cairo (Egypt)",
+   "Dakahlia (Egypt)",
+   "Gharbia (Egypt)",
+   "Giza (Egypt)",
+   "Monufia (Egypt)"
+  ],
+  "Autonomous Republic of Crimea (Russia)": [
+   "Kherson (Ukraine)",
+   "Krasnodar Krai (Russia)",
+   "Sevastopol (Russia)"
+  ],
+  "State of Mexico (Mexico)": [
+   "Guerrero (Mexico)",
+   "Hidalgo (Mexico)",
+   "Mexico (Mexico)",
+   "Michoacán (Mexico)",
+   "Morelos (Mexico)",
+   "Puebla (Mexico)",
+   "Querétaro (Mexico)",
+   "Tlaxcala (Mexico)"
+  ],
+  "Amur (Russia)": [
+   "Heilongjiang (China)",
+   "Jewish (Russia)",
+   "Khabarovsk Krai (Russia)",
+   "Sakha Republic (Russia)",
+   "Zabaykalsky Krai (Russia)"
+  ],
+  "West Pomerania (Poland)": [
+   "Brandenburg (Germany)",
+   "Greater Poland (Poland)",
+   "Lubusz (Poland)",
+   "Mecklenburg (Germany)",
+   "Pomerania (Poland)"
+  ],
+  "Central Kalimantan (Indonesia)": [
+   "East Kalimantan (Indonesia)",
+   "South Kalimantan (Indonesia)",
+   "West Kalimantan (Indonesia)"
+  ],
+  "Brittany (France)": [
+   "Normandy (France)",
+   "Pays de la Loire (France)"
+  ],
+  "Northwest Territories (Canada)": [
+   "Manitoba (Canada)",
+   "Nunavut (Canada)",
+   "Saskatchewan (Canada)",
+   "Yukon (Canada)"
+  ],
+  "Hauts-de-France (France)": [
+   "Belgium",
+   "Grand Est (France)",
+   "Normandy (France)",
+   "Île-de-France (France)"
+  ],
+  "Schleswig-Holstein (Germany)": [
+   "Denmark",
+   "Hamburg (Germany)",
+   "Lower Saxony (Germany)",
+   "Mecklenburg (Germany)"
+  ],
+  "Yucatán (Mexico)": [
+   "Campeche (Mexico)",
+   "Quintana Roo (Mexico)"
+  ],
+  "La Rioja (Spain)": [
+   "Aragón (Spain)",
+   "Basque Country (Spain)",
+   "Castile and León (Spain)",
+   "Foral de Navarra (Spain)"
+  ],
+  "Black Sea (Turkey)": [
+   "Central Anatolia (Turkey)",
+   "Eastern Anatolia (Turkey)",
+   "Marmara (Turkey)"
+  ],
+  "Sverdlovsk (Russia)": [
+   "Bashkortostan (Russia)",
+   "Chelyabinsk (Russia)",
+   "Khanty-Mansi Autonomous Okrug (Russia)",
+   "Komi Republic (Russia)",
+   "Kurgan (Russia)",
+   "Perm Krai (Russia)",
+   "Tyumen (Russia)"
+  ],
+  "Kostanay (Kazakhstan)": [
+   "Akmola (Kazakhstan)",
+   "Aktobe (Kazakhstan)",
+   "Chelyabinsk (Russia)",
+   "Karaganda (Kazakhstan)",
+   "Kurgan (Russia)",
+   "North Kazakhstan (Kazakhstan)",
+   "Orenburg (Russia)"
+  ],
+  "Guerrero (Mexico)": [
+   "Michoacán (Mexico)",
+   "Morelos (Mexico)",
+   "Oaxaca (Mexico)",
+   "Puebla (Mexico)",
+   "State of Mexico (Mexico)"
+  ],
+  "West Sumatra (Indonesia)": [
+   "Bengkulu (Indonesia)",
+   "Jambi (Indonesia)",
+   "North Sumatra (Indonesia)",
+   "Riau (Indonesia)"
+  ],
+  "Jiangxi (China)": [
+   "Anhui (China)",
+   "Fujian (China)",
+   "Guangdong (China)",
+   "Hubei (China)",
+   "Hunan (China)",
+   "Zhejiang (China)"
+  ],
+  "Lipetsk (Russia)": [
+   "Kursk (Russia)",
+   "Oryol (Russia)",
+   "Ryazan (Russia)",
+   "Tambov (Russia)",
+   "Tula (Russia)",
+   "Voronezh (Russia)"
+  ],
+  "Gorontalo (Indonesia)": [
+   "Central Sulawesi (Indonesia)",
+   "North Sulawesi (Indonesia)"
+  ],
+  "Kemerovo (Russia)": [
+   "Altai Republic (Russia)",
+   "Krasnoyarsk Krai (Russia)",
+   "Novosibirsk (Russia)",
+   "Republic of Khakassia (Russia)",
+   "Tomsk (Russia)"
+  ],
+  "Amazonas (Brazil)": [
+   "Acre (Brazil)",
+   "Bolivia",
+   "Colombia",
+   "Mato Grosso (Brazil)",
+   "Pará (Brazil)",
+   "Peru",
+   "Rondônia (Brazil)",
+   "Roraima (Brazil)",
+   "Venezuela"
+  ],
+  "Molise (Italy)": [
+   "Abruzzo (Italy)",
+   "Apulia (Italy)",
+   "Campania (Italy)",
+   "Lazio (Italy)"
+  ],
+  "West Kalimantan (Indonesia)": [
+   "Central Kalimantan (Indonesia)",
+   "East Kalimantan (Indonesia)",
+   "Malaysia"
+  ],
+  "Matrouh (Egypt)": [
+   "Alexandria (Egypt)",
+   "Beheira (Egypt)",
+   "Giza (Egypt)",
+   "Libya",
+   "New Valley (Egypt)"
+  ],
+  "Al Madinah (Saudi Arabia)": [
+   "Al-Qassim (Saudi Arabia)",
+   "Ha'il (Saudi Arabia)",
+   "Makkah (Saudi Arabia)",
+   "Riyadh (Saudi Arabia)",
+   "Tabuk (Saudi Arabia)"
+  ],
+  "Paraíba (Brazil)": [
+   "Ceará (Brazil)",
+   "Pernambuco (Brazil)",
+   "Rio Grande do Norte (Brazil)"
+  ],
+  "Michoacán (Mexico)": [
+   "Colima (Mexico)",
+   "Guanajuato (Mexico)",
+   "Guerrero (Mexico)",
+   "Jalisco (Mexico)",
+   "Querétaro (Mexico)",
+   "State of Mexico (Mexico)"
+  ],
+  "Nova Scotia (Canada)": [
+   "New Brunswick (Canada)",
+   "Prince Edward Island (Canada)"
+  ],
+  "Kurgan (Russia)": [
+   "Chelyabinsk (Russia)",
+   "Kostanay (Kazakhstan)",
+   "North Kazakhstan (Kazakhstan)",
+   "Sverdlovsk (Russia)",
+   "Tyumen (Russia)"
+  ],
+  "Formosa (Argentina)": [
+   "Chaco (Argentina)",
+   "Paraguay",
+   "Salta (Argentina)"
+  ],
+  "Kansas (United States)": [
+   "Colorado (United States)",
+   "Missouri (United States)",
+   "Nebraska (United States)",
+   "Oklahoma (United States)"
+  ],
+  "Razavi Khorasan (Iran)": [
+   "Afghanistan",
+   "North Khorasan (Iran)",
+   "Semnan (Iran)",
+   "South Khorasan (Iran)",
+   "Turkmenistan",
+   "Yazd (Iran)"
+  ],
+  "Asyut (Egypt)": [
+   "Minya (Egypt)",
+   "New Valley (Egypt)",
+   "Red Sea (Egypt)",
+   "Sohag (Egypt)"
+  ],
+  "West Bengal (India)": [
+   "Assam (India)",
+   "Bangladesh",
+   "Bhutan",
+   "Bihar (India)",
+   "Jharkhand (India)",
+   "Nepal",
+   "Odisha (India)",
+   "Sikkim (India)"
+  ],
+  "Saarland (Germany)": [
+   "Grand Est (France)",
+   "Luxembourg",
+   "Rhineland-Palatinate (Germany)"
+  ],
+  "Chiapas (Mexico)": [
+   "Campeche (Mexico)",
+   "Guatemala",
+   "Oaxaca (Mexico)",
+   "Tabasco (Mexico)",
+   "Veracruz (Mexico)"
+  ],
+  "Republic of North Ossetia-Alania (Russia)": [
+   "Chechen Republic (Russia)",
+   "Georgia",
+   "Kabardino-Balkaria (Russia)",
+   "Republic of Ingushetia (Russia)",
+   "Stavropol Krai (Russia)"
+  ],
+  "Salta (Argentina)": [
+   "Bolivia",
+   "Catamarca (Argentina)",
+   "Chaco (Argentina)",
+   "Chile",
+   "Formosa (Argentina)",
+   "Jujuy (Argentina)",
+   "Paraguay",
+   "Santiago del Estero (Argentina)",
+   "Tucumán (Argentina)"
+  ],
+  "Lower Saxony (Germany)": [
+   "Brandenburg (Germany)",
+   "Bremen (Germany)",
+   "Hamburg (Germany)",
+   "Hesse (Germany)",
+   "Mecklenburg (Germany)",
+   "Netherlands",
+   "North Rhine-Westphalia (Germany)",
+   "Saxony-Anhalt (Germany)",
+   "Schleswig-Holstein (Germany)",
+   "Thuringia (Germany)"
+  ],
+  "Xinjiang (China)": [
+   "Afghanistan",
+   "Almaty (Kazakhstan)",
+   "Altai Republic (Russia)",
+   "East Kazakhstan (Kazakhstan)",
+   "Gansu (China)",
+   "Gilgit-Baltistan (Pakistan)",
+   "Kyrgyzstan",
+   "Ladakh (India)",
+   "Mongolia",
+   "Qinghai (China)",
+   "Tajikistan",
+   "Tibet (China)"
+  ],
+  "Hubei (China)": [
+   "Anhui (China)",
+   "Chongqing (China)",
+   "Henan (China)",
+   "Hunan (China)",
+   "Jiangxi (China)",
+   "Shaanxi (China)"
+  ],
+  "Tomsk (Russia)": [
+   "Kemerovo (Russia)",
+   "Khanty-Mansi Autonomous Okrug (Russia)",
+   "Krasnoyarsk Krai (Russia)",
+   "Novosibirsk (Russia)",
+   "Omsk (Russia)",
+   "Tyumen (Russia)"
+  ],
+  "Santa Catarina (Brazil)": [
+   "Misiones (Argentina)",
+   "Paraná (Brazil)",
+   "Rio Grande do Sul (Brazil)"
+  ],
+  "Gujarat (India)": [
+   "Dadra and Nagar Haveli and Daman and Diu (India)",
+   "Madhya Pradesh (India)",
+   "Maharashtra (India)",
+   "Rajasthan (India)",
+   "Sindh (Pakistan)"
+  ],
+  "Hamburg (Germany)": [
+   "Lower Saxony (Germany)",
+   "Schleswig-Holstein (Germany)"
+  ],
+  "Rio Grande do Norte (Brazil)": [
+   "Ceará (Brazil)",
+   "Paraíba (Brazil)"
+  ],
+  "Murmansk (Russia)": [
+   "Finland",
+   "Karelia (Russia)",
+   "Norway"
+  ],
+  "New York (United States)": [
+   "Connecticut (United States)",
+   "Massachusetts (United States)",
+   "New Jersey (United States)",
+   "Ontario (Canada)",
+   "Pennsylvania (United States)",
+   "Quebec (Canada)",
+   "Vermont (United States)"
+  ],
+  "Australian Capital Territory (Australia)": [
+   "New South Wales (Australia)"
+  ],
+  "Carinthia (Austria)": [
+   "Friuli (Italy)",
+   "Salzburg (Austria)",
+   "Slovenia",
+   "Styria (Austria)",
+   "Tyrol (Austria)",
+   "Veneto (Italy)"
+  ],
+  "Minya (Egypt)": [
+   "Asyut (Egypt)",
+   "Beni Suef (Egypt)",
+   "Giza (Egypt)",
+   "Red Sea (Egypt)"
+  ],
+  "Entre Ríos (Argentina)": [
+   "Buenos Aires (Argentina)",
+   "Corrientes (Argentina)",
+   "Santa Fe (Argentina)",
+   "Uruguay"
+  ],
+  "Nayarit (Mexico)": [
+   "Durango (Mexico)",
+   "Jalisco (Mexico)",
+   "Sinaloa (Mexico)",
+   "Zacatecas (Mexico)"
+  ],
+  "Vinnytsia (Ukraine)": [
+   "Cherkasy (Ukraine)",
+   "Chernivtsi (Ukraine)",
+   "Khmelnytskyi (Ukraine)",
+   "Kirovohrad (Ukraine)",
+   "Kyiv (Ukraine)",
+   "Moldova",
+   "Odessa (Ukraine)",
+   "Zhytomyr (Ukraine)"
+  ],
+  "Vienna (Austria)": [
+   "Lower Austria (Austria)"
+  ],
+  "Foral de Navarra (Spain)": [
+   "Aragón (Spain)",
+   "Basque Country (Spain)",
+   "Castile and León (Spain)",
+   "La Rioja (Spain)",
+   "Nouvelle-Aquitaine (France)"
+  ],
+  "Guizhou (China)": [
+   "Chongqing (China)",
+   "Guangxi (China)",
+   "Hunan (China)",
+   "Sichuan (China)",
+   "Yunnan (China)"
+  ],
+  "Jujuy (Argentina)": [
+   "Bolivia",
+   "Chile",
+   "Salta (Argentina)"
+  ],
+  "Arunachal Pradesh (India)": [
+   "Assam (India)",
+   "Bhutan",
+   "Myanmar",
+   "Nagaland (India)",
+   "Tibet (China)"
+  ],
+  "Duhok (Iraq)": [
+   "Erbil (Iraq)",
+   "Nineveh (Iraq)",
+   "Southeastern Anatolia (Turkey)",
+   "Syria"
+  ],
+  "Amapá (Brazil)": [
+   "Pará (Brazil)",
+   "Suriname"
+  ],
+  "Gilgit-Baltistan (Pakistan)": [
+   "Afghanistan",
+   "Azad Kashmir (Pakistan)",
+   "Jammu and Kashmir (India)",
+   "Khyber Pakhtunkhwa (Pakistan)",
+   "Ladakh (India)",
+   "Xinjiang (China)"
+  ],
+  "Eastern Anatolia (Turkey)": [
+   "Armenia",
+   "Azerbaijan",
+   "Black Sea (Turkey)",
+   "Central Anatolia (Turkey)",
+   "Georgia",
+   "Southeastern Anatolia (Turkey)",
+   "West Azerbaijan (Iran)"
+  ],
+  "Novgorod (Russia)": [
+   "Leningrad (Russia)",
+   "Pskov (Russia)",
+   "Tver (Russia)",
+   "Vologda (Russia)"
+  ],
+  "Western Australia (Australia)": [
+   "Northern Territory (Australia)",
+   "South Australia (Australia)"
+  ],
+  "Qom (Iran)": [
+   "Isfahan (Iran)",
+   "Markazi (Iran)",
+   "Semnan (Iran)",
+   "Tehran (Iran)"
+  ],
+  "Nagaland (India)": [
+   "Arunachal Pradesh (India)",
+   "Assam (India)",
+   "Manipur (India)",
+   "Myanmar"
+  ],
+  "Tierra del Fuego (Argentina)": [
+   "Chile"
+  ],
+  "Bryansk (Russia)": [
+   "Belarus",
+   "Chernihiv (Ukraine)",
+   "Kaluga (Russia)",
+   "Kursk (Russia)",
+   "Oryol (Russia)",
+   "Smolensk (Russia)",
+   "Sumy (Ukraine)"
+  ],
+  "Coahuila (Mexico)": [
+   "Chihuahua (Mexico)",
+   "Durango (Mexico)",
+   "Nuevo León (Mexico)",
+   "San Luis Potosí (Mexico)",
+   "Tamaulipas (Mexico)",
+   "Texas (United States)",
+   "Zacatecas (Mexico)"
+  ],
+  "Al-Baha (Saudi Arabia)": [
+   "'Asir (Saudi Arabia)",
+   "Makkah (Saudi Arabia)"
+  ],
+  "Aegean (Turkey)": [
+   "Central Anatolia (Turkey)",
+   "Marmara (Turkey)",
+   "Mediterranean (Turkey)"
+  ],
+  "Telangana (India)": [
+   "Andhra Pradesh (India)",
+   "Chhattisgarh (India)",
+   "Karnataka (India)",
+   "Maharashtra (India)",
+   "Odisha (India)"
+  ],
+  "Altai Republic (Russia)": [
+   "East Kazakhstan (Kazakhstan)",
+   "Kemerovo (Russia)",
+   "Mongolia",
+   "Novosibirsk (Russia)",
+   "Pavlodar (Kazakhstan)",
+   "Republic of Khakassia (Russia)",
+   "Tuva Republic (Russia)",
+   "Xinjiang (China)"
+  ],
+  "Madhya Pradesh (India)": [
+   "Chhattisgarh (India)",
+   "Gujarat (India)",
+   "Maharashtra (India)",
+   "Rajasthan (India)",
+   "Uttar Pradesh (India)"
+  ],
+  "Bihar (India)": [
+   "Bangladesh",
+   "Jharkhand (India)",
+   "Nepal",
+   "Uttar Pradesh (India)",
+   "West Bengal (India)"
+  ],
+  "Babylon (Iraq)": [
+   "Al Anbar (Iraq)",
+   "Al-Qādisiyyah (Iraq)",
+   "Baghdad (Iraq)",
+   "Diyala (Iraq)",
+   "Karbala (Iraq)",
+   "Najaf (Iraq)",
+   "Wasit (Iraq)"
+  ],
+  "Ardabil (Iran)": [
+   "Armenia",
+   "Azerbaijan",
+   "East Azerbaijan (Iran)",
+   "Gilan (Iran)",
+   "Zanjan (Iran)"
+  ],
+  "Castile-La Mancha (Spain)": [
+   "Andalusia (Spain)",
+   "Aragón (Spain)",
+   "Castile and León (Spain)",
+   "Extremadura (Spain)",
+   "Madrid (Spain)",
+   "Murcia (Spain)",
+   "Valenciana (Spain)"
+  ],
+  "Tyumen (Russia)": [
+   "Khanty-Mansi Autonomous Okrug (Russia)",
+   "Kurgan (Russia)",
+   "North Kazakhstan (Kazakhstan)",
+   "Omsk (Russia)",
+   "Sverdlovsk (Russia)",
+   "Tomsk (Russia)"
+  ],
+  "Morelos (Mexico)": [
+   "Guerrero (Mexico)",
+   "Mexico (Mexico)",
+   "Puebla (Mexico)",
+   "State of Mexico (Mexico)"
+  ],
+  "Corrientes (Argentina)": [
+   "Chaco (Argentina)",
+   "Entre Ríos (Argentina)",
+   "Misiones (Argentina)",
+   "Paraguay",
+   "Rio Grande do Sul (Brazil)",
+   "Santa Fe (Argentina)",
+   "Uruguay"
+  ],
+  "Northern Territory (Australia)": [
+   "Queensland (Australia)",
+   "South Australia (Australia)",
+   "Western Australia (Australia)"
+  ],
+  "Liguria (Italy)": [
+   "Emilia-Romagna (Italy)",
+   "Lombardy (Italy)",
+   "Piedmont (Italy)",
+   "Provence-Alpes-Côte-d'Azur (France)",
+   "Tuscany (Italy)"
+  ],
+  "Acre (Brazil)": [
+   "Amazonas (Brazil)",
+   "Bolivia",
+   "Peru",
+   "Rondônia (Brazil)"
+  ],
+  "Goa (India)": [
+   "Karnataka (India)",
+   "Maharashtra (India)"
+  ],
+  "Karachay-Cherkess Republic (Russia)": [
+   "Georgia",
+   "Kabardino-Balkaria (Russia)",
+   "Krasnodar Krai (Russia)",
+   "Stavropol Krai (Russia)"
+  ],
+  "Nunavut (Canada)": [
+   "Northwest Territories (Canada)"
+  ],
+  "La Pampa (Argentina)": [
+   "Córdoba (Argentina)",
+   "Mendoza (Argentina)",
+   "Neuquén (Argentina)",
+   "Río Negro (Argentina)",
+   "San Luis (Argentina)"
+  ],
+  "Mendoza (Argentina)": [
+   "Chile",
+   "La Pampa (Argentina)",
+   "Neuquén (Argentina)",
+   "Río Negro (Argentina)",
+   "San Juan (Argentina)",
+   "San Luis (Argentina)"
+  ],
+  "Silesia (Poland)": [
+   "Czechia",
+   "Lesser Poland (Poland)",
+   "Opole (Poland)",
+   "Slovakia",
+   "Łódź (Poland)",
+   "Świętokrzyskie Voivodeship (Poland)"
+  ],
+  "Marmara (Turkey)": [
+   "Aegean (Turkey)",
+   "Black Sea (Turkey)",
+   "Bulgaria",
+   "Central Anatolia (Turkey)",
+   "Greece"
+  ],
+  "Umbria (Italy)": [
+   "Abruzzo (Italy)",
+   "Emilia-Romagna (Italy)",
+   "Lazio (Italy)",
+   "Marche (Italy)",
+   "Tuscany (Italy)"
+  ],
+  "Chandigarh (India)": [
+   "Haryana (India)",
+   "Punjab (India)"
+  ],
+  "Mazandaran (Iran)": [
+   "Alborz (Iran)",
+   "Gilan (Iran)",
+   "Golestan (Iran)",
+   "Qazvin (Iran)",
+   "Semnan (Iran)",
+   "Tehran (Iran)"
+  ],
+  "Luxor (Egypt)": [
+   "New Valley (Egypt)",
+   "Qena (Egypt)"
+  ],
+  "Zhytomyr (Ukraine)": [
+   "Belarus",
+   "Khmelnytskyi (Ukraine)",
+   "Kyiv (Ukraine)",
+   "Rivne (Ukraine)",
+   "Vinnytsia (Ukraine)"
+  ],
+  "Tabuk (Saudi Arabia)": [
+   "Al Madinah (Saudi Arabia)",
+   "Al-Jowf (Saudi Arabia)",
+   "Ha'il (Saudi Arabia)",
+   "South Sinai (Egypt)"
+  ],
+  "Kuyavia-Pomerania (Poland)": [
+   "Greater Poland (Poland)",
+   "Masovian Voivodeship (Poland)",
+   "Pomerania (Poland)",
+   "Warmia-Masuria (Poland)",
+   "Łódź (Poland)"
+  ],
+  "North West (United Kingdom)": [
+   "East (United Kingdom)",
+   "East Midlands (United Kingdom)",
+   "North East (United Kingdom)",
+   "South West (United Kingdom)",
+   "Wales (United Kingdom)",
+   "West Midlands (United Kingdom)",
+   "Yorkshire and the Humber (United Kingdom)"
+  ],
+  "Sumy (Ukraine)": [
+   "Belgorod (Russia)",
+   "Bryansk (Russia)",
+   "Chernihiv (Ukraine)",
+   "Kharkiv (Ukraine)",
+   "Kursk (Russia)",
+   "Poltava (Ukraine)"
+  ],
+  "Banten (Indonesia)": [
+   "Jakarta (Indonesia)",
+   "West Java (Indonesia)"
+  ],
+  "Sohag (Egypt)": [
+   "Asyut (Egypt)",
+   "New Valley (Egypt)",
+   "Qena (Egypt)",
+   "Red Sea (Egypt)"
+  ],
+  "South Khorasan (Iran)": [
+   "Afghanistan",
+   "Kerman (Iran)",
+   "Razavi Khorasan (Iran)",
+   "Sistan and Baluchestan (Iran)",
+   "Yazd (Iran)"
+  ],
+  "Dnipropetrovsk (Ukraine)": [
+   "Donetsk (Ukraine)",
+   "Kharkiv (Ukraine)",
+   "Kherson (Ukraine)",
+   "Kirovohrad (Ukraine)",
+   "Mykolaiv (Ukraine)",
+   "Poltava (Ukraine)",
+   "Zaporizhzhia (Ukraine)"
+  ],
+  "Heilongjiang (China)": [
+   "Amur (Russia)",
+   "Inner Mongolia (China)",
+   "Jewish (Russia)",
+   "Jilin (China)",
+   "Khabarovsk Krai (Russia)",
+   "Primorsky Krai (Russia)"
+  ],
+  "Papua (Indonesia)": [
+   "Papua New Guinea",
+   "West Papua (Indonesia)"
+  ],
+  "Zacatecas (Mexico)": [
+   "Aguascalientes (Mexico)",
+   "Coahuila (Mexico)",
+   "Durango (Mexico)",
+   "Guanajuato (Mexico)",
+   "Jalisco (Mexico)",
+   "Nayarit (Mexico)",
+   "Nuevo León (Mexico)",
+   "San Luis Potosí (Mexico)"
+  ],
+  "Magadan (Russia)": [
+   "Chukotka Autonomous Okrug (Russia)",
+   "Kamchatka Krai (Russia)",
+   "Khabarovsk Krai (Russia)",
+   "Sakha Republic (Russia)"
+  ],
+  "Piauí (Brazil)": [
+   "Bahia (Brazil)",
+   "Ceará (Brazil)",
+   "Maranhão (Brazil)",
+   "Pernambuco (Brazil)",
+   "Tocantins (Brazil)"
+  ],
+  "Yaroslavl (Russia)": [
+   "Ivanovo (Russia)",
+   "Kostroma (Russia)",
+   "Moscow (Russia)",
+   "Tver (Russia)",
+   "Vladimir (Russia)",
+   "Vologda (Russia)"
+  ],
+  "Atyrau (Kazakhstan)": [
+   "Aktobe (Kazakhstan)",
+   "Astrakhan (Russia)",
+   "Mangystau (Kazakhstan)",
+   "West Kazakhstan (Kazakhstan)"
+  ],
+  "Anhui (China)": [
+   "Henan (China)",
+   "Hubei (China)",
+   "Jiangsu (China)",
+   "Jiangxi (China)",
+   "Shandong (China)",
+   "Zhejiang (China)"
+  ],
+  "Perm Krai (Russia)": [
+   "Bashkortostan (Russia)",
+   "Kirov (Russia)",
+   "Komi Republic (Russia)",
+   "Sverdlovsk (Russia)",
+   "Udmurt Republic (Russia)"
+  ],
+  "Pavlodar (Kazakhstan)": [
+   "Akmola (Kazakhstan)",
+   "Altai Republic (Russia)",
+   "East Kazakhstan (Kazakhstan)",
+   "Karaganda (Kazakhstan)",
+   "North Kazakhstan (Kazakhstan)",
+   "Novosibirsk (Russia)",
+   "Omsk (Russia)"
+  ],
+  "Guanajuato (Mexico)": [
+   "Jalisco (Mexico)",
+   "Michoacán (Mexico)",
+   "Querétaro (Mexico)",
+   "San Luis Potosí (Mexico)",
+   "Zacatecas (Mexico)"
+  ],
+  "Pays de la Loire (France)": [
+   "Brittany (France)",
+   "Centre-Val de Loire (France)",
+   "Normandy (France)",
+   "Nouvelle-Aquitaine (France)"
+  ],
+  "Sistan and Baluchestan (Iran)": [
+   "Afghanistan",
+   "Balochistan (Pakistan)",
+   "Hormozgan (Iran)",
+   "Kerman (Iran)",
+   "South Khorasan (Iran)"
+  ],
+  "Sergipe (Brazil)": [
+   "Alagoas (Brazil)",
+   "Bahia (Brazil)"
+  ],
+  "Republic of Kalmykia (Russia)": [
+   "Astrakhan (Russia)",
+   "Republic of Dagestan (Russia)",
+   "Rostov (Russia)",
+   "Stavropol Krai (Russia)",
+   "Volgograd (Russia)"
+  ],
+  "Masovian Voivodeship (Poland)": [
+   "Kuyavia-Pomerania (Poland)",
+   "Lublin (Poland)",
+   "Podlaskie (Poland)",
+   "Warmia-Masuria (Poland)",
+   "Łódź (Poland)",
+   "Świętokrzyskie Voivodeship (Poland)"
+  ],
+  "Kirovohrad (Ukraine)": [
+   "Cherkasy (Ukraine)",
+   "Dnipropetrovsk (Ukraine)",
+   "Mykolaiv (Ukraine)",
+   "Odessa (Ukraine)",
+   "Poltava (Ukraine)",
+   "Vinnytsia (Ukraine)"
+  ],
+  "Missouri (United States)": [
+   "Arkansas (United States)",
+   "Illinois (United States)",
+   "Iowa (United States)",
+   "Kansas (United States)",
+   "Kentucky (United States)",
+   "Nebraska (United States)",
+   "Oklahoma (United States)",
+   "Tennessee (United States)"
+  ],
+  "Lazio (Italy)": [
+   "Abruzzo (Italy)",
+   "Campania (Italy)",
+   "Marche (Italy)",
+   "Molise (Italy)",
+   "Tuscany (Italy)",
+   "Umbria (Italy)"
+  ],
+  "Cantabria (Spain)": [
+   "Asturias (Spain)",
+   "Basque Country (Spain)",
+   "Castile and León (Spain)"
+  ],
+  "Chukotka Autonomous Okrug (Russia)": [
+   "Kamchatka Krai (Russia)",
+   "Magadan (Russia)",
+   "Sakha Republic (Russia)"
+  ],
+  "Al Muthanna (Iraq)": [
+   "Al-Qādisiyyah (Iraq)",
+   "Basra (Iraq)",
+   "Dhi Qar (Iraq)",
+   "East (Saudi Arabia)",
+   "Kuwait",
+   "Najaf (Iraq)",
+   "Northern Borders (Saudi Arabia)"
+  ],
+  "Tennessee (United States)": [
+   "Arkansas (United States)",
+   "Kentucky (United States)",
+   "Mississippi (United States)",
+   "Missouri (United States)",
+   "North Carolina (United States)"
+  ],
+  "Al-Qassim (Saudi Arabia)": [
+   "Al Madinah (Saudi Arabia)",
+   "Ha'il (Saudi Arabia)",
+   "Riyadh (Saudi Arabia)"
+  ],
+  "Kursk (Russia)": [
+   "Belgorod (Russia)",
+   "Bryansk (Russia)",
+   "Lipetsk (Russia)",
+   "Oryol (Russia)",
+   "Sumy (Ukraine)",
+   "Voronezh (Russia)"
+  ],
+  "Saladin (Iraq)": [
+   "Al Anbar (Iraq)",
+   "Baghdad (Iraq)",
+   "Diyala (Iraq)",
+   "Erbil (Iraq)",
+   "Kirkuk (Iraq)",
+   "Nineveh (Iraq)",
+   "Sulaymaniyah (Iraq)"
+  ],
+  "Republic of Ingushetia (Russia)": [
+   "Chechen Republic (Russia)",
+   "Georgia",
+   "Kabardino-Balkaria (Russia)",
+   "Republic of North Ossetia-Alania (Russia)",
+   "Stavropol Krai (Russia)"
+  ],
+  "Hokkaido (Japan)": [
+   "Sakhalin (Russia)",
+   "Tohoku (Japan)"
+  ],
+  "Bangka Belitung Islands (Indonesia)": [
+   "South Sumatra (Indonesia)"
+  ],
+  "Udmurt Republic (Russia)": [
+   "Bashkortostan (Russia)",
+   "Kirov (Russia)",
+   "Perm Krai (Russia)",
+   "Republic of Tatarstan (Russia)"
+  ],
+  "Chubut (Argentina)": [
+   "Chile",
+   "Río Negro (Argentina)",
+   "Santa Cruz (Argentina)"
+  ],
+  "Al-Qādisiyyah (Iraq)": [
+   "Al Muthanna (Iraq)",
+   "Babylon (Iraq)",
+   "Dhi Qar (Iraq)",
+   "Najaf (Iraq)",
+   "Wasit (Iraq)"
+  ],
+  "Mari El Republic (Russia)": [
+   "Chuvash Republic (Russia)",
+   "Kirov (Russia)",
+   "Nizhny Novgorod (Russia)",
+   "Republic of Tatarstan (Russia)"
+  ],
+  "Jalisco (Mexico)": [
+   "Aguascalientes (Mexico)",
+   "Colima (Mexico)",
+   "Durango (Mexico)",
+   "Guanajuato (Mexico)",
+   "Michoacán (Mexico)",
+   "Nayarit (Mexico)",
+   "San Luis Potosí (Mexico)",
+   "Zacatecas (Mexico)"
+  ],
+  "Gilan (Iran)": [
+   "Ardabil (Iran)",
+   "Azerbaijan",
+   "Mazandaran (Iran)",
+   "Qazvin (Iran)",
+   "Zanjan (Iran)"
+  ],
+  "Mecklenburg (Germany)": [
+   "Brandenburg (Germany)",
+   "Lower Saxony (Germany)",
+   "Schleswig-Holstein (Germany)",
+   "West Pomerania (Poland)"
+  ],
+  "East Java (Indonesia)": [
+   "Central Java (Indonesia)",
+   "Yogyakarta (Indonesia)"
+  ],
+  "Guangdong (China)": [
+   "Fujian (China)",
+   "Guangxi (China)",
+   "Hainan (China)",
+   "Hunan (China)",
+   "Jiangxi (China)"
+  ],
+  "Tver (Russia)": [
+   "Moscow (Russia)",
+   "Novgorod (Russia)",
+   "Pskov (Russia)",
+   "Smolensk (Russia)",
+   "Vladimir (Russia)",
+   "Vologda (Russia)",
+   "Yaroslavl (Russia)"
+  ],
+  "Turkistan (Kazakhstan)": [
+   "Jambyl (Kazakhstan)",
+   "Karaganda (Kazakhstan)",
+   "Kyrgyzstan",
+   "Kyzylorda (Kazakhstan)",
+   "Uzbekistan"
+  ]
+ }
+}

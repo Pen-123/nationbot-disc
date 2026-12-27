@@ -58,7 +58,7 @@ def test_range_ok_kinds():
 
 def test_expansion_frontier_only():
     frontier = adjacency.frontier(["Cyprus"])
-    assert "Mediterranean (Turkey)" in frontier and "Syria" in frontier
+    assert "Central Anatolia (Turkey)" in frontier and "Syria" in frontier
     assert "France" not in frontier and "Cyprus" not in frontier
     step, path = adjacency.nearest_approach(["Cyprus"], ["France"])
     assert step in frontier and path[-1].endswith("(France)")

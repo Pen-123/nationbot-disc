@@ -20,7 +20,7 @@ def test_dashboard_geometry_real_polygons_not_shards():
     from web.dashboard import _map_countries, _MAP_W, _MAP_H
     assert (_MAP_W, _MAP_H) == (1600, 1032)
     countries = _map_countries()
-    assert len(countries) == 749
+    assert len(countries) == 296  # region merge
     total_points = 0
     for country in countries:
         for path in country["paths"]:
@@ -93,22 +93,24 @@ def test_ownership_payload_includes_wars(dash):
 
 # ---------------------------------------------------------- balance
 def test_empire_spread_diminishing():
-    # Historic territory untouched, scaling flattened.
-    assert len(bc.historic_provinces("Soviet Union")) == 134
-    assert len(bc.historic_provinces("British Empire")) == 96
-    assert bc.effective_provinces(7) == 7
-    assert bc.effective_provinces(40) == pytest.approx(18.55)
-    assert bc.effective_provinces(134) == pytest.approx(29.83)
-    assert bc.effective_provinces(96) == pytest.approx(25.27)
-    # Army cap: was 8350 for Soviets, now 6564.
-    assert bc.army_cap(5000, 134) == 6564
-    assert bc.army_cap(5000, 96) == 6336
-    assert bc.army_cap(5000, 20) == 5500
-    assert bc.recruit_factor(134) == pytest.approx(0.55, abs=0.01)
-    assert bc.recruit_factor(20) == 1.0
-    assert bc.expand_factor(134) == 0.35
-    assert bc.expand_factor(96) == pytest.approx(0.42, abs=0.01)
-    assert bc.expand_factor(20) == 1.0
+    # Region merge: Soviet 134 states -> 29 regions, British
+    # 94 -> 43 historic (41 seeded; Palestine/Jordan are Mamluk
+    # core). Scaling flattened past 15 regions.
+    assert len(bc.historic_provinces("Soviet Union")) == 29
+    assert len(bc.historic_provinces("British Empire")) == 43
+    assert bc.effective_provinces(4) == 4
+    assert bc.effective_provinces(15) == pytest.approx(10.6)
+    assert bc.effective_provinces(29) == pytest.approx(14.1)
+    assert bc.effective_provinces(41) == pytest.approx(17.1)
+    # Army cap near pre-merge levels (Soviet was 6564).
+    assert bc.army_cap(5000, 29) == 6110
+    assert bc.army_cap(5000, 41) == 6290
+    assert bc.army_cap(5000, 10) == 5600
+    assert bc.recruit_factor(29) == pytest.approx(0.72, abs=0.01)
+    assert bc.recruit_factor(10) == 1.0
+    assert bc.expand_factor(29) == pytest.approx(0.52, abs=0.01)
+    assert bc.expand_factor(41) == pytest.approx(0.37, abs=0.01)
+    assert bc.expand_factor(10) == 1.0
 
 
 def test_overextension_defense_penalty():
@@ -118,23 +120,23 @@ def test_overextension_defense_penalty():
     sov = {"name": "Soviet Union", "owned_territories": owned,
            "capital_province": capital}
     near = bt.overextension_penalty(sov, capital)
-    far = bt.overextension_penalty(sov, "Kamchatka Krai (Russia)")
-    assert 0.10 < near < far <= 0.30
+    far = bt.overextension_penalty(sov, "Far East (Russia)")
+    assert 0.05 < near < far <= 0.30
     # Small nations: no penalty.
     small = {"name": "Venice",
              "owned_territories": ["Veneto (Italy)"]}
     assert bt.overextension_penalty(small, "Veneto (Italy)") == 0.0
     atk, dfn, lines = bt.battle_modifiers(
         {"name": "X"}, sov, "frontal", "frontal",
-        province="Kamchatka Krai (Russia)")
-    assert dfn < 0.85
+        province="Far East (Russia)")
+    assert dfn < 0.90  # ~14% overextension at Far East
     assert any("Overextended" in line for line in lines)
 
 
 def test_capitals_are_historic():
-    assert "Greater London" in bc.capital_for(
+    assert "Southern England" in bc.capital_for(
         "British Empire", bc.historic_provinces("British Empire"))
-    assert "Berlin" in bc.capital_for(
+    assert "Brandenburg" in bc.capital_for(
         "Kingdom of Prussia",
         bc.historic_provinces("Kingdom of Prussia"))
 
