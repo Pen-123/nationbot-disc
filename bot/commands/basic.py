@@ -46,7 +46,11 @@ def _chunk_lines(lines, limit=1000):
 def help_overview_embed(categories):
     embed = discord.Embed(
         title="🤖 NationBot – Command Categories",
-        description="Pick a category from the menu below, or use "
+        description="Dot commands are the main way to play "
+                    "(`.attack`, `.move`, …). Slash is grouped: "
+                    "`/war`, `/economy`, `/diplomacy`, `/nation`, "
+                    "`/progress`, `/info`, `/admin`.\n"
+                    "Pick a category from the menu below, or use "
                     "`.warhelp <category>`.",
         color=discord.Color.blue(),
     )

@@ -1,21 +1,99 @@
-"""Discord slash-command budget guard.
+"""Slash-command groups + budget guard.
 
-Discord allows at most 100 global chat-input (slash) commands per
-application (top-level; group subcommands are nested and do not each
-consume a slot).  Exceeding it makes ``tree.sync()`` fail, which can
-leave newly added slash commands (e.g. /ping, /tactics) invisible.
+Policy (Aahil, 2026-12-28): '.' prefix commands are the primary /
+canonical interface — every command works with '.'.  Slash is
+secondary and grouped: instead of ~70 individual top-level hybrid
+slash commands (Discord caps global app commands at 100, and 25
+subcommands per group), the hybrid app-command registrations are
+re-homed under a handful of group commands (/war, /economy,
+/diplomacy, ...) by organize_app_commands() before any sync.
+Same callbacks, params, choices and autocomplete — only the slash
+path changes (e.g. /move -> /economy move).  Prefix commands live
+on the bot, not the app-command tree, and are never touched.
 
-Audit at time of writing: 56 top-level app commands from 201 prefix
-commands, so the limit is NOT currently exceeded in code.  This module
-is a guardrail so it never silently becomes exceeded: before any sync
-we prune the app-command tree to ``MAX_SLASH_COMMANDS`` (95, a safe
-margin under 100), keeping ``SLASH_PRIORITY`` commands first.
-
-Pruning only removes the *slash* registration.  Every command remains
-available via the '.' prefix, because prefix commands live on the bot,
-not on the app-command tree.
+Commands with no hybrid registration stay prefix-only (the large
+majority: economy/industrial/hyperitem/countryball verbs etc.).
+Any future hybrid not in COMMAND_GROUPS lands in /info so the
+top-level count can never creep back up.
 """
 import logging
+
+from discord import app_commands
+
+# group name -> (description, [hybrid command names])
+SLASH_GROUPS = {
+    "war": ("War: battles, tactics, peace terms", [
+        "wars", "forcepeace", "lastbattle", "warpreview",
+        "warname", "warhelp", "formations", "campaign",
+        "warfilm", "tactics", "buildport"]),
+    "diplomacy": ("Allies, pacts, trade, peace offers", [
+        "ally", "acceptally", "rejectally", "allies", "break",
+        "leavealliance", "pact", "send", "trade", "accepttrade",
+        "rejecttrade", "mail", "inbox", "simplepeace",
+        "ceasefire", "peacedraft", "acceptpeace", "rejectpeace",
+        "peaceinfo", "myoffers", "ceasefires", "breakceasefire",
+        "coalition", "acceptcall", "rejectcall"]),
+    "economy": ("Gold, store, market, auctions, moving", [
+        "store", "blackmarket", "inventory", "marketinfo",
+        "market", "auction", "daily", "move"]),
+    "nation": ("Your nation, map and identity", [
+        "status", "overview", "map", "color", "flag", "bots",
+        "scout"]),
+    "progress": ("Quests, tech, seasons, espionage", [
+        "achievements", "quests", "questclaim", "prestige",
+        "techtree", "wonders", "season", "seasonclaim", "event",
+        "tutorial", "spy", "spyname"]),
+    "info": ("Help, updates, leaderboard, ping", [
+        "ping", "updates", "leaderboard"]),
+    "admin": ("Bot-admin only", [
+        "sync", "exportdb", "rust", "py"]),
+}
+COMMAND_GROUPS = {cmd: group
+                  for group, (_desc, cmds) in SLASH_GROUPS.items()
+                  for cmd in cmds}
+FALLBACK_GROUP = "info"
+
+
+def organize_app_commands(tree):
+    """Re-home top-level hybrid app commands under group commands.
+
+    Idempotent: already-grouped trees are left alone.  Returns
+    (group_names, moved_names).  Only slash registrations move;
+    '.' prefix commands are unaffected.
+    """
+    top = list(tree.get_commands())
+    if top and all(c.name in SLASH_GROUPS for c in top):
+        return [c.name for c in top], []
+    groups = {}
+    moved = []
+    for cmd in top:
+        if cmd.name in SLASH_GROUPS:
+            groups[cmd.name] = cmd
+            continue
+        group_name = COMMAND_GROUPS.get(cmd.name)
+        if group_name is None:
+            logger.warning(
+                "Slash command /%s not in COMMAND_GROUPS; "
+                "filing under /%s (add it to bot/slash_commands.py)",
+                cmd.name, FALLBACK_GROUP)
+            group_name = FALLBACK_GROUP
+        if group_name not in groups:
+            desc = SLASH_GROUPS[group_name][0]
+            groups[group_name] = app_commands.Group(
+                name=group_name, description=desc)
+        tree.remove_command(cmd.name)
+        groups[group_name].add_command(cmd)
+        moved.append(cmd.name)
+    for name, group in groups.items():
+        if tree.get_command(name) is None:
+            tree.add_command(group)
+    if moved:
+        logger.info(
+            "Slash groups: %d top-level group commands, %d "
+            "subcommands re-homed (dot commands unchanged)",
+            len(groups), len(moved))
+    return sorted(groups), moved
+
 
 logger = logging.getLogger(__name__)
 
@@ -26,29 +104,7 @@ MAX_SLASH_COMMANDS = 95
 # Kept first when pruning is ever needed, in this order.  Core /
 # onboarding / diagnostics first, then the main game loops.  Anything
 # not listed is kept after these (alphabetically) until the cap.
-SLASH_PRIORITY = (
-    # Diagnostics / help / admin sync must always survive.
-    "ping", "tactics", "formations", "campaign", "warfilm", "warhelp", "sync",
-    # Core identity / overview / map.
-    "status", "overview", "map", "leaderboard", "tutorial",
-    "daily", "color", "flag",
-    # Military / war.
-    "wars", "warpreview", "lastbattle", "warname",
-    # Diplomacy essentials.
-    "ally", "allies", "acceptally", "rejectally", "break",
-    "leavealliance", "pact", "trade",
-    "accepttrade", "rejecttrade", "send", "mail", "inbox",
-    "ceasefire", "acceptpeace", "rejectpeace", "peaceinfo",
-    "coalition",
-    # Economy / store / market.
-    "store", "inventory", "market", "auction", "blackmarket",
-    "marketinfo",
-    # Progression.
-    "quests", "questclaim", "achievements", "prestige",
-    "techtree", "wonders", "season", "seasonclaim", "event",
-    # Espionage.
-    "spy", "spyname",
-)
+SLASH_PRIORITY = tuple(SLASH_GROUPS)
 _SLASH_PRIORITY_SET = frozenset(SLASH_PRIORITY)
 
 

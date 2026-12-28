@@ -9,6 +9,7 @@ from discord import app_commands
 from datetime import datetime, timezone
 
 from bot.slash_commands import (MAX_SLASH_COMMANDS, describe_sync_error,
+                                organize_app_commands,
                                 prune_app_commands)
 
 logger = logging.getLogger(__name__)
@@ -112,6 +113,7 @@ class AdminCommands(commands.Cog):
         # Enforce Discord's 100 global slash-command limit (safe
         # cap 95) before syncing; pruned commands keep working via
         # the '.' prefix.
+        organize_app_commands(self.bot.tree)
         kept, pruned = prune_app_commands(self.bot.tree)
         budget_note = (
             f" App-command tree: {len(kept)} top-level slash "

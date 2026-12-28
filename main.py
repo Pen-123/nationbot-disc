@@ -48,6 +48,7 @@ from bot.events import EventManager
 from bot.identity import UsernameRefresher, author_names
 from bot.utils import describe_app_command_error, describe_command_error
 from bot.slash_commands import (MAX_SLASH_COMMANDS, describe_sync_error,
+                                organize_app_commands,
                                 prune_app_commands)
 from bot import config
 
@@ -114,9 +115,10 @@ class WarBot(commands.Bot):
         # an admin later syncs with .sync is already within Discord's
         # 100 global slash-command limit (cap 95). Prefix commands
         # are never pruned.
+        _groups, _moved = organize_app_commands(self.tree)
         _kept, _pruned = prune_app_commands(self.tree)
         logger.info(
-            "Slash commands: %d top-level app commands "
+            "Slash commands: %d top-level group commands "
             "(safe cap %d, Discord limit 100)%s",
             len(_kept), MAX_SLASH_COMMANDS,
             f"; pruned slash-only: {', '.join(_pruned)}"

@@ -1,10 +1,8 @@
-"""Slash-command budget: Discord allows 100 global chat-input
-commands; the tree must stay <=95 top-level, with /ping and /tactics
-present, while every command remains available via '.' prefix.
-
-Audit (2026-12-27): 56 top-level app commands (incl. auction/market
-groups, 5 nested subcommands each) from 201 prefix commands — the
-100 limit was not exceeded in code. These tests keep it that way.
+"""Slash groups + budget (2026-12-28): '.' commands are primary;
+slash is secondary, grouped (/war, /economy, ...) so top-level app
+commands stay ~7, far under Discord's 100 limit / 25-per-group cap.
+Every hybrid command must resolve as a group subcommand and as a
+'.' prefix command.
 """
 import asyncio
 import importlib
@@ -15,7 +13,9 @@ from discord.ext import commands
 
 from conftest import FakeFirestoreClient
 from bot.database import Database
-from bot.slash_commands import (MAX_SLASH_COMMANDS, describe_sync_error,
+from bot.slash_commands import (COMMAND_GROUPS, MAX_SLASH_COMMANDS,
+                                SLASH_GROUPS, describe_sync_error,
+                                organize_app_commands,
                                 prune_app_commands)
 from test_command_smoke import COG_IMPORTS
 from test_integration_local import FakeBot
@@ -47,23 +47,37 @@ def _real_bot(tmp_path):
     return bot
 
 
-def test_app_command_count_within_discord_limit(tmp_path):
+def test_slash_grouped_dot_primary(tmp_path):
     bot = _real_bot(tmp_path)
-    app_names = [c.name for c in bot.tree.get_commands()]
-    assert len(app_names) <= MAX_SLASH_COMMANDS <= 100, (
-        f"{len(app_names)} top-level slash commands exceeds safe "
-        f"cap {MAX_SLASH_COMMANDS}: {sorted(app_names)}")
-    # The two commands users reported missing must be in the tree.
-    assert "ping" in app_names
-    assert "tactics" in app_names
-    # ...and as prefix commands.
-    prefix_names = [c.name for c in bot.commands]
-    assert "ping" in prefix_names
-    assert "tactics" in prefix_names
-    # Pruning at the real count is a no-op: nothing loses slash.
+    before = [c.name for c in bot.tree.get_commands()]
+    assert len(before) == len(COMMAND_GROUPS) == 70
+    groups, moved = organize_app_commands(bot.tree)
+    top = bot.tree.get_commands()
+    assert sorted(groups) == sorted(SLASH_GROUPS)
+    assert len(top) == len(SLASH_GROUPS) <= 12
+    assert sorted(moved) == sorted(before)
+    for group in top:
+        subs = group.commands
+        assert 0 < len(subs) <= 25, group.name
+        assert sorted(c.name for c in subs) == sorted(
+            SLASH_GROUPS[group.name][1])
+        # Payload Discord would receive on sync.
+        payload = group.to_dict(bot.tree)
+        assert payload["name"] == group.name
+        assert len(payload["options"]) == len(subs)
+    # Spot-check resolution + nested hybrid groups.
+    assert bot.tree.get_command("war").get_command("tactics")
+    assert bot.tree.get_command("info").get_command("ping")
+    assert bot.tree.get_command("economy").get_command("move")
+    auction = bot.tree.get_command("economy").get_command("auction")
+    assert auction.commands  # /economy auction <sub>
+    # Dot commands untouched: every hybrid still a prefix command.
+    prefix_names = {c.name for c in bot.commands}
+    assert set(COMMAND_GROUPS) <= prefix_names
+    # Idempotent + prune no-op.
+    assert organize_app_commands(bot.tree)[1] == []
     kept, pruned = prune_app_commands(bot.tree)
-    assert pruned == []
-    assert len(kept) == len(app_names)
+    assert pruned == [] and len(kept) == len(SLASH_GROUPS)
 
 
 def test_prune_keeps_priority_and_caps_at_95():
@@ -82,7 +96,7 @@ def test_prune_keeps_priority_and_caps_at_95():
         cmd = app_commands.Command(
             name=f"dummy{i:03d}", description="x", callback=_noop)
         bot.tree._global_commands[cmd.name] = cmd
-    for name in ("ping", "tactics"):
+    for name in ("war", "economy"):
         cmd = app_commands.Command(
             name=name, description="x", callback=_noop)
         bot.tree._global_commands[cmd.name] = cmd
@@ -91,9 +105,9 @@ def test_prune_keeps_priority_and_caps_at_95():
     kept, pruned = prune_app_commands(bot.tree)
     assert len(kept) == MAX_SLASH_COMMANDS == 95
     assert len(bot.tree.get_commands()) == 95
-    assert "ping" in kept and "tactics" in kept
+    assert "war" in kept and "economy" in kept
     assert len(pruned) == 25
-    assert "ping" not in pruned and "tactics" not in pruned
+    assert "war" not in pruned and "economy" not in pruned
 
 
 def test_describe_sync_error_calls_out_limit():

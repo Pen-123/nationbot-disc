@@ -13,6 +13,14 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("⌨️ Dot first, slash grouped",
+             "`.` commands are the main way to play — "
+             "everything works with the dot. Slash is now "
+             "grouped: `/war`, `/economy`, `/diplomacy`, "
+             "`/nation`, `/progress`, `/info`, `/admin` "
+             "(e.g. `/economy move`, `/war tactics`). Old "
+             "individual slash commands disappear after the "
+             "next `.sync`."),
             ("🚚 Move your nation — `.move`",
              "Relocate your whole nation and keep your stats, "
              "army and province count.\n"
