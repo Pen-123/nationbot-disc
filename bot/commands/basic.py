@@ -1960,6 +1960,18 @@ class BasicCommands(commands.Cog):
         if not civ:
             await ctx.send("❌ You don't have a civilization yet! Use `.start <name>` to begin.")
             return
+        try:
+            from bot import rebels as _rebels
+            _view = await asyncio.to_thread(
+                _rebels.active_view_for, self.db, user_id, civ)
+        except Exception:
+            _view = None
+        if _view:
+            await ctx.send(embed=discord.Embed(
+                title=f"🏴 {_view['rebel_name']}",
+                description=_rebels.status_text(_view),
+                color=int(_view["rebel_color"].lstrip("#"), 16)))
+            return
         resources = civ.get('resources') or {}
         population = civ.get('population') or {}
         military = civ.get('military') or {}

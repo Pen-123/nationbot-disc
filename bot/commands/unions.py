@@ -401,6 +401,15 @@ class UnionCommands(commands.Cog):
             achievements = len(unlocked or [])
             title = title_for(achievements)
         civ = dict(civ)
+        # Riding with rebels: card shows the rebel faction, not home.
+        try:
+            from bot import rebels as _rebels
+            _view = await asyncio.to_thread(
+                _rebels.active_view_for, self.db, uid, civ)
+            if _view:
+                civ = _rebels.pseudo_civ(_view, civ)
+        except Exception:
+            pass
         if civ.get("puppet_of") and not civ.get("puppet_of_name"):
             overlord = await self.bot.aciv.get_civilization(
                 str(civ["puppet_of"]))
@@ -444,8 +453,17 @@ class UnionCommands(commands.Cog):
                     "`.bots` / `.leaderboard` for exact names.")
             uid = str(uid)
         png, filename = await self._render_card(uid, civ)
+        _card_name = civ.get('name')
+        try:
+            from bot import rebels as _rebels
+            _view = await asyncio.to_thread(
+                _rebels.active_view_for, self.db, uid, civ)
+            if _view:
+                _card_name = _view["rebel_name"]
+        except Exception:
+            pass
         await ctx.send(
-            f"🪪 **{civ.get('name')}** — profile card "
+            f"🪪 **{_card_name}** — profile card "
             f"(`.status` for the full hub)",
             file=discord.File(BytesIO(png), filename=filename))
 
@@ -458,6 +476,27 @@ class UnionCommands(commands.Cog):
         if not civ:
             return await ctx.send(
                 "❌ You need to start a civilization first! Use `.start <name>`.")
+        # Riding with rebels: rebel faction is your active nation.
+        try:
+            from bot import rebels as _rebels
+            _view = await asyncio.to_thread(
+                _rebels.active_view_for, self.db, uid, civ)
+        except Exception:
+            _view = None
+        if _view:
+            _embed = discord.Embed(
+                title=f"🏴 {_view['rebel_name']}",
+                description=(
+                    f"**Leader**: {ctx.author.name} (rebel "
+                    f"commander)\n" + _rebels.status_text(_view)),
+                color=int(_view["rebel_color"].lstrip("#"), 16))
+            _embed.set_footer(
+                text=".rebels attack/fund · .return home · "
+                     ".map shows your rebels highlighted")
+            _v = ProfileView(ctx.author.id,
+                             self._profile_handlers(uid))
+            _v.message = await ctx.send(embed=_embed, view=_v)
+            return
         # Members from the civ already fetched (merged view carries
         # the union); _members would re-read the same doc.
         members = [str(m) for m in

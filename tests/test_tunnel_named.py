@@ -146,7 +146,7 @@ def test_named_supervisor_runs_token_command_and_retries(
              "INF Registered tunnel connection connIndex=0\n"]
     calls, sleeps = _mock_supervisor(monkeypatch, lines)
     with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
-        tunnel._run_tunnel(25638)
+        tunnel._run_tunnel(25638, _max_cycles=3)
     # Same supervision as the quick tunnel: 3 attempts, 15s apart.
     assert len(calls) == 3
     assert sleeps == [15, 15]
@@ -169,7 +169,7 @@ def test_named_supervisor_without_dashboard_url(monkeypatch, caplog):
     lines = ["INF Registered tunnel connection connIndex=0\n"]
     calls, _ = _mock_supervisor(monkeypatch, lines)
     with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
-        tunnel._run_tunnel(5000)
+        tunnel._run_tunnel(5000, _max_cycles=3)
     assert len(calls) == 3  # tunnel still runs
     assert TOKEN not in caplog.text
     assert "DASHBOARD_URL unset" in caplog.text
@@ -180,7 +180,7 @@ def test_quick_tunnel_fallback_unchanged(monkeypatch, caplog):
     lines = ["INF | https://brave-otter-1234.trycloudflare.com |\n"]
     calls, sleeps = _mock_supervisor(monkeypatch, lines)
     with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
-        tunnel._run_tunnel(5000)
+        tunnel._run_tunnel(5000, _max_cycles=3)
     assert len(calls) == 3
     assert sleeps == [15, 15]
     for argv, _kwargs in calls:
@@ -244,3 +244,45 @@ def test_start_configured_and_disabled_spawn_nothing(monkeypatch):
     monkeypatch.setenv("NATIONBOT_TUNNEL", "0")
     assert tunnel.start_tunnel_async(5000) is False
     assert created == []
+
+
+def test_quick_tunnel_respawns_forever_after_death(monkeypatch):
+    # Random expiry: tunnel comes up, dies, must respawn with a
+    # fresh URL — never "gave up" until bot restart.
+    for var in ("CLOUDFLARE_TUNNEL_TOKEN", "TUNNEL_TOKEN",
+                "DASHBOARD_URL", "WEBSITE_URL"):
+        monkeypatch.delenv(var, raising=False)
+    lines = ["INF https://brave-otter-1234.trycloudflare.com\n"]
+    calls, sleeps = _mock_supervisor(monkeypatch, lines)
+    tunnel._run_tunnel(5000, _max_cycles=7)
+    assert len(calls) == 7  # beyond old 3-attempt give-up cap
+    assert sleeps == [15] * 6  # backoff resets: it came up
+
+
+def test_health_monitor_kills_hung_tunnel():
+    class FakeProcess:
+        def __init__(self):
+            self.killed = False
+        def poll(self):
+            return 0 if self.killed else None
+        def terminate(self):
+            self.killed = True
+    proc = FakeProcess()
+    failures = tunnel._health_monitor(
+        proc, "https://map.example.com", interval=0,
+        failures_to_kill=3, grace=0,
+        healthy=lambda url: False, sleep=lambda s: None)
+    assert proc.killed and failures == 3
+    # Healthy tunnel is left alone (process exits on its own).
+    proc2 = FakeProcess()
+    checks = {"n": 0}
+    def healthy(url):
+        checks["n"] += 1
+        if checks["n"] >= 3:
+            proc2.killed = True  # simulate natural exit
+        return True
+    tunnel._health_monitor(
+        proc2, "https://map.example.com", interval=0,
+        failures_to_kill=3, grace=0, healthy=healthy,
+        sleep=lambda s: None)
+    assert checks["n"] >= 3

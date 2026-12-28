@@ -351,6 +351,12 @@ class _FakeProcess:
     def __init__(self, lines=()):
         self.stdout = iter(lines)
 
+    def poll(self):
+        return 0
+
+    def terminate(self):
+        pass
+
     def wait(self):
         return 1
 
@@ -396,7 +402,7 @@ def test_named_bad_token_falls_back_to_quick(tunnel_env, caplog):
         named_lines=[f"ERR invalid token {TOKEN}\n"],
         quick_lines=["INF https://brave-otter-1234.trycloudflare.com\n"])
     with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
-        tunnel._run_tunnel(5000)
+        tunnel._run_tunnel(5000, _max_cycles=6)
     named = [c for c in calls if "--token" in c]
     quick = [c for c in calls if "--token" not in c]
     assert len(named) == tunnel.MAX_NAMED_ATTEMPTS
@@ -422,7 +428,7 @@ def test_named_registered_then_dying_does_not_fall_back(
         monkeypatch,
         named_lines=["INF Registered tunnel connection connIndex=0\n"],
         quick_lines=[])
-    tunnel._run_tunnel(5000)
+    tunnel._run_tunnel(5000, _max_cycles=3)
     assert len(calls) == tunnel.MAX_NAMED_ATTEMPTS
     assert all("--token" in c for c in calls)
     assert tunnel.public_dashboard_url() == "https://map.example.com"

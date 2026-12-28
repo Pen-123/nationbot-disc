@@ -13,6 +13,21 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🌐 Tunnel auto-respawns + faster `.map`",
+             "• Quick tunnel expires/dies? Supervisor now "
+             "**respawns it forever** (backoff, fresh link in "
+             "`.map` button) + health-check kills a hung "
+             "cloudflared — no bot restart needed. `.map` uses "
+             "cache first (was 6.2s live), Refresh forces. "
+             "Rebel attack errors no longer crash"),
+            ("🏴 `.status` shows your rebels while joined",
+             "• Riding with rebels? **`.status` / `.card` / "
+             "`.map`** now show the **rebel faction** as your "
+             "active nation (provinces, army, victory % toward "
+             "**75%**, regime enemy), with \u201cHome: X "
+             "(regent) — `.return` to go back\u201d. "
+             "`.attack` redirects to `.rebels attack` while "
+             "joined. Redeploy/restart only, no `.sync`"),
             ("🏠 `.return` — go home from the rebels",
              "• Joining rebels never replaces your country: "
              "**`.return`** (or `.rebels leave`) takes you back "

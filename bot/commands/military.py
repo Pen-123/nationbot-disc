@@ -895,6 +895,14 @@ class MilitaryCommands(commands.Cog):
                 tactic = _tac
         try:
             user_id = str(ctx.author.id)
+            # Riding with rebels: .attack means rebel attack.
+            _me = await self.bot.aciv.get_civilization(user_id)
+            if (_me or {}).get("rebel_volunteer"):
+                await ctx.send(
+                    "🏴 You're with the rebels — attack as them: "
+                    "`.rebels attack` (or `.return` home first, "
+                    "then `.attack <nation>`)")
+                return
             cooldown_seconds = config.cooldown_seconds("attack")
             if await self._cooldown_blocked(ctx, user_id, 'attack', 'attacking'):
                 return

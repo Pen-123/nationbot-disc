@@ -477,3 +477,79 @@ def test_rebels_return_after_home_crumbles(db, fake_client):
     assert back["status"] == "ok" and back["crumbled"] is True
     assert back["home_provinces"] == []
     assert civ(fake_client, 111)["rebel_volunteer"] is None
+
+
+def test_rebel_status_shows_faction_not_home(db, fake_client):
+    civil_war_civ(fake_client)
+    make_civ(fake_client, 111, "Homeland", gold=3000, soldiers=150,
+             territories=["Norway"])
+    rebels.join_rebels(db, "111", "222", now=NOW)
+    home = civ(fake_client, 111)
+    view = rebels.active_view_for(db, "111", home)
+    assert view["rebel_name"] == "Free Govland Rebels"
+    assert view["gov_name"] == "Govland"
+    assert view["rebel_provinces"] == ["Germany", "Poland"]
+    assert view["share"] == 2 / 6
+    assert view["army"] == 100 + 150  # strength + own soldiers
+    text = rebels.status_text(view)
+    assert "Free Govland Rebels" in text and "33%" in text
+    assert "victory" in text.lower() and "75%" in text
+    assert "Home: **Homeland** (regent)" in text
+    assert "`.return`" in text
+    # Card pseudo-civ is the faction, not home.
+    pseudo = rebels.pseudo_civ(view, home)
+    assert pseudo["name"] == "Free Govland Rebels"
+    assert pseudo["owned_territories"] == ["Germany", "Poland"]
+    from bot.profile_card import card_stats
+    stats = card_stats(pseudo)
+    assert stats["name"] == "Free Govland Rebels"
+    assert stats["provinces"] == 2 and stats["soldiers"] == 250
+    assert "Rebel faction vs Govland" in stats["subtitle"]
+    # After return: no active view, status is home again.
+    rebels.leave_rebels(db, "111")
+    assert rebels.active_view_for(
+        db, "111", civ(fake_client, 111)) is None
+
+
+def test_rebel_map_focus_splits_faction(db, fake_client):
+    civil_war_civ(fake_client)
+    make_civ(fake_client, 111, "Homeland", territories=["Norway"])
+    rebels.join_rebels(db, "111", "222", now=NOW)
+    from bot.commands.map_cog import MapCog
+    cog = MapCog.__new__(MapCog)
+    cog.db = db
+    ownership = {"222": {"provinces": ["Italy", "France", "Spain",
+                                        "Portugal", "Germany",
+                                        "Poland"],
+                         "name": "Govland",
+                         "rebel_provinces": ["Germany", "Poland"],
+                         "at_war_with": []}}
+    out, highlight, view = cog._rebel_focus(ownership, "111")
+    assert highlight == "rebels:222"
+    assert out["rebels:222"]["name"] == "Free Govland Rebels"
+    assert out["rebels:222"]["provinces"] == ["Germany", "Poland"]
+    assert "Germany" not in out["222"]["provinces"]
+    # Shared cache input untouched.
+    assert "Germany" in ownership["222"]["provinces"]
+    # Not joined -> unchanged.
+    rebels.leave_rebels(db, "111")
+    out2, hl2, view2 = cog._rebel_focus(ownership, "111")
+    assert hl2 == "111" and view2 is None
+
+
+def test_rebels_attack_error_none_safe(db, fake_client):
+    # Live crash 2026-12-28: error dict eagerly formatted
+    # result.get('soldiers') with :, -> TypeError on cooldown etc.
+    civil_war_civ(fake_client, soldiers=50)
+    make_civ(fake_client, 111, "Cogland", gold=10000, soldiers=1000,
+             territories=["Egypt"], capital_province="Egypt")
+    cog = Round6Cog(FakeBot(db))
+
+    async def run():
+        ctx = FakeCtx(FakeUser(111, "Tester"))
+        await cog.rebels.callback(cog, ctx, query="join Govland")
+        await cog.rebels.callback(cog, ctx, query="attack")
+        # Second attack inside cooldown: reason has no 'soldiers'.
+        await cog.rebels.callback(cog, ctx, query="attack")
+        assert "regrouping" in ctx.sent[-1]["content"]
+    asyncio.run(run())

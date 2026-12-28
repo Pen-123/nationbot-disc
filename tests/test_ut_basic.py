@@ -346,8 +346,8 @@ def test_warhelp_covers_my_commands():
         "bomb", "clone", "fakeflag", "glitch_protocol",
     }
     assert mine <= listed, f"missing from warhelp: {sorted(mine - listed)}"
-    # every entry has a real description; total stays 232 + 21 subs
+    # every entry has a real description; total 264 entries
     assert all(len(desc) > 10 for cat in HELP_CATEGORIES.values()
                for desc in cat["commands"].values())
     assert sum(len(cat["commands"])
-               for cat in HELP_CATEGORIES.values()) == 263
+               for cat in HELP_CATEGORIES.values()) == 264

@@ -77,6 +77,12 @@ def card_stats(civ, achievements=0, title=None, rank=None,
         subtitle = title or "Player nation"
         if achievements:
             subtitle += f" · {achievements} achievements"
+    _rebel = civ.get("rebel_active") or {}
+    if _rebel:
+        subtitle = (f"Rebel faction vs {_rebel.get('gov_name')} - "
+                    f"{_rebel.get('share', 0):.0%} of split, "
+                    f"victory at {_rebel.get('victory_share', 0.75):.0%}"
+                    f" - Home: {_rebel.get('home_name')} (regent)")
     puppet_of = civ.get("puppet_of_name")
     if puppet_of:
         subtitle += f" · Puppet of {puppet_of}"

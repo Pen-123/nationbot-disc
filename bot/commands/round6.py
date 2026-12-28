@@ -225,7 +225,7 @@ class Round6Cog(commands.Cog):
                 "not_enough_soldiers":
                     f"🏴 You need at least {result.get('min')} "
                     f"soldiers to lead rebels (you have "
-                    f"{result.get('soldiers'):,}). Next: `.train`.",
+                    f"{result.get('soldiers') or 0:,}). Next: `.train`.",
                 "bad_province":
                     "🏴 Not a loyalist province you can take "
                     "(capital is off-limits). Targets: "
@@ -438,7 +438,7 @@ class Round6Cog(commands.Cog):
                     f"{result.get('wait_days')} day(s).",
                 "insufficient":
                     f"💍 A bot empire expects a "
-                    f"{result.get('dowry'):,} gold dowry (you "
+                    f"{result.get('dowry') or 0:,} gold dowry (you "
                     f"have {result.get('gold', 0):,}). Next: "
                     "`.tax`.",
                 "proposal_pending":
@@ -626,7 +626,7 @@ class Round6Cog(commands.Cog):
                     "🏢 That province already has a company — "
                     "`.company upgrade` it instead.",
                 "insufficient":
-                    f"🏢 Charter costs {result.get('cost'):,} gold "
+                    f"🏢 Charter costs {result.get('cost') or 0:,} gold "
                     f"(you have {result.get('gold', 0):,}). "
                     "Next: `.tax`.",
             }
@@ -690,7 +690,7 @@ class Round6Cog(commands.Cog):
                     f"🏢 Already level {_companies.MAX_LEVEL} "
                     "(max) — charter another province instead.",
                 "insufficient":
-                    f"🏢 Upgrade costs {result.get('cost'):,} gold "
+                    f"🏢 Upgrade costs {result.get('cost') or 0:,} gold "
                     f"(you have {result.get('gold', 0):,}). "
                     "Next: `.company claim` or `.tax`.",
             }

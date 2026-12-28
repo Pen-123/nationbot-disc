@@ -823,3 +823,111 @@ def rebels_line(civ):
                 "`.return` home to "
                 f"**{record.get('home_name') or 'your nation'}**")
     return None
+
+
+def active_view(home, gov):
+    """Active-faction view for a player riding with rebels.
+
+    Pure (docs in, dict out) so .status/.card/.map all render the
+    SAME rebel faction instead of the home country. None when not
+    joined or the civil war is over (stale record)."""
+    record = (home or {}).get("rebel_volunteer") or {}
+    if not record.get("gov_id"):
+        return None
+    cw = civil_war_of(gov)
+    if not cw:
+        return None
+    from bot import civil_war as _cw
+    gov_name = (gov or {}).get("name") or record.get("gov_name") \
+        or "Unknown"
+    rebel = list(cw.get("rebel_territories") or [])
+    loyalist = list(cw.get("loyalist_territories") or [])
+    share = rebel_share(cw)
+    strength = int(_num(cw.get("rebel_strength")))
+    own_soldiers = _soldiers(home)
+    return {
+        "rebel_name": _cw.rebel_name(gov_name),
+        "rebel_color": _cw.rebel_color((gov or {}).get("map_color")),
+        "gov_id": str(record["gov_id"]),
+        "gov_name": gov_name,
+        "rebel_provinces": rebel,
+        "loyalist_provinces": loyalist,
+        "share": share,
+        "victory_share": VICTORY_SHARE,
+        "victory_progress": min(1.0, share / VICTORY_SHARE)
+        if VICTORY_SHARE else 0.0,
+        "strength": strength,
+        "own_soldiers": own_soldiers,
+        "army": strength + own_soldiers,
+        "wins": int(_num(record.get("wins"))),
+        "losses": int(_num(record.get("losses"))),
+        "funded": int(_num(record.get("funded"))),
+        "volunteers": len(volunteers_of(cw)),
+        "home_name": (home or {}).get("name")
+        or record.get("home_name") or "your nation",
+        "home_provinces": list(
+            (home or {}).get("owned_territories") or []),
+        "home_gold": _gold(home),
+    }
+
+
+def active_view_for(db, uid, home=None):
+    """active_view with DB reads; None when not with rebels."""
+    home = home if home is not None else (
+        db.get_civilization(str(uid)) or {})
+    record = (home or {}).get("rebel_volunteer") or {}
+    if not record.get("gov_id"):
+        return None
+    gov = db.get_civilization(str(record["gov_id"])) or {}
+    return active_view(home, gov)
+
+
+def home_line(view):
+    return (f"🏠 Home: **{view['home_name']}** (regent) — "
+            "`.return` to go back")
+
+
+def status_text(view):
+    """Rebel-faction .status body (shared by both status cmds)."""
+    bar_len = 12
+    filled = round(view["victory_progress"] * bar_len)
+    bar = "█" * filled + "░" * (bar_len - filled)
+    provs = ", ".join(view["rebel_provinces"][:8]) or "none"
+    if len(view["rebel_provinces"]) > 8:
+        provs += f" +{len(view['rebel_provinces']) - 8} more"
+    return "\n".join([
+        f"🏴 **{view['rebel_name']}** vs regime "
+        f"**{view['gov_name']}**",
+        f"🗺️ Rebel provinces: **{len(view['rebel_provinces'])}** "
+        f"({provs}) · regime holds "
+        f"{len(view['loyalist_provinces'])}",
+        f"⚔️ Army: **{view['army']:,}** (rebel strength "
+        f"{view['strength']:,} + your "
+        f"{view['own_soldiers']:,} soldiers)",
+        f"🏆 Victory: {bar} **{view['share']:.0%}** of the split "
+        f"(win at {view['victory_share']:.0%})",
+        f"🎖️ Your record: {view['wins']} wins · "
+        f"{view['losses']} losses · funded "
+        f"{view['funded']:,} gold · 🪙 war chest "
+        f"{view['home_gold']:,}",
+        "▶️ `.rebels attack` · `.rebels fund 500`",
+        home_line(view),
+    ])
+
+
+def pseudo_civ(view, home):
+    """Card-ready civ dict for the rebel faction."""
+    civ = dict(home or {})
+    civ.update({
+        "name": view["rebel_name"],
+        "owned_territories": list(view["rebel_provinces"]),
+        "map_color": view["rebel_color"],
+        "capital_province": (view["rebel_provinces"][0]
+                             if view["rebel_provinces"] else None),
+        "military": {"soldiers": view["army"],
+                     "spies": 0, "tech_level": 1},
+        "rebel_active": view,
+        "puppet_of": None, "puppet_of_name": None,
+        "flag_image_b64": None, "flag_format": None,
+    })
+    return civ

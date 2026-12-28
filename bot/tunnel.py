@@ -76,6 +76,14 @@ _state = {"url": None, "process": None, "fallback_quick": False}
 MAX_NAMED_ATTEMPTS = 3
 MAX_QUICK_ATTEMPTS = 3
 RETRY_DELAY_SECONDS = 15
+MAX_RETRY_DELAY_SECONDS = 300
+# Health monitor: a cloudflared that stays alive but stops serving
+# (quick tunnel "randomly expires") is killed after this many
+# consecutive failed checks so the supervisor respawns it and the
+# .map button picks up the fresh URL — no bot restart needed.
+HEALTH_INTERVAL_SECONDS = 60
+HEALTH_FAILURES_TO_KILL = 3
+HEALTH_GRACE_SECONDS = 90
 _lock = threading.Lock()
 
 
@@ -253,6 +261,61 @@ def ensure_cloudflared():
 _UNSET = object()
 
 
+def _tunnel_healthy(url, opener=None):
+    """True if the public tunnel URL answers HTTP (<500)."""
+    if not url:
+        return False
+    try:
+        request = urllib.request.Request(
+            url.rstrip("/") + "/map", method="GET",
+            headers={"User-Agent": "nationbot-tunnel-health"})
+        open_fn = opener or urllib.request.urlopen
+        with open_fn(request, timeout=10) as response:
+            return int(getattr(response, "status", 200)) < 500
+    except Exception:
+        return False
+
+
+def _health_monitor(process, configured, interval=None,
+                    failures_to_kill=None, grace=None,
+                    healthy=None, sleep=None):
+    """Kill a hung cloudflared whose URL stopped answering.
+
+    Process exit alone is handled by the supervisor loop; this
+    covers the silent case (process alive, tunnel dead)."""
+    interval = HEALTH_INTERVAL_SECONDS if interval is None else interval
+    failures_to_kill = (HEALTH_FAILURES_TO_KILL
+                        if failures_to_kill is None
+                        else failures_to_kill)
+    grace = HEALTH_GRACE_SECONDS if grace is None else grace
+    healthy = healthy or _tunnel_healthy
+    sleep = sleep or threading.Event().wait
+    if grace:
+        sleep(grace)
+    failures = 0
+    while process.poll() is None:
+        url = configured or get_tunnel_url()
+        if url and not healthy(url):
+            failures += 1
+            logger.warning(
+                "cloudflared health check failed (%s/%s) for %s",
+                failures, failures_to_kill, url)
+            if failures >= failures_to_kill:
+                logger.warning(
+                    "cloudflared tunnel dead but process alive — "
+                    "killing it so the supervisor respawns a "
+                    "fresh tunnel (new .map link, no restart)")
+                try:
+                    process.terminate()
+                except Exception:
+                    pass
+                return failures
+        elif url:
+            failures = 0
+        sleep(interval)
+    return failures
+
+
 def _run_one_tunnel(binary, port, token, configured):
     """Run cloudflared once until it exits. Returns True if it
     ever came up (named: registered a connection; quick: printed
@@ -269,6 +332,9 @@ def _run_one_tunnel(binary, port, token, configured):
         return None
     with _lock:
         _state["process"] = process
+    threading.Thread(
+        target=_health_monitor, args=(process, configured),
+        name="cloudflare-tunnel-health", daemon=True).start()
     announced = False
     try:
         if token and configured:
@@ -309,20 +375,17 @@ def _run_one_tunnel(binary, port, token, configured):
     return announced
 
 
-def _run_tunnel(port, token=_UNSET):
-    """Blocking tunnel supervisor (daemon thread).
-
-    Named tunnel: up to MAX_NAMED_ATTEMPTS tries. If it never
-    registers a connection (bad/expired token), fall back to a
-    quick tunnel (up to MAX_QUICK_ATTEMPTS) so the dashboard
-    still gets a working link; public_dashboard_url then serves
-    the quick URL instead of the dead stable hostname. If the
-    named tunnel registered at least once, exhausting its retries
-    just hides the link (transient outage; stable URL kept).
-    The stored URL is cleared whenever the tunnel dies so the
-    .map button never points at a dead link. `token` defaults to
-    the env token (named tunnel); pass None to force the quick
-    tunnel. The token is never logged."""
+def _run_tunnel(port, token=_UNSET, _max_cycles=None):
+    """Blocking tunnel supervisor (daemon thread). NEVER gives up
+    while the bot is up: a tunnel that dies (quick tunnels expire
+    randomly, cloudflared crashes, network drops) is respawned
+    with capped backoff, the stored URL is cleared on death and
+    replaced on respawn, and the .map button always reads the
+    current URL. Backoff resets whenever a tunnel actually came
+    up. Only exceptions: cloudflared cannot exec at all (return),
+    and a named tunnel that NEVER registers (bad/expired token)
+    falls back to quick after MAX_NAMED_ATTEMPTS consecutive
+    failures. `_max_cycles` bounds total runs for tests."""
     if token is _UNSET:
         token = tunnel_token()
     binary = ensure_cloudflared()
@@ -330,23 +393,40 @@ def _run_tunnel(port, token=_UNSET):
         return
     with _lock:
         _state["fallback_quick"] = False
+    cycles = 0
+
+    def _cycle():
+        # Count actual runs; True while more cycles allowed.
+        return _max_cycles is None or cycles < _max_cycles
+
     if token:
         configured = configured_dashboard_url()
-        ever_registered = False
-        for attempt in range(MAX_NAMED_ATTEMPTS):
+        never_registered = 0
+        delay = RETRY_DELAY_SECONDS
+        while True:
+            cycles += 1
             came_up = _run_one_tunnel(binary, port, token, configured)
             if came_up is None:
-                return  # cannot even exec cloudflared; quick won't help
-            ever_registered = ever_registered or came_up
-            if attempt < MAX_NAMED_ATTEMPTS - 1:
+                return  # cannot exec; quick won't help
+            if came_up:
+                never_registered = 0
+                delay = RETRY_DELAY_SECONDS
                 logger.warning(
-                    "cloudflared named tunnel exited; retrying in %ss",
-                    RETRY_DELAY_SECONDS)
-                time.sleep(RETRY_DELAY_SECONDS)
-        if ever_registered:
-            logger.warning("cloudflared named tunnel gave up; "
-                           "stable dashboard link is down")
-            return
+                    "cloudflared named tunnel exited; respawning "
+                    "in %ss (stable link returns, no bot restart "
+                    "needed)", delay)
+            else:
+                never_registered += 1
+                if never_registered >= MAX_NAMED_ATTEMPTS:
+                    break
+                logger.warning(
+                    "cloudflared named tunnel exited without "
+                    "registering (%s/%s); retrying in %ss",
+                    never_registered, MAX_NAMED_ATTEMPTS, delay)
+            if not _cycle():
+                return
+            time.sleep(delay)
+            delay = min(delay * 2, MAX_RETRY_DELAY_SECONDS)
         logger.warning(
             "cloudflared named tunnel never registered after %s "
             "attempts (bad/expired CLOUDFLARE_TUNNEL_TOKEN?) — "
@@ -354,15 +434,21 @@ def _run_tunnel(port, token=_UNSET):
             "restart for the stable link", MAX_NAMED_ATTEMPTS)
         with _lock:
             _state["fallback_quick"] = True
-    for attempt in range(MAX_QUICK_ATTEMPTS):
+    delay = RETRY_DELAY_SECONDS
+    while True:
+        cycles += 1
         came_up = _run_one_tunnel(binary, port, None, None)
         if came_up is None:
             return
-        if attempt < MAX_QUICK_ATTEMPTS - 1:
-            logger.warning("cloudflared tunnel exited; retrying in %ss",
-                           RETRY_DELAY_SECONDS)
-            time.sleep(RETRY_DELAY_SECONDS)
-    logger.warning("cloudflared tunnel gave up; .map link hidden")
+        if came_up:
+            delay = RETRY_DELAY_SECONDS
+        if not _cycle():
+            return
+        logger.warning(
+            "cloudflared quick tunnel exited; respawning in %ss "
+            "(fresh .map link, no bot restart needed)", delay)
+        time.sleep(delay)
+        delay = min(delay * 2, MAX_RETRY_DELAY_SECONDS)
 
 
 def start_tunnel_async(port=None):

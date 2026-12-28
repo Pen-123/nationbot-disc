@@ -188,6 +188,52 @@ class MapCog(commands.Cog):
             json.dumps(ownership_data, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
 
+    def _rebel_focus(self, ownership, highlight_id):
+        """(ownership, highlight_id, view): if viewer rides with
+        rebels, split rebel provinces into their own highlighted
+        faction entry (copy — shared cache untouched)."""
+        if highlight_id is None:
+            return ownership, highlight_id, None
+        try:
+            from bot import rebels as _rebels
+            view = _rebels.active_view_for(
+                self.db, str(highlight_id))
+        except Exception:
+            return ownership, highlight_id, None
+        if not view:
+            return ownership, highlight_id, None
+        import copy
+        ownership = copy.deepcopy(ownership)
+        gov_id = view["gov_id"]
+        # gov entry may be union:... containing gov_id
+        gov_key = gov_id if gov_id in ownership else next(
+            (k for k in ownership
+             if k.startswith("union:")
+             and gov_id in k.split(":")[1:]), None)
+        rebel_key = f"rebels:{gov_id}"
+        rebel_provs = []
+        if gov_key:
+            entry = ownership[gov_key]
+            rebel_provs = [p for p in entry.get("provinces") or []
+                           if p in view["rebel_provinces"]]
+            entry["provinces"] = [
+                p for p in entry.get("provinces") or []
+                if p not in view["rebel_provinces"]]
+            entry["rebel_provinces"] = []
+        if not rebel_provs:
+            rebel_provs = list(view["rebel_provinces"])
+        ownership[rebel_key] = {
+            "provinces": rebel_provs, "name": view["rebel_name"],
+            "rebel_provinces": [], "color": view["rebel_color"],
+            "flag_image_b64": None, "pact": None,
+            "capital_province": rebel_provs[0] if rebel_provs else None,
+            "at_war_with": [gov_key] if gov_key else []}
+        if gov_key and rebel_key not in (
+                ownership[gov_key].get("at_war_with") or []):
+            ownership[gov_key].setdefault(
+                "at_war_with", []).append(rebel_key)
+        return ownership, rebel_key, view
+
     async def render_current_map(self, force=True, highlight_id=None,
                                  mode="colors", region=None,
                                  province_lines=True):
@@ -197,11 +243,16 @@ class MapCog(commands.Cog):
         suffix = (f":{highlight_id}:{mode}:{region or 'world'}:"
                   f"{'lines' if province_lines else 'nolines'}")
         ownership = await asyncio.to_thread(self.get_ownership_data, force)
+        ownership, highlight_id, _view = await asyncio.to_thread(
+            self._rebel_focus, ownership, highlight_id)
         key = self._signature(ownership) + suffix
         png_bytes = self._map_cache.get(key)
         if png_bytes is None:
             async with self._map_lock:
                 ownership = await asyncio.to_thread(self.get_ownership_data, force)
+                ownership, highlight_id, _view = \
+                    await asyncio.to_thread(
+                        self._rebel_focus, ownership, highlight_id)
                 key = self._signature(ownership) + suffix
                 png_bytes = self._map_cache.get(key)
                 if png_bytes is None:
@@ -251,7 +302,7 @@ class MapCog(commands.Cog):
 
         try:
             png_bytes = await self.render_current_map(
-                force=True, highlight_id=ctx.author.id, mode=chosen,
+                force=False, highlight_id=ctx.author.id, mode=chosen,
                 region=chosen_region, province_lines=province_lines)
             ownership = await asyncio.to_thread(
                 self.get_ownership_data, False)
@@ -260,6 +311,20 @@ class MapCog(commands.Cog):
             await ctx.send("❌ The map couldn't be rendered just now — "
                            "try `.map` again in a moment.")
             return
+        _rebel_note = ""
+        try:
+            from bot import rebels as _rebels
+            _view = await asyncio.to_thread(
+                _rebels.active_view_for, self.db, str(ctx.author.id))
+            if _view:
+                _rebel_note = (
+                    f"🏴 You're with **{_view['rebel_name']}** "
+                    f"({_view['share']:.0%}, victory at "
+                    f"{_view['victory_share']:.0%}) vs "
+                    f"**{_view['gov_name']}** — highlighted. "
+                    + _rebels.home_line(_view) + "\n")
+        except Exception:
+            pass
         nations = len(ownership)
         provinces = sum(len(v.get("provinces") or [])
                         for v in ownership.values())
@@ -267,8 +332,9 @@ class MapCog(commands.Cog):
                               region=chosen_region,
                               province_lines=province_lines)
         view.message = await ctx.send(
-            map_content(chosen, chosen_region, province_lines,
-                        nations, provinces),
+            _rebel_note + map_content(
+                chosen, chosen_region, province_lines,
+                nations, provinces),
             file=discord.File(
                 BytesIO(png_bytes),
                 filename=f"{chosen_region or 'world'}_map.png"),
