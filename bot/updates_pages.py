@@ -13,6 +13,52 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🏴 Playable rebels + 👑 dynasties + 🏢 companies",
+             "• **🏴 `.rebels`** — civil wars are playable from "
+             "the other side: `.rebels join <nation>` rides "
+             "with their rebels, `.rebels attack` takes loyalist "
+             "provinces (never capital/last province), "
+             "`.rebels fund <gold>` bankrolls them. Rebels at "
+             "**75%** of the split WIN — provinces break away "
+             "free, volunteers paid **500 + 250/win**, your land "
+             "never at risk. Government: `.reclaim`, or "
+             "**`.rebels amnesty`** (300/rebel province) to "
+             "settle and keep everything\n"
+             "• **👑 `.dynasty`** — named ruler + heir + "
+             "trait; ages **1 year/real "
+             "day**, dies of old age → succession (adult heir "
+             "+5 happiness, child regency −10, no heir crisis "
+             "−15). **`.dynasty marry <nation>`** marriage "
+             "alliance (players accept/decline; bots roll, 500 "
+             "dowry), `.dynasty abdicate` hands over early\n"
+             "• **🏢 `.company charter <province>`** — trade "
+             "company in a far province (1,500g, max 3, never "
+             "capital): **100 gold/day**/level, happiness −3 "
+             "control cost; `.company claim`/`upgrade`/`revoke`; "
+             "lost province = dormant\n"
+             "• **QoL:** new lines in `.status` — `.sync` once"),
+            ("🎯 Focus tree + 📋 decisions + 💸 war bonds",
+             "• **🎯 `.focus`** — real **15-focus tree** "
+             "(🪖 military / 🏭 economy / 🏛️ statecraft), "
+             "timed 10–120 min, one at a time, rewards on "
+             "completion (check `.focus` to claim). Exclusive "
+             "choices: **Army Reform vs Naval Doctrine**, "
+             "Industrialise vs Agrarian, Diplomacy vs "
+             "Isolation; capstone **Proclaim the Empire** "
+             "(+1 tech) needs two branches\n"
+             "• **📋 `.decisions`** — timed missions (50g, "
+             "24h): expand / war chest / recruit / spies / "
+             "happiness / tech — hit the target, "
+             "`.decisions claim` the reward; lapse = "
+             "happiness −3\n"
+             "• **💸 `.bonds issue <amount>`** — borrow gold "
+             "now, owe **+25% in 7 days** (limit 2,000 + "
+             "500/province, max 2 bonds). `.bonds repay`; "
+             "default = happiness −15, owed +10%/week, no "
+             "new bonds until repaid (land never seized)\n"
+             "• **QoL:** real focus/decision/bond lines in "
+             "`.status`; slash autocomplete on focus/decision "
+             "ids — run `.sync` once"),
             ("🕵️ Espionage depth + 🥊 duels/tournaments + 🏛️ congress",
              "• **Espionage depth:** `.spy <nation> stealtech` "
              "(copy blueprints, +1 tech if they're ahead), "
@@ -223,53 +269,6 @@ PAGES = [
              "`CLOUDFLARE_TUNNEL_TOKEN` + `DASHBOARD_URL` and "
              "the interactive-map link survives restarts "
              "(needs your own domain — steps in README)."),
-            ("🎬 Warpreview looks right now",
-             "No more black bookend frames, flag-chip spam cut "
-             "to a handful at the front, troop counts in the HUD "
-             "corners, score/battle counter tick up live, wider "
-             "theatre crop with side-colour legend bars."),
-            ("👋 NationBot says hello now",
-             "Add the bot to a server and it posts a welcome "
-             "message pointing new players at `.start`, "
-             "`.tutorial` and `.warhelp` — once, in the best "
-             "channel it can post in."),
-            ("⌨️ EVERY command has a slash version now",
-             "Dot commands still rule, but all **224** of "
-             "them also work as grouped slash — new groups "
-             "`/union`, `/industry`, `/casino`, `/hyper`, "
-             "`/military`, `/commerce` join `/war`, "
-             "`/economy`, `/diplomacy`, `/nation`, "
-             "`/progress`, `/info`, `/admin` (e.g. "
-             "`/hyper nuke`, `/casino slots`, "
-             "`/union unite`, `/industry industrial_build`). "
-             "Run `.sync` once after redeploy to register "
-             "them."),
-            ("⌨️ 34 more commands got slash versions",
-             "Dot commands still rule, but now **104** of "
-             "them also work as grouped slash: `/war declare`, "
-             "`/war attack` (target/level/tactic options), "
-             "`/war peace`, `/economy recruit`, `/economy tax`, "
-             "`/nation start`, `/nation expand`, "
-             "`/progress packs` and more — same 7 groups, "
-             "still way under Discord's limits. Run `.sync` "
-             "once after redeploy to register them."),
-            ("⌨️ Dot first, slash grouped",
-             "`.` commands are the main way to play — "
-             "everything works with the dot. Slash is now "
-             "grouped: `/war`, `/economy`, `/diplomacy`, "
-             "`/nation`, `/progress`, `/info`, `/admin` "
-             "(e.g. `/economy move`, `/war tactics`). Old "
-             "individual slash commands disappear after the "
-             "next `.sync`."),
-            ("🚚 Move your nation — `.move`",
-             "Relocate your whole nation and keep your stats, "
-             "army and province count.\n"
-             "• **Region** (Europe, Asia…): **15,000 gold** — "
-             "`.move` opens the region menu\n"
-             "• **Specific country** (`.move Japan`): "
-             "**25,000 gold**\n"
-             "Old land becomes unclaimed. Blocked while at "
-             "war; 7-day cooldown between moves."),
         ],
     },
     {
@@ -310,26 +309,24 @@ PAGES = [
         "color": discord.Color.orange(),
         "fields": [
             ("Conquered ✅",
-             "Espionage depth (stealtech/propaganda/"
-             "counterintel) • duels & tournaments • world "
-             "congress • alliance wars • rivalries/rematches • "
-             "HOI4 map + cities/VP • colonial/medieval eras • "
-             "wonders race • profile cards — see Latest."),
+             "Playable rebels • dynasties & heirs • trade "
+             "companies • focus tree + decision missions • war "
+             "bonds/loans • espionage depth • duels & "
+             "tournaments • world congress • alliance wars • "
+             "rivalries • HOI4 map + cities/VP • colonial/"
+             "medieval eras • wonders race • profile cards — "
+             "see Latest."),
             ("Planned (no dates promised)",
-             "• **Real focus tree + decisions** — timed national "
-             "focuses with bonuses, decision missions (next up: "
-             "builds on focus/decisions lite in `.status`)"),
-            ("Also on deck",
-             "• **War bonds & loans** — borrow against future "
-             "tax to fund a war, repay or default\n"
-             "• **Playable rebels** — join a civil war as "
-             "the rebel side\n"
              "• **Map timelapse export** — your empire's "
-             "growth as a shareable GIF\n"
-             "• **Dynasties & heirs** — rulers age, succession "
-             "crises, marriage alliances\n"
-             "• **Trade companies** — charter companies in "
-             "far provinces for gold at a control cost"),
+             "growth as a shareable GIF (next up; needs "
+             "ownership-history snapshots first)"),
+            ("Also on deck",
+             "• **Moving naval/air campaigns** — fleets that "
+             "actually sail the interactive map\n"
+             "• **Living world** — resource price shocks, "
+             "climate disasters, scarcity events\n"
+             "• **Capital buildings** — build up your "
+             "capital province for empire-wide bonuses"),
         ],
     },
     {
@@ -337,12 +334,6 @@ PAGES = [
         "color": discord.Color.purple(),
         "fields": [
             ("On the board",
-             "• **Moving naval/air campaigns** — fleets that "
-             "actually sail the interactive map\n"
-             "• **Living world** — resource price shocks, "
-             "climate disasters, scarcity events\n"
-             "• **Capital buildings** — build up your "
-             "capital province for empire-wide bonuses\n"
              "• **Named-tunnel setup** — stable dashboard "
              "link once a domain is connected"),
             ("Big ideas",
@@ -393,6 +384,53 @@ PAGES = [
         "title": "📜 Older Log",
         "color": discord.Color.dark_grey(),
         "fields": [
+            ("🎬 Warpreview looks right now",
+             "No more black bookend frames, flag-chip spam cut "
+             "to a handful at the front, troop counts in the HUD "
+             "corners, score/battle counter tick up live, wider "
+             "theatre crop with side-colour legend bars."),
+            ("👋 NationBot says hello now",
+             "Add the bot to a server and it posts a welcome "
+             "message pointing new players at `.start`, "
+             "`.tutorial` and `.warhelp` — once, in the best "
+             "channel it can post in."),
+            ("⌨️ EVERY command has a slash version now",
+             "Dot commands still rule, but all **224** of "
+             "them also work as grouped slash — new groups "
+             "`/union`, `/industry`, `/casino`, `/hyper`, "
+             "`/military`, `/commerce` join `/war`, "
+             "`/economy`, `/diplomacy`, `/nation`, "
+             "`/progress`, `/info`, `/admin` (e.g. "
+             "`/hyper nuke`, `/casino slots`, "
+             "`/union unite`, `/industry industrial_build`). "
+             "Run `.sync` once after redeploy to register "
+             "them."),
+            ("⌨️ 34 more commands got slash versions",
+             "Dot commands still rule, but now **104** of "
+             "them also work as grouped slash: `/war declare`, "
+             "`/war attack` (target/level/tactic options), "
+             "`/war peace`, `/economy recruit`, `/economy tax`, "
+             "`/nation start`, `/nation expand`, "
+             "`/progress packs` and more — same 7 groups, "
+             "still way under Discord's limits. Run `.sync` "
+             "once after redeploy to register them."),
+            ("⌨️ Dot first, slash grouped",
+             "`.` commands are the main way to play — "
+             "everything works with the dot. Slash is now "
+             "grouped: `/war`, `/economy`, `/diplomacy`, "
+             "`/nation`, `/progress`, `/info`, `/admin` "
+             "(e.g. `/economy move`, `/war tactics`). Old "
+             "individual slash commands disappear after the "
+             "next `.sync`."),
+            ("🚚 Move your nation — `.move`",
+             "Relocate your whole nation and keep your stats, "
+             "army and province count.\n"
+             "• **Region** (Europe, Asia…): **15,000 gold** — "
+             "`.move` opens the region menu\n"
+             "• **Specific country** (`.move Japan`): "
+             "**25,000 gold**\n"
+             "Old land becomes unclaimed. Blocked while at "
+             "war; 7-day cooldown between moves."),
             ("🏠 Bots spawn at home now",
              "Respawned/extra bots rise near their historic "
              "home — no more Kingdom of Sicily in Mexico or "

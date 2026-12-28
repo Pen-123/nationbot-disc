@@ -11,8 +11,13 @@ def test_pages_cover_latest_roadmap_and_how_to_play():
     assert sum("Roadmap" in t for t in titles) >= 2
     assert any("How To Play" in t for t in titles)
     latest = " ".join(v for _n, v in PAGES[0]["fields"])
-    assert ".move" in latest and "15,000" in latest
-    assert "25,000" in latest
+    assert ".focus" in latest and ".decisions" in latest
+    assert ".bonds" in latest
+    assert ".rebels" in latest and ".dynasty" in latest
+    assert ".company" in latest
+    older = " ".join(v for page in PAGES
+                     for _n, v in page["fields"])
+    assert ".move" in older and "15,000" in older
 
 
 def test_embeds_within_discord_limits_and_paged():

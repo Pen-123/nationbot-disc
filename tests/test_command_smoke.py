@@ -58,6 +58,8 @@ COG_IMPORTS = [
     ("bot.commands.bots", "BotsCog"),
     ("bot.commands.war_goals", "WarGoalsCog"),
     ("bot.commands.round4", "Round4Cog"),
+    ("bot.commands.round5", "Round5Cog"),
+    ("bot.commands.round6", "Round6Cog"),
 ]
 COG_CLASSES = [getattr(importlib.import_module(m), n) for m, n in COG_IMPORTS]
 
@@ -192,8 +194,8 @@ def test_every_command_callback_smoke(tmp_path, monkeypatch):
     bot, _client, cogs = _make_world(tmp_path)
     commands = _all_commands(cogs)
     top_level = [c for c in commands if " " not in c[2]]
-    assert len(top_level) == 237, (  # +counterintel/duel/tournament/congress R4
-        f"expected 237 top-level commands, found {len(top_level)}; "
+    assert len(top_level) == 243, (  # +rebels/dynasty/company R6
+        f"expected 243 top-level commands, found {len(top_level)}; "
         "update this count deliberately when adding/removing commands")
     assert len(commands) > len(top_level)  # group subcommands included
 

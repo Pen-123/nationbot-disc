@@ -584,20 +584,21 @@ class UnionCommands(commands.Cog):
         except Exception:
             pass
         try:
+            from bot import bonds as _bonds
             from bot import cities as _cities
+            from bot import companies as _companies
+            from bot import dynasty as _dynasty
+            from bot import rebels as _rebels
+            from bot import focus_tree as _ft
             from bot import hoi4 as _hoi4
-            from bot.wonders import owned_ids as _owned_wonders
             _provs = civ.get("owned_territories") or []
-            _focus, _next = _hoi4.national_focus(
-                civ, provinces=len(_provs),
-                wonders=len(_owned_wonders(civ)))
             _vp = _cities.vp_total(_provs)
             _top = ", ".join(
                 f"{name} ({vp})" for name, _p, vp
                 in _cities.top_cities(_provs, 3))
             embed.add_field(
                 name="🎯 National Focus",
-                value=(f"**{_focus}** — next: `{_next}`\n"
+                value=(_ft.focus_line(civ) + "\n"
                        f"🏙️ Cities: **{_vp} victory points**"
                        + (f" ({_top})" if _top else "")
                        + f" · tax bonus "
@@ -606,8 +607,15 @@ class UnionCommands(commands.Cog):
                 inline=False)
             embed.add_field(
                 name="📋 Decisions",
-                value=NL.join(_hoi4.decisions(
-                    civ, provinces=len(_provs))),
+                value=NL.join([
+                    _ft.decisions_line(civ),
+                    _bonds.bonds_line(civ),
+                    _dynasty.dynasty_line(civ),
+                    _companies.companies_line(civ),
+                ] + ([_rebels.rebels_line(civ)]
+                     if _rebels.rebels_line(civ) else [])
+                + _hoi4.decisions(
+                    civ, provinces=len(_provs))[:2]),
                 inline=False)
         except Exception:
             pass

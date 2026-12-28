@@ -51,7 +51,11 @@ SLASH_GROUPS = {
         "market", "auction", "daily", "move",
         "recruit", "tax", "work", "gather", "farm", "mine",
         "harvest", "invest", "lottery", "jobs",
-        "industrial_banking"]),
+        "industrial_banking",
+        # Round 5: war bonds/loans 2026-12-28
+        "bonds",
+        # Round 6: trade companies 2026-12-28
+        "company"]),
     "nation": ("Your nation, map and identity", [
         "status", "overview", "map", "color", "flag", "bots",
         "scout", "start", "rename", "territories", "expand",
@@ -70,7 +74,11 @@ SLASH_GROUPS = {
         "tutorial", "spy", "spyname", "counterintel",
         "packs", "openpacks",
         "synergies", "evolve", "activate", "deactivate",
-        "cards", "buycard", "card"]),
+        "cards", "buycard", "card",
+        # Round 5: focus tree + decisions 2026-12-28
+        "focus", "decisions",
+        # Round 6: dynasties & heirs 2026-12-28 (/nation is full)
+        "dynasty"]),
     "info": ("Help, updates, leaderboard, ping", [
         "ping", "updates", "leaderboard", "policieshelp",
         "indushelp", "sv", "svc", "cities"]),
@@ -100,7 +108,9 @@ SLASH_GROUPS = {
         # alliance wars ride .pact; rivalries/rematches 2026-12-28
         "rivalry", "rematch",
         # Round 4: duels/tournaments/world congress 2026-12-28
-        "duel", "tournament", "congress"]),
+        "duel", "tournament", "congress",
+        # Round 6: playable rebels 2026-12-28 (/war is full)
+        "rebels"]),
     "casino": ("Gambling and street crime", [
         "slots", "blackjack", "extracards", "extragamble",
         "arrest", "rob"]),

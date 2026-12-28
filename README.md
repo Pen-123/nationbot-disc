@@ -702,6 +702,73 @@ embargo makes every yes-voter embargo the target; aid pays up to
 ride `/progress counterintel` and `/settlement
 duel|tournament|congress` — run `.sync` once after redeploy.
 
+### Focus tree, decision missions & war bonds (2026-12-28)
+
+**National focus tree:** `.focus` shows 15 timed focuses across
+military / economy / statecraft branches (10–120 min, one at a
+time; switching loses progress, rewards claim lazily on the next
+`.focus`/`.status` check — no background task). Exclusive pairs
+(Army Reform vs Naval Doctrine, Industrialise vs Agrarian Reform,
+Diplomatic Corps vs Splendid Isolation) lock their rival forever;
+the Proclaim the Empire capstone (+1 tech) needs statecraft plus
+Total War or Golden Age. `.focus <id>` (fuzzy ids, slash
+autocomplete), `.focus cancel`.
+
+**Decision missions:** `.decisions` lists six 24h missions
+(expand, war chest, recruit, spy network, content the people,
+tech leap). Taking one costs 50 gold, one active at a time,
+target is snapshot-based; `.decisions claim` pays the reward,
+lapse costs −3 happiness, same mission cools down 24h after a
+claim. `.decisions abandon` drops it.
+
+**War bonds & loans:** `.bonds issue <amount>` (500–10,000)
+borrows against future tax — principal now, +25% due in 7 days.
+Credit limit 2,000 + 500/province outstanding, max 2 bonds.
+`.bonds repay [amount]` pays oldest first (partial allowed,
+overpay rolls on). Overdue bonds default lazily: −15 happiness,
+owed grows +10%/week, no new bonds until repaid; land is never
+seized. Slash: `/progress focus|decisions`, `/economy bonds` —
+run `.sync` once after redeploy.
+
+### Playable rebels, dynasties & trade companies (2026-12-28)
+
+**Playable rebels:** `.rebels` lists active civil wars;
+`.rebels join <nation>` volunteers you for that nation's rebel
+side. `.rebels attack [province]` leads them against a loyalist
+province (never the capital, never their last province, 30s
+cooldown), `.rebels fund <gold>` bankrolls rebel strength
+(+1 per 10 gold), `.rebels leave` walks away. At **75% of the
+civil-war split the rebellion wins**: rebel provinces break away
+unclaimed, the government keeps its loyalist land, and every
+volunteer is paid 500 gold + 250 per battle won. A volunteer's own
+land is never at risk — only soldiers and gold. The government
+still wins by `.reclaim`-ing everything (volunteer records clean
+up lazily), or settles with `.rebels amnesty` (300 gold per rebel
+province, keeps all land, +5 happiness).
+
+**Dynasties & heirs:** `.dynasty` founds/shows your house — a
+named ruler (title follows ideology), an heir, and a trait.
+Rulers age **1 year per real day** (settled lazily on `.dynasty`,
+no background task) and die of old age in their late 60s–80s:
+adult heir succeeds (+5 happiness, trait bonus pays out), child
+heir means a regency crisis (−10), no heir a succession crisis
+(−15). `.dynasty marry <nation>` proposes a marriage alliance —
+players `.dynasty accept`/`decline`, bot empires roll on the spot
+(500 gold dowry); both houses +10 happiness, 30-day cooldown.
+`.dynasty abdicate` hands power to the heir early.
+
+**Trade companies:** `.company charter <province>` charters a
+company in one of your far provinces (1,500 gold + 500 per
+existing company, max 3, never the capital): **100 gold/day per
+level**, happiness −3 per charter (the control cost).
+`.company claim` collects accrued gold (max 7 days banked),
+`.company upgrade <province>` raises the level (max 5),
+`.company revoke <province>` dissolves it (25% refund + banked
+gold, +2 happiness). Lose the province and the company goes
+dormant until you hold it again. Slash: `/settlement rebels`,
+`/progress dynasty`, `/economy company` — run `.sync` once after
+redeploy.
+
 ## Capital fall & successor states
 
 Every nation has a **capital province** (+25% defence, shown in

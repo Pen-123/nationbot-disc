@@ -78,8 +78,8 @@ def decisions(civ, provinces=0, at_war=False, in_pact=False,
         out.append("🛡️ **Join a Faction** — `.pact list`")
     if gold >= 2000:
         out.append("🔬 **Research** — `.buytech`")
+    out.append("🎯 **National Focus** — `.focus` (timed tree)")
     out.append("🏛️ **World Congress** — `.congress` "
                "(propose/vote)")
     out.append("🥊 **Duel a Rival** — `.duel <nation> 100`")
-    out.append("🏙️ **Inspect Cities** — `.cities`")
     return out[:4]
