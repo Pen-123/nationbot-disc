@@ -392,8 +392,13 @@ def test_update_log_markdown_escapes_html(dash):
 def test_updates_pages_latest_entry():
     from bot.updates_pages import PAGES
     latest = PAGES[0]
-    assert len(latest["fields"]) <= 25  # Discord embed limit
-    name, value = latest["fields"][0]
+    # Logical page may exceed 25 fields / 6000 chars now:
+    # build_embeds() splits it under Discord embed limits.
+    from bot.updates_pages import build_embeds
+    for embed in build_embeds():
+        assert len(embed.fields) <= 25
+    name, value = next(
+        (n, v) for n, v in latest["fields"] if ".livewar" in v)
     assert ".livewar" in value and "/wars" in value
     assert "AI agents" in value
     assert "13:00–01:00 GST" in value

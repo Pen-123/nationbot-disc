@@ -916,3 +916,37 @@ def test_quota_breaker_inert_on_sqlite_backend(monkeypatch, tmp_path):
     assert db.breaker.enabled is False
     assert db.breaker.note_error(Exception("429 Quota exceeded")) is False
     assert db.breaker.is_open() is False
+
+
+def test_heartbeat_stale_predecessor_no_false_warning(tmp_path, caplog):
+    # Restart: previous process stamp is fresh (<120s) but dead.
+    # First sighting = candidate info only, no warning/flag.
+    import logging
+    import time as _time
+    c = SqliteFirestoreClient(str(tmp_path / "hb.db"))
+    c.collection("config").document("instance_heartbeat").set(
+        {"instance": "deadbeef0000", "ts": _time.time() - 30})
+    with caplog.at_level(logging.INFO, logger="bot.turso_shim"):
+        c._heartbeat()
+    assert c._cache.other_instance_seen is False
+    assert "SECOND BOT INSTANCE" not in caplog.text
+    assert "previous instance heartbeat" in caplog.text
+    assert "age 30s" in caplog.text or "age 31s" in caplog.text
+    # Our stamp now owns the doc; next beat sees ourselves.
+    c._heartbeat()
+    assert c._cache.other_instance_seen is False
+
+
+def test_heartbeat_real_second_instance_confirmed(tmp_path, caplog):
+    # Other instance overwrites OUR stamp -> confirmed warning.
+    import logging
+    import time as _time
+    c = SqliteFirestoreClient(str(tmp_path / "hb2.db"))
+    c._heartbeat()  # we stamp first
+    c.collection("config").document("instance_heartbeat").set(
+        {"instance": "otherlive000",
+         "ts": c._last_heartbeat_ts + 5})
+    with caplog.at_level(logging.WARNING, logger="bot.turso_shim"):
+        c._heartbeat()
+    assert c._cache.other_instance_seen is True
+    assert "SECOND BOT INSTANCE confirmed" in caplog.text

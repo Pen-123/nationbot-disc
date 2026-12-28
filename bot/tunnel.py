@@ -45,6 +45,7 @@ import logging
 import os
 import platform
 import re
+import socket
 import subprocess
 import threading
 import time
@@ -90,7 +91,13 @@ MAX_RETRY_DELAY_SECONDS = 300
 # (initialize_services() is a no-op once services exist). A public
 # failure only counts toward killing when the LOCAL dashboard
 # answers /health — if localhost is down, respawning cloudflared
-# cannot fix it and must not churn the URL.
+# cannot fix it and must not churn the URL. A DNS resolution
+# failure from inside the container is likewise INCONCLUSIVE,
+# not tunnel death: the host resolver often cannot resolve
+# *.trycloudflare.com even while public users reach it fine
+# (seen live 2026-12-29: local /health 200, public probe
+# "Name or service not known"). DNS failures never count toward
+# killing; HTTP 502/503/504, timeouts and refused connections do.
 HEALTH_INTERVAL_SECONDS = 60
 HEALTH_FAILURES_TO_KILL = 3
 HEALTH_GRACE_SECONDS = 90
@@ -274,6 +281,36 @@ def ensure_cloudflared():
 _UNSET = object()
 
 
+_DNS_MARKERS = (
+    "name or service not known", "temporary failure in name resolution",
+    "nodename nor servname", "no address associated with hostname",
+    "name resolution", "getaddrinfo failed", "gaierror",
+)
+
+
+def _is_dns_error(exc):
+    """True if exc (or its cause/reason chain) is a DNS lookup
+    failure — socket.gaierror, usually wrapped in URLError."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, socket.gaierror):
+            return True
+        text = f"{type(exc).__name__}: {exc}".lower()
+        if any(marker in text for marker in _DNS_MARKERS):
+            return True
+        exc = (getattr(exc, "reason", None)
+               or getattr(exc, "__cause__", None)
+               or getattr(exc, "__context__", None))
+    return False
+
+
+def _reason_is_dns(reason):
+    text = str(reason or "").lower()
+    return text.startswith("dns") or any(
+        marker in text for marker in _DNS_MARKERS)
+
+
 def _probe(base_url, path=HEALTH_PATH, timeout=None, opener=None):
     """GET base_url+path; return (ok, reason).
 
@@ -281,7 +318,9 @@ def _probe(base_url, path=HEALTH_PATH, timeout=None, opener=None):
     localhost) is serving, even if the app reports degraded.
     reason names the failure for the log: HTTP status, or the
     exception type/message (timeout, DNS, connection refused…),
-    instead of a bare failure count nobody can diagnose."""
+    instead of a bare failure count nobody can diagnose. DNS
+    failures are prefixed "DNS" so the monitor can treat them
+    as inconclusive (see module comment)."""
     if not base_url:
         return False, "no URL yet"
     timeout = HEALTH_TIMEOUT_SECONDS if timeout is None else timeout
@@ -296,7 +335,8 @@ def _probe(base_url, path=HEALTH_PATH, timeout=None, opener=None):
         # urlopen raises for 4xx/5xx; the status is the reason.
         status = int(exc.code)
     except Exception as exc:
-        return False, f"{type(exc).__name__}: {exc}"[:200]
+        label = "DNS" if _is_dns_error(exc) else type(exc).__name__
+        return False, f"{label}: {exc}"[:200]
     if status < 500:
         return True, f"HTTP {status}"
     return False, f"HTTP {status}"
@@ -361,6 +401,7 @@ def _health_monitor(process, configured, interval=None,
     if grace:
         sleep(grace)
     failures = 0
+    dns_notice_url = None
     while process.poll() is None:
         url = configured or get_tunnel_url()
         if url:
@@ -371,7 +412,29 @@ def _health_monitor(process, configured, interval=None,
                         "cloudflared health check recovered for %s "
                         "(%s)", url, reason)
                 failures = 0
+                dns_notice_url = None
+            elif _reason_is_dns(reason):
+                # Host resolver cannot resolve the tunnel host:
+                # inconclusive from inside the container, public
+                # users may reach it fine. Never counts toward
+                # killing, never resets banked real failures, and
+                # logs once per URL instead of every minute.
+                # (cloudflared --metrics /ready would sidestep DNS
+                # entirely, but needs a free local port plumbed
+                # through supervisor+monitor; process exit is
+                # already handled by the supervisor, so DNS-
+                # inconclusive is the robust minimum.)
+                if dns_notice_url != url:
+                    dns_notice_url = url
+                    logger.info(
+                        "cloudflared health probe cannot resolve "
+                        "%s from this host (%s) — DNS failure is "
+                        "inconclusive, not tunnel death; keeping "
+                        "the tunnel (public users may still reach "
+                        "it). Real failures (HTTP 5xx, timeout, "
+                        "refused) still count.", url, reason)
             else:
+                dns_notice_url = None
                 local_ok, local_reason = (True, "not checked") \
                     if local_healthy is None else _as_probe_result(
                         local_healthy())

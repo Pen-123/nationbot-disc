@@ -22,7 +22,9 @@ def test_pages_cover_latest_roadmap_and_how_to_play():
 
 def test_embeds_within_discord_limits_and_paged():
     embeds = build_embeds()
-    assert len(embeds) == len(PAGES) >= 4
+    # Logical pages split into physical embeds under Discord's
+    # 6000-char embed limit, so embeds >= PAGES.
+    assert len(embeds) >= len(PAGES) >= 4
     for i, embed in enumerate(embeds, 1):
         assert embed.footer.text.startswith(
             f"Page {i}/{len(embeds)}")
@@ -70,3 +72,30 @@ def test_updates_command_is_hybrid():
     assert cmd.name == "updates"
     # Hybrid => slash version exists too (.sync after deploy).
     assert type(cmd).__name__ == "HybridCommand"
+
+
+def _embed_total(embed):
+    total = len(embed.title or "") + len(embed.description or "")
+    total += len(embed.footer.text or "") if embed.footer else 0
+    total += sum(len(f.name) + len(f.value) for f in embed.fields)
+    return total
+
+
+def test_every_embed_within_6000_and_5500_budget():
+    # Regression: grown Latest page was 13,652 chars / 25 fields
+    # and .updates crashed live with "Embed size exceeds 6000".
+    from bot.updates_pages import MAX_EMBED_CHARS
+    embeds = build_embeds()
+    assert len(embeds) > len(PAGES)  # Latest split into pages
+    for embed in embeds:
+        assert _embed_total(embed) <= MAX_EMBED_CHARS <= 6000
+        assert len(embed.fields) <= 25
+        assert len(embed.title) <= 256
+        for field in embed.fields:
+            assert len(field.name) <= 256
+            assert len(field.value) <= 1024
+    # No content dropped by splitting.
+    rendered = " ".join(f.value for e in embeds for f in e.fields)
+    for page in PAGES:
+        for _name, value in page["fields"]:
+            assert value.split("\n")[0][:60] in rendered

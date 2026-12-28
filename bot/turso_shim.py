@@ -821,6 +821,8 @@ class _BaseClient:
         # store; without a cache (NATIONBOT_DOC_CACHE=0) stay sync.
         self.write_behind = bool(write_behind and self._cache is not None)
         self._instance_id = uuid.uuid4().hex[:12]
+        self._last_heartbeat_ts = 0.0
+        self._heartbeat_candidate = None
         # Counters mirroring the test fake (stream reads, doc writes).
         self.reads = 0
         self.writes = 0
@@ -1190,33 +1192,59 @@ class _BaseClient:
 
     def _heartbeat(self):
         """Single-instance guard: stamp config/instance_heartbeat
-        directly (bypassing dirty); warn if another fresh instance
-        is writing the same DB (cache would diverge)."""
+        directly (bypassing dirty); warn if another instance is
+        actively writing the same DB (cache would diverge).
+
+        A fresh foreign heartbeat alone does NOT prove a second
+        instance: after a restart, the previous process's stamp
+        is <120s old and used to false-warn every quick restart.
+        So the first sighting is only a candidate (info log with
+        age); it is confirmed only if that instance overwrites
+        OUR stamp on a later beat — a dead predecessor cannot.
+        other_instance_seen (admin warning) is set on confirm
+        only, keeping write-behind safety signalling honest."""
         try:
             with self._lock:
                 self._ensure_schema()
                 rows = self._transport.execute(
                     "SELECT data FROM documents WHERE collection = ? "
                     "AND id = ?", ("config", "instance_heartbeat"))
+                now = time.time()
                 if rows:
                     other = _decode_doc(rows[0][0]) or {}
-                    if (other.get("instance") != self._instance_id
-                            and time.time() - float(
-                                other.get("ts") or 0) < 120):
-                        if not self._cache.other_instance_seen:
-                            logger.warning(
-                                "SECOND BOT INSTANCE detected on this "
-                                "database (heartbeat %s). Write-behind "
-                                "cache assumes ONE instance — stop the "
-                                "other one or set "
-                                "NATIONBOT_WRITE_BEHIND=0.",
-                                other.get("instance"))
-                        self._cache.other_instance_seen = True
+                    other_id = other.get("instance")
+                    other_ts = float(other.get("ts") or 0)
+                    age = now - other_ts
+                    if other_id != self._instance_id and age < 120:
+                        confirmed = (
+                            self._last_heartbeat_ts
+                            and other_ts > self._last_heartbeat_ts)
+                        if confirmed:
+                            if not self._cache.other_instance_seen:
+                                logger.warning(
+                                    "SECOND BOT INSTANCE confirmed "
+                                    "on this database (heartbeat %s, "
+                                    "age %.0fs, overwrote our stamp). "
+                                    "Write-behind cache assumes ONE "
+                                    "instance — stop the other one "
+                                    "or set "
+                                    "NATIONBOT_WRITE_BEHIND=0.",
+                                    other_id, age)
+                            self._cache.other_instance_seen = True
+                        elif self._heartbeat_candidate != other_id:
+                            self._heartbeat_candidate = other_id
+                            logger.info(
+                                "previous instance heartbeat %s "
+                                "(age %.0fs) — likely the process "
+                                "before this restart; will only warn "
+                                "if it overwrites our stamp (real "
+                                "second instance)", other_id, age)
+                self._last_heartbeat_ts = now
                 self._transport.execute(
                     _UPSERT, ("config", "instance_heartbeat",
                               _encode_doc({
                                   "instance": self._instance_id,
-                                  "ts": time.time()})))
+                                  "ts": now})))
         except Exception:
             logger.debug("heartbeat failed", exc_info=True)
 

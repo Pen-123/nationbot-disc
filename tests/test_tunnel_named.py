@@ -429,3 +429,54 @@ def test_monitor_local_down_resets_banked_failures():
         sleep=lambda s: None)
     # After reset it needs 3 fresh failures: checks 4,5,6 kill.
     assert proc.killed and failures == 3
+
+
+def test_probe_dns_failure_labelled():
+    import socket
+    import urllib.error
+
+    def dns_boom(request, timeout=None):
+        raise urllib.error.URLError(
+            socket.gaierror(-2, "Name or service not known"))
+    ok, reason = tunnel._tunnel_healthy(
+        "https://x.trycloudflare.com", opener=dns_boom)
+    assert not ok and reason.startswith("DNS")
+    assert tunnel._reason_is_dns(reason)
+    assert tunnel._reason_is_dns(
+        "URLError: <urlopen error [Errno -2] Name or service "
+        "not known>")
+    assert not tunnel._reason_is_dns("HTTP 502")
+    assert not tunnel._reason_is_dns("TimeoutError: timed out")
+
+
+def test_monitor_dns_inconclusive_never_kills(caplog):
+    # Container DNS cannot resolve *.trycloudflare.com while
+    # local /health is 200: inconclusive, tunnel kept, one info.
+    proc = _HealthProcess(max_polls=8)
+    with caplog.at_level(logging.INFO, logger="bot.tunnel"):
+        failures = tunnel._health_monitor(
+            proc, "https://x.trycloudflare.com", interval=0,
+            failures_to_kill=3, grace=0,
+            healthy=lambda url: (
+                False, "DNS: <urlopen error [Errno -2] Name or "
+                       "service not known>"),
+            local_healthy=lambda: (True, "HTTP 200"),
+            sleep=lambda s: None)
+    assert not proc.killed and failures == 0
+    assert caplog.text.count("inconclusive") == 1
+    assert "health check failed" not in caplog.text
+
+
+def test_monitor_dns_does_not_reset_banked_failures():
+    # 2 real failures, DNS blip, 1 real failure: still kills.
+    proc = _HealthProcess(max_polls=10)
+    public = iter([(False, "HTTP 502"), (False, "HTTP 502"),
+                   (False, "DNS: Name or service not known"),
+                   (False, "HTTP 502")] + [(True, "HTTP 200")] * 10)
+    failures = tunnel._health_monitor(
+        proc, "https://x.trycloudflare.com", interval=0,
+        failures_to_kill=3, grace=0,
+        healthy=lambda url: next(public),
+        local_healthy=lambda: (True, "HTTP 200"),
+        sleep=lambda s: None)
+    assert proc.killed and failures == 3

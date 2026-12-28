@@ -6,6 +6,39 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-29 — Tunnel DNS inconclusive, `.updates` embed fix, heartbeat
+
+- **Cloudflare tunnel: DNS failure from inside the host no
+  longer kills cloudflared.** Live log showed local `/health`
+  200 while the public probe failed with `Name or service not
+  known` — the container resolver cannot resolve
+  `*.trycloudflare.com` even though public users can. That is
+  inconclusive, not tunnel death: DNS failures (`gaierror` and
+  friends) now log once per URL at info level and never count
+  toward the 3-strike kill (and don't reset banked real
+  failures). HTTP 502/503/504, timeouts and refused connections
+  still count, local-dashboard-down still never kills, and a
+  cloudflared process exit still respawns via the supervisor.
+  (`cloudflared --metrics /ready` would bypass DNS entirely but
+  needs a free local port plumbed through supervisor+monitor;
+  not done — DNS-inconclusive is the robust minimum, tradeoff:
+  a hung tunnel on a DNS-broken host won't be auto-killed.)
+- **`.updates` crash fixed** (`Embed size exceeds maximum size
+  of 6000`): the Latest page had grown to 25 fields / ~13.6k
+  chars. `build_embeds()` now splits any logical page into
+  continuation embeds within Discord limits (≤5,500 chars total
+  incl. footer, ≤25 fields, ≤1,024/field, ≤256 name/title),
+  dropping no content. Future changelog entries can't re-break
+  it by growing.
+- **Second-instance warning no longer false-fires on restart.**
+  The previous process's heartbeat is <120s old after a quick
+  restart and used to warn `SECOND BOT INSTANCE` immediately.
+  First sighting is now an info log with heartbeat age
+  ("likely the process before this restart"); it is confirmed
+  (warning + admin flag) only if that instance overwrites our
+  stamp on a later beat — a dead predecessor cannot.
+- Host: redeploy/restart only; no `.sync` needed.
+
 ## 2026-12-29 — Tunnel health probe fix + faster `.aiagents`
 
 - **Tunnel health checks no longer probe `/map`.** The monitor
