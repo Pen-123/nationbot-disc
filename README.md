@@ -475,3 +475,12 @@ python3 -m venv .venv-dev
 .venv-dev/bin/pip install -r requirements-dev.txt
 .venv-dev/bin/python -m pytest tests -q
 ```
+
+## Contributing / rounds
+
+**Update `.updates` every push.** Any round that changes gameplay,
+commands or balance must add its changes to the "Latest Updates"
+page in `bot/updates_pages.py` (prepend a bullet/field; move older
+entries to "Recent Rounds" / "Older Log" as pages fill) in the same
+commit. Roadmap pages live in the same file — keep them honest:
+planned items are marked planned, with no promised dates.

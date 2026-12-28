@@ -312,6 +312,7 @@ HELP_CATEGORIES = {
     }},
     "territory": {"name": "🗺️ Territory & Countryballs", "description": "Expansion, maps, collection", "commands": {
         "expand": "Claim an unowned province bordering your land (⚓ port = anywhere)",
+        "move": "Relocate your nation: region 15,000 gold, specific country (.move Japan) 25,000",
         "rapidexpansion": "Claim a province with soldiers only (2x cost)",
         "reclaim": "Fight rebel-held territory in a civil war (+30%)",
         "civilwar": "Your civil war status",
@@ -742,7 +743,7 @@ Your role is to help players understand game mechanics and strategies.
 - Diplomacy: .ally, .acceptally, .rejectally, .break, .send, .trade, .accepttrade, .rejecttrade, .mail, .inbox, .coalition
 - Store: .store, .blackmarket, .inventory, .market, .auction
 - HyperItems: .laststand, .sacrifice, .mirror, .nuke, .obliterate, .shield, .luckystrike, .propaganda, .hiremercs, .boosttech, .mintgold, .superharvest, .superspy, .megainvent, .backstab, .bomb
-- Territory: .territories, .expand, .rapidexpansion, .states, .reclaim
+- Territory: .territories, .expand, .rapidexpansion, .states, .reclaim, .move (relocate: region 15k gold, specific country 25k)
 - Countryballs: .openpacks, .evolve, .packs, .activate, .deactivate, .synergies
 - Industrial: .industrial_start, .industrial_status, and 20+ industrial_* commands
 
@@ -1395,61 +1396,14 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
     # =================================================================
     # UPDATES
     # =================================================================
-    @commands.command(name='updates')
+    @commands.hybrid_command(name='updates')
     async def show_updates(self, ctx):
-        embed = discord.Embed(title="📅 NationBot Roadmap & Updates", color=discord.Color.blue())
-        roadmap = (
-            "**Phase 1: Core Stabilisation** (✅ Done)\n"
-            "• Complete Firestore migration\n"
-            "• Centralised config.py\n"
-            "• Fix economy balance\n"
-            "• Add corporation, megaproject, policy systems\n\n"
-            "**Phase 2: Expansion & War Rework** (✅ Done)\n"
-            "• State-based expansion\n"
-            "• Navy/airforce integration\n"
-            "• `.states` global ownership map\n\n"
-            "**Phase 3: Victory Conditions** (✅ Done)\n"
-            "• Domination, Economic, Industrial, Conquest, United Nations\n"
-            "• `.victory` command to track progress\n\n"
-            "**Phase 4: Civil War** (✅ Done)\n"
-            "• Territory splits when happiness is low\n"
-            "• AI-generated news articles\n"
-            "• +30% offensive boost for the player"
-        )
-        embed.add_field(name="🗺️ Roadmap", value=roadmap, inline=False)
-
-        updates = (
-            "**v2.6.0**\n"
-            "• Added full civil war system with territory splits\n"
-            "• AI-generated news + Pollinations images on war outbreak\n"
-            "• `.reclaim` command with +30% offensive boost\n"
-            "• Happiness can go negative (-100)\n"
-            "• Passive income scales down with negative happiness\n"
-            "• Tax hard-capped at 150,000 per collection\n"
-            "• AI models fixed (Groq + OpenRouter)\n"
-            "• 5-second civ cache for speed\n\n"
-            "**v2.5.0**\n"
-            "• Added Victory Conditions system\n"
-            "• Added `.victory` command\n"
-            "• Added `.states` global map\n"
-            "• Expansion has 25% repel chance\n"
-            "• Added `.rapidexpansion`"
-        )
-        embed.add_field(name="📝 Update Log", value=updates, inline=False)
-        recent = (
-            "• **Unions**: `.unite @player` merges two nations into one "
-            "shared civilization (`.leave` to split)\n"
-            "• **Customise**: `.color` and `.flag` for the map/status "
-            "(union-wide)\n"
-            "• **Help**: `.warhelp` category menu covers every command\n"
-            "• **Safety**: destructive commands confirm first; admin "
-            "tools are admin-only\n"
-            "• Server admins can try `/rust` (experimental engine; "
-            "`/rust status` shows the state)"
-        )
-        embed.add_field(name="🆕 Recent", value=recent, inline=False)
-        embed.set_footer(text="Use .warhelp to browse every command")
-        await ctx.send(embed=embed)
+        """Paginated changelog + roadmap (Prev/Next buttons)."""
+        from bot.updates_pages import build_embeds
+        from bot.views import PaginatorView
+        pages = build_embeds()
+        view = PaginatorView(ctx.author.id, pages)
+        view.message = await ctx.send(embed=pages[0], view=view)
 
     # =================================================================
     # VICTORY

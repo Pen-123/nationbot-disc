@@ -322,6 +322,25 @@ _RESPAWN_NAMES = [
     "Brandenburg", "Kingdom of Hungary",
 ]
 
+# Historic home province for every respawn/extra name, so a new
+# bot rises near the land its name belongs to instead of on a
+# random continent (Sicily in Mexico, Hamburg in Madagascar...).
+# Every value must be a real province in ALL_PROVINCES (tested).
+RESPAWN_HOMES = {
+    "Free City of Hamburg": "Hanover (Germany)",
+    "Republic of Ragusa": "Croatia",
+    "Kingdom of Sicily": "Sicily (Italy)",
+    "Duchy of Milan": "Lombardy (Italy)",
+    "Kingdom of Bohemia": "Czechia",
+    "Electorate of Saxony": "Saxony (Germany)",
+    "Republic of Florence": "Central Italy (Italy)",
+    "Kingdom of Aragon": "Catalonia (Spain)",
+    "Duchy of Brittany": "Western France (France)",
+    "Kingdom of Navarre": "Northern Spain (Spain)",
+    "Margraviate of Brandenburg": "Brandenburg (Germany)",
+    "Kingdom of Hungary": "Hungary",
+}
+
 
 def is_bot(civ):
     return bool((civ or {}).get("is_bot"))
@@ -522,6 +541,71 @@ def _claim_cluster(home, count, claimed, rng):
             break
         chosen.append(rng.choice(pool))
     return chosen
+
+
+def _home_province(name):
+    """Historic home province for a respawn/extra/roster name.
+
+    Respawn names use RESPAWN_HOMES; a "<roster> Reborn" falls
+    back to that roster bot's core/historic/roster home. None
+    when the name has no known home."""
+    if name in RESPAWN_HOMES:
+        return RESPAWN_HOMES[name]
+    base = str(name or "")
+    if base.endswith(" Reborn"):
+        base = base[:-len(" Reborn")]
+    if base in RESPAWN_HOMES:
+        return RESPAWN_HOMES[base]
+    for provinces in (core_provinces(base),
+                      historic_provinces(base)):
+        if provinces:
+            return provinces[0]
+    for roster_name, _tier, home, _color in ROSTER:
+        if roster_name == base:
+            expanded = states_of(home) or [translate_province(home)]
+            for province in expanded:
+                if province in ALL_PROVINCES:
+                    return province
+    return None
+
+
+def _nearest_free_province(home, claimed):
+    """Free province nearest home (BFS over land+sea adjacency),
+    home itself when free. None when no free land is reachable."""
+    if home not in ALL_PROVINCES:
+        return None
+    if home not in claimed:
+        return home
+    seen = {home}
+    frontier = [home]
+    while frontier:
+        nxt = []
+        for province in frontier:
+            for adj in _adjacent_provinces(province, sea=True):
+                if adj in seen:
+                    continue
+                if adj not in claimed:
+                    return adj
+                seen.add(adj)
+                nxt.append(adj)
+        frontier = nxt
+    return None
+
+
+def _spawn_cluster(name, count, claimed, rng):
+    """Provinces for a respawn/extra bot, anchored to its
+    historic home: home when free, else the nearest free
+    province to home, cluster claimed from there. Random free
+    land only when the name has no home or no free land is
+    reachable from it. [] when the whole map is claimed."""
+    home = _home_province(name)
+    start = _nearest_free_province(home, claimed) if home else None
+    if start is None:
+        free = [p for p in ALL_PROVINCES if p not in claimed]
+        if not free:
+            return []
+        start = rng.choice(free)
+    return _claim_cluster(start, count, claimed, rng)
 
 
 FLAG_VERSION = 5
@@ -820,8 +904,8 @@ def seed_bots(db, rng=None, force_count=None):
         free = [p for p in ALL_PROVINCES if p not in claimed]
         if not free:
             break
-        provinces = _claim_cluster(
-            rng.choice(free), TIERS[tier]["provinces"], claimed, rng)
+        provinces = _spawn_cluster(
+            name, TIERS[tier]["provinces"], claimed, rng)
         if not provinces:
             break
         claimed.update(provinces)
@@ -1452,17 +1536,15 @@ def tick(db, rng=None, now=None, force=False):
         free = [p for p in ALL_PROVINCES if p not in claimed]
         if not free:
             continue
-        # Far from the action: province with fewest claimed neighbours.
-        free.sort(key=lambda p: sum(
-            1 for a in _adjacent_provinces(p) if a in claimed))
-        home = rng.choice(free[:max(1, len(free) // 4)])
         new_tier = rng.choice(["easy", "easy", "medium", "medium",
                                "hard"])
         used = {c.get("name") for c in civs}
         name = next((n for n in _RESPAWN_NAMES if n not in used),
                     f"{bot.get('name')} Reborn")
-        provinces = _claim_cluster(
-            home, TIERS[new_tier]["provinces"], claimed, rng)
+        # Rise near the name's historic home (nearest free land
+        # when home is taken), never a random continent.
+        provinces = _spawn_cluster(
+            name, TIERS[new_tier]["provinces"], claimed, rng)
         if not provinces:
             continue
         claimed.update(provinces)

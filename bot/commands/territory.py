@@ -1066,6 +1066,136 @@ class TerritoryCog(commands.Cog):
         await ctx.send(embed=embed)
 
     # =================================================================
+    # MOVE NATION
+    # =================================================================
+
+    @commands.hybrid_command(name='move')
+    @app_commands.describe(
+        destination="Region (Europe, Asia... 15,000 gold) or a "
+                    "specific country (Japan, Germany... 25,000 "
+                    "gold). Leave empty for the region menu.")
+    @_user_locked
+    async def move_nation(self, ctx, *, destination: str = None):
+        """Relocate your nation: region 15k gold, country 25k."""
+        from bot import move_nation as mv
+        from bot.views import AuthorOnlyView, ConfirmView
+        user_id = str(ctx.author.id)
+        civ = (await self.bot.aciv.get_civilization(user_id))
+        if not civ:
+            await ctx.send("❌ You need a civilization first! "
+                           "Use `.start`.")
+            return
+        if not destination:
+            class _RegionView(AuthorOnlyView):
+                def __init__(self, author_id):
+                    super().__init__(author_id, timeout=120)
+                    self.chosen = None
+                    select = discord.ui.Select(
+                        placeholder="🌍 Pick a region — 15,000 gold",
+                        options=[discord.SelectOption(
+                            label=c, value=c,
+                            description="Relocate somewhere in "
+                                        f"{c} — 15,000 gold")
+                            for c in mv.CONTINENTS])
+                    select.callback = self._picked
+                    self.add_item(select)
+
+                async def _picked(self, interaction):
+                    self.chosen = interaction.data["values"][0]
+                    self.disable_all()
+                    await interaction.response.edit_message(view=self)
+                    self.stop()
+
+            view = _RegionView(ctx.author.id)
+            msg = await ctx.send(
+                "🚚 **Move your nation**\n"
+                "Pick a **region** below for **15,000 gold** — "
+                "or run `.move <country>` (e.g. `.move Japan`) "
+                "for a **specific country: 25,000 gold**.\n"
+                "You keep your stats/army and the same number "
+                "of provinces; your old land becomes unclaimed. "
+                "Blocked while at war, 7-day cooldown.",
+                view=view)
+            view.message = msg
+            await view.wait()
+            if not view.chosen:
+                return
+            destination = view.chosen
+        plan = await asyncio.to_thread(
+            mv.plan_move, self.db, user_id, destination)
+        errors = {
+            "unknown_destination":
+                f"❌ Unknown destination `{destination}`. Use a "
+                "region (`.move Europe`, 15,000 gold) or a "
+                "country (`.move Japan`, 25,000 gold).",
+            "insufficient_land":
+                f"❌ Not enough free land in **{plan.get('label')}** "
+                f"for your {plan.get('needed')} province(s) — "
+                "nothing was charged. Try another destination.",
+            "no_civilization":
+                "❌ You need a civilization first! Use `.start`.",
+        }
+        if not plan["ok"]:
+            await ctx.send(errors.get(
+                plan["error"], "❌ Move failed — nothing charged."))
+            return
+        gold = (civ.get("resources") or {}).get("gold", 0)
+        embed = discord.Embed(
+            title="🚚 Move your nation?",
+            description=(
+                f"**{civ['name']}** → **{plan['label']}** "
+                f"({'region' if plan['kind'] == 'region' else 'specific country'})\n"
+                f"Cost: **{plan['cost']:,} gold** "
+                f"(you have {gold:,})\n"
+                f"New land ({len(plan['new_provinces'])} "
+                f"province(s)): "
+                f"{', '.join(plan['new_provinces'][:10])}\n"
+                "Your old land becomes unclaimed. Stats and "
+                "army move with you. 7-day cooldown after."),
+            color=discord.Color.orange())
+        view = ConfirmView(ctx.author.id, timeout=60,
+                           confirm_label=f"Move — {plan['cost']:,} gold",
+                           cancel_label="Stay")
+        msg = await ctx.send(embed=embed, view=view)
+        view.message = msg
+        await view.wait()
+        if not view.confirmed:
+            await ctx.send("🚚 Move cancelled — nothing charged.")
+            return
+        result = await asyncio.to_thread(
+            mv.execute_move, self.db, user_id, destination)
+        if result["ok"]:
+            self._invalidate(user_id)
+            await ctx.send(
+                f"🚚 **{civ['name']}** has relocated to "
+                f"**{result['label']}**! New capital: "
+                f"**{result['new_provinces'][0]}** "
+                f"({len(result['new_provinces'])} province(s): "
+                f"{', '.join(result['new_provinces'][:10])}). "
+                f"Paid {result['cost']:,} gold "
+                f"({result['gold_after']:,} left). Check `.map`!")
+            return
+        fail = {
+            "at_war": "❌ You can't move while at war — finish "
+                      "or peace your wars first. Nothing charged.",
+            "civil_war": "❌ You can't move during a civil war. "
+                         "Nothing charged.",
+            "cooldown": "❌ Move cooldown — you can relocate "
+                        f"again after {result.get('ready_at', 'the cooldown')}. "
+                        "Nothing charged.",
+            "insufficient_gold":
+                f"❌ Moving to **{result.get('label')}** costs "
+                f"{result.get('cost', 0):,} gold, you have "
+                f"{result.get('gold', 0):,} — nothing charged.",
+            "insufficient_land":
+                f"❌ Not enough free land in "
+                f"**{result.get('label')}** anymore — "
+                "nothing was charged.",
+        }
+        await ctx.send(fail.get(result["error"],
+                                "❌ Move failed — nothing charged."))
+
+    # =================================================================
     # HELPERS
     # =================================================================
 

@@ -118,6 +118,59 @@ def test_respawn_after_wipe(db):
     assert any("new bot country" in e for e in result["events"])
 
 
+def test_respawn_homes_are_real_provinces():
+    from bot.regions import ALL_PROVINCES
+    assert set(bc.RESPAWN_HOMES) == set(bc._RESPAWN_NAMES)
+    for name, home in bc.RESPAWN_HOMES.items():
+        assert home in ALL_PROVINCES, (name, home)
+
+
+def test_respawn_spawns_near_historic_home():
+    # Hamburg rises in Hanover/Germany, Sicily in Sicily/Italy —
+    # never Madagascar/Mexico like the old random spawn.
+    hamburg = bc._spawn_cluster(
+        "Free City of Hamburg", 4, set(), random.Random(1))
+    assert hamburg[0] == "Hanover (Germany)"
+    assert all("(Germany)" in p or p in ("Denmark", "Netherlands")
+               for p in hamburg), hamburg
+    sicily = bc._spawn_cluster(
+        "Kingdom of Sicily", 2, set(), random.Random(1))
+    assert sicily[0] == "Sicily (Italy)"
+    assert all("(Italy)" in p or p == "Malta" for p in sicily), sicily
+
+
+def test_respawn_home_taken_picks_nearest_free():
+    # Home + all its land neighbours claimed: spawn starts at
+    # the nearest free province to home, still in the region.
+    home = bc.RESPAWN_HOMES["Free City of Hamburg"]
+    claimed = {home} | set(bc._adjacent_provinces(home, sea=True))
+    provinces = bc._spawn_cluster(
+        "Free City of Hamburg", 2, claimed, random.Random(1))
+    assert provinces and provinces[0] not in claimed
+    # Nearest free to Hanover is in/around Germany, not overseas.
+    assert any(k in provinces[0] for k in
+               ("Germany", "Poland", "Netherlands", "Denmark",
+                "Belgium", "France", "Czechia", "Austria")), provinces
+    # Home alone taken: a direct neighbour wins.
+    provinces = bc._spawn_cluster(
+        "Kingdom of Sicily", 1, {"Sicily (Italy)"},
+        random.Random(1))
+    assert provinces[0] in bc._adjacent_provinces(
+        "Sicily (Italy)", sea=True)
+
+
+def test_extra_bots_seed_near_historic_home(db):
+    # Admin count above roster: first extra is Hamburg, and it
+    # must land in/near Germany even on a fresh map.
+    seeded = bc.seed_bots(db, rng=random.Random(1), force_count=21)
+    assert "Free City of Hamburg" in seeded
+    hamburg = next(b for b in bc.list_bots(db)
+                   if b["name"] == "Free City of Hamburg")
+    assert any("(Germany)" in p or p in ("Denmark", "Netherlands")
+               for p in hamburg["owned_territories"]), \
+        hamburg["owned_territories"]
+
+
 def test_anti_farm_loot():
     easy = {"is_bot": True, "bot_tier": "easy"}
     hard = {"is_bot": True, "bot_tier": "hard"}
