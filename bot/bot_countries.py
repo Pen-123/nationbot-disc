@@ -164,7 +164,8 @@ def historic_provinces(name):
     ancient bots keep their identity whatever the current era)."""
     out = []
     entries = HISTORIC_LAND.get(name) \
-        or ANCIENT_HISTORIC_LAND.get(name) or []
+        or ANCIENT_HISTORIC_LAND.get(name) \
+        or MEDIEVAL_HISTORIC_LAND.get(name) or []
     for entry in entries:
         out.extend(states_of(entry)
                    or [translate_province(entry)])
@@ -228,7 +229,8 @@ def core_provinces(name):
     """Core/home provinces expanded to state provinces (both
     eras searched; names are unique across rosters)."""
     out = []
-    entries = CORE_LAND.get(name) or ANCIENT_CORE_LAND.get(name) or []
+    entries = CORE_LAND.get(name) or ANCIENT_CORE_LAND.get(name) \
+        or MEDIEVAL_CORE_LAND.get(name) or []
     for entry in entries:
         out.extend(states_of(entry)
                    or [translate_province(entry)])
@@ -693,6 +695,190 @@ FLAG_DESIGNS.update({
                        ["#9AA3AD", "#2B2F36", "#B03030"]),
 })
 
+# Medieval era (2026-12-28): a c.1300-flavoured roster — Mongol
+# Empire at its widest next to the HRE, Capetian France, Delhi
+# Sultanate and Mali Empire; Kamakura Japan and Khmer keep it
+# from being Europe-only. Same shape as ancient: 20 bots
+# (5 hard / 7 medium / 8 easy), disjoint cores, historic
+# expansion land, flags, capitals, respawn names. No medieval
+# puppets/pacts are seeded — HISTORIC_PUPPETS / historic pacts
+# stay modern+ancient only, nothing invented for this roster.
+MEDIEVAL_ROSTER = [
+    ("Mongol Empire", "hard", "Mongolia", "#7A4A21"),
+    ("Holy Roman Empire", "hard", "Central Germany (Germany)",
+     "#2B2F36"),
+    ("Kingdom of France", "hard", "Paris (France)", "#27436E"),
+    ("Delhi Sultanate", "hard", "North India (India)", "#1F6B4A"),
+    ("Mali Empire", "hard", "Mali", "#C9A227"),
+    ("Kingdom of England", "medium",
+     "Southern England (United Kingdom)", "#8E2A3C"),
+    ("Crown of Aragon", "medium", "Catalonia (Spain)", "#D97B29"),
+    ("Grand Duchy of Lithuania", "medium", "Lithuania",
+     "#6B2A5E"),
+    ("Kingdom of Norway", "medium", "Norway", "#1971C2"),
+    ("Kingdom of Serbia", "medium", "Serbia", "#5E7A3A"),
+    ("Kamakura Shogunate", "medium", "Central Japan (Japan)",
+     "#E8E3D5"),
+    ("Khmer Empire", "medium", "Cambodia", "#35908A"),
+    ("Kingdom of Scotland", "easy",
+     "Scotland (United Kingdom)", "#74C0FC"),
+    ("Principality of Wales", "easy",
+     "Wales (United Kingdom)", "#74B816"),
+    ("Kingdom of Portugal", "easy", "Portugal", "#1B4332"),
+    ("Kingdom of Georgia", "easy", "Georgia", "#B03A2E"),
+    ("Cilician Armenia", "easy", "Central Anatolia (Turkey)",
+     "#D46A9E"),
+    ("Teutonic Order", "easy", "East Prussia (Poland)",
+     "#9AA3AD"),
+    ("Kingdom of Denmark", "easy", "Denmark", "#FF6B6B"),
+    ("County of Flanders", "easy", "Belgium", "#4A3721"),
+]
+MEDIEVAL_CORE_LAND = {
+    "Mongol Empire": ["Mongolia"],
+    "Holy Roman Empire": ["Central Germany (Germany)",
+                          "Bavaria (Germany)",
+                          "Hanover (Germany)"],
+    "Kingdom of France": ["Paris (France)",
+                          "Northern France (France)",
+                          "Western France (France)"],
+    "Delhi Sultanate": ["North India (India)"],
+    "Mali Empire": ["Mali"],
+    "Kingdom of England": ["Southern England (United Kingdom)",
+                           "Northern England (United Kingdom)"],
+    "Crown of Aragon": ["Catalonia (Spain)",
+                        "Valencia (Spain)"],
+    "Grand Duchy of Lithuania": ["Lithuania"],
+    "Kingdom of Norway": ["Norway"],
+    "Kingdom of Serbia": ["Serbia"],
+    "Kamakura Shogunate": ["Central Japan (Japan)",
+                           "Tohoku (Japan)"],
+    "Khmer Empire": ["Cambodia"],
+    "Kingdom of Scotland": ["Scotland (United Kingdom)"],
+    "Principality of Wales": ["Wales (United Kingdom)"],
+    "Kingdom of Portugal": ["Portugal"],
+    "Kingdom of Georgia": ["Georgia"],
+    "Cilician Armenia": ["Central Anatolia (Turkey)"],
+    "Teutonic Order": ["East Prussia (Poland)"],
+    "Kingdom of Denmark": ["Denmark"],
+    "County of Flanders": ["Belgium"],
+}
+MEDIEVAL_HISTORIC_LAND = {
+    # Widest Mongol extent: steppe + China + Persia/Iraq +
+    # Rus' principalities + Korea (tributary). Core-first
+    # seeding means Delhi/others keep their cores regardless.
+    "Mongol Empire": ["Mongolia", "China", "Kazakhstan",
+                      "Uzbekistan", "Turkmenistan", "Kyrgyzstan",
+                      "Tajikistan", "Afghanistan", "Iran",
+                      "Iraq", "Ukraine", "Russia",
+                      "North Korea", "South Korea"],
+    "Holy Roman Empire": ["Germany", "Austria", "Czechia",
+                          "Switzerland", "Netherlands",
+                          "Luxembourg", "Slovenia",
+                          "Lombardy (Italy)",
+                          "Silesia (Poland)",
+                          "Pomerania (Poland)"],
+    "Kingdom of France": ["France", "Luxembourg"],
+    "Delhi Sultanate": ["North India (India)",
+                        "Central India (India)",
+                        "West India (India)",
+                        "East India (India)",
+                        "Punjab (Pakistan)"],
+    "Mali Empire": ["Mali", "Senegal", "Mauritania", "Niger",
+                    "Burkina Faso", "Guinea", "Gambia"],
+    # Angevin/Gascon France: Aquitaine sat in Western France.
+    "Kingdom of England": ["Southern England (United Kingdom)",
+                           "Northern England (United Kingdom)",
+                           "Wales (United Kingdom)", "Ireland",
+                           "Western France (France)"],
+    "Crown of Aragon": ["Catalonia (Spain)", "Valencia (Spain)",
+                        "Sardinia (Italy)", "Sicily (Italy)"],
+    "Grand Duchy of Lithuania": ["Lithuania", "Belarus",
+                                 "Western Ukraine (Ukraine)",
+                                 "Central Ukraine (Ukraine)"],
+    "Kingdom of Norway": ["Norway", "Iceland"],
+    "Kingdom of Serbia": ["Serbia", "Montenegro",
+                          "North Macedonia",
+                          "Bosnia and Herzegovina"],
+    "Kamakura Shogunate": ["Central Japan (Japan)",
+                           "Tohoku (Japan)",
+                           "Western Japan (Japan)",
+                           "Kyushu (Japan)"],
+    "Khmer Empire": ["Cambodia", "Thailand", "Laos", "Vietnam"],
+    "Kingdom of Scotland": ["Scotland (United Kingdom)"],
+    "Principality of Wales": ["Wales (United Kingdom)"],
+    "Kingdom of Portugal": ["Portugal"],
+    "Kingdom of Georgia": ["Georgia", "Armenia"],
+    "Cilician Armenia": ["Central Anatolia (Turkey)"],
+    "Teutonic Order": ["East Prussia (Poland)", "Latvia",
+                       "Estonia"],
+    "Kingdom of Denmark": ["Denmark", "Sweden"],
+    "County of Flanders": ["Belgium", "Netherlands"],
+}
+MEDIEVAL_RESPAWN_NAMES = [
+    "Lordship of Ireland", "Kingdom of Sweden",
+    "Kingdom of Poland", "Duchy of Burgundy",
+    "Kingdom of Croatia", "Kingdom of Bulgaria",
+    "Empire of Trebizond", "Sultanate of Rum",
+    "Kingdom of Jerusalem", "County of Toulouse",
+    "Duchy of Normandy", "Kingdom of Leon",
+]
+MEDIEVAL_RESPAWN_HOMES = {
+    "Lordship of Ireland": "Ireland",
+    "Kingdom of Sweden": "Sweden",
+    "Kingdom of Poland": "Central Poland (Poland)",
+    "Duchy of Burgundy": "Eastern France (France)",
+    "Kingdom of Croatia": "Croatia",
+    "Kingdom of Bulgaria": "Bulgaria",
+    "Empire of Trebizond": "Black Sea (Turkey)",
+    "Sultanate of Rum": "Central Anatolia (Turkey)",
+    "Kingdom of Jerusalem": "Israel",
+    "County of Toulouse": "Southern France (France)",
+    "Duchy of Normandy": "Northern France (France)",
+    "Kingdom of Leon": "Northern Spain (Spain)",
+}
+FLAG_DESIGNS.update({
+    "Mongol Empire": ("disc", ["#7A4A21", "#E3B93C", "#E3B93C"]),
+    "Holy Roman Empire": ("disc_band",
+                          ["#2B2F36", "#E3B93C", "#8E2434"]),
+    "Kingdom of France": ("disc", ["#27436E", "#E3B93C",
+                                   "#E3B93C"]),
+    "Delhi Sultanate": ("crescent", ["#1F6B4A", "#F2EDDC",
+                                     "#F2EDDC"]),
+    "Mali Empire": ("vtricolore", ["#2E7A4A", "#E3B93C",
+                                   "#B03030"]),
+    "Kingdom of England": ("cross", ["#F5F2EA", "#B03030",
+                                     "#B03030"]),
+    "Crown of Aragon": ("hbands2", ["#E3B93C", "#B03030",
+                                    "#B03030"]),
+    "Grand Duchy of Lithuania": ("diagonal",
+                                 ["#6B2A5E", "#E3B93C",
+                                  "#F2EDDC"]),
+    "Kingdom of Norway": ("cross", ["#8E2434", "#F2EDDC",
+                                    "#27436E"]),
+    "Kingdom of Serbia": ("htricolore", ["#B03030", "#27436E",
+                                         "#F2EDDC"]),
+    "Kamakura Shogunate": ("disc", ["#E8E3D5", "#2B2F36",
+                                    "#2B2F36"]),
+    "Khmer Empire": ("hband_disc", ["#35908A", "#E3B93C",
+                                    "#8E2434"]),
+    "Kingdom of Scotland": ("union_jack", ["#4D7FB8", "#F2EDDC",
+                                           "#F2EDDC"]),
+    "Principality of Wales": ("hbands2", ["#F2EDDC", "#2E7A4A",
+                                          "#B03030"]),
+    "Kingdom of Portugal": ("vbands_disc", ["#F2EDDC", "#27436E",
+                                            "#27436E"]),
+    "Kingdom of Georgia": ("cross", ["#F5F2EA", "#B03030",
+                                     "#B03030"]),
+    "Cilician Armenia": ("htricolore", ["#B03030", "#27436E",
+                                        "#D97B29"]),
+    "Teutonic Order": ("cross", ["#F5F2EA", "#2B2F36",
+                                 "#2B2F36"]),
+    "Kingdom of Denmark": ("cross", ["#D94F4F", "#F2EDDC",
+                                     "#F2EDDC"]),
+    "County of Flanders": ("disc", ["#E3B93C", "#2B2F36",
+                                    "#2B2F36"]),
+})
+
 ERAS = {
     "modern": {
         "label": "Modern (historic empires, 1700s-1900s)",
@@ -706,6 +892,15 @@ ERAS = {
         "core": ANCIENT_CORE_LAND,
         "respawn_names": ANCIENT_RESPAWN_NAMES,
         "respawn_homes": ANCIENT_RESPAWN_HOMES,
+    },
+    "medieval": {
+        "label": "Medieval c.1300 (Mongols, HRE, France, Delhi, "
+                 "Mali, Kamakura...)",
+        "roster": MEDIEVAL_ROSTER,
+        "historic": MEDIEVAL_HISTORIC_LAND,
+        "core": MEDIEVAL_CORE_LAND,
+        "respawn_names": MEDIEVAL_RESPAWN_NAMES,
+        "respawn_homes": MEDIEVAL_RESPAWN_HOMES,
     },
 }
 DEFAULT_ERA = "modern"
@@ -981,23 +1176,23 @@ def _home_province(name):
     Respawn names use RESPAWN_HOMES; a "<roster> Reborn" falls
     back to that roster bot's core/historic/roster home. None
     when the name has no known home."""
-    if name in RESPAWN_HOMES:
-        return RESPAWN_HOMES[name]
-    if name in ANCIENT_RESPAWN_HOMES:
-        return ANCIENT_RESPAWN_HOMES[name]
+    for homes in (RESPAWN_HOMES, ANCIENT_RESPAWN_HOMES,
+                  MEDIEVAL_RESPAWN_HOMES):
+        if name in homes:
+            return homes[name]
     base = str(name or "")
     if base.endswith(" Reborn"):
         base = base[:-len(" Reborn")]
-    if base in RESPAWN_HOMES:
-        return RESPAWN_HOMES[base]
-    if base in ANCIENT_RESPAWN_HOMES:
-        return ANCIENT_RESPAWN_HOMES[base]
+    for homes in (RESPAWN_HOMES, ANCIENT_RESPAWN_HOMES,
+                  MEDIEVAL_RESPAWN_HOMES):
+        if base in homes:
+            return homes[base]
     for provinces in (core_provinces(base),
                       historic_provinces(base)):
         if provinces:
             return provinces[0]
     for roster_name, _tier, home, _color in \
-            ROSTER + ANCIENT_ROSTER:
+            ROSTER + ANCIENT_ROSTER + MEDIEVAL_ROSTER:
         if roster_name == base:
             expanded = states_of(home) or [translate_province(home)]
             for province in expanded:
@@ -1305,6 +1500,26 @@ CAPITAL_KEYWORDS = {
     "Sabaean Kingdom": "Yemen",
     "Kingdom of the Iceni": "Southern England",
     "Dacian Kingdom": "Romania",
+    # Medieval era capitals.
+    "Mongol Empire": "Mongolia",
+    "Holy Roman Empire": "Central Germany",
+    "Kingdom of France": "Paris",
+    "Delhi Sultanate": "North India", "Mali Empire": "Mali",
+    "Kingdom of England": "Southern England",
+    "Crown of Aragon": "Catalonia",
+    "Grand Duchy of Lithuania": "Lithuania",
+    "Kingdom of Norway": "Norway",
+    "Kingdom of Serbia": "Serbia",
+    "Kamakura Shogunate": "Central Japan",
+    "Khmer Empire": "Cambodia",
+    "Kingdom of Scotland": "Scotland",
+    "Principality of Wales": "Wales",
+    "Kingdom of Portugal": "Portugal",
+    "Kingdom of Georgia": "Georgia",
+    "Cilician Armenia": "Central Anatolia",
+    "Teutonic Order": "East Prussia",
+    "Kingdom of Denmark": "Denmark",
+    "County of Flanders": "Belgium",
     # Puppets + successor states (capital fall).
     "Canada": "Ontario", "India": "North India",
     "United Arab Emirates": "United Arab Emirates",

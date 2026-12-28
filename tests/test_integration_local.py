@@ -466,7 +466,7 @@ def test_status_buttons_row_and_callbacks(world, fake_client):
         labels = {c.label for c in view.children
                   if isinstance(c, discord.ui.Button)}
         assert labels == {"Map", "Quests", "Achievements", "Leaderboard",
-                          "Wonders", "Market", "Auction"}
+                          "Wonders", "Market", "Auction", "Card"}
 
         # Quests button -> ephemeral followup embed.
         interaction = FakeInteraction(FakeUser(111))

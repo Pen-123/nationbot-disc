@@ -132,6 +132,18 @@ class WarGoalsCog(commands.Cog):
             civ = await self.bot.aciv.get_civilization(tid)
         return tid, civ
 
+    async def _no_nation(self, ctx, target, retry):
+        """Name-miss error with did-you-mean + exact next command."""
+        from bot import bot_countries as bc
+        hint = ""
+        if isinstance(target, str) and target.strip():
+            hint = await asyncio.to_thread(
+                bc.did_you_mean, self.db, target)
+        await ctx.send(
+            f"❌ No nation called **{target}**.{hint} "
+            f"Next: `{retry}` with an exact name from `.bots` "
+            f"/ `.leaderboard` (slash form autocompletes).")
+
     def _war_between(self, uid, oid):
         for war in self.db.get_wars(uid, "ongoing",
                                     resolve_names=False) or []:
@@ -347,9 +359,14 @@ class WarGoalsCog(commands.Cog):
         view.message = await ctx.send(embed=embed, view=view)
 
     # ---------- commands ----------
+    async def _nation_autocomplete(self, interaction, current: str):
+        from bot.autocomplete import nation_autocomplete
+        return await nation_autocomplete(self.bot, interaction, current)
+
     @commands.hybrid_command(name="justify")
     @app_commands.describe(
         target="Nation (+ optional goal: conquest/liberation/puppet)")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     async def justify(self, ctx, *, target: Optional[str] = None):
         """Justify a war first: .justify <nation> [goal] — 1 minute."""
         if not target:
@@ -362,7 +379,8 @@ class WarGoalsCog(commands.Cog):
         if not isinstance(target, str):
             tid, civ = await self._resolve(target)
             if not tid:
-                await ctx.send("❌ No civilization by that name.")
+                await self._no_nation(ctx, target,
+                                      ".justify <nation>")
                 return
             target = civ.get("name") if civ else str(tid)
         parts = target.rsplit(None, 1)
@@ -370,7 +388,7 @@ class WarGoalsCog(commands.Cog):
             target, goal = parts[0], parts[1].lower()
         tid, civ = await self._resolve(target)
         if not tid or not civ:
-            await ctx.send("❌ No civilization by that name — `.bots`.")
+            await self._no_nation(ctx, target, ".justify <nation>")
             return
         if goal:
             await ctx.send(await self._start_justification(
@@ -392,6 +410,7 @@ class WarGoalsCog(commands.Cog):
     @commands.hybrid_command(name="annexland")
     @app_commands.describe(
         target="Defeated nation (+ optional n / half / all)")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     async def annexland(self, ctx, *, target: Optional[str] = None):
         """Victory settlement: .annexland <nation> [n|half|all]."""
         if not target:
@@ -401,7 +420,8 @@ class WarGoalsCog(commands.Cog):
         if not isinstance(target, str):
             tid, civ = await self._resolve(target)
             if not tid:
-                await ctx.send("❌ No civilization by that name.")
+                await self._no_nation(ctx, target,
+                                      ".annex <nation>")
                 return
             target = civ.get("name") if civ else str(tid)
         parts = target.rsplit(None, 1)
@@ -413,19 +433,21 @@ class WarGoalsCog(commands.Cog):
                 "half" if parts[1].lower() == "half" else int(parts[1])
             tid, civ = await self._resolve(target)
             if not tid:
-                await ctx.send("❌ No civilization by that name.")
+                await self._no_nation(ctx, target,
+                                      ".annex <nation>")
                 return
             await ctx.send(await self._do_annex(
                 str(ctx.author.id), tid, amount))
             return
         tid, civ = await self._resolve(target)
         if not tid:
-            await ctx.send("❌ No civilization by that name.")
+            await self._no_nation(ctx, target, ".annex <nation>")
             return
         await self.show_settlement(ctx, tid)
 
     @commands.hybrid_command(name="puppet")
     @app_commands.describe(target="Losing nation to puppet (500 gold)")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     async def puppet(self, ctx, *, target: Optional[str] = None):
         """Puppet a losing nation: .puppet <nation> — 500 gold."""
         if not target:
@@ -435,7 +457,7 @@ class WarGoalsCog(commands.Cog):
             return
         tid, civ = await self._resolve(target)
         if not tid or not civ:
-            await ctx.send("❌ No civilization by that name.")
+            await self._no_nation(ctx, target, ".puppet <nation>")
             return
         from bot import bot_countries as bc
         if bc.is_bot(civ):

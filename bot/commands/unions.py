@@ -3,6 +3,7 @@ import logging
 from copy import deepcopy
 from datetime import datetime, timezone
 import discord
+from discord import app_commands
 from discord.ext import commands
 from bot.commands.territory import PROVINCE_TO_SUBREGION, PROVINCE_AREAS
 from bot.achievements import title_for
@@ -348,10 +349,105 @@ class UnionCommands(commands.Cog):
                 embed=view.embed(), view=view, ephemeral=True)
             view.message = msg
 
+        async def _card(interaction):
+            await interaction.response.defer()
+            civ = await bot.aciv.get_civilization(uid)
+            if civ is None:
+                await interaction.followup.send(
+                    "❌ You need a civilization first — "
+                    "`.start <name>`.", ephemeral=True)
+                return
+            from io import BytesIO
+            png, filename = await self._render_card(uid, civ)
+            await interaction.followup.send(
+                f"🪪 **{civ.get('name')}** — profile card",
+                file=discord.File(BytesIO(png), filename=filename))
+
         return {"map": _map, "quests": _quests,
                 "achievements": _achievements,
                 "leaderboard": _leaderboard, "wonders": _wonders,
-                "market": _market, "auction": _auction}
+                "market": _market, "auction": _auction,
+                "card": _card}
+
+    async def _card_autocomplete(self, interaction, current: str):
+        from bot.autocomplete import nation_autocomplete
+        return await nation_autocomplete(
+            self.bot, interaction, current, exclude_self=False)
+
+    async def _render_card(self, uid, civ):
+        """(png_bytes, filename) — rank/power match .leaderboard's
+        bulk power math; achievements/title match .status."""
+        from bot.profile_card import render_card
+
+        def _rank_power():
+            civs = self.db.get_all_civilizations() or []
+            powers = self.civ_manager.get_powers_for_civs(civs)
+            _bulk_power, prestige_pts = \
+                powers.get(str(uid)) or (0, 0)
+            try:
+                mine = self.civ_manager.power_from_civ(
+                    civ, prestige_pts)
+            except Exception:
+                mine = _bulk_power
+            rank = 1 + sum(1 for p, _pts in powers.values()
+                           if p > mine)
+            return rank, mine
+
+        rank, power = await asyncio.to_thread(_rank_power)
+        achievements = 0
+        title = None
+        if not civ.get("is_bot"):
+            unlocked = await self.bot.adb.get_achievements(uid)
+            achievements = len(unlocked or [])
+            title = title_for(achievements)
+        civ = dict(civ)
+        if civ.get("puppet_of") and not civ.get("puppet_of_name"):
+            overlord = await self.bot.aciv.get_civilization(
+                str(civ["puppet_of"]))
+            if overlord:
+                civ["puppet_of_name"] = overlord.get("name")
+        png = await asyncio.to_thread(
+            render_card, civ, achievements, title, rank, power)
+        safe = "".join(c if c.isalnum() else "-"
+                       for c in str(civ.get("name") or "nation"))
+        return png, f"{safe.strip('-').lower() or 'nation'}-card.png"
+
+    @commands.hybrid_command(name="card", aliases=["profilecard"])
+    @app_commands.describe(
+        target="Nation name or @user (default: your nation)")
+    @app_commands.autocomplete(target=_card_autocomplete)
+    async def card(self, ctx, *, target: str = None):
+        """Shareable profile card: .card [nation/@user]."""
+        from io import BytesIO
+        if not target:
+            uid = str(ctx.author.id)
+            civ = await self.bot.aciv.get_civilization(uid)
+            if not civ:
+                return await ctx.send(
+                    "❌ You don't have a civilization yet — start "
+                    "one with `.start <name>`, then `.card` shows "
+                    "it off. Or view someone else: "
+                    "`.card <nation>`.")
+        else:
+            from bot import bot_countries as bc
+            uid, civ = await asyncio.to_thread(
+                bc.resolve_target, self.db, target)
+            if civ is None and uid:
+                civ = await self.bot.aciv.get_civilization(
+                    str(uid))
+            if not civ:
+                hint = await asyncio.to_thread(
+                    bc.did_you_mean, self.db, target)
+                return await ctx.send(
+                    f"❌ No nation called **{target}**.{hint} "
+                    "Try `.card` for your own card, or check "
+                    "`.bots` / `.leaderboard` for exact names.")
+            uid = str(uid)
+        png, filename = await self._render_card(uid, civ)
+        await ctx.send(
+            f"🪪 **{civ.get('name')}** — profile card "
+            f"(`.status` for the full hub)",
+            file=discord.File(BytesIO(png), filename=filename))
 
     # Replaces BasicCommands' .status (removed in __init__ above) with
     # the union-aware profile.
@@ -488,8 +584,8 @@ class UnionCommands(commands.Cog):
         except Exception:
             pass
         embed.set_footer(text="Buttons below: map, quests, achievements, "
-                              "leaderboard, wonders, market, auction · "
-                              ".warhelp for all commands")
+                              "leaderboard, wonders, market, auction, "
+                              "card · .warhelp for all commands")
         view = ProfileView(ctx.author.id, self._profile_handlers(uid))
         if _flag_file is not None:
             view.message = await ctx.send(

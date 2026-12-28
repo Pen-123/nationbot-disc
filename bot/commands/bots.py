@@ -132,7 +132,12 @@ class BotsCog(commands.Cog):
                  ".attack Kingdom of Prussia 5")
         await ctx.send(embed=embed)
 
+    async def _nation_autocomplete(self, interaction, current: str):
+        from bot.autocomplete import nation_autocomplete
+        return await nation_autocomplete(self.bot, interaction, current)
+
     @commands.hybrid_command(name="scout")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     async def scout(self, ctx, *, target: str = None):
         """Intel card: .scout <nation name or @user> — army, gold,
         land, and YOUR conquer odds before you declare."""
@@ -346,6 +351,7 @@ class BotsCog(commands.Cog):
     @app_commands.describe(
         target="Nation to open a trade route with "
                "(or 'break <nation>' to break one)")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     async def traderoute(self, ctx, *, target: str = None):
         """Trade route: .traderoute <nation> — both sides earn
         gold/day (paid hourly). Break: .traderoute break <nation>"""
@@ -480,6 +486,7 @@ class BotsCog(commands.Cog):
     @commands.cooldown(1, 5, commands.BucketType.user)
     @app_commands.describe(
         target="Nation to embargo (run again on them to lift it)")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     async def embargo(self, ctx, *, target: str = None):
         """Embargo a nation: blocks routes + .trade both ways,
         breaks your route with them. Costs gold + daily upkeep.
@@ -518,10 +525,12 @@ class BotsCog(commands.Cog):
         app_commands.Choice(name="list", value="list"),
         app_commands.Choice(name="modern", value="modern"),
         app_commands.Choice(name="ancient", value="ancient"),
+        app_commands.Choice(name="medieval", value="medieval"),
     ])
     async def era(self, ctx, action: str = None):
-        """Bot-country era: .era lists eras; .era ancient|modern
-        (admin) switches which roster seeds/respawns."""
+        """Bot-country era: .era lists eras; .era
+        modern|ancient|medieval (admin) switches which roster
+        seeds/respawns."""
         action = (action or "list").lower().strip()
         cfg = await asyncio.to_thread(bc.get_config, self.db)
         if action in ("list", "show", ""):
@@ -539,7 +548,8 @@ class BotsCog(commands.Cog):
                 description="\n\n".join(lines),
                 color=discord.Color.blurple())
             embed.set_footer(
-                text="Admin: .era ancient / .era modern. Switching "
+                text="Admin: .era modern / ancient / medieval. "
+                     "Switching "
                      "doesn't replace live bots — it changes fresh "
                      "seeding (e.g. after .fullreset), extra bots "
                      "and respawns of wiped bots.")

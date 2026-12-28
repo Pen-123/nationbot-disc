@@ -747,9 +747,14 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in train command: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
+    async def _nation_autocomplete(self, interaction, current: str):
+        from bot.autocomplete import nation_autocomplete
+        return await nation_autocomplete(self.bot, interaction, current)
+
     @commands.hybrid_command(name='declare')
     @app_commands.describe(
         target="Nation name or @user to declare war on")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     @_user_locked
     async def declare_war(self, ctx, *, target: Optional[str] = None):
         """Declare war on a nation (dot: .declare <nation/@user>)."""
@@ -854,6 +859,7 @@ class MilitaryCommands(commands.Cog):
         tactic="frontal/flank/siege/blitz/guerrilla/naval/air",
         campaign_province="Campaign target province (optional)",
         campaign_strategy="Campaign strategy (optional)")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     @_user_locked
     async def attack_civilization(
             self, ctx, *, target: Optional[str] = None,
@@ -2449,6 +2455,7 @@ class MilitaryCommands(commands.Cog):
 
     @commands.hybrid_command(name='stealthbattle')
     @app_commands.describe(target="Civilization leader to target")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     @_user_locked
     async def stealth_battle(self, ctx, *, target: str = None):
         if isinstance(target, str) and target.strip():
@@ -2572,6 +2579,7 @@ class MilitaryCommands(commands.Cog):
 
     @commands.hybrid_command(name='siege')
     @app_commands.describe(target="Civilization leader to siege")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     @_user_locked
     async def siege_city(self, ctx, *, target: str = None):
         if isinstance(target, str) and target.strip():
@@ -2823,6 +2831,7 @@ class MilitaryCommands(commands.Cog):
 
     @commands.hybrid_command(name='peace')
     @app_commands.describe(target="Civilization leader to offer peace to")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     @_user_locked
     async def make_peace(self, ctx, *, target: str = None):
         if isinstance(target, str) and target.strip():
@@ -3815,6 +3824,7 @@ class MilitaryCommands(commands.Cog):
 
     @commands.hybrid_command(name='navalattack')
     @app_commands.describe(target="Civilization leader")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     @_user_locked
     async def naval_attack(self, ctx, *, target: str = None):
         if isinstance(target, str) and target.strip():
@@ -3941,6 +3951,7 @@ class MilitaryCommands(commands.Cog):
 
     @commands.hybrid_command(name='airattack')
     @app_commands.describe(target="Civilization leader")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     @_user_locked
     async def air_attack(self, ctx, *, target: str = None):
         if isinstance(target, str) and target.strip():
@@ -4031,6 +4042,7 @@ class MilitaryCommands(commands.Cog):
 
     @commands.hybrid_command(name='navalblockade')
     @app_commands.describe(target="Civilization leader")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     @_user_locked
     async def naval_blockade(self, ctx, *, target: str = None):
         if isinstance(target, str) and target.strip():

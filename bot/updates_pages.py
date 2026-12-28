@@ -13,6 +13,26 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("⚔️ Medieval era + profile cards + QoL",
+             "• **`.era medieval`** (admin) — c.1300 roster: "
+             "**Mongol Empire, Holy Roman Empire, Kingdom of "
+             "France, Delhi Sultanate, Mali Empire** (HARD) + "
+             "England, Aragon, Lithuania, Norway, Serbia, "
+             "Kamakura, Khmer + 8 easy, real cores/capitals/"
+             "flags, medieval respawns (Jerusalem, Trebizond, "
+             "Rum...). Like ancient: fresh seeds, extras and "
+             "respawns only — live bots and player land are "
+             "never touched, no reset needed\n"
+             "• **`.card`** — shareable profile-card image "
+             "(flag, rank, power, provinces, capital, wonders, "
+             "achievements). `.card <nation/@user>` for anyone, "
+             "or the new **Card** button on `.status`\n"
+             "• **QoL:** slash **autocomplete** for nation names "
+             "on justify/declare/attack/peace/siege/naval/air/"
+             "traderoute/embargo/annex/puppet/scout/card + "
+             "provinces on expand (tier + "
+             "province count shown); name-miss errors now say "
+             "did-you-mean + the exact next command to type"),
             ("🏛️💥 Capital fall = nation crumbles",
              "Every nation has a **capital** (+25% defence, "
              "shown in `.status`, captured last). Enemy takes "
@@ -238,28 +258,31 @@ PAGES = [
         "color": discord.Color.orange(),
         "fields": [
             ("Conquered ✅",
-             "Faster `.map` + regional maps • bot diplomacy "
-             "(peace/tribute/truces/trade) • seasons & chained "
-             "events • named-tunnel stable link — all shipped, "
-             "see Latest."),
+             "Medieval era • profile cards (`.card`) • slash "
+             "nation autocomplete + exact-next-command errors "
+             "• faster `.map` + regional maps • bot diplomacy "
+             "• seasons & chained events — see Latest."),
             ("Planned (no dates promised)",
-             "• **More eras** — medieval / colonial rosters "
-             "next to modern + ancient\n"
+             "• **Colonial era** — the last era roster "
+             "(1700s empires + colonies) beside modern / "
+             "ancient / medieval\n"
              "• **Alliance wars** — pact vs pact, shared war "
              "score, coalition peace terms\n"
              "• **Tournaments & duels** — brackets, 1v1 "
              "challenges, champion titles\n"
-             "• **Profile cards** — achievements showcase "
-             "card for your nation, shareable in chat\n"
-             "• **Named-tunnel setup** — stable dashboard "
-             "link once a domain is connected"),
-            ("Also on deck",
              "• **Espionage depth** — sabotage, steal tech, "
              "propaganda campaigns, counter-intel\n"
-             "• **World congress** — UN-style votes on "
-             "sanctions, embargoes and world events\n"
              "• **Wonders race** — first-builder bonuses, "
              "wonder victory path"),
+            ("Also on deck",
+             "• **World congress** — UN-style votes on "
+             "sanctions, embargoes and world events\n"
+             "• **Playable rebels** — join a civil war as "
+             "the rebel side\n"
+             "• **Map timelapse export** — your empire's "
+             "growth as a shareable GIF\n"
+             "• **Rivalries & rematches** — grudge tracking, "
+             "revenge bonuses, head-to-head records"),
         ],
     },
     {
@@ -269,15 +292,15 @@ PAGES = [
             ("On the board",
              "• **Moving naval/air campaigns** — fleets that "
              "actually sail the interactive map\n"
-             "• **Playable rebels** — join a civil war as "
-             "the rebel side\n"
-             "• **Map timelapse export** — your empire's "
-             "growth as a shareable GIF\n"
              "• **Living world** — resource price shocks, "
-             "climate disasters, scarcity events"),
+             "climate disasters, scarcity events\n"
+             "• **Capital buildings** — build up your "
+             "capital province for empire-wide bonuses\n"
+             "• **Named-tunnel setup** — stable dashboard "
+             "link once a domain is connected"),
             ("Big ideas",
-             "• **Tech branches + capital buildings** — "
-             "specialise your nation, build up your capital\n"
+             "• **Tech branches** — specialise your nation "
+             "(military / economy / espionage paths)\n"
              "• **Seasonal resets** — fresh map each season, "
              "legacy rewards carry over\n"
              "• **Spectator mode** — watch wars live without "

@@ -116,6 +116,7 @@ HELP_CATEGORIES = {
     "basic": {"name": "🏛️ Basic", "description": "Start and manage your civilization", "commands": {
         "start": "Found your civilization: .start <name> (names are unique)",
         "status": "Your profile hub: resources, streak, wonders, prestige (alias: .profile)",
+        "card": "Shareable profile card image: .card (yours) or .card <nation/@user>",
         "rename": "Rename your civilization: .rename <new name> (union-wide in a union)",
         "color": "Set your map colour (.color #ff0000 / red / reset; union-wide)",
         "flag": "Set your flag image (attach an image, URL, or reset; union-wide)",
@@ -384,7 +385,7 @@ HELP_CATEGORIES = {
         "bots": "🤖 Bot countries by tier 🟢🟡🔴 + your conquer odds (admin: on/off/reseed/count)",
         "scout": "Intel card on any nation: army, land, gold, your conquer odds + advice",
         "fullreset": "New-season wipe of ALL game data (bot admin; button + typed confirm)",
-        "era": "Bot-country era roster: .era lists; .era ancient|modern switches seeding/respawns (bot admin)",
+        "era": "Bot-country era roster: .era lists; .era modern|ancient|medieval switches seeding/respawns (bot admin)",
         "rust": "Toggle experimental Rust mode for this server (server admin; /rust status for anyone)",
         "py": "Switch this server back to Python engine (server admin only)",
     }},

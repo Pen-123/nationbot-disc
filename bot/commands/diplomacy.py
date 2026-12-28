@@ -298,6 +298,10 @@ class DiplomacyCommands(commands.Cog):
     # ============================================================
     # AUTOCOMPLETE
     # ============================================================
+    async def _nation_autocomplete(self, interaction, current: str):
+        from bot.autocomplete import nation_autocomplete
+        return await nation_autocomplete(self.bot, interaction, current)
+
     async def _alliance_id_autocomplete(self, interaction, current: str):
         uid = str(interaction.user.id)
         candidates = []
@@ -2053,6 +2057,7 @@ class DiplomacyCommands(commands.Cog):
     @commands.hybrid_command(name='simplepeace', aliases=['sp'])
     @commands.cooldown(1, 10, commands.BucketType.user)
     @app_commands.describe(target="Civilization leader to offer peace to")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     async def simple_peace(self, ctx, *, target: str = None):
         """Simple permanent peace — no terms."""
         if not target:
@@ -2118,6 +2123,7 @@ class DiplomacyCommands(commands.Cog):
     @commands.hybrid_command(name='peacedraft')
     @commands.cooldown(1, 30, commands.BucketType.user)
     @app_commands.describe(target="Civilization leader to negotiate with")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     async def peace_draft(self, ctx, *, target: str = None):
         """Interactive peace deal drafting — annex territories, demand
         resources, set ceasefire time."""
@@ -3552,6 +3558,7 @@ class DiplomacyCommands(commands.Cog):
     @app_commands.describe(
         target="Ally to join (@player, nation or alliance name), "
                "'leave', or empty for status/options")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     async def form_coalition(self, ctx, *, target: str = None):
         from bot import coalition as coal
         user_id = str(ctx.author.id)

@@ -635,8 +635,13 @@ class TerritoryCog(commands.Cog):
     # EXPAND
     # =================================================================
 
+    async def _province_autocomplete(self, interaction, current: str):
+        from bot.autocomplete import province_autocomplete
+        return await province_autocomplete(interaction, current)
+
     @commands.hybrid_command(name='expand')
     @app_commands.describe(country="Name of the country to expand into (e.g., 'India', 'Germany')")
+    @app_commands.autocomplete(country=_province_autocomplete)
     @_user_locked
     async def expand(self, ctx, *, country: str = None):
         user_id = str(ctx.author.id)

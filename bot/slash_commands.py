@@ -69,7 +69,7 @@ SLASH_GROUPS = {
         "techtree", "wonders", "season", "seasonclaim", "event",
         "tutorial", "spy", "spyname", "packs", "openpacks",
         "synergies", "evolve", "activate", "deactivate",
-        "cards", "buycard"]),
+        "cards", "buycard", "card"]),
     "info": ("Help, updates, leaderboard, ping", [
         "ping", "updates", "leaderboard", "policieshelp",
         "indushelp", "sv", "svc"]),

@@ -562,11 +562,17 @@ class WarDepthCog(commands.Cog):
             await self._respond(source, content=content, embed=embed)
         return result
 
+
+    async def _nation_autocomplete(self, interaction, current: str):
+        from bot.autocomplete import nation_autocomplete
+        return await nation_autocomplete(self.bot, interaction, current)
+
     @commands.hybrid_command(name="forcepeace",
                              aliases=["force_peace"])
     @app_commands.describe(
         target="Nation you're beating (name or @player); "
                "omit if you have one war")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     async def force_peace_cmd(self, ctx, *, target: Optional[str] = None):
         """Force peace when winning: captured ≥60% + score lead, no consent."""
         user_id = str(ctx.author.id)

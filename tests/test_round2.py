@@ -139,7 +139,7 @@ def test_proposal_and_paginator_and_profile_views():
     profile = ProfileView(42, {"map": _accept})
     labels = {c.label for c in profile.children}
     assert labels == {"Map", "Quests", "Achievements", "Leaderboard",
-                      "Wonders", "Market", "Auction"}
+                      "Wonders", "Market", "Auction", "Card"}
 
 
 def test_store_view_construction(db):

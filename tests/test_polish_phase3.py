@@ -28,8 +28,8 @@ def test_warhelp_covers_every_command_exactly_once(tmp_path):
     assert set(listed) == registered, (
         f"missing from warhelp: {sorted(registered - set(listed))}; "
         f"listed but not registered: {sorted(set(listed) - registered)}")
-    # Top-level (incl. help) + group subcommands; +1 move.
-    assert len(listed) == 249
+    # Top-level (incl. help) + group subcommands; +1 .card.
+    assert len(listed) == 250
     for cat in HELP_CATEGORIES.values():
         assert cat["commands"], "empty category"
         for desc in cat["commands"].values():
@@ -108,7 +108,7 @@ def test_status_embed_limits_maxed_civ(tmp_path, monkeypatch):
     field_names = [f.name for f in embed.fields]
     assert any("Wonders" in n for n in field_names)
     assert any("Daily" in n for n in field_names)
-    assert len(view.children) == 7  # 4 + 3, max 5/row, 25 total
+    assert len(view.children) == 8  # 4 + 4, max 5/row, 25 total
     rows = {}
     for child in view.children:
         rows[child.row] = rows.get(child.row, 0) + 1
