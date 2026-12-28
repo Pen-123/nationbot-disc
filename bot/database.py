@@ -309,6 +309,7 @@ class Database:
             "alliance_wars",
             "pacts", "pact_invites", "pending_investments",
             "wonder_race",
+            "congress", "duels", "duel_records", "tournaments",
             # "config" deliberately kept: testing-mode flags, not game data.
             # "guild_settings" deliberately kept: per-server engine
             # preference (/rust vs /py) is server config, not game data.

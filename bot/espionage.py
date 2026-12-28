@@ -50,8 +50,32 @@ OPS = {
         "base_chance": 0.55, "cooldown_minutes": 90,
         "blurb": "Steal 4% of their gold (max 500).",
     },
+    # Round 4 depth (2026-12-28): steal tech / propaganda /
+    # counter-intel shield (.counterintel).
+    "stealtech": {
+        "label": "Steal Tech", "emoji": "🔬", "cost_gold": 300,
+        "min_spies": 5, "base_chance": 0.45, "cooldown_minutes": 360,
+        "blurb": "Copy their blueprints: +1 general tech level "
+                 "(only if they're ahead of you, max 10).",
+    },
+    "propaganda": {
+        "label": "Propaganda", "emoji": "📣", "cost_gold": 150,
+        "min_spies": 4, "base_chance": 0.55, "cooldown_minutes": 180,
+        "blurb": "Leaflets & rumours: their happiness −8, yours +3.",
+    },
 }
-ALIASES = {"intel": "scout", "spy": "scout", "theft": "steal", "rob": "steal"}
+ALIASES = {"intel": "scout", "spy": "scout", "theft": "steal",
+           "rob": "steal", "tech": "stealtech",
+           "blueprints": "stealtech", "prop": "propaganda",
+           "leaflets": "propaganda"}
+
+# Counter-intel shield (.counterintel): bought defence vs ALL ops.
+COUNTERINTEL_COST = 200
+COUNTERINTEL_HOURS = 24
+COUNTERINTEL_PENALTY = 0.15   # success-chance cut while shielded
+PROPAGANDA_TARGET_HAPPINESS = -8
+PROPAGANDA_ATTACKER_HAPPINESS = 3
+MAX_TECH_LEVEL = 10
 
 STEAL_PCT = 0.04
 STEAL_CAP_PER_OP = 500
@@ -103,8 +127,19 @@ def civ_power(civ):
     return int(total * (1 + _num(bonuses.get("defense_strength")) / 100))
 
 
+def counterintel_active(civ, now=None):
+    """True while the civ's .counterintel shield is up."""
+    until = _parse_iso((civ or {}).get("counter_intel_until"))
+    if until is None:
+        return False
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return until > now
+
+
 def success_chance(op, attacker, target, attacker_ground_tech=1,
-                   target_ground_tech=1):
+                   target_ground_tech=1, now=None):
     """Base chance shifted by relative spies, tech and overall power.
 
     Every term is capped so no single stat can push an op to certainty
@@ -140,6 +175,8 @@ def success_chance(op, attacker, target, attacker_ground_tech=1,
         _tier = str((target or {}).get("bot_tier") or "medium").lower()
         chance -= {"easy": 0.0, "medium": 0.07,
                    "hard": 0.15}.get(_tier, 0.07)
+    if counterintel_active(target, now):
+        chance -= COUNTERINTEL_PENALTY
     ideology = (attacker or {}).get("ideology")
     modifier = (config.IDEOLOGY_MODIFIERS.get(ideology) or {}).get("spy_success")
     if modifier:
@@ -240,8 +277,11 @@ def _union_members(civ, own_id):
     return members if len(members) >= 2 and str(own_id) in members else [str(own_id)]
 
 
-def _apply_deltas(civ, resource_deltas, military_deltas):
-    """New resources/military dicts with deltas applied, clamped >= 0."""
+def _apply_deltas(civ, resource_deltas, military_deltas,
+                  population_deltas=None):
+    """New resources/military/population dicts with deltas applied.
+    Resources/military clamp >= 0; happiness clamps to [-100, 100];
+    tech_level clamps to MAX_TECH_LEVEL."""
     updates = {}
     if resource_deltas:
         resources = dict(civ.get("resources") or {})
@@ -251,9 +291,39 @@ def _apply_deltas(civ, resource_deltas, military_deltas):
     if military_deltas:
         military = dict(civ.get("military") or {})
         for key, delta in military_deltas.items():
-            military[key] = max(0, int(_num(military.get(key))) + int(delta))
+            value = int(_num(military.get(key), 1 if key == "tech_level"
+                             else 0)) + int(delta)
+            if key == "tech_level":
+                value = min(MAX_TECH_LEVEL, value)
+            military[key] = max(0, value)
         updates["military"] = military
+    if population_deltas:
+        population = dict(civ.get("population") or {})
+        for key, delta in population_deltas.items():
+            value = int(_num(population.get(key), 50)) + int(delta)
+            if key == "happiness":
+                value = max(-100, min(100, value))
+            population[key] = value
+        updates["population"] = population
     return updates
+
+
+def buy_counterintel(db, user_id, now=None):
+    """Buy/refresh the 24h counter-intel shield for COUNTERINTEL_COST.
+    Atomic spend + stamp. Returns {ok, reason, until, gold}."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    until = now + timedelta(hours=COUNTERINTEL_HOURS)
+    ok, info = db.spend_resources_transactional(
+        str(user_id), {"gold": COUNTERINTEL_COST},
+        extra_updates={"counter_intel_until": _iso(until)})
+    if not ok:
+        return {"ok": False, "reason": info, "until": None,
+                "cost": COUNTERINTEL_COST}
+    return {"ok": True, "reason": "shielded", "until": _iso(until),
+            "cost": COUNTERINTEL_COST,
+            "gold": (info or {}).get("gold")}
 
 
 def execute_operation(db, attacker_id, target_id, op, now=None, rng=None):
@@ -362,20 +432,40 @@ def execute_operation(db, attacker_id, target_id, op, now=None, rng=None):
                 if stolen <= 0:
                     return {"status": "error", "reason": "nothing_to_steal",
                             "op": op}
-            else:
+            elif op == "sabotage":
                 damage = sabotage_damage(target.get("resources"),
                                          prior_successes,
                                          tday.get("damage"))
                 if not any(damage.values()):
                     return {"status": "error", "reason": "nothing_to_sabotage",
                             "op": op}
+            elif op == "stealtech":
+                a_tech = int(_num(a_military.get("tech_level"), 1))
+                t_tech = int(_num(
+                    (target.get("military") or {}).get("tech_level"), 1))
+                if a_tech >= MAX_TECH_LEVEL or t_tech <= a_tech:
+                    return {"status": "error",
+                            "reason": "nothing_to_stealtech", "op": op,
+                            "attacker_tech": a_tech,
+                            "target_tech": t_tech}
+            elif op == "propaganda":
+                t_happy = int(_num(
+                    (target.get("population") or {}).get("happiness"),
+                    50))
+                if t_happy <= -100:
+                    return {"status": "error",
+                            "reason": "nothing_to_propagandise",
+                            "op": op}
 
-        chance = success_chance(op, attacker, target, a_ground, t_ground)
+        chance = success_chance(op, attacker, target, a_ground,
+                                t_ground, now=now)
         succeeded = rng.random() < chance
         cost = spec["cost_gold"]
 
         a_res_delta, a_mil_delta = {"gold": -cost}, {}
+        a_pop_delta, t_pop_delta = {}, {}
         t_res_delta = {}
+        tech_gained = 0
         penalty = {"gold": 0, "spies": 0}
         if succeeded:
             if op == "steal":
@@ -383,6 +473,13 @@ def execute_operation(db, attacker_id, target_id, op, now=None, rng=None):
                 t_res_delta["gold"] = -stolen
             elif op == "sabotage":
                 t_res_delta = {r: -amt for r, amt in damage.items() if amt}
+            elif op == "stealtech":
+                a_mil_delta["tech_level"] = 1
+                tech_gained = 1
+            elif op == "propaganda":
+                t_pop_delta["happiness"] = PROPAGANDA_TARGET_HAPPINESS
+                a_pop_delta["happiness"] = \
+                    PROPAGANDA_ATTACKER_HAPPINESS
         else:
             stolen, damage = 0, {"wood": 0, "stone": 0}
             # Caught: fine clamped to what's left after the op cost,
@@ -404,16 +501,18 @@ def execute_operation(db, attacker_id, target_id, op, now=None, rng=None):
             if civ is None:
                 continue
             ref = a_ref if uid == attacker_id else member_refs[uid]
-            updates = _apply_deltas(civ, a_res_delta, a_mil_delta)
+            updates = _apply_deltas(civ, a_res_delta, a_mil_delta,
+                                    a_pop_delta)
             updates["last_active"] = now_iso
             txn.update(ref, updates)
-        if t_res_delta:
+        if t_res_delta or t_pop_delta:
             for uid in t_members:
                 civ = target if uid == target_id else member_docs.get(uid)
                 if civ is None:
                     continue
                 ref = t_ref if uid == target_id else member_refs[uid]
-                updates = _apply_deltas(civ, t_res_delta, {})
+                updates = _apply_deltas(civ, t_res_delta, {},
+                                        t_pop_delta)
                 updates["last_active"] = now_iso
                 txn.update(ref, updates)
 
@@ -453,6 +552,8 @@ def execute_operation(db, attacker_id, target_id, op, now=None, rng=None):
             "status": "ok" if succeeded else "caught",
             "op": op, "chance": chance, "cost": cost,
             "stolen": stolen, "damage": damage, "penalty": penalty,
+            "tech_gained": tech_gained if succeeded else 0,
+            "counterintel": counterintel_active(target, now),
             "report": scout_report(target) if succeeded and op == "scout"
             else None,
             "attacker_name": attacker.get("name"),

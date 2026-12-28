@@ -36,7 +36,9 @@ ERROR_TEXT = {
     "nothing_to_steal": "💰 Their treasury is too empty to be worth stealing from (daily caps may also be hit). No gold charged.",
     "nothing_to_sabotage": "🧨 They have no wood/stone stockpiles worth sabotaging (daily caps may also be hit). No gold charged.",
     "daily_cap": "🕵️ Daily espionage cap reached for that target — they've had enough for today. No gold charged.",
-    "bad_op": "🕵️ Pick an operation: `scout`, `sabotage` or `steal`.",
+    "bad_op": "🕵️ Pick an operation: `scout`, `sabotage`, `steal`, `stealtech` or `propaganda`.",
+    "nothing_to_stealtech": "🔬 They're not ahead of you in tech — no blueprints worth copying. No gold charged. Pick a more advanced nation (`.spy <nation> scout` shows tech).",
+    "nothing_to_propagandise": "📣 Their happiness is already rock-bottom. No gold charged.",
 }
 
 
@@ -86,6 +88,18 @@ class SpyView(AuthorOnlyView):
     async def steal_button(self, interaction, button):
         await self._run(interaction, "steal")
 
+    @discord.ui.button(label=f"Steal Tech ({OPS['stealtech']['cost_gold']}g)",
+                       style=discord.ButtonStyle.primary, emoji="🔬",
+                       row=1)
+    async def stealtech_button(self, interaction, button):
+        await self._run(interaction, "stealtech")
+
+    @discord.ui.button(
+        label=f"Propaganda ({OPS['propaganda']['cost_gold']}g)",
+        style=discord.ButtonStyle.secondary, emoji="📣", row=1)
+    async def propaganda_button(self, interaction, button):
+        await self._run(interaction, "propaganda")
+
 
 class EspionageCog(commands.Cog):
     def __init__(self, bot, rng=None, now_fn=None):
@@ -112,6 +126,8 @@ class EspionageCog(commands.Cog):
                       f"{spec['cooldown_minutes']}m. Daily caps apply.",
                 inline=False)
         embed.set_footer(text="Train spies with .train spies <amount>. "
+                              "Defend with .counterintel (200g/24h, "
+                              "−15% enemy success). "
                               "(.stealthbattle/.superspy are separate.)")
         return embed
 
@@ -145,6 +161,12 @@ class EspionageCog(commands.Cog):
             lines.append(f"🧨 Destroyed **{format_number(dmg['wood'])} "
                          f"wood** and **{format_number(dmg['stone'])} "
                          f"stone** of stockpiles.")
+        elif op == "stealtech":
+            lines.append("🔬 Blueprints copied — **+1 general tech "
+                         "level** (check `.techtree`).")
+        elif op == "propaganda":
+            lines.append("📣 Rumours spread — their happiness "
+                         "**−8**, yours **+3**.")
         embed = create_embed(f"{spec['emoji']} {spec['label']} success",
                              "\n".join(lines), discord.Color.purple())
         if op == "scout" and result.get("report"):
@@ -201,9 +223,15 @@ class EspionageCog(commands.Cog):
                     f"**{attacker_name}** (<@{attacker_id}>) running a "
                     f"**{OPS[op]['label'].lower()}** operation against "
                     f"**{target_name}**!")
-        elif result["status"] == "ok" and op in ("sabotage", "steal"):
-            what = ("gold was stolen from your treasury" if op == "steal"
-                    else "wood/stone stockpiles were sabotaged")
+        elif result["status"] == "ok" and op in (
+                "sabotage", "steal", "stealtech", "propaganda"):
+            what = {
+                "steal": "gold was stolen from your treasury",
+                "sabotage": "wood/stone stockpiles were sabotaged",
+                "stealtech": "tech blueprints were copied",
+                "propaganda": "propaganda leaflets hit your cities "
+                              "(happiness −8)",
+            }[op]
             text = (f"<@{target_id}> 🕵️ Espionage against "
                     f"**{target_name}**: {what} — culprit unknown.")
         else:
@@ -328,6 +356,8 @@ class EspionageCog(commands.Cog):
         app_commands.Choice(name="Scout", value="scout"),
         app_commands.Choice(name="Sabotage", value="sabotage"),
         app_commands.Choice(name="Steal", value="steal"),
+        app_commands.Choice(name="Steal Tech", value="stealtech"),
+        app_commands.Choice(name="Propaganda", value="propaganda"),
     ])
     async def spy(self, ctx, target=None,
                   operation: Optional[str] = None,
@@ -400,6 +430,45 @@ class EspionageCog(commands.Cog):
             return
         await self._menu_or_run(ctx, target_id,
                                 civ.get("name", "Unknown"), operation)
+
+
+    @commands.hybrid_command(
+        name="counterintel",
+        description="Buy a 24h counter-intel shield (200 gold, "
+                    "-15% enemy spy success)")
+    async def counterintel(self, ctx):
+        """🛡️ .counterintel — 24h shield vs enemy spies (200 gold)."""
+        uid = str(ctx.author.id)
+        civ = await self.bot.aciv.get_civilization(uid)
+        if not civ:
+            await ctx.send(ERROR_TEXT["no_attacker_civ"])
+            return
+        if espionage.counterintel_active(civ, self.now_fn()):
+            await ctx.send(
+                "🛡️ Counter-intel shield already up until "
+                f"`{civ.get('counter_intel_until')}` UTC — enemy "
+                "spy success −15%. Run `.counterintel` again after "
+                "it lapses to renew (200 gold).")
+            return
+        result = await asyncio.to_thread(
+            espionage.buy_counterintel, self.db, uid, self.now_fn())
+        if not result["ok"]:
+            await ctx.send(
+                f"💰 Counter-intel costs "
+                f"**{espionage.COUNTERINTEL_COST} gold** — you "
+                "can't afford it yet. Next: `.tax` / `.gather`, "
+                "then `.counterintel`.")
+            return
+        manager = getattr(self.bot, "civ_manager", None)
+        invalidate = getattr(manager, "_invalidate_civ", None)
+        if callable(invalidate):
+            invalidate(uid)
+        await ctx.send(
+            f"🛡️ **Counter-intel online** for "
+            f"**{civ.get('name', 'your nation')}** — 24h shield, "
+            "enemy spy success **−15%** "
+            f"(−{espionage.COUNTERINTEL_COST} gold). "
+            "Renew with `.counterintel` when it lapses.")
 
 
 async def setup(bot):

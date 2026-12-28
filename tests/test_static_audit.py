@@ -38,6 +38,7 @@ KNOWN_COLLECTIONS = {
     "unions", "union_requests", "annex_requests", "wars",
     "civilizations", "guild_settings", "province_campaigns",
     "pacts", "pact_invites", "pending_investments", "wonder_race",
+    "congress", "duels", "duel_records", "tournaments",
     "alliance_wars",
 }
 

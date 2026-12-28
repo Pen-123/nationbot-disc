@@ -668,6 +668,40 @@ each `.tax`, carries a manpower value (100/VP), and drives
 capitulation % (share of the enemy's war-start VP taken).
 
 
+### Espionage depth, duels/tournaments & world congress (2026-12-28)
+
+**Espionage** (`.spy <nation> [op]`, buttons or direct): scout /
+sabotage / steal plus **stealtech** (300g, 5+ spies — copy
+blueprints for +1 general tech level, only if they're ahead) and
+**propaganda** (150g, 4+ spies — their happiness −8, yours +3).
+**`.counterintel`** buys a 24h shield (200g) cutting enemy spy
+success by 15%. Daily caps/cooldowns/caught penalties as before.
+
+**Duels:** `.duel <nation> [wager]` (10–1,000g) is a wagered
+exhibition battle — strength = soldiers scaled by tech + spies +
+provinces, logistic win chance clamped 5–95%, **no land ever
+lost**. Bot nations duel instantly; players get an escrowed
+challenge to accept/decline (`.duel accept <nation>`, buttons too,
+24h expiry refunds). `.duel record` shows W–L, streaks, titles.
+
+**Tournaments:** `.tournament join` (100g entry) opens a 4–8
+nation single-elimination bracket; `.tournament fill` pads with
+the strongest bot empires, `.tournament start` (entrants only)
+seeds by strength and runs it — champion takes entries + 500g
+sponsor prize and a title. `.tournament leave` refunds pre-start.
+
+**World Congress:** `.congress propose
+<sanctions|embargo|aid|condemn> <nation>` (100g, 24h proposer
+cooldown, one resolution at a time). Bots vote immediately by
+interest (war enemies punish, pact-mates protect); players vote
+`.congress vote yes/no` with weight 1 + provinces/10 (cap 5).
+Passes at 8+ yes-weight (majority after 24h). Sanctions fine 5%
+of gold (cap 2,000) into the Congress fund + happiness −10;
+embargo makes every yes-voter embargo the target; aid pays up to
+1,000g from the fund; condemn is happiness −5. New slash forms
+ride `/progress counterintel` and `/settlement
+duel|tournament|congress` — run `.sync` once after redeploy.
+
 ## Capital fall & successor states
 
 Every nation has a **capital province** (+25% defence, shown in

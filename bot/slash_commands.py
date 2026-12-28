@@ -67,7 +67,8 @@ SLASH_GROUPS = {
     "progress": ("Quests, tech, seasons, espionage", [
         "achievements", "quests", "questclaim", "prestige",
         "techtree", "wonders", "season", "seasonclaim", "event",
-        "tutorial", "spy", "spyname", "packs", "openpacks",
+        "tutorial", "spy", "spyname", "counterintel",
+        "packs", "openpacks",
         "synergies", "evolve", "activate", "deactivate",
         "cards", "buycard", "card"]),
     "info": ("Help, updates, leaderboard, ping", [
@@ -94,10 +95,12 @@ SLASH_GROUPS = {
         "industrial_bribe", "industrial_automate",
         "industrial_upgrade", "industrial_relief",
         "industrial_expand"]),
-    "settlement": ("Justify wars, annex, puppets, independence", [
+    "settlement": ("Justify, annex, puppets, duels, congress", [
         "justify", "annexland", "puppet", "independence",
         # alliance wars ride .pact; rivalries/rematches 2026-12-28
-        "rivalry", "rematch"]),
+        "rivalry", "rematch",
+        # Round 4: duels/tournaments/world congress 2026-12-28
+        "duel", "tournament", "congress"]),
     "casino": ("Gambling and street crime", [
         "slots", "blackjack", "extracards", "extragamble",
         "arrest", "rob"]),

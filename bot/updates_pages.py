@@ -13,6 +13,28 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🕵️ Espionage depth + 🥊 duels/tournaments + 🏛️ congress",
+             "• **Espionage depth:** `.spy <nation> stealtech` "
+             "(copy blueprints, +1 tech if they're ahead), "
+             "`.spy <nation> propaganda` (their happiness −8, "
+             "yours +3), **`.counterintel`** 200g/24h shield "
+             "(enemy spy success −15%) — 5 ops on the buttons now\n"
+             "• **🥊 `.duel <nation> [wager]`** — wagered "
+             "exhibition battle (strength+tech, upsets happen, "
+             "**no land lost**): bots instant, players get an "
+             "accept/decline challenge (wager escrowed). "
+             "`.duel record` W–L/streaks/titles\n"
+             "• **🏆 `.tournament join`** (100g) → `.tournament "
+             "fill` pads with bot empires → `.tournament start` "
+             "single-elimination bracket, champion takes pool "
+             "+500 sponsor + title\n"
+             "• **🏛️ `.congress`** — propose **sanctions / "
+             "embargo / aid / condemn** vs a nation (100g), bots "
+             "vote by interest, players `.congress vote yes/no` "
+             "(weight by size); sanctions fill the fund, aid "
+             "spends it\n"
+             "• **QoL:** congress/duel in `.status` decisions; "
+             "run `.sync` once for the new slash forms"),
             ("⚔️ Alliance wars + 🔥 rivalries + 🏙️ HOI4 cities",
              "• **`.pact war <pact>`** (leader, justify vs their "
              "leader first) — every member piles in, **shared "
@@ -248,11 +270,6 @@ PAGES = [
              "**25,000 gold**\n"
              "Old land becomes unclaimed. Blocked while at "
              "war; 7-day cooldown between moves."),
-            ("🏠 Bots spawn at home now",
-             "Respawned/extra bots rise near their historic "
-             "home — no more Kingdom of Sicily in Mexico or "
-             "Free City of Hamburg in Madagascar. Existing "
-             "misplaced bots stay until wiped and respawned."),
         ],
     },
     {
@@ -293,20 +310,15 @@ PAGES = [
         "color": discord.Color.orange(),
         "fields": [
             ("Conquered ✅",
-             "Alliance wars • rivalries/rematches • HOI4 map + "
-             "cities/VP/capitulation (`.cities`) • focus/decisions "
-             "lite • fuzzy pact names • colonial/medieval eras • "
+             "Espionage depth (stealtech/propaganda/"
+             "counterintel) • duels & tournaments • world "
+             "congress • alliance wars • rivalries/rematches • "
+             "HOI4 map + cities/VP • colonial/medieval eras • "
              "wonders race • profile cards — see Latest."),
             ("Planned (no dates promised)",
-             "• **Espionage depth** — steal tech, propaganda "
-             "campaigns, counter-intel (next up: builds on "
-             "`.spy`)\n"
-             "• **Tournaments & duels** — brackets, 1v1 "
-             "challenges, champion titles\n"
-             "• **World congress** — UN-style votes on "
-             "sanctions, embargoes and world events\n"
              "• **Real focus tree + decisions** — timed national "
-             "focuses with bonuses, decision missions"),
+             "focuses with bonuses, decision missions (next up: "
+             "builds on focus/decisions lite in `.status`)"),
             ("Also on deck",
              "• **War bonds & loans** — borrow against future "
              "tax to fund a war, repay or default\n"
@@ -381,6 +393,11 @@ PAGES = [
         "title": "📜 Older Log",
         "color": discord.Color.dark_grey(),
         "fields": [
+            ("🏠 Bots spawn at home now",
+             "Respawned/extra bots rise near their historic "
+             "home — no more Kingdom of Sicily in Mexico or "
+             "Free City of Hamburg in Madagascar. Existing "
+             "misplaced bots stay until wiped and respawned."),
             ("📄 Paginated .updates",
              "`.updates` became paginated — ◀ Prev / Next ▶ "
              "for changelog, roadmap and how-to-play."),

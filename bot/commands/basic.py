@@ -290,8 +290,12 @@ HELP_CATEGORIES = {
         "annex": "Propose annexing a province: .annex Spain (buttons, 24h expiry)",
         "acceptannex": "Accept an annex request (buttons or no-arg)",
         "declineannex": "Decline an annex request (buttons or no-arg)",
-        "spy": "Espionage vs a player: scout/sabotage/steal (buttons or direct)",
+        "spy": "🕵️ Espionage: .spy <nation> scout/sabotage/steal/stealtech/propaganda (buttons or direct)",
         "spyname": "Espionage by civilization name",
+        "counterintel": "🛡️ .counterintel — 24h shield vs enemy spies (200g, −15% their success)",
+        "duel": "🥊 .duel <nation> [wager] — wagered exhibition battle, no land lost; .duel record",
+        "tournament": "🏆 .tournament join/fill/start — 4–8 nation bracket, champion takes pool + title",
+        "congress": "🏛️ .congress propose sanctions/embargo/aid/condemn <nation>; .congress vote yes/no",
     }},
     "store": {"name": "🏪 Store & Market", "description": "Upgrades, black market, player trading", "commands": {
         "store": "Civilization store: select + Buy upgrades",
