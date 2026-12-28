@@ -561,8 +561,11 @@ conquests back to their owners — any option regardless of war
 goal; the matching goal is 20% cheaper. Bots accept puppeting
 only when losing (≤50% of war-start land and behind on score,
 ≤2 provinces left, or wiped). Player targets accept/refuse by
-button. Puppets pay their overlord **1,000 gold every 15
-minutes** (partial payment if broke, unrest rises), show on
+button. Puppets pay their overlord tribute every 15 minutes,
+**scaled down as the overlord gets richer**: 1,000 at ≤10k
+overlord gold, 500 at 50k, 250 at 100k, floor 100 at 250k+
+(partial payment if broke; unrest gain scales with the amount
+squeezed), show on
 maps in the overlord's tinted colour/flag under their own name,
 and can revolt (unrest 100 = rebels seize a province) or wage
 `.independence` (+30 war score = free). Slash: `/settlement`
@@ -599,6 +602,26 @@ Carthage (satrapies/provinces/allies, not puppets).
 Migration is safe on a live game: puppet civs are carved only
 from provinces the overlord bot itself owns (or free land on a
 fresh seed) — player land is never taken.
+
+### Historic pacts
+
+Pre-seeded factions (WW1/WW2 mixed timeline, real members only;
+puppets auto-join their overlord's pact). One pact per nation, so
+overlapping Entente/Axis are not seeded.
+
+| Pact | Leader | Core members |
+|---|---|---|
+| Warsaw Pact | Soviet Union | Soviet + all 14 republic puppets |
+| NATO | British Empire | British, Napoleonic France, Canada, Netherlands, Belgium, Kingdom of Italy |
+| Central Powers | German Empire | German, Austrian, Ottoman, Bulgaria |
+
+Players join by invite (any pact member can `.pact invite`), by
+applying — `.pact join <name>`, strength score
+`provinces×100 + soldiers/10 + gold/100 ≥ 1,200`, bot members
+vote (hostile relations / war with a member = no) — or by being
+invited unprompted at score ≥ 2,500 (max one offer per tick,
+7-day cooldown per player). Seeding never forces a player nation
+or pulls a bot out of an existing pact.
 
 
 ## Tests

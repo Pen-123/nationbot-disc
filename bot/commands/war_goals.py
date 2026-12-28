@@ -305,8 +305,9 @@ class WarGoalsCog(commands.Cog):
             self._end_war_truce(uid, oid, "puppet")
         return (f"🎭 **{target.get('name')}** is now a puppet of "
                 f"**{civ.get('name')}** ({price:,} gold)! Tribute: "
-                f"**{wg.TRIBUTE_GOLD:,} gold every "
-                f"{wg.TRIBUTE_MINUTES} minutes**. They may revolt "
+                f"**up to {wg.TRIBUTE_GOLD:,} gold every "
+                f"{wg.TRIBUTE_MINUTES} minutes** (less as you get "
+                f"richer). They may revolt "
                 f"or wage `.independence`.")
 
     async def _do_puppet(self, uid, oid, consented=False):
@@ -335,7 +336,8 @@ class WarGoalsCog(commands.Cog):
                 f"capped 1,000 (all captured: **{price:,} gold**)\n"
                 f"🎭 **Puppet whole nation** — **{puppet_price:,} "
                 f"gold**, they keep governing, pay you "
-                f"{wg.TRIBUTE_GOLD:,}/{wg.TRIBUTE_MINUTES}min\n"
+                f"up to {wg.TRIBUTE_GOLD:,}/{wg.TRIBUTE_MINUTES}min "
+                f"(scales down as you get richer)\n"
                 f"🕊️ **Liberate** — free the countries they took, "
                 f"homeland returned\n"
                 f"War goal: **{war.get('war_goal') or 'conquest'}** "
@@ -444,7 +446,8 @@ class WarGoalsCog(commands.Cog):
         view.message = await ctx.send(
             f"<@{tid}> 🎭 **{ctx.author.display_name}** offers "
             f"puppet status: keep your land, pay "
-            f"{wg.TRIBUTE_GOLD:,} gold/{wg.TRIBUTE_MINUTES}min, "
+            f"up to {wg.TRIBUTE_GOLD:,} gold/{wg.TRIBUTE_MINUTES}min "
+            f"(less if they're rich), "
             f"war ends. Refuse and the war continues.",
             view=view)
 

@@ -75,7 +75,8 @@ STEPS = [
                     "1 minute → `.declare <nation>` → `.attack`. "
                     "Winning? `.annex <nation>` chooses: annex land "
                     "(50/province, 1,000 cap), puppet them (500, "
-                    "they pay 1,000/15min), or liberate their "
+                    "they pay up to 1,000/15min, less if you're rich), "
+                    "or liberate their "
                     "conquests.",
      "reward_gold": 150},
     {"id": "wonders_season", "title": "Wonders & seasons",

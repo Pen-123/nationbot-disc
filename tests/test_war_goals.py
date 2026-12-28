@@ -53,6 +53,54 @@ def test_tribute_and_rebels():
     assert any("Rebels" in e for e in events)
 
 
+def test_scaled_tribute_down_as_overlord_richer():
+    assert wg.scaled_tribute(0) == 1000
+    assert wg.scaled_tribute(10_000) == 1000
+    assert wg.scaled_tribute(30_000) == 750
+    assert wg.scaled_tribute(50_000) == 500
+    assert wg.scaled_tribute(100_000) == 250
+    assert wg.scaled_tribute(250_000) == 100  # floor
+    assert wg.scaled_tribute(10_000_000) == 100
+    assert wg.scaled_tribute(None) == 1000
+    vals = [wg.scaled_tribute(g) for g in
+            (0, 20_000, 50_000, 100_000, 200_000, 500_000)]
+    assert vals == sorted(vals, reverse=True)
+
+
+def _puppet_pair(overlord_gold, puppet_gold, unrest=0):
+    overlord = {"user_id": "1", "name": "Over",
+                "resources": {"gold": overlord_gold}, "puppets": ["2"]}
+    puppet = {"user_id": "2", "name": "Pup", "puppet_of": "1",
+              "resources": {"gold": puppet_gold},
+              "puppet_unrest": unrest, "owned_territories": ["A"],
+              "capital_province": "A",
+              "last_tribute_at": (NOW - timedelta(minutes=16)).isoformat()}
+    events = []
+    wg.process_puppets([overlord, puppet],
+                       {"1": overlord, "2": puppet},
+                       lambda c: None, events, now=NOW)
+    return overlord, puppet, events
+
+
+def test_rich_overlord_takes_less_and_less_unrest():
+    over, pup, _ = _puppet_pair(100_000, 5000)
+    assert over["resources"]["gold"] == 100_250
+    assert pup["resources"]["gold"] == 4750
+    assert pup["puppet_unrest"] == 1  # 4 * 250/1000, min 1
+    over, pup, _ = _puppet_pair(0, 5000)
+    assert pup["puppet_unrest"] == 4  # full squeeze, old rate
+
+
+def test_shortfall_still_partial_and_scaled():
+    # Rich overlord due 250, puppet has only 100: pays 100,
+    # shortfall unrest scales with due (25 * 250/1000 = 6).
+    over, pup, events = _puppet_pair(100_000, 100)
+    assert over["resources"]["gold"] == 100_100
+    assert pup["resources"]["gold"] == 0
+    assert pup["puppet_unrest"] == 6
+    assert any("100/250" in e for e in events)
+
+
 def test_independence_win_frees_puppet():
     overlord = {"user_id": "1", "name": "Over",
                 "resources": {"gold": 0}, "puppets": ["2"],

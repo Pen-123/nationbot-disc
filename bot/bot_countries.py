@@ -1366,7 +1366,7 @@ def ensure_historic_puppets(civs, by_id, by_province, claimed, touch,
             events.append(
                 f"🎭 **{name}** is now a puppet of "
                 f"**{overlord_name}** ({len(take)} provinces, "
-                f"tribute 1,000 gold/15min).")
+                f"tribute up to 1,000 gold/15min, less as overlord gets richer).")
         mine = [str(c["user_id"]) for c in civs
                 if str(c.get("puppet_of") or "")
                 == str(overlord["user_id"])]
@@ -1443,11 +1443,18 @@ def tick(db, rng=None, now=None, force=False):
     # coalition members fight, bot allies may answer a defensive
     # war unprompted (once per war).
     ally_map = {}
+    _pact_docs = []
     try:
         for _coll in ("alliances", "pacts"):
             for doc in db.client.collection(_coll).stream():
+                _data = doc.to_dict() or {}
+                if _coll == "pacts":
+                    _pact_docs.append(dict(
+                        _data, id=doc.id,
+                        members=[str(m) for m in
+                                 _data.get("members") or []]))
                 members = [str(m) for m in
-                           (doc.to_dict() or {}).get("members") or []]
+                           _data.get("members") or []]
                 for m in members:
                     ally_map.setdefault(m, set()).update(
                         x for x in members if x != m)
@@ -1564,6 +1571,10 @@ def tick(db, rng=None, now=None, force=False):
         ensure_historic_puppets(civs, by_id, by_province, claimed,
                                touch, dirty_territories, events, now)
         bots = [c for c in civs if is_bot(c)]
+        from bot import pacts as _pacts
+        _pacts.ensure_historic_pacts(
+            db, civs, events=events, touch=touch,
+            war_pairs=war_pairs, now=now, existing=_pact_docs)
     except Exception:
         logger.exception("historic puppets ensure failed")
 

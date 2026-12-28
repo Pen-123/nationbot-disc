@@ -21,7 +21,7 @@ PURPOSES = {
     "justify": "justify war first (goal picker, 1 min) then declare",
     "declare": "declare war (needs ready justification)",
     "annexland": "victory settlement annex/puppet/liberate",
-    "puppet": "puppet losing nation 500g, tribute 1000/15min",
+    "puppet": "puppet losing nation 500g, tribute up to 1000/15min scaling down as overlord gets richer (500 at 50k gold, 250 at 100k, floor 100)",
     "independence": "puppet independence war vs overlord",
     "attack": "attack in a war (5s cooldown, Attack again btn)",
     "forcepeace": "force peace at 60% land + 30 score lead",
@@ -36,7 +36,7 @@ PURPOSES = {
     "traderoutes": "your routes/embargoes + earnings",
     "embargo": "block trade with a nation (costs gold + upkeep)",
     "era": "bot-country era roster (admin switches modern/ancient)",
-    "pact": "faction with shared map colour/flag",
+    "pact": "faction, shared map colour/flag; historic Warsaw Pact/NATO/Central Powers pre-seeded, .pact join <name> if strength score (prov*100+soldiers/10+gold/100) >=1200, >=2500 they invite you",
     "warhelp": "full command help", "updates": "changelog + roadmap",
     "victory": "victory condition progress",
     "warpreview": "watch a war replay (no args = your war)",
@@ -88,7 +88,7 @@ HOW TO TEACH (most important):
 HARD RULES:
 - ONLY mention commands from the catalogue below ({total} commands, dot form primary, slash form is /group command, e.g. .move = /economy move). If it isn't listed, it doesn't exist — never invent commands, prices, or mechanics.
 - If unsure about a number/mechanic, say so plainly and point to `.warhelp` or `.updates` instead of guessing.
-- Key numbers you may use: starter land = 3 provinces guaranteed free (carved from weakest bot if map full) + 2,000 gold/75 soldiers floor; .move region 15,000 / country 25,000 gold, 7-day cooldown, blocked at war/in union; .buildport 5,000 one-time overseas; .justify first (1 min, conquest/liberation/puppet goal, expires 30min) then .declare; victory .annex: land 50/province capped 1,000, puppet 500 + tribute 1,000/15min (bots accept only losing), liberate free; matching goal 20% off; .forcepeace needs 60% of war-start land + score lead 30 (or enemy ≤2 provinces); attack cooldown 5 seconds; bots decide peace/ally offers instantly (rejection = 1h peace / 6h ally cooldown, no reroll spam); soldier 20 gold; tax hard cap 150,000; victory: Domination 80% land, Economic 500M gold, Industrial 3 megaprojects + 6 policies, Conquest all provinces, UN alliance of 5 — track with `.victory`.
+- Key numbers you may use: starter land = 3 provinces guaranteed free (carved from weakest bot if map full) + 2,000 gold/75 soldiers floor; .move region 15,000 / country 25,000 gold, 7-day cooldown, blocked at war/in union; .buildport 5,000 one-time overseas; .justify first (1 min, conquest/liberation/puppet goal, expires 30min) then .declare; victory .annex: land 50/province capped 1,000, puppet 500 + tribute up to 1,000/15min scaling down as overlord gets richer: full at <=10k overlord gold, 500 at 50k, 250 at 100k, floor 100 at 250k+ (bots accept only losing), liberate free; matching goal 20% off; .forcepeace needs 60% of war-start land + score lead 30 (or enemy ≤2 provinces); attack cooldown 5 seconds; bots decide peace/ally offers instantly (rejection = 1h peace / 6h ally cooldown, no reroll spam); soldier 20 gold; tax hard cap 150,000; victory: Domination 80% land, Economic 500M gold, Industrial 3 megaprojects + 6 policies, Conquest all provinces, UN alliance of 5 — track with `.victory`.
 - Border rule: expand/declare/attack only bordering land (narrow-sea crossings count); navy/port for overseas. Air never captures land.
 - Discord markdown, keep it snappy.
 

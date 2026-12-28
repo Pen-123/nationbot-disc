@@ -211,6 +211,172 @@ def delete_invite(db, invite_id):
         logger.exception("pact invite delete failed")
 
 
+# ---- historic pacts (Aahil 2026-12-28, WW1/WW2 mixed timeline) --
+# Real members only; puppets of a member auto-join the overlord's
+# pact (Warsaw = Soviet + all its republic puppets). One pact per
+# nation, so overlapping blocs (Entente/Axis) are not seeded —
+# their members already sit in NATO/Central Powers/Warsaw.
+HISTORIC_PACTS = {
+    "Warsaw Pact": {
+        "leader": "Soviet Union", "color": "#C23B2E",
+        "members": ["Soviet Union", "Ukraine", "Belarus",
+                    "Kazakhstan", "Lithuania", "Latvia", "Estonia",
+                    "Georgia", "Armenia", "Azerbaijan", "Uzbekistan",
+                    "Turkmenistan", "Kyrgyzstan", "Tajikistan",
+                    "Moldova"]},
+    "NATO": {
+        "leader": "British Empire", "color": "#27436E",
+        "members": ["British Empire", "Napoleonic France",
+                    "Canada", "Netherlands", "Belgium",
+                    "Kingdom of Italy"]},
+    "Central Powers": {
+        "leader": "German Empire", "color": "#565D66",
+        "members": ["German Empire", "Austrian Empire",
+                    "Ottoman Empire", "Bulgaria"]},
+}
+# Player joining a historic pact: strength score =
+# provinces*100 + soldiers/10 + gold/100.
+JOIN_SCORE = 1200        # apply with .pact join <name>
+INVITE_SCORE = 2500      # pact invites you unprompted
+INVITE_COOLDOWN_DAYS = 7
+
+
+def strength_score(civ):
+    civ = civ or {}
+    provinces = len(civ.get("owned_territories") or [])
+    soldiers = int((civ.get("military") or {}).get("soldiers") or 0)
+    gold = int((civ.get("resources") or {}).get("gold") or 0)
+    return provinces * 100 + soldiers // 10 + gold // 100
+
+
+def application_decision(applicant, member_civs, war_pairs=()):
+    """Bot members vote on a .pact join application.
+
+    Returns (accepted, reason). Needs JOIN_SCORE, no war with a
+    member, and a majority of bot members not hostile
+    (relations > -5)."""
+    score = strength_score(applicant)
+    if score < JOIN_SCORE:
+        return False, (f"strength score {score:,} < {JOIN_SCORE:,} "
+                       f"(provinces×100 + soldiers/10 + gold/100) "
+                       f"— grow richer/stronger first")
+    aid = str(applicant.get("user_id"))
+    for pair in war_pairs or ():
+        if aid in pair and pair & {str(c.get("user_id"))
+                                   for c in member_civs}:
+            return False, "you're at war with a pact member"
+    bots = [c for c in member_civs if c.get("is_bot")]
+    if not bots:
+        return False, "no bot members to vote — ask the leader"
+    yes = sum(1 for c in bots
+              if ((c.get("relations") or {}).get(aid, 0) or 0) > -5)
+    if yes * 2 <= len(bots):
+        return False, f"bot members voted no ({yes}/{len(bots)} yes)"
+    return True, f"strength {score:,}, bot vote {yes}/{len(bots)} yes"
+
+
+def ensure_historic_pacts(db, civs, events=None, touch=None,
+                          war_pairs=(), now=None, existing=None):
+    """Seed Warsaw/NATO/Central Powers from bot civs; puppets
+    auto-join their overlord's pact; strong/rich players get an
+    invite offer (max 1/tick, 7-day cooldown). Never forces a
+    player nation or steals a bot from another pact. Idempotent.
+    ONE pact scan; saves only pacts that changed (tick DB budget).
+    Returns list of created pact names."""
+    now = now or _now()
+    events = events if events is not None else []
+    bots_by_name = {c.get("name"): c for c in civs if c.get("is_bot")}
+    existing = existing if existing is not None else all_pacts(db)
+    by_name = {str(p.get("name") or "").lower(): p for p in existing}
+    member_of = {}
+    for pact in existing:
+        for m in pact["members"]:
+            member_of[m] = pact
+    dirty = []
+
+    def _add(pact, user_id):
+        user_id = str(user_id)
+        if user_id in pact["members"] or user_id in member_of:
+            return
+        pact["members"].append(user_id)
+        member_of[user_id] = pact
+        if pact not in dirty:
+            dirty.append(pact)
+
+    created = []
+    for name, spec in HISTORIC_PACTS.items():
+        pact = by_name.get(name.lower())
+        if pact is None:
+            leader = bots_by_name.get(spec["leader"])
+            if leader is None or str(leader["user_id"]) in member_of:
+                continue
+            pact_id = str(random.randint(100000, 999999))
+            while any(p["id"] == pact_id for p in existing):
+                pact_id = str(random.randint(100000, 999999))
+            pact = {"id": pact_id, "name": name,
+                    "leader_id": str(leader["user_id"]),
+                    "members": [str(leader["user_id"])],
+                    "color": spec["color"], "flag_image_b64": None,
+                    "created_at": _iso(now), "union_vote": None,
+                    "historic": True}
+            existing.append(pact)
+            by_name[name.lower()] = pact
+            member_of[str(leader["user_id"])] = pact
+            dirty.append(pact)
+            created.append(name)
+            events.append(
+                f"🛡️ **{name}** formed — led by "
+                f"**{spec['leader']}**. `.pact info {name}` · "
+                f"strong nations may `.pact join {name}`.")
+        for member_name in spec["members"]:
+            civ = bots_by_name.get(member_name)
+            if civ is not None:
+                _add(pact, civ["user_id"])
+    # Puppets follow their overlord into their pact.
+    for civ in civs:
+        overlord_id = civ.get("puppet_of")
+        if not overlord_id or not civ.get("is_bot"):
+            continue
+        pact = member_of.get(str(overlord_id))
+        if pact:
+            _add(pact, civ["user_id"])
+    for pact in dirty:
+        _save(db, pact)
+    # Invite offers to strong/rich players (not spammy).
+    for civ in civs:
+        if civ.get("is_bot") or not civ.get("user_id"):
+            continue
+        if strength_score(civ) < INVITE_SCORE:
+            continue
+        if str(civ["user_id"]) in member_of:
+            continue
+        until = _parse(civ.get("pact_invite_cooldown_until"))
+        if until and until > now:
+            continue
+        if pending_invites_for(db, civ["user_id"]):
+            continue
+        for name in HISTORIC_PACTS:
+            pact = by_name.get(name.lower())
+            if not pact:
+                continue
+            member_ids = set(pact["members"])
+            if any(str(civ["user_id"]) in pair and pair & member_ids
+                   for pair in war_pairs or ()):
+                continue
+            save_invite(db, pact["id"], pact["leader_id"],
+                        civ["user_id"])
+            civ["pact_invite_cooldown_until"] = _iso(
+                now + timedelta(days=INVITE_COOLDOWN_DAYS))
+            if touch:
+                touch(civ)
+            events.append(
+                f"🛡️ **{name}** invites **{civ.get('name')}** to "
+                f"join (strength {strength_score(civ):,}) — "
+                f"`.pact join` to accept, `.pact decline` to refuse.")
+            return created
+    return created
+
+
 def combined_stats(db, pact):
     """Members + combined provinces/soldiers/gold/population."""
     rows = []

@@ -13,6 +13,22 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🎭 Puppet tribute scales down if you're rich",
+             "Puppets no longer print flat 1,000/15min for rich "
+             "overlords: tribute is **1,000 at ≤10k overlord "
+             "gold, 500 at 50k, 250 at 100k, floor 100 at "
+             "250k+**. Unrest also grows slower when less is "
+             "squeezed."),
+            ("🛡️ Historic pacts: Warsaw / NATO / Central Powers",
+             "**Warsaw Pact** (Soviet + all republic puppets), "
+             "**NATO** (British, France, Canada, Netherlands, "
+             "Belgium, Italy), **Central Powers** (German, "
+             "Austrian, Ottoman, Bulgaria) pre-seeded; puppets "
+             "follow their overlord in. Players: **`.pact join "
+             "<name>`** if strength score (provinces×100 + "
+             "soldiers/10 + gold/100) **≥1,200** — bot members "
+             "vote. Score **≥2,500** and the pact invites you. "
+             "Any member can `.pact invite`."),
             ("📜 Justify wars + annex/puppet settlement",
              "No instant declare: **`.justify <nation>`** pick "
              "🏴 conquest / 🕊️ liberation / 🎭 puppet, wait "
@@ -20,7 +36,7 @@ PAGES = [
              "**`.annex <nation>`** — annex land **50/province "
              "(whole country 1,000 cap)** OR **puppet whole "
              "nation (500)** OR liberate conquests. Puppets pay "
-             "**1,000 gold/15min**, revolt, wage "
+             "**up to 1,000 gold/15min** (less if rich), revolt, wage "
              "`.independence`. Bots accept puppeting only when "
              "losing.\n"
              "🎭 **Historic puppets:** Canada/India/UAE/Oman "

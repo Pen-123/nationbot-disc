@@ -774,6 +774,10 @@ class DiplomacyCommands(commands.Cog):
         "`.pact invite <nation>` — invite (players get buttons, "
         "bots roll accept/reject)\n"
         "`.pact join` / `.pact decline` — answer an invite\n"
+        "`.pact join <name>` — apply to a historic pact "
+        "(Warsaw Pact/NATO/Central Powers; strength score "
+        "provinces×100+soldiers/10+gold/100 ≥ 1,200, bot members "
+        "vote; ≥2,500 and they invite you)\n"
         "`.pact leave` · `.pact kick <nation>` (leader)\n"
         "`.pact list` — every pact · `.pact info [name]` — members "
         "+ combined stats\n"
@@ -921,7 +925,7 @@ class DiplomacyCommands(commands.Cog):
             return
 
         if action == "invite":
-            pact = await self._my_pact(ctx, need_leader=True)
+            pact = await self._my_pact(ctx)  # any member may invite
             if not pact:
                 return
             if not arg:
@@ -1012,6 +1016,49 @@ class DiplomacyCommands(commands.Cog):
                 f"🛡️ {self._label(civ)} invited you to the "
                 f"**{pact.get('name')}** pact. `.pact join` to "
                 "accept (expires in 24h).")
+            return
+
+        if action == "join" and arg:
+            # Application to a (historic) pact by name.
+            pact = await asyncio.to_thread(
+                _pacts.pact_by_name, self.db, arg)
+            if not pact:
+                await self._respond(
+                    ctx, content=f"❌ No pact called **{arg}** — "
+                                 "`.pact list` shows them all.")
+                return
+            if await asyncio.to_thread(
+                    _pacts.pact_for, self.db, user_id):
+                await self._respond(
+                    ctx, content="❌ You're already in a pact — "
+                                 "one per nation.")
+                return
+            member_civs = []
+            for mid in pact["members"]:
+                mc = await self.bot.aciv.get_civilization(mid)
+                if mc:
+                    member_civs.append(mc)
+            war_pairs = []
+            for mid in pact["members"]:
+                if await asyncio.to_thread(
+                        self._check_war, user_id, mid):
+                    war_pairs.append(frozenset((user_id, mid)))
+            accepted, reason = _pacts.application_decision(
+                civ, member_civs, war_pairs=war_pairs)
+            if not accepted:
+                await self._respond(
+                    ctx, content=f"🛡️ **{pact.get('name')}** "
+                                 f"rejected your application: "
+                                 f"{reason}.")
+                return
+            joined = await asyncio.to_thread(
+                _pacts.add_member, self.db, pact, user_id)
+            await self._respond(
+                ctx, content=(f"🛡️ **{pact.get('name')}** accepted "
+                              f"you ({reason})! `.map pact` paints "
+                              "you in the pact colour."
+                              if joined else
+                              "❌ Couldn't join — try again."))
             return
 
         if action in ("join", "decline"):

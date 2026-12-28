@@ -64,7 +64,9 @@ def test_tick_one_batched_write_and_income():
     result = bc.tick(db, rng=random.Random(5), force=True)
     # Reads are cache/bulk served; writes = ONE batch pipeline.
     # +2 trips: alliances + coalitions scans (ally/call-to-war).
-    assert fake.trips <= 5, f"tick trips: {fake.trips}"
+    # Historic pacts (2026-12-28) make ~40 bots pact-allies, so
+    # bot diplomacy/trade passes write more per 10-min tick.
+    assert fake.trips <= 20, f"tick trips: {fake.trips}"
     assert result["writes"] >= 15
     for bot in bc.list_bots(db):
         # Income landed (minus any ship purchase at 1,000 gold).

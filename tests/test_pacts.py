@@ -190,3 +190,96 @@ def test_warpreview_estimate_floor_one_minute():
     assert cog._estimate_render_seconds() == 60
     cog._warpreview_render_times = [90, 100]
     assert cog._estimate_render_seconds() == 95
+
+
+def _bot_civ(name, gold=0, soldiers=0, territories=(), **kw):
+    civ = {"user_id": bc.bot_id(name), "name": name, "is_bot": True,
+           "resources": {"gold": gold},
+           "military": {"soldiers": soldiers},
+           "owned_territories": list(territories)}
+    civ.update(kw)
+    return civ
+
+
+def test_historic_pacts_seed_and_puppets_follow():
+    client = FakeFirestoreClient()
+    db = Database(client=client, cache_ttl=0)
+    civs = [_bot_civ(n) for n in
+            ("Soviet Union", "Ukraine", "Belarus", "British Empire",
+             "Napoleonic France", "Canada", "Netherlands", "Belgium",
+             "Kingdom of Italy", "German Empire", "Austrian Empire",
+             "Ottoman Empire", "Bulgaria", "India")]
+    by_name = {c["name"]: c for c in civs}
+    by_name["Ukraine"]["puppet_of"] = bc.bot_id("Soviet Union")
+    by_name["India"]["puppet_of"] = bc.bot_id("British Empire")
+    player = {"user_id": "111", "name": "Testland",
+              "resources": {"gold": 0}, "military": {"soldiers": 0},
+              "owned_territories": []}
+    civs.append(player)
+    events = []
+    created = pacts.ensure_historic_pacts(db, civs, events=events)
+    assert set(created) == {"Warsaw Pact", "NATO", "Central Powers"}
+    warsaw = pacts.pact_by_name(db, "Warsaw Pact")
+    assert warsaw["leader_id"] == bc.bot_id("Soviet Union")
+    assert bc.bot_id("Ukraine") in warsaw["members"]
+    nato = pacts.pact_by_name(db, "NATO")
+    assert bc.bot_id("Canada") in nato["members"]
+    # Puppet follows overlord in.
+    assert bc.bot_id("India") in nato["members"]
+    central = pacts.pact_by_name(db, "Central Powers")
+    assert bc.bot_id("Bulgaria") in central["members"]
+    # Player never forced; idempotent second pass.
+    assert pacts.pact_for(db, "111") is None
+    assert pacts.ensure_historic_pacts(db, civs, events=[]) == []
+    assert len(pacts.all_pacts(db)) == 3
+
+
+def test_historic_pact_application_thresholds():
+    members = [_bot_civ("Soviet Union"), _bot_civ("Ukraine")]
+    weak = {"user_id": "111", "owned_territories": ["A"] * 3,
+            "military": {"soldiers": 100}, "resources": {"gold": 1000}}
+    ok, reason = pacts.application_decision(weak, members)
+    assert not ok and "1,200" in reason
+    strong = {"user_id": "111", "owned_territories": ["A"] * 8,
+              "military": {"soldiers": 2000},
+              "resources": {"gold": 20000}}
+    assert pacts.strength_score(strong) == 1200
+    ok, _ = pacts.application_decision(strong, members)
+    assert ok
+    # At war with a member -> no.
+    ok, reason = pacts.application_decision(
+        strong, members,
+        war_pairs=[frozenset(("111", bc.bot_id("Ukraine")))])
+    assert not ok and "war" in reason
+    # Hostile bot majority -> no.
+    for m in members:
+        m["relations"] = {"111": -20}
+    ok, reason = pacts.application_decision(strong, members)
+    assert not ok and "voted no" in reason
+
+
+def test_strong_player_gets_pact_invite_offer():
+    client = FakeFirestoreClient()
+    db = Database(client=client, cache_ttl=0)
+    civs = [_bot_civ(n) for n in
+            ("Soviet Union", "British Empire", "Napoleonic France",
+             "German Empire", "Austrian Empire", "Ottoman Empire")]
+    rich = {"user_id": "111", "name": "Richland",
+            "owned_territories": ["A"] * 10,
+            "military": {"soldiers": 5000},
+            "resources": {"gold": 100000}}
+    assert pacts.strength_score(rich) >= pacts.INVITE_SCORE
+    civs.append(rich)
+    events, touched = [], []
+    pacts.ensure_historic_pacts(db, civs, events=events,
+                                touch=touched.append)
+    invites = pacts.pending_invites_for(db, "111")
+    assert len(invites) == 1
+    assert any("invites" in e for e in events)
+    assert rich.get("pact_invite_cooldown_until")
+    # Cooldown: no second offer next tick.
+    pacts.delete_invite(db, invites[0]["id"])
+    events2 = []
+    pacts.ensure_historic_pacts(db, civs, events=events2,
+                                touch=touched.append)
+    assert pacts.pending_invites_for(db, "111") == []

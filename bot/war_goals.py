@@ -5,8 +5,12 @@ war goal (conquest / liberation / puppet), takes 1 minute, then
 `.declare` works (justification consumed, expires 30 min unused).
 At settlement `.annex` keeps captured provinces for 50 gold each
 (whole country capped 1,000), `.puppet` costs 500 — bots accept
-only when losing — and a puppet pays its overlord 1,000 gold every
-15 minutes until unrest/rebels or an independence war frees it.
+only when losing — and a puppet pays its overlord tribute every
+15 minutes, scaled DOWN as the overlord gets richer (1,000 when
+the overlord holds <=10k gold, 500 at 50k, 250 at 100k, floor 100
+at 250k+) so a rich empire with many puppets can't print money.
+Unrest gain scales with the amount actually squeezed. Runs until
+unrest/rebels or an independence war frees the puppet.
 
 State lives on civ docs (no migration): `war_justifications`
 {target_id: {goal, created_at, ready_at, expires_at}} on the
@@ -31,8 +35,12 @@ JUSTIFY_EXPIRY_MINUTES = 30
 ANNEX_PER_PROVINCE = 50
 ANNEX_WHOLE_CAP = 1000
 PUPPET_COST = 500
-TRIBUTE_GOLD = 1000
+TRIBUTE_GOLD = 1000  # base, when the overlord is poor
 TRIBUTE_MINUTES = 15
+TRIBUTE_FLOOR = 100
+# (overlord gold, tribute due) anchors, linearly interpolated.
+TRIBUTE_SCALE = ((10_000, 1000), (50_000, 500),
+                 (100_000, 250), (250_000, TRIBUTE_FLOOR))
 # Bot accepts puppeting only when clearly losing: down to <=50% of
 # war-start land (or <=2 provinces) AND behind on war score.
 PUPPET_LOSING_FRACTION = 0.5
@@ -113,6 +121,21 @@ def bot_accepts_puppet(war, bot_id, bot_civ, score_lead_against=0):
     return left <= 2 and score_lead_against >= 30
 
 
+def scaled_tribute(overlord_gold):
+    """Tribute due per puppet, scaled down as overlord gets rich.
+
+    Full 1,000 at <=10k overlord gold, 500 at 50k, 250 at 100k,
+    floor 100 at 250k+ (linear between anchors)."""
+    gold = max(0, int(overlord_gold or 0))
+    if gold <= TRIBUTE_SCALE[0][0]:
+        return TRIBUTE_GOLD
+    for (g0, t0), (g1, t1) in zip(TRIBUTE_SCALE, TRIBUTE_SCALE[1:]):
+        if gold <= g1:
+            frac = (gold - g0) / (g1 - g0)
+            return max(TRIBUTE_FLOOR, int(t0 + (t1 - t0) * frac + 0.5))
+    return TRIBUTE_FLOOR
+
+
 def tribute_due(puppet_civ, now=None):
     now = _now(now)
     last = _parse((puppet_civ or {}).get("last_tribute_at")) \
@@ -178,19 +201,25 @@ def process_puppets(civs, by_id, touch, events, wars=(), now=None):
         res = civ.setdefault("resources", {})
         ores = overlord.setdefault("resources", {})
         gold = int(res.get("gold", 0) or 0)
-        paid = min(TRIBUTE_GOLD, max(0, gold))
+        # Rich overlord squeezes less (also within one tick: gold
+        # gained from earlier puppets lowers later puppets' dues).
+        due = scaled_tribute(ores.get("gold", 0))
+        paid = min(due, max(0, gold))
         res["gold"] = gold - paid
         ores["gold"] = int(ores.get("gold", 0) or 0) + paid
         civ["last_tribute_at"] = now.isoformat()
         unrest = int(civ.get("puppet_unrest", 0) or 0)
-        # Full payment still breeds resentment slowly; shortfall fast.
-        unrest += 4 if paid >= TRIBUTE_GOLD else 25
+        # Resentment scales with the squeeze: full payment breeds
+        # it slowly (4 at full 1,000), shortfall fast (25), both
+        # proportionally less when a rich overlord takes less.
+        base = 4 if paid >= due else 25
+        unrest += max(1, int(base * due / TRIBUTE_GOLD + 0.5))
         civ["puppet_unrest"] = unrest
         touch(civ); touch(overlord)
-        if paid < TRIBUTE_GOLD:
+        if paid < due:
             events.append(
                 f"🎭 **{civ.get('name')}** could only pay "
-                f"{paid:,}/{TRIBUTE_GOLD:,} tribute to "
+                f"{paid:,}/{due:,} tribute to "
                 f"**{overlord.get('name')}** — unrest rising "
                 f"({unrest}%).")
         if unrest >= REBEL_UNREST:
