@@ -16,6 +16,17 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🌐 Quick tunnel actually registers (http2 first)",
+             "• Printed trycloudflare URL was announced live "
+             "before cloudflared connected to the edge — on "
+             "UDP-blocked hosts it never registered, hostname "
+             "had no DNS, page loaded for nobody\n"
+             "• Now **live only after Registered tunnel "
+             "connection**; no registration in 60s = kill + "
+             "retry other protocol (**http2 → quic**, "
+             "`NATIONBOT_TUNNEL_PROTOCOL` overrides); "
+             "cloudflared errors logged (redacted, capped). "
+             "Restart only, no `.sync`"),
             ("🌐 Tunnel DNS + 📄 `.updates` + heartbeat fixes",
              "• Host DNS can't resolve the tunnel URL? That's "
              "**inconclusive**, not tunnel death — cloudflared "

@@ -39,6 +39,18 @@ what makes exposing it through a public tunnel acceptable.
 
 cloudflared is pinned to an official release and SHA256-verified
 before it is ever executed.
+
+A printed quick-tunnel URL is NOT live: cloudflared assigns the
+hostname before it connects to the Cloudflare edge, and on hosts
+where QUIC/UDP egress is blocked (common on Pterodactyl) it may
+never register, so the hostname never gets public DNS and the
+page does not load for anyone (seen live 2026-12-29). The URL is
+only announced/stored after a "Registered tunnel connection"
+line; if none arrives within the registration timeout the
+process is killed and retried with the other protocol
+(http2 first by default, then quic; NATIONBOT_TUNNEL_PROTOCOL
+overrides). Relevant cloudflared output lines are logged
+(redacted, capped) so the next failure shows its reason.
 """
 import hashlib
 import logging
@@ -66,7 +78,8 @@ _ASSETS = {
 }
 _TUNNEL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 
-_state = {"url": None, "process": None, "fallback_quick": False}
+_state = {"url": None, "process": None, "fallback_quick": False,
+          "registered": False, "pending_url": None}
 
 # Supervisor retry caps: a named tunnel that never registers a
 # connection (bad/expired token, wrong hostname config) is tried
@@ -104,6 +117,15 @@ HEALTH_GRACE_SECONDS = 90
 HEALTH_PATH = "/health"
 HEALTH_TIMEOUT_SECONDS = 8
 LOCAL_HEALTH_TIMEOUT_SECONDS = 3
+# Registration: URL printed != tunnel live (see module docstring).
+# Default protocol order puts http2 (TCP) first because QUIC
+# (UDP 7844) egress is commonly blocked on Pterodactyl-style
+# hosts; quic is the fallback if http2 never registers.
+DEFAULT_PROTOCOLS = ("http2", "quic")
+REGISTER_TIMEOUT_SECONDS = 60
+PROTOCOL_RETRY_DELAY_SECONDS = 3
+# Cap relevant cloudflared lines logged per run (rate limit).
+MAX_LOGGED_LINES = 40
 _lock = threading.Lock()
 
 
@@ -179,6 +201,41 @@ def _set_tunnel_url(url):
         _state["url"] = url
 
 
+def _set_registered(value, pending_url=None):
+    with _lock:
+        _state["registered"] = bool(value)
+        if pending_url is not None:
+            _state["pending_url"] = pending_url
+
+
+def tunnel_registered():
+    with _lock:
+        return bool(_state["registered"])
+
+
+def tunnel_protocols():
+    """Ordered protocols to try. Env NATIONBOT_TUNNEL_PROTOCOL:
+    unset/auto = http2 then quic; http2/quic = only that one."""
+    raw = (os.getenv("NATIONBOT_TUNNEL_PROTOCOL") or "").strip().lower()
+    if raw in ("", "auto"):
+        return list(DEFAULT_PROTOCOLS)
+    if raw in ("http2", "quic"):
+        return [raw]
+    logger.warning(
+        "NATIONBOT_TUNNEL_PROTOCOL=%r not recognised "
+        "(use auto, http2 or quic); using auto", raw)
+    return list(DEFAULT_PROTOCOLS)
+
+
+def register_timeout():
+    raw = (os.getenv("NATIONBOT_TUNNEL_REGISTER_TIMEOUT") or "").strip()
+    try:
+        return max(10, min(300, int(raw))) if raw else \
+            REGISTER_TIMEOUT_SECONDS
+    except ValueError:
+        return REGISTER_TIMEOUT_SECONDS
+
+
 def public_dashboard_url():
     """Current public base URL.
 
@@ -203,13 +260,36 @@ def _redact(text, token):
     return text
 
 
-def _tunnel_command(binary, port, token=None):
+def _tunnel_command(binary, port, token=None, protocol="http2"):
     """cloudflared argv. Named mode's token sits in argv (the only
-    way `tunnel run` accepts it) — never log this list."""
+    way `tunnel run` accepts it) — never log this list.
+    --protocol forces http2 (TCP) or quic (UDP) instead of
+    cloudflared's auto, which can hang unregistered when UDP
+    egress is blocked."""
     if token:
-        return [str(binary), "tunnel", "run", "--token", token]
+        return [str(binary), "tunnel", "run",
+                "--protocol", protocol, "--token", token]
     return [str(binary), "tunnel", "--no-autoupdate",
+            "--protocol", protocol,
             "--url", f"http://127.0.0.1:{port}"]
+
+
+_LOG_MARKERS = (
+    "registered tunnel connection", "err", "error", "failed",
+    "failure", "retrying", "protocol", "quic", "http2",
+    "connection", "edge", "unable", "timeout", "timed out",
+    "refused", "unreachable", "dns", "tls", "handshake",
+)
+
+
+def _relevant_log_line(line):
+    text = (line or "").strip()
+    if not text:
+        return None
+    lowered = text.lower()
+    if any(marker in lowered for marker in _LOG_MARKERS):
+        return text[:300]
+    return None
 
 
 def parse_tunnel_url(text):
@@ -380,7 +460,7 @@ def _as_probe_result(result):
 def _health_monitor(process, configured, interval=None,
                     failures_to_kill=None, grace=None,
                     healthy=None, sleep=None, port=None,
-                    local_healthy=None):
+                    local_healthy=None, registered=None):
     """Kill a hung cloudflared whose URL stopped answering.
 
     Process exit alone is handled by the supervisor loop; this
@@ -413,17 +493,18 @@ def _health_monitor(process, configured, interval=None,
                         "(%s)", url, reason)
                 failures = 0
                 dns_notice_url = None
-            elif _reason_is_dns(reason):
-                # Host resolver cannot resolve the tunnel host:
+            elif _reason_is_dns(reason) and (
+                    registered is None or registered()):
+                # Registered tunnel + host resolver cannot resolve
+                # the tunnel host:
                 # inconclusive from inside the container, public
                 # users may reach it fine. Never counts toward
                 # killing, never resets banked real failures, and
                 # logs once per URL instead of every minute.
-                # (cloudflared --metrics /ready would sidestep DNS
-                # entirely, but needs a free local port plumbed
-                # through supervisor+monitor; process exit is
-                # already handled by the supervisor, so DNS-
-                # inconclusive is the robust minimum.)
+                # DNS + NEVER registered is different: the
+                # hostname was never published, so it falls into
+                # the real-failure branch below and counts toward
+                # kill/retry with the other protocol.
                 if dns_notice_url != url:
                     dns_notice_url = url
                     logger.info(
@@ -472,14 +553,53 @@ def _health_monitor(process, configured, interval=None,
     return failures
 
 
-def _run_one_tunnel(binary, port, token, configured):
-    """Run cloudflared once until it exits. Returns True if it
-    ever came up (named: registered a connection; quick: printed
-    its URL), False if it died without coming up (bad token /
-    bad config), or None if it could not even start."""
+def _registration_watchdog(process, registered_event, done_event,
+                           timeout, protocol, pending):
+    """Kill cloudflared if it never registers in time.
+
+    A printed URL with no "Registered tunnel connection" means
+    the edge connection failed (e.g. QUIC/UDP blocked) and the
+    hostname has no public DNS — waiting forever leaves a dead
+    link announced as live. Killing lets the supervisor retry
+    with the other protocol."""
+    if done_event.wait(timeout):
+        return False
+    if registered_event.is_set():
+        return False
+    poll = getattr(process, "poll", None)
+    if poll is not None and poll() is not None:
+        return False
+    logger.warning(
+        "cloudflared did not register within %ss (protocol=%s, "
+        "pending URL %s) — the hostname likely has no public "
+        "DNS and the page will not load; killing it to retry "
+        "with the other protocol. If every protocol fails, use "
+        "a named tunnel (CLOUDFLARE_TUNNEL_TOKEN + "
+        "DASHBOARD_URL, see README 'Stable dashboard link').",
+        timeout, protocol, pending.get("url") or "not printed yet")
+    try:
+        process.terminate()
+    except Exception:
+        pass
+    if not done_event.wait(5):
+        kill = getattr(process, "kill", None)
+        if kill is not None:
+            try:
+                kill()
+            except Exception:
+                pass
+    return True
+
+
+def _run_one_tunnel(binary, port, token, configured,
+                    protocol="http2", _register_timeout=None):
+    """Run cloudflared once until it exits. Returns True only if
+    it REGISTERED a tunnel connection (a printed quick-tunnel
+    URL alone is not live), False if it died/was killed without
+    registering, or None if it could not even start."""
     try:
         process = subprocess.Popen(
-            _tunnel_command(binary, port, token),
+            _tunnel_command(binary, port, token, protocol),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, bufsize=1)
     except Exception as exc:
@@ -488,48 +608,90 @@ def _run_one_tunnel(binary, port, token, configured):
         return None
     with _lock:
         _state["process"] = process
+    _set_registered(False, pending_url="")
+    registered_event = threading.Event()
+    done_event = threading.Event()
+    pending = {"url": None}
     threading.Thread(
         target=_health_monitor, args=(process, configured),
-        kwargs={"port": port},
+        kwargs={"port": port, "registered": tunnel_registered},
         name="cloudflare-tunnel-health", daemon=True).start()
+    threading.Thread(
+        target=_registration_watchdog,
+        args=(process, registered_event, done_event,
+              register_timeout() if _register_timeout is None
+              else _register_timeout, protocol, pending),
+        name="cloudflare-tunnel-registration",
+        daemon=True).start()
+    registered = False
     announced = False
-    try:
-        if token and configured:
-            _set_tunnel_url(configured)
-        for line in process.stdout:
-            if token:
-                # Named tunnel: the hostname lives in the
-                # Cloudflare config, not in this output. Only
-                # note the first registered connection; never
-                # log output lines (they could echo secrets).
-                if not announced and \
-                        "Registered tunnel connection" in line:
-                    announced = True
-                    if configured:
-                        logger.info(
-                            "🌐 Named dashboard tunnel live: %s/map",
-                            configured)
-                    else:
-                        logger.info(
-                            "🌐 Named dashboard tunnel connected "
-                            "(DASHBOARD_URL unset, .map link hidden)")
+    logged = 0
+    suppressed = 0
+
+    def _announce():
+        nonlocal announced
+        if announced or not registered:
+            return
+        if token:
+            announced = True
+            if configured:
+                _set_tunnel_url(configured)
+                logger.info(
+                    "🌐 Named dashboard tunnel live: %s/map "
+                    "(protocol=%s)", configured, protocol)
             else:
+                logger.info(
+                    "🌐 Named dashboard tunnel connected "
+                    "(DASHBOARD_URL unset, .map link hidden)")
+        elif pending["url"]:
+            announced = True
+            _set_tunnel_url(pending["url"])
+            logger.info("🌐 Dashboard tunnel live: %s/map "
+                        "(protocol=%s)", pending["url"], protocol)
+
+    try:
+        for line in process.stdout:
+            relevant = _relevant_log_line(line)
+            if relevant is not None:
+                if logged < MAX_LOGGED_LINES:
+                    logged += 1
+                    logger.info("cloudflared: %s",
+                                _redact(relevant, token))
+                else:
+                    suppressed += 1
+            if "Registered tunnel connection" in line:
+                if not registered:
+                    registered = True
+                    registered_event.set()
+                    _set_registered(True)
+                _announce()
+            if not token:
                 url = parse_tunnel_url(line)
-                if url:
-                    announced = True
-                    if url != get_tunnel_url():
-                        _set_tunnel_url(url)
-                        logger.info("🌐 Dashboard tunnel live: %s/map",
-                                    url)
+                if url and url != pending["url"]:
+                    pending["url"] = url
+                    _set_registered(registered, pending_url=url)
+                    if not registered:
+                        logger.info(
+                            "cloudflared quick tunnel URL assigned "
+                            "%s (protocol=%s) — waiting for "
+                            "registration, NOT live yet",
+                            url, protocol)
+                    _announce()
         process.wait()
     except Exception as exc:
         logger.warning("cloudflared tunnel error (%s)",
                        _redact(exc, token))
     finally:
+        done_event.set()
+        if suppressed:
+            logger.info(
+                "cloudflared: %s further relevant lines "
+                "suppressed (rate limit)", suppressed)
         _set_tunnel_url(None)
+        _set_registered(False, pending_url="")
         with _lock:
             _state["process"] = None
-    return announced
+    return registered
 
 
 def _run_tunnel(port, token=_UNSET, _max_cycles=None):
@@ -556,13 +718,17 @@ def _run_tunnel(port, token=_UNSET, _max_cycles=None):
         # Count actual runs; True while more cycles allowed.
         return _max_cycles is None or cycles < _max_cycles
 
+    protocols = tunnel_protocols()
+    protocol_index = 0
     if token:
         configured = configured_dashboard_url()
         never_registered = 0
         delay = RETRY_DELAY_SECONDS
         while True:
             cycles += 1
-            came_up = _run_one_tunnel(binary, port, token, configured)
+            protocol = protocols[protocol_index % len(protocols)]
+            came_up = _run_one_tunnel(binary, port, token, configured,
+                                      protocol=protocol)
             if came_up is None:
                 return  # cannot exec; quick won't help
             if came_up:
@@ -574,12 +740,14 @@ def _run_tunnel(port, token=_UNSET, _max_cycles=None):
                     "needed)", delay)
             else:
                 never_registered += 1
+                protocol_index += 1  # try the other protocol next
                 if never_registered >= MAX_NAMED_ATTEMPTS:
                     break
                 logger.warning(
                     "cloudflared named tunnel exited without "
-                    "registering (%s/%s); retrying in %ss",
-                    never_registered, MAX_NAMED_ATTEMPTS, delay)
+                    "registering (%s/%s, protocol=%s); retrying "
+                    "in %ss", never_registered,
+                    MAX_NAMED_ATTEMPTS, protocol, delay)
             if not _cycle():
                 return
             time.sleep(delay)
@@ -592,20 +760,37 @@ def _run_tunnel(port, token=_UNSET, _max_cycles=None):
         with _lock:
             _state["fallback_quick"] = True
     delay = RETRY_DELAY_SECONDS
+    unregistered_streak = 0
     while True:
         cycles += 1
-        came_up = _run_one_tunnel(binary, port, None, None)
+        protocol = protocols[protocol_index % len(protocols)]
+        came_up = _run_one_tunnel(binary, port, None, None,
+                                  protocol=protocol)
         if came_up is None:
             return
         if came_up:
+            # Stick with the protocol that registered.
+            unregistered_streak = 0
             delay = RETRY_DELAY_SECONDS
+            wait = delay
+        else:
+            unregistered_streak += 1
+            protocol_index += 1
+            # First unregistered attempt: switch protocol fast.
+            # Both protocols failed: normal capped backoff.
+            wait = (PROTOCOL_RETRY_DELAY_SECONDS
+                    if unregistered_streak < len(protocols)
+                    else delay)
         if not _cycle():
             return
         logger.warning(
-            "cloudflared quick tunnel exited; respawning in %ss "
-            "(fresh .map link, no bot restart needed)", delay)
-        time.sleep(delay)
-        delay = min(delay * 2, MAX_RETRY_DELAY_SECONDS)
+            "cloudflared quick tunnel exited (registered=%s, "
+            "protocol=%s); respawning in %ss (fresh .map link, "
+            "no bot restart needed)", came_up, protocol, wait)
+        time.sleep(wait)
+        if not came_up and \
+                unregistered_streak >= len(protocols):
+            delay = min(delay * 2, MAX_RETRY_DELAY_SECONDS)
 
 
 def start_tunnel_async(port=None):

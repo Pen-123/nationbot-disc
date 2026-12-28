@@ -374,7 +374,9 @@ def test_updates_page_renders_update_log(dash):
     assert b"70" in page.data  # town ~70k power rescale
     text = page.data.decode()
     assert "13:00-01:00" in text and "01:00-13:00 GST" in text
-    assert "IST" not in text
+    # No IST timezone (word-boundary: REGISTER contains IST).
+    assert " IST" not in text and "IST " not in text.replace(
+        "REGISTER", "")
 
 
 def test_update_log_markdown_escapes_html(dash):
@@ -417,7 +419,9 @@ def test_agents_page_and_api(dash):
     # GST only: awake 13:00-01:00, asleep 01:00-13:00.
     assert "13:00–01:00 GST" in text
     assert "01:00–13:00 GST" in text
-    assert "IST" not in text
+    # No IST timezone (word-boundary: REGISTER contains IST).
+    assert " IST" not in text and "IST " not in text.replace(
+        "REGISTER", "")
     assert "Next tick estimate" in text
     assert "raised taxes" in text
     assert "The Fallen" in text  # retired section

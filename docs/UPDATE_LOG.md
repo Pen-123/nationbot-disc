@@ -6,6 +6,36 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-29 — Quick tunnel registration gating + http2-first
+
+- **Root cause of "website does not load":** cloudflared
+  printed a `*.trycloudflare.com` URL and the bot announced it
+  live, but the tunnel never registered with the Cloudflare
+  edge (QUIC/UDP egress blocked on the Pterodactyl host), so
+  the hostname never got public DNS — it resolved for nobody,
+  while local `/health` was 200. cloudflared's own error lines
+  were swallowed, so the log showed nothing.
+- **Fix:** a printed URL is only *pending* ("waiting for
+  registration, NOT live yet"); the URL is stored/announced
+  only after a `Registered tunnel connection` line. No
+  registration within 60s
+  (`NATIONBOT_TUNNEL_REGISTER_TIMEOUT`) kills cloudflared and
+  retries with the other protocol. Default order is now
+  **http2 (TCP) first, then quic**;
+  `NATIONBOT_TUNNEL_PROTOCOL=auto|http2|quic` overrides.
+  Relevant cloudflared output (registered/ERR/failed/
+  retrying/protocol/edge/…) is logged redacted and capped at
+  40 lines per run. DNS self-probe failure is inconclusive
+  only for a *registered* tunnel; DNS + never registered
+  counts as a real failure. No alternative tunnel provider
+  added (none is account-free and trustworthy); if both
+  protocols fail, the log points at the named-tunnel setup
+  (`CLOUDFLARE_TUNNEL_TOKEN` + `DASHBOARD_URL`, README
+  "Stable dashboard link").
+- Host: redeploy/restart only; no `.sync` needed. Verify in
+  log: `cloudflared:` lines, then
+  `🌐 Dashboard tunnel live: … (protocol=http2)`.
+
 ## 2026-12-29 — Tunnel DNS inconclusive, `.updates` embed fix, heartbeat
 
 - **Cloudflare tunnel: DNS failure from inside the host no

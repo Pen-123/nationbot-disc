@@ -10,7 +10,9 @@ import bot.tunnel as tunnel
 
 TOKEN = "eyJtest-secret-tunnel-token-do-not-log"
 ENV_VARS = ("CLOUDFLARE_TUNNEL_TOKEN", "TUNNEL_TOKEN", "DASHBOARD_URL",
-            "WEBSITE_URL", "NATIONBOT_TUNNEL")
+            "WEBSITE_URL", "NATIONBOT_TUNNEL",
+            "NATIONBOT_TUNNEL_PROTOCOL",
+            "NATIONBOT_TUNNEL_REGISTER_TIMEOUT")
 
 
 @pytest.fixture(autouse=True)
@@ -18,18 +20,27 @@ def clean_env(monkeypatch):
     for var in ENV_VARS:
         monkeypatch.delenv(var, raising=False)
     tunnel._set_tunnel_url(None)
+    tunnel._set_registered(False, pending_url="")
     yield
     tunnel._set_tunnel_url(None)
+    tunnel._set_registered(False, pending_url="")
 
 
 class FakeProcess:
     def __init__(self, lines=()):
         self.stdout = iter(lines)
         self.waited = False
+        self.terminated = False
 
     def wait(self):
         self.waited = True
         return 0
+
+    def poll(self):
+        return 0 if self.waited or self.terminated else None
+
+    def terminate(self):
+        self.terminated = True
 
 
 def _mock_supervisor(monkeypatch, lines=(), popen_error=None):
@@ -125,10 +136,19 @@ def test_tunnel_command_shapes():
     # Token is in argv (only way `tunnel run` accepts it) but the
     # command list must never be logged — see secrecy tests below.
     assert tunnel._tunnel_command("/bin/cloudflared", 5000, TOKEN) == [
-        "/bin/cloudflared", "tunnel", "run", "--token", TOKEN]
+        "/bin/cloudflared", "tunnel", "run", "--protocol", "http2",
+        "--token", TOKEN]
+    assert tunnel._tunnel_command(
+        "/bin/cloudflared", 5000, TOKEN, protocol="quic") == [
+        "/bin/cloudflared", "tunnel", "run", "--protocol", "quic",
+        "--token", TOKEN]
     assert tunnel._tunnel_command("/bin/cloudflared", 25638) == [
         "/bin/cloudflared", "tunnel", "--no-autoupdate",
+        "--protocol", "http2",
         "--url", "http://127.0.0.1:25638"]
+    assert tunnel._tunnel_command(
+        "/bin/cloudflared", 25638, protocol="quic")[-4:] == [
+        "--protocol", "quic", "--url", "http://127.0.0.1:25638"]
 
 
 def test_redact_scrubs_token():
@@ -152,7 +172,7 @@ def test_named_supervisor_runs_token_command_and_retries(
     assert sleeps == [15, 15]
     for argv, kwargs in calls:
         assert argv == ["/cache/cloudflared", "tunnel", "run",
-                        "--token", TOKEN]
+                        "--protocol", "http2", "--token", TOKEN]
         assert kwargs["stdout"] == "PIPE"
     # Token never logged, even when cloudflared output echoes it.
     assert TOKEN not in caplog.text
@@ -177,7 +197,9 @@ def test_named_supervisor_without_dashboard_url(monkeypatch, caplog):
 
 
 def test_quick_tunnel_fallback_unchanged(monkeypatch, caplog):
-    lines = ["INF | https://brave-otter-1234.trycloudflare.com |\n"]
+    lines = ["INF | https://brave-otter-1234.trycloudflare.com |\n",
+             "INF Registered tunnel connection connIndex=0 "
+             "protocol=http2\n"]
     calls, sleeps = _mock_supervisor(monkeypatch, lines)
     with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
         tunnel._run_tunnel(5000, _max_cycles=3)
@@ -185,7 +207,7 @@ def test_quick_tunnel_fallback_unchanged(monkeypatch, caplog):
     assert sleeps == [15, 15]
     for argv, _kwargs in calls:
         assert argv == ["/cache/cloudflared", "tunnel",
-                        "--no-autoupdate",
+                        "--no-autoupdate", "--protocol", "http2",
                         "--url", "http://127.0.0.1:5000"]
     assert "Dashboard tunnel live: " \
         "https://brave-otter-1234.trycloudflare.com/map" in caplog.text
@@ -252,7 +274,8 @@ def test_quick_tunnel_respawns_forever_after_death(monkeypatch):
     for var in ("CLOUDFLARE_TUNNEL_TOKEN", "TUNNEL_TOKEN",
                 "DASHBOARD_URL", "WEBSITE_URL"):
         monkeypatch.delenv(var, raising=False)
-    lines = ["INF https://brave-otter-1234.trycloudflare.com\n"]
+    lines = ["INF https://brave-otter-1234.trycloudflare.com\n",
+             "INF Registered tunnel connection connIndex=0\n"]
     calls, sleeps = _mock_supervisor(monkeypatch, lines)
     tunnel._run_tunnel(5000, _max_cycles=7)
     assert len(calls) == 7  # beyond old 3-attempt give-up cap
@@ -480,3 +503,126 @@ def test_monitor_dns_does_not_reset_banked_failures():
         local_healthy=lambda: (True, "HTTP 200"),
         sleep=lambda s: None)
     assert proc.killed and failures == 3
+
+
+# ---- registration gating / protocol fallback / output logging ----
+
+def test_protocol_env_override(monkeypatch):
+    assert tunnel.tunnel_protocols() == ["http2", "quic"]
+    monkeypatch.setenv("NATIONBOT_TUNNEL_PROTOCOL", "quic")
+    assert tunnel.tunnel_protocols() == ["quic"]
+    monkeypatch.setenv("NATIONBOT_TUNNEL_PROTOCOL", "HTTP2")
+    assert tunnel.tunnel_protocols() == ["http2"]
+    monkeypatch.setenv("NATIONBOT_TUNNEL_PROTOCOL", "auto")
+    assert tunnel.tunnel_protocols() == ["http2", "quic"]
+    monkeypatch.setenv("NATIONBOT_TUNNEL_PROTOCOL", "bogus")
+    assert tunnel.tunnel_protocols() == ["http2", "quic"]
+
+
+def test_quick_url_alone_not_live_and_retries_other_protocol(
+        monkeypatch, caplog):
+    # URL printed, never registers: NOT announced live, stored
+    # URL stays None, supervisor switches http2 -> quic fast.
+    lines = ["INF | https://dead-host-1234.trycloudflare.com |",
+             "ERR Failed to dial edge error=\"UDP blocked\" "
+             "protocol=quic"]
+    calls, sleeps = _mock_supervisor(monkeypatch, lines)
+    with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
+        tunnel._run_tunnel(5000, _max_cycles=3)
+    protocols = [argv[argv.index("--protocol") + 1]
+                 for argv, _ in calls]
+    assert protocols == ["http2", "quic", "http2"]
+    assert sleeps[0] == tunnel.PROTOCOL_RETRY_DELAY_SECONDS
+    assert "Dashboard tunnel live" not in caplog.text
+    assert "NOT live yet" in caplog.text
+    # Relevant cloudflared output is logged so failure is visible.
+    assert "cloudflared: ERR Failed to dial edge" in caplog.text
+    assert tunnel.get_tunnel_url() is None
+    assert not tunnel.tunnel_registered()
+
+
+def test_quick_registered_before_url_still_announces(
+        monkeypatch, caplog):
+    lines = ["INF Registered tunnel connection connIndex=0",
+             "INF | https://brave-otter-1234.trycloudflare.com |"]
+    _mock_supervisor(monkeypatch, lines)
+    with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
+        tunnel._run_tunnel(5000, _max_cycles=1)
+    assert "Dashboard tunnel live: " \
+        "https://brave-otter-1234.trycloudflare.com/map" in caplog.text
+
+
+def test_output_logging_redacts_token_and_caps(monkeypatch, caplog):
+    monkeypatch.setenv("CLOUDFLARE_TUNNEL_TOKEN", TOKEN)
+    lines = [f"ERR connection failed token={TOKEN} n={i}"
+             for i in range(tunnel.MAX_LOGGED_LINES + 5)]
+    lines.append("INF Registered tunnel connection connIndex=0")
+    _mock_supervisor(monkeypatch, lines)
+    with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
+        tunnel._run_tunnel(5000, _max_cycles=1)
+    assert TOKEN not in caplog.text
+    assert "***" in caplog.text
+    assert caplog.text.count("cloudflared: ERR") == \
+        tunnel.MAX_LOGGED_LINES
+    assert "suppressed (rate limit)" in caplog.text
+
+
+def test_registration_watchdog_kills_unregistered():
+    import threading as real_threading
+    proc = _HealthProcess(max_polls=1000)
+    proc.poll = lambda: 0 if proc.killed else None
+    registered = real_threading.Event()
+    done = real_threading.Event()
+
+    def terminate():
+        proc.killed = True
+        done.set()  # reader loop ended, as in _run_one_tunnel
+    proc.terminate = terminate
+    killed = tunnel._registration_watchdog(
+        proc, registered, done, timeout=0.01, protocol="http2",
+        pending={"url": "https://x.trycloudflare.com"})
+    assert killed and proc.killed
+
+
+def test_registration_watchdog_spares_registered():
+    import threading as real_threading
+    proc = _HealthProcess(max_polls=1000)
+    registered = real_threading.Event()
+    registered.set()
+    done = real_threading.Event()
+    killed = tunnel._registration_watchdog(
+        proc, registered, done, timeout=0.01, protocol="quic",
+        pending={"url": None})
+    assert not killed and not proc.killed
+
+
+def test_monitor_dns_unregistered_counts_as_failure(caplog):
+    # DNS failure + never registered = hostname never published:
+    # real failure, kills after 3 (supervisor retries protocol).
+    proc = _HealthProcess(max_polls=10)
+    with caplog.at_level(logging.WARNING, logger="bot.tunnel"):
+        failures = tunnel._health_monitor(
+            proc, "https://x.trycloudflare.com", interval=0,
+            failures_to_kill=3, grace=0,
+            healthy=lambda url: (
+                False, "DNS: Name or service not known"),
+            local_healthy=lambda: (True, "HTTP 200"),
+            registered=lambda: False,
+            sleep=lambda s: None)
+    assert proc.killed and failures == 3
+    assert "health check failed (1/3)" in caplog.text
+
+
+def test_monitor_dns_registered_still_inconclusive(caplog):
+    proc = _HealthProcess(max_polls=6)
+    with caplog.at_level(logging.INFO, logger="bot.tunnel"):
+        failures = tunnel._health_monitor(
+            proc, "https://x.trycloudflare.com", interval=0,
+            failures_to_kill=3, grace=0,
+            healthy=lambda url: (
+                False, "DNS: Name or service not known"),
+            local_healthy=lambda: (True, "HTTP 200"),
+            registered=lambda: True,
+            sleep=lambda s: None)
+    assert not proc.killed and failures == 0
+    assert "inconclusive" in caplog.text

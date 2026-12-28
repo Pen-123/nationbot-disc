@@ -56,6 +56,7 @@ Environment variables (see `.env.example`):
 | `DASHBOARD_URL` | no | Public dashboard base URL for the `.map` 🌐 button. With `CLOUDFLARE_TUNNEL_TOKEN` set, this is the named tunnel's stable hostname (e.g. `https://map.example.com`) and the bot runs the tunnel to serve it. Without a token it wins over the quick tunnel (host serves it itself); X Systems example: `DASHBOARD_URL=http://195.123.189.238:25638` with `PORT=25638` (or the injected `SERVER_PORT`) |
 | `CLOUDFLARE_TUNNEL_TOKEN` | no | Named Cloudflare tunnel token for a stable dashboard link (see "Stable dashboard link" below). **Secret** — host env only, never commit/paste it. `TUNNEL_TOKEN` accepted as a fallback name. Unset = default quick tunnel |
 | `NATIONBOT_CACHE_DIR` | no | Cache dir for the pinned cloudflared binary |
+| `NATIONBOT_TUNNEL_PROTOCOL` | no (auto) | cloudflared edge protocol: `auto` tries **http2 (TCP) first, then quic (UDP)** — QUIC egress is commonly blocked on Pterodactyl hosts, leaving a printed quick-tunnel URL that never registers and has no public DNS. `http2`/`quic` force one. A URL is only announced live after `Registered tunnel connection`; no registration within `NATIONBOT_TUNNEL_REGISTER_TIMEOUT` seconds (default 60) kills and retries the other protocol |
 | `NATIONBOT_TUNNEL` | no (on) | Dashboard tunnel: named tunnel if a token is set, else Cloudflare quick tunnel when no `DASHBOARD_URL`/`WEBSITE_URL` is set — pinned, SHA256-verified cloudflared, `https://*.trycloudflare.com` URL (changes per restart, button stays current). `0` disables both; download/tunnel failure just hides the button / takes the stable link down, bot unaffected |
 | `ADMIN_ALLOWED_IDS` | recommended | Comma-separated Discord IDs allowed admin commands; if unset a hardcoded fallback list is used |
 | `GROQ_API_KEY`, `OPENROUTER`, `OPENAI_API_KEY` | no | Optional AI-flavoured commands |
@@ -147,6 +148,15 @@ to do.
 
 Troubleshooting:
 
+- **Quick-tunnel page does not load / hostname does not
+  resolve** — cloudflared printed a URL but never registered
+  with the Cloudflare edge (usually QUIC/UDP egress blocked).
+  The log now says `waiting for registration, NOT live yet`,
+  shows the relevant `cloudflared:` error lines, and retries
+  http2 → quic automatically. If both protocols fail, the
+  host blocks cloudflared edge egress: use the named tunnel
+  above (same protocols, stable hostname) or serve the
+  dashboard on a host-assigned public port via `DASHBOARD_URL`.
 - **502 / 1033 error page** — the tunnel is up but can't reach
   the dashboard: the public hostname's `localhost:<PORT>`
   doesn't match the port the bot binds, or the bot is still
