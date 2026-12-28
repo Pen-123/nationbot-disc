@@ -6,6 +6,33 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-29 — Tunnel health probe fix + faster `.aiagents`
+
+- **Tunnel health checks no longer probe `/map`.** The monitor
+  was GETting the heavy, DB-backed map page every minute and
+  killing cloudflared after 3 failures — a slow page or a quota
+  500 looked exactly like a dead tunnel, so a healthy tunnel got
+  respawned (new public URL) every few minutes. It now probes
+  the lightweight `/health` JSON (no DB query; falls back to `/`
+  only if `/health` 404s), logs the actual failure reason
+  (`HTTP 502`, `TimeoutError: …`) instead of a bare count, and
+  cross-checks `http://127.0.0.1:<port>/health`: if the local
+  dashboard is down it logs that and does **not** kill
+  cloudflared (respawn cannot fix a down dashboard). It only
+  kills after 3 public failures while localhost is healthy.
+- **`.aiagents` is cheaper** (was 7 DB trips / ~1.2s live):
+  agents + `_meta` load in one stream, ally-count scans only run
+  when a promotion needs persona assignment, status is cached
+  15s (`AI_AGENTS_STATUS_TTL`, invalidated by every tick, menu
+  Refresh bypasses), and picking an agent in the menu no longer
+  refetches. Steady state: civs (usually cache hit) + agents
+  stream + log doc; repeat opens inside the TTL pay zero trips.
+  `ai_agents` / `ai_agent_log` / `alliance_wars` joined the DB
+  prewarm known-collections list.
+- Host: redeploy/restart to pick this up; no `.sync` needed
+  (no command changes). Watch the log: health failures now say
+  why, and a down dashboard says so instead of churning the URL.
+
 ## 2026-12-28 — Alliance wars call-to-arms, AI agents, live war viewing, wars + logs on the website
 
 ### Alliance wars: call-to-arms

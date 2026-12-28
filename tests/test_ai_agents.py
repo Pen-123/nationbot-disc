@@ -340,3 +340,44 @@ def test_aiagents_command_embed_and_menu():
     assert any("Optimal plan" in n for n in field_names)
     assert any("Next intended" in n for n in field_names)
     assert overview_embed(status).fields
+
+
+def test_get_status_steady_state_trip_count():
+    # Live .aiagents was 7 db_trips / 1161ms: civs + ally scans
+    # (alliances + pacts) + agents + meta + log + framework.
+    # Steady state (3 agents already appointed) must not pay the
+    # ally scans or a separate meta read.
+    client, db = _world()
+    aa.ensure_agents(db, now=ACTIVE)
+    aa.invalidate_status_cache()
+    client.reads = client.doc_reads = 0
+    status = aa.get_status(db, now=ACTIVE)
+    assert len(status["agents"]) == 3
+    # Streams: civilizations + ai_agents (agents+meta together).
+    # Doc reads: the log doc only.
+    assert client.reads == 2, client.reads
+    assert client.doc_reads == 1, client.doc_reads
+    # Repeat open inside the TTL: zero trips, same agents.
+    client.reads = client.doc_reads = 0
+    again = aa.get_status(db, now=ACTIVE)
+    assert [a["nation_name"] for a in again["agents"]] == \
+        [a["nation_name"] for a in status["agents"]]
+    assert client.reads == 0 and client.doc_reads == 0
+    # force=True (menu Refresh) bypasses the cache.
+    aa.get_status(db, now=ACTIVE, force=True)
+    assert client.reads == 2 and client.doc_reads == 1
+    # A tick invalidates, so new thinking is never stale-cached.
+    aa.tick(db, now=ACTIVE)
+    client.reads = client.doc_reads = 0
+    aa.get_status(db, now=ACTIVE)
+    assert client.reads > 0
+
+
+def test_load_agents_with_meta_one_stream():
+    client, db = _world()
+    aa.ensure_agents(db, now=ACTIVE)
+    aa.save_meta(db, {"awake": True, "pending_announcements": []})
+    client.reads = client.doc_reads = 0
+    agents, meta = aa.load_agents_with_meta(db)
+    assert len(agents) == 3 and meta["awake"] is True
+    assert client.reads == 1 and client.doc_reads == 0

@@ -666,7 +666,8 @@ _KNOWN_COLLECTIONS = (
     "trade_proposals", "military_tech", "training", "borders",
     "player_countryballs", "active_managers", "union_requests",
     "annex_requests", "coalitions", "province_campaigns",
-    "pacts", "pact_invites",
+    "pacts", "pact_invites", "ai_agents", "ai_agent_log",
+    "alliance_wars",
     "config", "guild_settings",
 )
 

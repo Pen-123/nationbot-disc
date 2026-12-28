@@ -37,13 +37,14 @@ PAGES = [
              "**`/agents`** (filter by agent: thinking/plan/"
              "goal/threats)\n"
              "• Redeploy/restart + **`.sync` once** for slash"),
-            ("🌐 Tunnel auto-respawns + faster `.map`",
-             "• Quick tunnel expires/dies? Supervisor now "
-             "**respawns it forever** (backoff, fresh link in "
-             "`.map` button) + health-check kills a hung "
-             "cloudflared — no bot restart needed. `.map` uses "
-             "cache first (was 6.2s live), Refresh forces. "
-             "Rebel attack errors no longer crash"),
+            ("🌐 Tunnel health fix + faster `.aiagents`",
+             "• Health probe hits **`/health`**, not heavy "
+             "`/map` — slow map no longer kills a healthy "
+             "tunnel/churns URL; failures log the reason, "
+             "local dashboard down = logged, cloudflared left "
+             "alone. Quick tunnel still respawns forever\n"
+             "• **`.aiagents`** 7 DB trips → ~2–3 (15s cache). "
+             "Redeploy/restart only, no `.sync`"),
             ("🏴 `.status` shows your rebels while joined",
              "• Riding with rebels? **`.status` / `.card` / "
              "`.map`** now show the **rebel faction** as your "

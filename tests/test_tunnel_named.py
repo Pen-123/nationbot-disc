@@ -286,3 +286,146 @@ def test_health_monitor_kills_hung_tunnel():
         failures_to_kill=3, grace=0, healthy=healthy,
         sleep=lambda s: None)
     assert checks["n"] >= 3
+
+
+# ---- health probe: /health, reasons, local vs public ----
+
+class _FakeResponse:
+    def __init__(self, status):
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _opener(status_by_path, calls):
+    def open_fn(request, timeout=None):
+        calls.append((request.full_url, timeout))
+        status = status_by_path[request.full_url.rsplit(
+            ".com", 1)[-1] or "/"]
+        if status >= 400:
+            raise tunnel.urllib.error.HTTPError(
+                request.full_url, status, "err", None, None)
+        return _FakeResponse(status)
+    return open_fn
+
+
+def test_probe_hits_health_not_map():
+    calls = []
+    ok, reason = tunnel._tunnel_healthy(
+        "https://x.trycloudflare.com",
+        opener=_opener({"/health": 200}, calls))
+    assert ok and reason == "HTTP 200"
+    assert calls == [("https://x.trycloudflare.com/health",
+                      tunnel.HEALTH_TIMEOUT_SECONDS)]
+
+
+def test_probe_reason_http_502_and_exception():
+    calls = []
+    ok, reason = tunnel._tunnel_healthy(
+        "https://x.trycloudflare.com",
+        opener=_opener({"/health": 502}, calls))
+    assert not ok and reason == "HTTP 502"
+
+    def boom(request, timeout=None):
+        raise TimeoutError("timed out")
+    ok, reason = tunnel._tunnel_healthy(
+        "https://x.trycloudflare.com", opener=boom)
+    assert not ok and reason.startswith("TimeoutError")
+
+
+def test_probe_health_404_falls_back_to_root():
+    calls = []
+    ok, reason = tunnel._tunnel_healthy(
+        "https://x.trycloudflare.com",
+        opener=_opener({"/health": 404, "/": 200}, calls))
+    assert ok and "404" in reason
+    assert [c[0] for c in calls] == [
+        "https://x.trycloudflare.com/health",
+        "https://x.trycloudflare.com/"]
+    # Both 404: something else is serving — unhealthy.
+    ok, reason = tunnel._tunnel_healthy(
+        "https://x.trycloudflare.com",
+        opener=_opener({"/health": 404, "/": 404}, []))
+    assert not ok and "404" in reason
+
+
+def test_local_probe_url_and_timeout():
+    calls = []
+
+    def open_fn(request, timeout=None):
+        calls.append((request.full_url, timeout))
+        return _FakeResponse(200)
+    ok, _reason = tunnel._local_healthy(25638, opener=open_fn)
+    assert ok
+    assert calls == [("http://127.0.0.1:25638/health",
+                      tunnel.LOCAL_HEALTH_TIMEOUT_SECONDS)]
+
+
+class _HealthProcess:
+    def __init__(self, max_polls=100):
+        self.killed = False
+        self.polls = 0
+        self.max_polls = max_polls
+
+    def poll(self):
+        self.polls += 1
+        if self.killed or self.polls > self.max_polls:
+            return 0
+        return None
+
+    def terminate(self):
+        self.killed = True
+
+
+def test_monitor_local_down_never_kills(caplog):
+    # Dashboard down locally + public failing: respawn cannot
+    # fix it, so cloudflared must survive every check.
+    proc = _HealthProcess(max_polls=6)
+    with caplog.at_level(logging.WARNING, logger="bot.tunnel"):
+        failures = tunnel._health_monitor(
+            proc, "https://x.trycloudflare.com", interval=0,
+            failures_to_kill=3, grace=0,
+            healthy=lambda url: (False, "HTTP 502"),
+            local_healthy=lambda: (False, "URLError: refused"),
+            sleep=lambda s: None)
+    assert not proc.killed and failures == 0
+    assert "NOT killing cloudflared" in caplog.text
+    assert "URLError: refused" in caplog.text
+    assert "HTTP 502" in caplog.text
+
+
+def test_monitor_public_down_local_ok_kills_with_reason(caplog):
+    proc = _HealthProcess()
+    with caplog.at_level(logging.WARNING, logger="bot.tunnel"):
+        failures = tunnel._health_monitor(
+            proc, "https://x.trycloudflare.com", interval=0,
+            failures_to_kill=3, grace=0,
+            healthy=lambda url: (False, "HTTP 530"),
+            local_healthy=lambda: (True, "HTTP 200"),
+            sleep=lambda s: None)
+    assert proc.killed and failures == 3
+    assert "health check failed (1/3)" in caplog.text
+    assert "HTTP 530" in caplog.text
+    assert "local dashboard healthy" in caplog.text
+
+
+def test_monitor_local_down_resets_banked_failures():
+    # 2 public failures, then local dies: banked failures reset,
+    # so recovery of localhost doesn't instantly kill the tunnel.
+    proc = _HealthProcess(max_polls=8)
+    public = iter([(False, "HTTP 502"), (False, "HTTP 502")]
+                  + [(False, "HTTP 502")] * 10)
+    local = iter([(True, "HTTP 200"), (True, "HTTP 200"),
+                  (False, "down")] + [(True, "HTTP 200")] * 10)
+    failures = tunnel._health_monitor(
+        proc, "https://x.trycloudflare.com", interval=0,
+        failures_to_kill=3, grace=0,
+        healthy=lambda url: next(public),
+        local_healthy=lambda: next(local),
+        sleep=lambda s: None)
+    # After reset it needs 3 fresh failures: checks 4,5,6 kill.
+    assert proc.killed and failures == 3

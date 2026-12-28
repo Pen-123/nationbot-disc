@@ -152,13 +152,16 @@ class AIAgentsView(AuthorOnlyView):
             self.add_item(select)
 
     async def _fresh(self):
+        # Refresh means refresh: bypass the short status cache.
         return await asyncio.to_thread(
-            ai_agents.get_status, self.cog.db)
+            ai_agents.get_status, self.cog.db, force=True)
 
     async def _on_select(self, interaction):
+        # Inspecting an agent needs no new DB trips: the status
+        # loaded at menu open already carries thinking + log.
+        # Only Refresh refetches.
         nation_id = interaction.data["values"][0]
-        status = await self._fresh()
-        self.status = status
+        status = self.status
         agent = next((a for a in status["agents"]
                       if str(a.get("nation_id")) == nation_id),
                      None)
@@ -173,10 +176,8 @@ class AIAgentsView(AuthorOnlyView):
     @discord.ui.button(label="Overview",
                        style=discord.ButtonStyle.secondary)
     async def overview_button(self, interaction, button):
-        status = await self._fresh()
-        self.status = status
         await interaction.response.edit_message(
-            embed=overview_embed(status), view=self)
+            embed=overview_embed(self.status), view=self)
 
     @discord.ui.button(label="Refresh",
                        style=discord.ButtonStyle.primary)

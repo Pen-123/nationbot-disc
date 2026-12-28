@@ -48,6 +48,7 @@ import re
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -81,9 +82,21 @@ MAX_RETRY_DELAY_SECONDS = 300
 # (quick tunnel "randomly expires") is killed after this many
 # consecutive failed checks so the supervisor respawns it and the
 # .map button picks up the fresh URL — no bot restart needed.
+# The probe hits /health, NOT /map: /map renders the ownership
+# payload + hall of fame (DB-backed, can be slow or 500 under
+# quota), so a slow page used to look like a dead tunnel and the
+# monitor killed a healthy cloudflared every ~3 minutes, churning
+# the public URL. /health is a fixed JSON reply with no DB query
+# (initialize_services() is a no-op once services exist). A public
+# failure only counts toward killing when the LOCAL dashboard
+# answers /health — if localhost is down, respawning cloudflared
+# cannot fix it and must not churn the URL.
 HEALTH_INTERVAL_SECONDS = 60
 HEALTH_FAILURES_TO_KILL = 3
 HEALTH_GRACE_SECONDS = 90
+HEALTH_PATH = "/health"
+HEALTH_TIMEOUT_SECONDS = 8
+LOCAL_HEALTH_TIMEOUT_SECONDS = 3
 _lock = threading.Lock()
 
 
@@ -261,57 +274,137 @@ def ensure_cloudflared():
 _UNSET = object()
 
 
-def _tunnel_healthy(url, opener=None):
-    """True if the public tunnel URL answers HTTP (<500)."""
-    if not url:
-        return False
+def _probe(base_url, path=HEALTH_PATH, timeout=None, opener=None):
+    """GET base_url+path; return (ok, reason).
+
+    ok means the dashboard answered HTTP <500 — the tunnel (or
+    localhost) is serving, even if the app reports degraded.
+    reason names the failure for the log: HTTP status, or the
+    exception type/message (timeout, DNS, connection refused…),
+    instead of a bare failure count nobody can diagnose."""
+    if not base_url:
+        return False, "no URL yet"
+    timeout = HEALTH_TIMEOUT_SECONDS if timeout is None else timeout
+    open_fn = opener or urllib.request.urlopen
+    request = urllib.request.Request(
+        base_url.rstrip("/") + path, method="GET",
+        headers={"User-Agent": "nationbot-tunnel-health"})
     try:
-        request = urllib.request.Request(
-            url.rstrip("/") + "/map", method="GET",
-            headers={"User-Agent": "nationbot-tunnel-health"})
-        open_fn = opener or urllib.request.urlopen
-        with open_fn(request, timeout=10) as response:
-            return int(getattr(response, "status", 200)) < 500
-    except Exception:
-        return False
+        with open_fn(request, timeout=timeout) as response:
+            status = int(getattr(response, "status", 200))
+    except urllib.error.HTTPError as exc:
+        # urlopen raises for 4xx/5xx; the status is the reason.
+        status = int(exc.code)
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"[:200]
+    if status < 500:
+        return True, f"HTTP {status}"
+    return False, f"HTTP {status}"
+
+
+def _probe_health(base_url, timeout=None, opener=None):
+    """Probe /health, falling back to / if /health 404s (a very
+    old dashboard build). A 404 from both means something else
+    is serving that URL — unhealthy, with the status logged."""
+    ok, reason = _probe(base_url, HEALTH_PATH, timeout, opener)
+    if reason != "HTTP 404":
+        return ok, reason
+    ok, root_reason = _probe(base_url, "/", timeout, opener)
+    if ok and root_reason != "HTTP 404":
+        return True, f"/health 404, / {root_reason}"
+    return False, f"/health 404, / {root_reason}"
+
+
+def _tunnel_healthy(url, opener=None):
+    """(ok, reason) for the public tunnel URL's /health."""
+    return _probe_health(url, opener=opener)
+
+
+def _local_healthy(port, opener=None):
+    """(ok, reason) for the dashboard on localhost — separates
+    'dashboard down' (respawn cannot help) from 'tunnel down'."""
+    return _probe_health(f"http://127.0.0.1:{port}",
+                         timeout=LOCAL_HEALTH_TIMEOUT_SECONDS,
+                         opener=opener)
+
+
+def _as_probe_result(result):
+    """Normalise an injected healthy() result: bool or (ok, why)."""
+    if isinstance(result, tuple):
+        ok = bool(result[0])
+        reason = str(result[1]) if len(result) > 1 else ""
+        return ok, reason or ("ok" if ok else "unhealthy")
+    return bool(result), "ok" if result else "unhealthy"
 
 
 def _health_monitor(process, configured, interval=None,
                     failures_to_kill=None, grace=None,
-                    healthy=None, sleep=None):
+                    healthy=None, sleep=None, port=None,
+                    local_healthy=None):
     """Kill a hung cloudflared whose URL stopped answering.
 
     Process exit alone is handled by the supervisor loop; this
-    covers the silent case (process alive, tunnel dead)."""
+    covers the silent case (process alive, tunnel dead). A public
+    failure only counts toward killing when the local dashboard
+    answers /health: if localhost is down the dashboard is the
+    problem, respawning cloudflared fixes nothing, and killing it
+    would just churn the public URL every few minutes."""
     interval = HEALTH_INTERVAL_SECONDS if interval is None else interval
     failures_to_kill = (HEALTH_FAILURES_TO_KILL
                         if failures_to_kill is None
                         else failures_to_kill)
     grace = HEALTH_GRACE_SECONDS if grace is None else grace
     healthy = healthy or _tunnel_healthy
+    if local_healthy is None and port is not None:
+        local_healthy = lambda: _local_healthy(port)  # noqa: E731
     sleep = sleep or threading.Event().wait
     if grace:
         sleep(grace)
     failures = 0
     while process.poll() is None:
         url = configured or get_tunnel_url()
-        if url and not healthy(url):
-            failures += 1
-            logger.warning(
-                "cloudflared health check failed (%s/%s) for %s",
-                failures, failures_to_kill, url)
-            if failures >= failures_to_kill:
-                logger.warning(
-                    "cloudflared tunnel dead but process alive — "
-                    "killing it so the supervisor respawns a "
-                    "fresh tunnel (new .map link, no restart)")
-                try:
-                    process.terminate()
-                except Exception:
-                    pass
-                return failures
-        elif url:
-            failures = 0
+        if url:
+            ok, reason = _as_probe_result(healthy(url))
+            if ok:
+                if failures:
+                    logger.info(
+                        "cloudflared health check recovered for %s "
+                        "(%s)", url, reason)
+                failures = 0
+            else:
+                local_ok, local_reason = (True, "not checked") \
+                    if local_healthy is None else _as_probe_result(
+                        local_healthy())
+                if not local_ok:
+                    # Dashboard itself is down: never kill the
+                    # tunnel for it, and don't bank failures that
+                    # would kill it the moment localhost returns.
+                    failures = 0
+                    logger.warning(
+                        "dashboard not answering locally (%s) — "
+                        "public tunnel check also failed (%s) for "
+                        "%s; NOT killing cloudflared, respawn "
+                        "cannot fix a down dashboard",
+                        local_reason, reason, url)
+                else:
+                    failures += 1
+                    logger.warning(
+                        "cloudflared health check failed (%s/%s) "
+                        "for %s: %s (local dashboard ok: %s)",
+                        failures, failures_to_kill, url, reason,
+                        local_reason)
+                    if failures >= failures_to_kill:
+                        logger.warning(
+                            "cloudflared tunnel dead but process "
+                            "alive and local dashboard healthy — "
+                            "killing it so the supervisor respawns "
+                            "a fresh tunnel (new .map link, no "
+                            "restart)")
+                        try:
+                            process.terminate()
+                        except Exception:
+                            pass
+                        return failures
         sleep(interval)
     return failures
 
@@ -334,6 +427,7 @@ def _run_one_tunnel(binary, port, token, configured):
         _state["process"] = process
     threading.Thread(
         target=_health_monitor, args=(process, configured),
+        kwargs={"port": port},
         name="cloudflare-tunnel-health", daemon=True).start()
     announced = False
     try:

@@ -31,12 +31,15 @@ Storage (additive, wiped by Database.full_reset):
 
 All functions are synchronous; async callers use asyncio.to_thread.
 """
+import copy
 import hashlib
 import json
 import logging
 import os
 import random
 import re
+import threading
+import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -296,13 +299,21 @@ def _write_doc(db, collection, doc_id, data):
     db.client.collection(collection).document(str(doc_id)).set(data)
 
 
-def load_agents(db):
-    out = []
+def load_agents_with_meta(db):
+    """(agents, meta) from ONE stream of the ai_agents collection.
+
+    The _meta doc lives in the same collection, so reading it
+    separately (the old load_agents + load_meta pair) paid a
+    second DB trip for data already in hand. Live .aiagents was
+    7 trips / 1161ms; steady state is now civs + this stream +
+    the log doc, and civs usually bulk-cache-hits."""
+    out, meta = [], {}
     try:
         for doc in db.client.collection(COLLECTION).stream():
-            if doc.id == META_DOC:
-                continue
             data = doc.to_dict() or {}
+            if doc.id == META_DOC:
+                meta = data
+                continue
             data["id"] = doc.id
             out.append(data)
     except Exception:
@@ -310,7 +321,11 @@ def load_agents(db):
     out.sort(key=lambda a: (a.get("status") != "active",
                             a.get("since") or "",
                             str(a.get("nation_name") or "")))
-    return out
+    return out, meta
+
+
+def load_agents(db):
+    return load_agents_with_meta(db)[0]
 
 
 def load_meta(db):
@@ -355,15 +370,20 @@ def _ally_counts(db):
     return counts
 
 
-def ensure_agents(db, civs=None, now=None):
+def ensure_agents(db, civs=None, now=None, agents=None):
     """Retire dead agents, promote the next top bots to keep 3.
-    Returns (active_agents, events[list of announcement dicts])."""
+    Returns (active_agents, events[list of announcement dicts]).
+
+    `agents` may be preloaded (get_status streams agents+meta in
+    one trip and passes them in). Ally counts (two collection
+    streams) are only fetched when a promotion actually needs
+    persona assignment — steady state pays neither."""
     now = _aware(now)
     civs = civs if civs is not None \
         else (db.get_all_civilizations() or [])
     by_id = {_uid(c): c for c in civs if _uid(c)}
-    ally_counts = _ally_counts(db)
-    agents = load_agents(db)
+    if agents is None:
+        agents = load_agents(db)
     events = []
     active = []
     vacant_personas = []
@@ -395,6 +415,7 @@ def ensure_agents(db, civs=None, now=None):
     used_personas = {a.get("persona") for a in active}
     need = AGENT_COUNT - len(active)
     if need > 0:
+        ally_counts = _ally_counts(db)
         promoted = top_bot_countries(civs, exclude_ids=active_ids,
                                      limit=need)
         if not active and len(promoted) > 1:
@@ -433,7 +454,9 @@ def ensure_agents(db, civs=None, now=None):
                 "thinking_at": None,
             }
             doc_id = _agent_doc_id(_uid(civ))
-            existing = _read_doc(db, COLLECTION, doc_id)
+            # Already streamed above; don't re-read the doc.
+            existing = next(
+                (a for a in agents if a.get("id") == doc_id), None)
             if existing and existing.get("status") == "retired":
                 # Same nation rises again: fresh mandate, keep count.
                 agent["actions_count"] = _int(
@@ -1235,9 +1258,18 @@ def _council(agent, civ, thinking):
 # ---- tick ----------------------------------------------------------------
 
 def tick(db, now=None, llm_fn=None):
-    """One AI-agent tick. Sleeping/disabled: no actions, no LLM,
-    at most one transition log. Active: exactly one action per
-    agent, thinking persisted + logged, announcements returned."""
+    """One AI-agent tick (see _tick). Always drops the cached
+    .aiagents status afterwards so new thinking shows at once."""
+    try:
+        return _tick(db, now=now, llm_fn=llm_fn)
+    finally:
+        invalidate_status_cache()
+
+
+def _tick(db, now=None, llm_fn=None):
+    """Sleeping/disabled: no actions, no LLM, at most one
+    transition log. Active: exactly one action per agent,
+    thinking persisted + logged, announcements returned."""
     now = _aware(now)
     if not agents_enabled():
         return {"status": "disabled", "actions": [],
@@ -1359,15 +1391,58 @@ def tick(db, now=None, llm_fn=None):
             "agents": agents}
 
 
-def get_status(db, now=None, ensure=True):
+# Short status cache: .aiagents opens, menu refreshes and repeat
+# opens inside a few seconds used to re-pay every DB trip (live:
+# 7 trips / 1161ms). Thread-parallel reads don't help — the DB
+# client serializes on one lock — so cut trips instead: one
+# agents+meta stream, ally scans only on promotion, and this
+# cache. tick() invalidates it, so post-tick thinking is fresh.
+# Holds a reference to the db so its id() can never be recycled
+# by a different Database while the entry lives.
+_STATUS_CACHE = {"db": None, "ts": 0.0, "value": None}
+_STATUS_LOCK = threading.Lock()
+
+
+def _status_ttl():
+    try:
+        return max(0.0, float(
+            os.getenv("AI_AGENTS_STATUS_TTL", "15")))
+    except ValueError:
+        return 15.0
+
+
+def invalidate_status_cache():
+    with _STATUS_LOCK:
+        _STATUS_CACHE.update(db=None, ts=0.0, value=None)
+
+
+def get_status(db, now=None, ensure=True, force=False):
     """Status for .aiagents: agents enriched with live power,
-    schedule, pending announcements and recent log."""
+    schedule, pending announcements and recent log.
+
+    Steady-state trips: civs (bulk-cache hit when warm) + one
+    ai_agents stream (agents and _meta together) + log doc.
+    Cached for AI_AGENTS_STATUS_TTL seconds (default 15) per db;
+    schedule fields are recomputed on every call so the clock
+    and next-tick never go stale inside the TTL."""
     now = _aware(now)
+    ttl = _status_ttl()
+    if ttl > 0 and not force:
+        with _STATUS_LOCK:
+            if (_STATUS_CACHE["db"] is db
+                    and _STATUS_CACHE["value"] is not None
+                    and time.monotonic() - _STATUS_CACHE["ts"]
+                    < ttl):
+                cached = copy.deepcopy(_STATUS_CACHE["value"])
+                cached["schedule"] = schedule_status(now)
+                return cached
     civs = db.get_all_civilizations() or []
+    loaded, meta = load_agents_with_meta(db)
     if ensure and agents_enabled():
-        agents, _events = ensure_agents(db, civs=civs, now=now)
+        agents, _events = ensure_agents(
+            db, civs=civs, now=now, agents=loaded)
     else:
-        agents = [a for a in load_agents(db)
+        agents = [a for a in loaded
                   if a.get("status") == "active"]
     by_id = {_uid(c): c for c in civs if _uid(c)}
     enriched = []
@@ -1377,13 +1452,18 @@ def get_status(db, now=None, ensure=True):
                          "provinces": _provinces(civ),
                          "gold": _gold(civ),
                          "soldiers": _soldiers(civ)})
-    meta = load_meta(db)
-    return {"enabled": agents_enabled(),
-            "schedule": schedule_status(now),
-            "agents": enriched,
-            "pending_announcements":
-                list(meta.get("pending_announcements") or []),
-            "log": load_log(db, limit=30),
-            "last_tick_at": meta.get("last_tick_at"),
-            "next_tick_at": meta.get("next_tick_at")
-            or next_tick_at(now).isoformat()}
+    status = {"enabled": agents_enabled(),
+              "schedule": schedule_status(now),
+              "agents": enriched,
+              "pending_announcements":
+                  list(meta.get("pending_announcements") or []),
+              "log": load_log(db, limit=30),
+              "last_tick_at": meta.get("last_tick_at"),
+              "next_tick_at": meta.get("next_tick_at")
+              or next_tick_at(now).isoformat()}
+    if ttl > 0:
+        with _STATUS_LOCK:
+            _STATUS_CACHE.update(
+                db=db, ts=time.monotonic(),
+                value=copy.deepcopy(status))
+    return status
