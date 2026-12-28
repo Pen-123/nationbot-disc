@@ -547,6 +547,60 @@ back to Python; Rust game outcomes (cooldown, no civ) and
 timeout/malformed output do not re-run in Python.
 
 
+## War justification, annex & puppets
+
+No instant wars: `.justify <nation>` → pick 🏴 conquest /
+🕊️ liberation / 🎭 puppet → wait **1 minute** (expires after
+30 min unused) → `.declare`. Bots auto-justify; a bot declaring
+on you warns you first. Existing wars are unaffected.
+
+Victory settlement (`.annex <nation>`, also `.annexland`):
+**annex land 50 gold/province, whole country capped at 1,000**,
+OR **puppet the whole nation for 500**, OR **liberate** their
+conquests back to their owners — any option regardless of war
+goal; the matching goal is 20% cheaper. Bots accept puppeting
+only when losing (≤50% of war-start land and behind on score,
+≤2 provinces left, or wiped). Player targets accept/refuse by
+button. Puppets pay their overlord **1,000 gold every 15
+minutes** (partial payment if broke, unrest rises), show on
+maps in the overlord's tinted colour/flag under their own name,
+and can revolt (unrest 100 = rebels seize a province) or wage
+`.independence` (+30 war score = free). Slash: `/settlement`
+(justify/annexland/puppet/independence) — run `.sync` once
+after deploying. Dot commands stay primary.
+
+### Historic puppets (only historically real ones)
+
+| Overlord | Puppets | Basis |
+|---|---|---|
+| British Empire | Canada, India, UAE, Oman | Dominion/raj/protectorates |
+| Soviet Union | Ukraine, Belarus, Kazakhstan, Lithuania, Latvia, Estonia, Georgia, Armenia, Azerbaijan, Uzbekistan, Turkmenistan, Kyrgyzstan, Tajikistan, Moldova | All union republics; Russia direct only |
+| Ottoman Empire | Kingdom of Egypt, Hejaz, Libya, Romania, Serbia, Bulgaria | Khedivate + vassal states |
+| Napoleonic France | Netherlands, Belgium, Algeria | Satellite/occupied states |
+| German Empire | German East Africa, German South-West Africa, Kamerun | Colonies 1884–1918 |
+| Kingdom of Italy | Italian East Africa, Albania | Colony + 1939 protectorate |
+| Kingdom of Castile | Sicily, Sardinia | Crown of Aragon kingdoms |
+| Republic of Venice | Dalmatia | Venetian colony |
+| Republic of Genoa | Corsica | Genoese Corsica |
+| Polish-Lithuanian Commonwealth | Duchy of Prussia | Polish fief 1525–1657 |
+| Mamluk Sultanate | Cyprus | Tribute from 1426 |
+| Kingdom of Egypt | Sudan | Anglo-Egyptian condominium claim |
+| Roman Empire | Kingdom of Judea, Kingdom of Mauretania | Client kingdoms |
+| Seleucid Empire | Kingdom of Armenia | Vassal kingdom |
+| Kingdom of Aksum | Sabaean Kingdom | Aksumite Yemen |
+
+Empires with no historically defensible puppets get **none**:
+Kingdom of Prussia, Austrian Empire (crown lands are not
+puppets), Kingdom of Naples, Emirate of Granada, Kingdom of
+Cyprus, Duchy of Savoy, Qajar Persia, Emirate of Nejd, and the
+ancient Macedonian/Persian/Maurya/Ptolemaic/Xiongnu/Kushan/Han/
+Carthage (satrapies/provinces/allies, not puppets).
+
+Migration is safe on a live game: puppet civs are carved only
+from provinces the overlord bot itself owns (or free land on a
+fresh seed) — player land is never taken.
+
+
 ## Tests
 
 No Firebase/Discord credentials needed (fake Firestore in

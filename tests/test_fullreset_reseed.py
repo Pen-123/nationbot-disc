@@ -71,11 +71,12 @@ def test_fullreset_wipes_all_and_bots_reseed_historic():
     soviet = set(civs["Soviet Union"]["owned_territories"])
     assert any(p.endswith("(Russia)") for p in soviet)
     british = set(civs["British Empire"]["owned_territories"])
-    assert any(p.endswith("(Canada)") for p in british)
     assert any(p.endswith("(Australia)") for p in british)
-    # Trucial States / Aden / Oman seed British (priority over
-    # Ottoman Yemen + Nejd/Egypt overlaps).
-    assert {"United Arab Emirates", "Yemen", "Oman"} <= british
+    # Canada/India/UAE/Oman are British PUPPETS now: reserved at
+    # seed (not direct British), puppet civs on first tick.
+    assert not any(p.endswith("(Canada)") for p in british)
+    assert "Yemen" in british
+    assert not {"United Arab Emirates", "Oman"} & british
     ottoman = set(civs["Ottoman Empire"]["owned_territories"])
     assert "Yemen" not in ottoman
     # Player land from before the wipe is not owned by anyone stale.

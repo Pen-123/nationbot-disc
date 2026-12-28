@@ -149,6 +149,18 @@ def make_civ(fake_client, uid, name, gold=5000, wood=1000, stone=1000,
     return data
 
 
+def justify_ready(fake_client, uid, target_id):
+    """Seed a ready war justification (declare gate, 2026-12-28)."""
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    doc = fake_client.data["civilizations"][str(uid)]
+    doc.setdefault("war_justifications", {})[str(target_id)] = {
+        "goal": "conquest",
+        "created_at": (now - timedelta(minutes=2)).isoformat(),
+        "ready_at": (now - timedelta(minutes=1)).isoformat(),
+        "expires_at": (now + timedelta(minutes=29)).isoformat()}
+
+
 @pytest.fixture
 def world(db, fake_client):
     """Bot + 3 seeded civs owning real map provinces."""
@@ -621,6 +633,7 @@ def test_all_cogs_load_on_real_bot_offline(db, tmp_path):
         from bot.commands.war_depth import WarDepthCog
         from bot.commands.tech import TechCog
         from bot.commands.prestige import PrestigeCog
+        from bot.commands.war_goals import WarGoalsCog
 
         # Same order as main.py setup_hook.
         await bot.add_cog(BasicCommands(bot))
@@ -632,7 +645,7 @@ def test_all_cogs_load_on_real_bot_offline(db, tmp_path):
                     QuestsCog, AchievementsCog, WondersCog, EspionageCog,
                     EventsCog, SeasonsCog, TutorialCog, DailyCog,
                     MarketCog, AuctionCog, WarDepthCog, TechCog,
-                    PrestigeCog):
+                    PrestigeCog, WarGoalsCog):
             await bot.add_cog(cls(bot))
 
         names = [c.name for c in bot.commands]

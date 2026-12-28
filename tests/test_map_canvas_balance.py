@@ -93,11 +93,11 @@ def test_ownership_payload_includes_wars(dash):
 
 # ---------------------------------------------------------- balance
 def test_empire_spread_diminishing():
-    # Region merge: Soviet 134 states -> 29 regions, British
-    # 94 -> 43 historic (41 seeded; Palestine/Jordan are Mamluk
-    # core). Scaling flattened past 15 regions.
-    assert len(bc.historic_provinces("Soviet Union")) == 29
-    assert len(bc.historic_provinces("British Empire")) == 43
+    # Puppets: Soviet direct = Russia core only (8), republics are
+    # puppets; British direct 29 (Canada/India/UAE/Oman puppets).
+    # Scaling flattened past 15 regions (synthetic sizes below).
+    assert len(bc.historic_provinces("Soviet Union")) == 8
+    assert len(bc.historic_provinces("British Empire")) == 29
     assert bc.effective_provinces(4) == 4
     assert bc.effective_provinces(15) == pytest.approx(10.6)
     assert bc.effective_provinces(29) == pytest.approx(14.1)
@@ -114,7 +114,10 @@ def test_empire_spread_diminishing():
 
 
 def test_overextension_defense_penalty():
-    owned = bc.historic_provinces("Soviet Union")
+    # Soviet direct + republic puppets = old 29-province empire.
+    owned = bc.historic_provinces("Soviet Union") + [
+        p for n, _t, _e in bc.HISTORIC_PUPPETS["Soviet Union"]
+        for p in bc.puppet_provinces(n)]
     capital = bc.capital_for("Soviet Union", owned)
     assert "Moscow" in capital
     sov = {"name": "Soviet Union", "owned_territories": owned,

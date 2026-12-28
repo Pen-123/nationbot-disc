@@ -12,7 +12,7 @@ from bot import bot_countries as bc, config
 from bot.battle_tactics import fatigue_mult
 from bot.utils import utcnow
 from test_integration_local import (FakeBot, FakeCtx, FakeInteraction,
-                                    FakeUser, make_civ, run)
+                                    FakeUser, justify_ready, make_civ, run)
 from test_port import _military, _texts
 
 
@@ -74,6 +74,7 @@ def _setup_war(db, fake_client):
     bot = FakeBot(db)
     cog = _military(bot)
     alice = FakeUser(111, "alice")
+    justify_ready(fake_client, 111, bc.bot_id("Kingdom of Egypt"))
     ctx = FakeCtx(alice)
     run(cog.declare_war.callback(cog, ctx, target="Kingdom of Egypt"))
     assert "declared war" in _texts(ctx).lower(), _texts(ctx)

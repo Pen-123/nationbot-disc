@@ -111,7 +111,9 @@ def test_bot_seed_clusters_contiguous_and_tick_neighbour_only(db):
     for seed in range(30):
         bc.tick(db, rng=random.Random(seed), force=True)
     for bot in bc.list_bots(db):
-        gained = set(bot["owned_territories"]) - before[bot["name"]]
+        # Historic puppet civs appear on first tick (not in before).
+        gained = set(bot["owned_territories"]) - before.get(
+            bot["name"], set())
         for province in gained:
             # Every gained province bordered the bot's prior land
             # or another province gained earlier in the run.
@@ -377,6 +379,7 @@ def test_staggered_tick_spread_and_income(db):
     assert len({n.minute for n in nexts}) >= 4
     gold_start = sum(b["resources"]["gold"] for b in bots)
     actions_per_minute = {}
+    acted_ids = set()
     prev_next = {b["user_id"]: b.get("last_action_at") for b in bots}
     for minute in range(60):
         now = start + timedelta(minutes=minute)
@@ -385,6 +388,7 @@ def test_staggered_tick_spread_and_income(db):
         for b in bc.list_bots(db):
             if b.get("last_action_at") != prev_next.get(b["user_id"]):
                 acted += 1
+                acted_ids.add(b["user_id"])
                 prev_next[b["user_id"]] = b.get("last_action_at")
         actions_per_minute[minute] = acted
     assert max(actions_per_minute.values()) <= 3
@@ -394,9 +398,12 @@ def test_staggered_tick_spread_and_income(db):
     bots = bc.list_bots(db)
     def _eff(n):
         return n if n <= 7 else 7 + (n - 7) * 0.35
+    # ~61 civs now (historic puppets): staggered schedule means
+    # not everyone acts inside the hour; scale by who did.
     expected = sum(bc.TIERS[bc.tier_of(b)]["income"]
                    * _eff(len(b["owned_territories"]))
-                   for b in bots) * 6
+                   for b in bots
+                   if b["user_id"] in acted_ids) * 6
     gained = sum(b["resources"]["gold"] for b in bots) - gold_start
     spent = 1000 * sum(b.get("navy_ships") or 0 for b in bots)
     assert abs((gained + spent) - expected) <= 0.35 * expected
@@ -413,8 +420,11 @@ def test_bot_overseas_needs_navy(db):
         bc.tick(db, rng=random.Random(500 + i), force=True)
         for bot in bc.list_bots(db):
             now = set(bot["owned_territories"])
-            gained = now - prev[bot["name"]]
-            reachable = set(prev[bot["name"]])
+            if bot["name"] not in prev:
+                prev[bot["name"]] = now  # puppet civ created
+                continue
+            gained = now - prev.get(bot["name"], set())
+            reachable = set(prev.get(bot["name"], set()))
             pending = set(gained)
             while pending:
                 progressed = False

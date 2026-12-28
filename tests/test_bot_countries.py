@@ -57,16 +57,22 @@ def test_tick_one_batched_write_and_income():
     bc.seed_bots(db, rng=random.Random(3))
     gold_before = {b["name"]: b["resources"]["gold"]
                    for b in bc.list_bots(db)}
+    bc.tick(db, rng=random.Random(4), force=True)  # puppet creation
+    gold_before = {b["name"]: b["resources"]["gold"]
+                   for b in bc.list_bots(db)}
     fake.trips = 0
-    result = bc.tick(db, rng=random.Random(4), force=True)
+    result = bc.tick(db, rng=random.Random(5), force=True)
     # Reads are cache/bulk served; writes = ONE batch pipeline.
     # +2 trips: alliances + coalitions scans (ally/call-to-war).
     assert fake.trips <= 5, f"tick trips: {fake.trips}"
     assert result["writes"] >= 15
     for bot in bc.list_bots(db):
         # Income landed (minus any ship purchase at 1,000 gold).
+        # Puppets may have paid 1,000 tribute this tick.
         assert bot["resources"]["gold"] + 1000 * (
-            bot.get("navy_ships") or 0) > gold_before[bot["name"]]
+            bot.get("navy_ships") or 0) + (
+            1000 if bot.get("puppet_of") else 0) \
+            > gold_before[bot["name"]]
 
 
 def test_bot_vs_bot_war_creates_war_doc(db):
@@ -256,9 +262,15 @@ def test_core_land_disjoint_and_egypt_in_egypt(db):
     mamluk = bots["Mamluk Sultanate"]["owned_territories"]
     assert set(mamluk) == {"Syria", "Lebanon", "Palestine",
                            "Jordan"}
-    # Every bot holds its full core on a fresh world.
+    # Every bot holds its core on a fresh world, except provinces
+    # reserved for another empire's historic puppet (Sardinia ->
+    # Castile, Corsica -> Genoa, Cyprus -> Mamluk tribute...).
+    puppet_land = set()
+    for _ov, _ps in bc.HISTORIC_PUPPETS.items():
+        for _pn, _t, _e in _ps:
+            puppet_land.update(bc.puppet_provinces(_pn))
     for name, bot in bots.items():
-        assert set(bc.core_provinces(name)) <= set(
+        assert set(bc.core_provinces(name)) - puppet_land <= set(
             bot["owned_territories"]), name
 
 
@@ -286,7 +298,11 @@ def test_identity_repatriates_core_from_bot_not_player(db):
     assert "Cairo (Egypt)" not in egypt["owned_territories"]
     assert sum(p.endswith("(Egypt)")
                for p in egypt["owned_territories"]) == 4
-    assert "Sudan" in egypt["owned_territories"]  # keeps its land
+    # Sudan is now Egypt's historic puppet civ, carved from Egypt.
+    assert "Sudan" not in egypt["owned_territories"]
+    sudan = db.get_civilization(bc.bot_id("Sudan"))
+    assert sudan and sudan["puppet_of"] == egypt["user_id"]
+    assert "Sudan" in sudan["owned_territories"]
     assert not any(p.endswith("(Egypt)")
                    for p in mamluk["owned_territories"])
     assert egypt["identity_version"] == bc.IDENTITY_VERSION

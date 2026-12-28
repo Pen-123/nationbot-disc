@@ -143,6 +143,13 @@ class MapCog(commands.Cog):
                     info["color"] = civ["map_color"]
                 if not info["flag_image_b64"] and civ.get("flag_image_b64"):
                     info["flag_image_b64"] = civ["flag_image_b64"]
+                if civ.get("puppet_of"):
+                    over = civ_by_id.get(str(civ["puppet_of"])) or {}
+                    info["puppet_of"] = str(civ["puppet_of"])
+                    info["overlord_name"] = over.get("name")
+                    info["overlord_color"] = over.get("map_color")
+                    info["overlord_flag_image_b64"] = over.get(
+                        "flag_image_b64")
             info["provinces"].append(province_name)
             if civ and province_name in ((civ.get("civil_war") or {}).get("rebel_territories") or []):
                 info["rebel_provinces"].append(province_name)

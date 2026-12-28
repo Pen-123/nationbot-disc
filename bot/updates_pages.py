@@ -13,6 +13,27 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("📜 Justify wars + annex/puppet settlement",
+             "No instant declare: **`.justify <nation>`** pick "
+             "🏴 conquest / 🕊️ liberation / 🎭 puppet, wait "
+             "**1 minute**, then `.declare`. Victory: "
+             "**`.annex <nation>`** — annex land **50/province "
+             "(whole country 1,000 cap)** OR **puppet whole "
+             "nation (500)** OR liberate conquests. Puppets pay "
+             "**1,000 gold/15min**, revolt, wage "
+             "`.independence`. Bots accept puppeting only when "
+             "losing.\n"
+             "🎭 **Historic puppets:** Canada/India/UAE/Oman "
+             "(British), ALL Soviet republics (Ukraine, Belarus, "
+             "Kazakhstan, Baltics, Caucasus, Central Asia, "
+             "Moldova — Russia direct only), Egypt/Hejaz/Libya/"
+             "Romania/Serbia/Bulgaria (Ottoman), Netherlands/"
+             "Belgium/Algeria (France), German colonies, Dalmatia "
+             "(Venice), Corsica (Genoa), Duchy of Prussia (Polish "
+             "fief), Cyprus (Mamluk tribute), Sudan (Egypt), "
+             "Roman/Seleucid/Aksum clients. Empires with no real "
+             "puppets get none. Puppets show in "
+             "overlord colour/flag (tinted), own name label."),
             ("🚢 Trade routes, embargoes + Ancient era",
              "• **`.traderoute <nation>`** — daily gold for "
              "both sides (max 5 routes, bots propose/accept "

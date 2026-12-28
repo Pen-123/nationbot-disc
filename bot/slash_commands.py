@@ -94,6 +94,8 @@ SLASH_GROUPS = {
         "industrial_bribe", "industrial_automate",
         "industrial_upgrade", "industrial_relief",
         "industrial_expand"]),
+    "settlement": ("Justify wars, annex, puppets, independence", [
+        "justify", "annexland", "puppet", "independence"]),
     "casino": ("Gambling and street crime", [
         "slots", "blackjack", "extracards", "extragamble",
         "arrest", "rob"]),

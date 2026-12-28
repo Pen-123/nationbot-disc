@@ -1035,12 +1035,56 @@ class UnionCommands(commands.Cog):
     @commands.hybrid_command(name="annex")
     @commands.cooldown(1, 10, commands.BucketType.user)
     async def annex(self, ctx, *, country: str = None):
-        """Propose peacefully annexing another player's province."""
+        """Annex: victory settlement vs a nation, or propose
+        peacefully annexing another player's province."""
+        # Victory settlement: .annex <nation> [n|half|all] while
+        # at war -> Annex/Puppet/Liberate choice screen.
+        _wg_cog = self.bot.get_cog("WarGoalsCog")
+        if _wg_cog is not None:
+            if not country or not country.strip():
+                # Any ongoing war? Show its settlement screen.
+                _wars = await self.bot.adb.get_wars(
+                    str(ctx.author.id), "ongoing",
+                    resolve_names=False)
+                _mine = [w for w in (_wars or [])
+                         if str(ctx.author.id) in (
+                             str(w.get("attacker_id")),
+                             str(w.get("defender_id")))]
+                if _mine:
+                    _w = _mine[0]
+                    _opp = (_w.get("defender_id")
+                            if str(_w.get("attacker_id"))
+                            == str(ctx.author.id)
+                            else _w.get("attacker_id"))
+                    return await _wg_cog.show_settlement(ctx, _opp)
+            else:
+                _parts = country.rsplit(None, 1)
+                _amt = None
+                _name = country
+                if len(_parts) == 2 and (
+                        _parts[1].lower() in ("all", "half")
+                        or _parts[1].isdigit()):
+                    _name = _parts[0]
+                    _amt = None if _parts[1].lower() == "all" else \
+                        "half" if _parts[1].lower() == "half" \
+                        else int(_parts[1])
+                _tid, _tciv = await _wg_cog._resolve(_name)
+                if _tid and await asyncio.to_thread(
+                        _wg_cog._war_between,
+                        str(ctx.author.id), _tid):
+                    if len(_parts) == 2 and (
+                            _amt is not None
+                            or _parts[1].lower() == "all"):
+                        return await ctx.send(
+                            await _wg_cog._do_annex(
+                                str(ctx.author.id), _tid, _amt))
+                    return await _wg_cog.show_settlement(ctx, _tid)
         if not country or not country.strip():
             return await ctx.send(
                 "❌ Usage: `.annex <province>` — e.g. `.annex Spain`. "
                 "The owner gets Accept/Decline buttons; only the "
-                "province transfers.")
+                "province transfers. At war? `.annex <nation>` "
+                "opens the victory settlement.")
         uid = str(ctx.author.id)
         civ = await asyncio.to_thread(self._civ, uid)
         if not civ:

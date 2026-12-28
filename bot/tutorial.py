@@ -69,14 +69,23 @@ STEPS = [
                     "online? `.bots` — 🟢 (EASY) bot countries accept "
                     "most alliances (`.ally Kingdom of Prussia Iron Pact`).",
      "reward_gold": 200},
+    {"id": "war_justify", "title": "Justify, then declare",
+     "instruction": "No instant wars! `.justify <nation>` → pick "
+                    "🏴 conquest / 🕊️ liberation / 🎭 puppet → wait "
+                    "1 minute → `.declare <nation>` → `.attack`. "
+                    "Winning? `.annex <nation>` chooses: annex land "
+                    "(50/province, 1,000 cap), puppet them (500, "
+                    "they pay 1,000/15min), or liberate their "
+                    "conquests.",
+     "reward_gold": 150},
     {"id": "wonders_season", "title": "Wonders & seasons",
      "instruction": "Browse `.wonders` for permanent buffs and "
                     "`.season` for this week's standings race.",
      "reward_gold": 250},
 ]
 BY_ID = {s["id"]: s for s in STEPS}
-TOTAL_REWARD = sum(s["reward_gold"] for s in STEPS)          # 1,200
-VETERAN_TOTAL_CAP = VETERAN_STEP_CAP * len(STEPS)            # 200
+TOTAL_REWARD = sum(s["reward_gold"] for s in STEPS)          # 1,350
+VETERAN_TOTAL_CAP = VETERAN_STEP_CAP * len(STEPS)            # 225
 
 # command name -> tutorial action tags it proves. Matched on the
 # completed command's name by the cog listener (same approach as
@@ -99,6 +108,7 @@ COMMAND_ACTIONS = {
     "trade": {"alliance_trade_spy"}, "accepttrade": {"alliance_trade_spy"},
     "send": {"alliance_trade_spy"}, "spy": {"alliance_trade_spy"},
     "spyname": {"alliance_trade_spy"}, "unite": {"alliance_trade_spy"},
+    "justify": {"war_justify"}, "declare": {"war_justify"},
     "wonders": {"wonders_season"}, "season": {"wonders_season"},
     "seasonclaim": {"wonders_season"}, "event": {"wonders_season"},
 }
@@ -197,6 +207,11 @@ def step_satisfied(step_id, civ, progress=None, extras=None):
         return ("alliance_trade_spy" in actions
                 or len(union.get("members") or []) >= 2
                 or int(counters.get("diplomacy_actions", 0) or 0) >= 1)
+    if step_id == "war_justify":
+        return ("war_justify" in actions
+                or bool(civ.get("war_justifications"))
+                or bool(civ.get("puppets"))
+                or int(military.get("soldiers", 0) or 0) >= 100)
     if step_id == "wonders_season":
         return ("wonders_season" in actions
                 or bool(civ.get("wonders"))

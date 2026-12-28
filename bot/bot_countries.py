@@ -105,13 +105,15 @@ HISTORIC_LAND = {
                       "Hanover (Germany)",
                       "Pomerania (Poland)",
                       "Silesia (Poland)"],
-    "Napoleonic France": ["France", "Belgium", "Netherlands",
+    "Napoleonic France": ["France",
                           "Luxembourg", "Piedmont (Italy)",
                           "Liguria (Italy)",
                           "Central Italy (Italy)",
                           "Catalonia (Spain)"],
-    "British Empire": ["United Kingdom", "Ireland", "Canada",
-                       "India", "Australia", "New Zealand",
+    # Canada/India/UAE/Oman are British PUPPETS, not direct land
+    # (Aahil 2026-12-28) — see BRITISH_PUPPETS below.
+    "British Empire": ["United Kingdom", "Ireland",
+                       "Australia", "New Zealand",
                        "Pakistan", "Bangladesh", "Sri Lanka",
                        "Myanmar", "Malaysia", "Singapore",
                        "South Africa", "Nigeria", "Kenya", "Ghana",
@@ -119,15 +121,12 @@ HISTORIC_LAND = {
                        # Trucial States / Aden / Oman: British
                        # priority over Ottoman (Yemen), Nejd and
                        # Egypt overlaps via HARD-first seeding.
-                       "United Arab Emirates", "Yemen", "Oman"],
+                       "Yemen"],
     "Ottoman Empire": ["Turkey", "Iraq", "Syria", "Lebanon",
-                       "Palestine", "Jordan", "Yemen", "Libya",
-                       "Hejaz (Saudi Arabia)"],
-    "Soviet Union": ["Russia", "Ukraine", "Belarus", "Kazakhstan",
-                     "Uzbekistan", "Turkmenistan", "Kyrgyzstan",
-                     "Tajikistan", "Georgia", "Armenia",
-                     "Azerbaijan", "Moldova", "Estonia", "Latvia",
-                     "Lithuania"],
+                       "Palestine", "Jordan", "Yemen"],
+    # ALL Soviet republics are PUPPETS (Aahil 2026-12-28);
+    # direct Soviet land is Russia only.
+    "Soviet Union": ["Russia"],
     "Kingdom of Prussia": ["Brandenburg (Germany)",
                            "East Prussia (Poland)",
                            "Greater Poland (Poland)"],
@@ -143,10 +142,9 @@ HISTORIC_LAND = {
     # Egypt on the map (Aahil, 2026-12-27).
     "Mamluk Sultanate": ["Syria", "Lebanon", "Palestine",
                          "Jordan", "Hejaz (Saudi Arabia)"],
-    "Kingdom of Castile": ["Spain", "Sicily (Italy)",
-                           "Sardinia (Italy)"],
-    "Kingdom of Italy": ["Italy", "Libya", "Eritrea", "Somalia"],
-    "Qajar Persia": ["Iran", "Azerbaijan"],
+    "Kingdom of Castile": ["Spain"],
+    "Kingdom of Italy": ["Italy", "Libya"],
+    "Qajar Persia": ["Iran"],
     "Republic of Venice": ["Veneto (Italy)", "Croatia",
                            "Montenegro", "Albania"],
     "Republic of Genoa": ["Liguria (Italy)", "Corsica (France)"],
@@ -271,6 +269,121 @@ OLD_NAME_ALIASES = {
 
 # Simplified-but-recognizable historic flags, drawn in code:
 # (pattern, [field, secondary, accent]). No initials, no tier stripe.
+# Historic puppet nations (Aahil 2026-12-28): own bot civs,
+# overlord empire, tribute via bot.war_goals.process_puppets.
+# Map: overlord colour/flag tinted, own name label. Live
+# migration carves ONLY overlord-owned provinces — player (or
+# other bot) conquests there are never touched.
+# overlord -> [(puppet name, tier, [land entries])]
+HISTORIC_PUPPETS = {
+    "British Empire": [
+        ("Canada", "medium", ["Canada"]),
+        ("India", "medium", ["India"]),
+        ("United Arab Emirates", "easy", ["United Arab Emirates"]),
+        ("Oman", "easy", ["Oman"]),
+    ],
+    "Soviet Union": [
+        ("Ukraine", "medium", ["Ukraine"]),
+        ("Belarus", "easy", ["Belarus"]),
+        ("Kazakhstan", "medium", ["Kazakhstan"]),
+        ("Lithuania", "easy", ["Lithuania"]),
+        ("Latvia", "easy", ["Latvia"]),
+        ("Estonia", "easy", ["Estonia"]),
+        ("Georgia", "easy", ["Georgia"]),
+        ("Armenia", "easy", ["Armenia"]),
+        ("Azerbaijan", "easy", ["Azerbaijan"]),
+        ("Uzbekistan", "easy", ["Uzbekistan"]),
+        ("Turkmenistan", "easy", ["Turkmenistan"]),
+        ("Kyrgyzstan", "easy", ["Kyrgyzstan"]),
+        ("Tajikistan", "easy", ["Tajikistan"]),
+        ("Moldova", "easy", ["Moldova"]),
+    ],
+    "Napoleonic France": [
+        ("Netherlands", "easy", ["Netherlands"]),
+        ("Belgium", "easy", ["Belgium"]),
+        ("Algeria", "easy", ["Algeria"]),
+    ],
+    "Ottoman Empire": [
+        ("Libya", "easy", ["Libya"]),
+        # Khedivate: existing Kingdom of Egypt roster bot becomes
+        # the puppet (ensure sets puppet_of, no duplicate civ).
+        ("Kingdom of Egypt", "easy", ["Egypt"]),
+        ("Hejaz", "easy", ["Hejaz (Saudi Arabia)"]),
+        ("Romania", "easy", ["Romania"]),
+        ("Serbia", "easy", ["Serbia"]),
+        ("Bulgaria", "easy", ["Bulgaria"]),
+    ],
+    "Kingdom of Italy": [
+        ("Italian East Africa", "easy", ["Eritrea", "Somalia"]),
+        # Albanian protectorate 1939-43.
+        ("Albania", "easy", ["Albania"]),
+    ],
+    # German colonial empire (1884-1918).
+    "German Empire": [
+        ("German East Africa", "easy", ["Tanzania"]),
+        ("German South-West Africa", "easy", ["Namibia"]),
+        ("Kamerun", "easy", ["Cameroon"]),
+    ],
+    # Venetian Dalmatia (colony, 1409-1797).
+    "Republic of Venice": [
+        ("Dalmatia", "easy", ["Croatia"]),
+    ],
+    # Genoese Corsica (1284-1768).
+    "Republic of Genoa": [
+        ("Corsica", "easy", ["Corsica (France)"]),
+    ],
+    # Duchy of Prussia: Polish fief 1525-1657.
+    "Polish-Lithuanian Commonwealth": [
+        ("Duchy of Prussia", "easy", ["East Prussia (Poland)"]),
+    ],
+    # Cyprus paid tribute to the Mamluks from 1426.
+    "Mamluk Sultanate": [
+        ("Cyprus", "easy", ["Cyprus"]),
+    ],
+    # Anglo-Egyptian Sudan: Egypt's condominium claim.
+    "Kingdom of Egypt": [
+        ("Sudan", "easy", ["Sudan"]),
+    ],
+    # Ancient client kingdoms / vassals (existing ancient roster
+    # civs become the puppets when their overlord exists).
+    "Roman Empire": [
+        ("Kingdom of Judea", "easy", ["Israel"]),
+        ("Kingdom of Mauretania", "easy", ["Morocco"]),
+    ],
+    "Seleucid Empire": [
+        ("Kingdom of Armenia", "easy", ["Armenia"]),
+    ],
+    "Kingdom of Aksum": [
+        ("Sabaean Kingdom", "easy", ["Yemen"]),
+    ],
+    # No puppets (none historically defensible as puppets/vassals):
+    # Kingdom of Prussia, Austrian Empire (crown lands, not
+    # puppets), Kingdom of Naples, Emirate of Granada, Kingdom of
+    # Cyprus, Duchy of Savoy, Qajar Persia, Emirate of Nejd,
+    # Macedonian/Persian/Maurya/Ptolemaic/Xiongnu/Kushan/Han/
+    # Carthage (satrapies/provinces/allies, not puppets).
+    "Kingdom of Castile": [
+        ("Sicily", "easy", ["Sicily (Italy)"]),
+        ("Sardinia", "easy", ["Sardinia (Italy)"]),
+    ],
+}
+BRITISH_PUPPETS = HISTORIC_PUPPETS["British Empire"]
+PUPPET_OVERLORD = "British Empire"
+
+
+def puppet_provinces(name):
+    for puppets in HISTORIC_PUPPETS.values():
+        for pname, _tier, entries in puppets:
+            if pname == name:
+                out = []
+                for entry in entries:
+                    out.extend(states_of(entry)
+                               or [translate_province(entry)])
+                return [p for p in dict.fromkeys(out)
+                        if p in ALL_PROVINCES]
+    return []
+
+
 FLAG_DESIGNS = {
     "Republic of Venice": ("venice",
                            ["#8E2434", "#C9A227", "#F2EDDC"]),
@@ -298,6 +411,47 @@ FLAG_DESIGNS = {
                           ["#27436E", "#F5F2EA", "#A63A3A"]),
     "British Empire": ("union_jack",
                        ["#27436E", "#F5F2EA", "#B03030"]),
+    # British puppets fly the overlord flag on the map.
+    "Canada": ("union_jack", ["#27436E", "#F5F2EA", "#B03030"]),
+    "India": ("union_jack", ["#27436E", "#F5F2EA", "#B03030"]),
+    "United Arab Emirates": ("union_jack",
+                             ["#27436E", "#F5F2EA", "#B03030"]),
+    "Oman": ("union_jack", ["#27436E", "#F5F2EA", "#B03030"]),
+    "Ukraine": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
+    "Belarus": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
+    "Kazakhstan": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
+    "Lithuania": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
+    "Latvia": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
+    "Estonia": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
+    "Georgia": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
+    "Armenia": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
+    "Uzbekistan": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
+    "Turkmenistan": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
+    "Kyrgyzstan": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
+    "Tajikistan": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
+    "Moldova": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
+    "Netherlands": ("vtricolore", ["#27436E", "#F5F2EA", "#A63A3A"]),
+    "Belgium": ("vtricolore", ["#27436E", "#F5F2EA", "#A63A3A"]),
+    "Algeria": ("vtricolore", ["#27436E", "#F5F2EA", "#A63A3A"]),
+    "Libya": ("crescent", ["#A62B2B", "#F5F2EA", "#F5F2EA"]),
+    "Hejaz": ("crescent", ["#A62B2B", "#F5F2EA", "#F5F2EA"]),
+    "Romania": ("crescent", ["#A62B2B", "#F5F2EA", "#F5F2EA"]),
+    "Serbia": ("crescent", ["#A62B2B", "#F5F2EA", "#F5F2EA"]),
+    "Bulgaria": ("crescent", ["#A62B2B", "#F5F2EA", "#F5F2EA"]),
+    "Albania": ("vtricolore", ["#3E7A4A", "#F5F2EA", "#B03030"]),
+    "German East Africa": ("htricolore", ["#2B2F36", "#F5F2EA", "#B03030"]),
+    "German South-West Africa": ("htricolore", ["#2B2F36", "#F5F2EA", "#B03030"]),
+    "Kamerun": ("htricolore", ["#2B2F36", "#F5F2EA", "#B03030"]),
+    "Dalmatia": ("quarters", ["#8E2434", "#D9B84A", "#D9B84A"]),
+    "Corsica": ("disc", ["#F5F2EA", "#2B2F36", "#2B2F36"]),
+    "Duchy of Prussia": ("quarters", ["#F5F2EA", "#B03030", "#B03030"]),
+    "Cyprus": ("crescent", ["#C9A227", "#F5F2EA", "#F5F2EA"]),
+    "Sudan": ("hband_disc", ["#2F6B4F", "#F5F2EA", "#C9A227"]),
+    "Italian East Africa": ("vtricolore",
+                            ["#3E7A4A", "#F5F2EA", "#B03030"]),
+    "Sicily": ("quarters", ["#B03030", "#D9B84A", "#D9B84A"]),
+    "Sardinia": ("quarters", ["#B03030", "#D9B84A", "#D9B84A"]),
+    "Azerbaijan": ("htricolore", ["#2E7A76", "#F5F2EA", "#B0523C"]),
     "Ottoman Empire": ("crescent", ["#A62B2B", "#F5F2EA", "#F5F2EA"]),
     "Soviet Union": ("soviet", ["#B03030", "#E3B93C", "#E3B93C"]),
     "Kingdom of Italy": ("vtricolore",
@@ -540,7 +694,7 @@ def all_roster_colors():
 # v9: region merge (745 -> 292 provinces); identity refresh
 # re-claims free historic regions + resets capital_province
 # after bot/region_migration.py translates live ownership.
-IDENTITY_VERSION = 9
+IDENTITY_VERSION = 10  # v10: British puppets carved out
 
 _RESPAWN_NAMES = [
     "Free City of Hamburg", "Republic of Ragusa", "Kingdom of "
@@ -978,6 +1132,21 @@ def seed_bots(db, rng=None, force_count=None):
     # e.g. Kingdom of Egypt holds Egypt before Mamluk/British
     # historic expansion can swallow it.  Phase 2 below adds
     # historic expansion HARD -> MEDIUM -> EASY.
+    # Reserve historic puppet provinces so overlord/other bots'
+    # historic expansion can't swallow them; tick ensure creates
+    # the puppet civs claiming this free land.
+    for _overlord, _puppets in HISTORIC_PUPPETS.items():
+        if _overlord in existing_names or any(
+                r[0] == _overlord for r in to_seed):
+            for _pname, _ptier, _e in _puppets:
+                # Roster puppets (Kingdom of Egypt, Judea...) seed
+                # themselves with core land; reserving would gut
+                # them. ensure only stamps puppet_of on them.
+                if _pname not in existing_names and _pname not in {
+                        r[0] for r in to_seed}:
+                    claimed.update(
+                        p for p in puppet_provinces(_pname)
+                        if p not in claimed)
     allocation = {}
     for name, _tier, _home, _color in to_seed:
         core = [p for p in core_provinces(name)
@@ -1142,6 +1311,73 @@ def expand_factor(n_prov):
         return 1.0
     return max(0.35, MEGA_PROVINCES / n_prov)
 
+
+def ensure_historic_puppets(civs, by_id, by_province, claimed, touch,
+                            dirty_territories, events, now):
+    """Historic puppet bot civs for every overlord in
+    HISTORIC_PUPPETS. Fresh: claim free puppet provinces. Live:
+    carve ONLY overlord-owned provinces — player/other-bot land
+    never touched. Idempotent."""
+    created = []
+    for overlord_name, puppets in HISTORIC_PUPPETS.items():
+        overlord = next((c for c in civs
+                         if c.get("name") == overlord_name
+                         and is_bot(c)), None)
+        if overlord is None:
+            continue
+        for name, tier, _entries in puppets:
+            existing = next((c for c in civs
+                             if c.get("name") == name), None)
+            if existing is not None:
+                if is_bot(existing) and not existing.get("puppet_of"):
+                    existing["puppet_of"] = str(overlord["user_id"])
+                    existing.setdefault("puppet_since", iso_utc(now))
+                    existing.setdefault("last_tribute_at",
+                                        iso_utc(now))
+                    touch(existing)
+                continue
+            take = [p for p in puppet_provinces(name)
+                    if p not in claimed
+                    or by_province.get(p) is overlord]
+            if not take:
+                continue
+            overlord["owned_territories"] = [
+                p for p in overlord.get("owned_territories") or []
+                if p not in take]
+            touch(overlord)
+            doc = _bot_doc(name, tier, overlord.get("map_color")
+                           or "#95A5A6", take, iso_utc(now))
+            doc["user_id"] = bot_id(name)
+            doc["puppet_of"] = str(overlord["user_id"])
+            doc["puppet_since"] = iso_utc(now)
+            doc["last_tribute_at"] = iso_utc(now)
+            doc["puppet_unrest"] = 0
+            civs.append(doc)
+            by_id[doc["user_id"]] = doc
+            for prov in take:
+                claimed.add(prov)
+                by_province[prov] = doc
+                dirty_territories[prov] = {
+                    "owner_id": doc["user_id"],
+                    "conquered_at": iso_utc(now),
+                    "previous_owner": str(overlord["user_id"])}
+            touch(doc)
+            created.append(name)
+            events.append(
+                f"🎭 **{name}** is now a puppet of "
+                f"**{overlord_name}** ({len(take)} provinces, "
+                f"tribute 1,000 gold/15min).")
+        mine = [str(c["user_id"]) for c in civs
+                if str(c.get("puppet_of") or "")
+                == str(overlord["user_id"])]
+        if sorted(overlord.get("puppets") or []) != sorted(mine):
+            overlord["puppets"] = mine
+            touch(overlord)
+    return created
+
+
+def ensure_british_puppets(*args, **kwargs):
+    return ensure_historic_puppets(*args, **kwargs)
 
 # ------------------------------------------------------------------ tick
 def _strength(civ):
@@ -1323,6 +1559,13 @@ def tick(db, rng=None, now=None, force=False):
             bot["capital_province"] = capital_for(
                 bot.get("name"), bot["owned_territories"])
             touch(bot)
+
+    try:
+        ensure_historic_puppets(civs, by_id, by_province, claimed,
+                               touch, dirty_territories, events, now)
+        bots = [c for c in civs if is_bot(c)]
+    except Exception:
+        logger.exception("historic puppets ensure failed")
 
     # --- staggered schedules: only due bots act -------------------
     # Missing/very overdue next_action_at (fresh seed, restart):
@@ -1563,6 +1806,9 @@ def tick(db, rng=None, now=None, force=False):
                 continue  # never declare on an ally
             if _bd.truce_active(bot, other, now):
                 continue  # post-peace truce: no redeclaring into it
+            if str(other.get("puppet_of") or "") == str(bot["user_id"]) \
+                    or str(bot.get("puppet_of") or "") == str(other["user_id"]):
+                continue  # puppet/overlord: tribute, not war
             if is_bot(other):
                 if _strength(bot) > _strength(other) * 0.8:
                     candidates.append(other)
@@ -1614,7 +1860,8 @@ def tick(db, rng=None, now=None, force=False):
         war = {"attacker_id": str(bot["user_id"]),
                "defender_id": str(target["user_id"]),
                "war_type": "standard", "declared_at": iso_utc(now),
-               "ended_at": None, "result": "ongoing", **fields,
+               "ended_at": None, "result": "ongoing",
+               "war_goal": "conquest", **fields,
                **_fp.start_snapshot(str(bot["user_id"]), bot,
                                     str(target["user_id"]), target)}
         dirty_wars[war_id] = war
@@ -1629,9 +1876,10 @@ def tick(db, rng=None, now=None, force=False):
             # 1-tick warning: battle resolution starts next tick
             # because this war was created after the resolve pass.
             events.append(
-                f"🚨 {bot_label(bot)} declared war on "
-                f"**{target.get('name')}** (<@{target['user_id']}>)! "
-                f"First battle next tick — recruit or ally up!")
+                f"🚨 {bot_label(bot)} justified (conquest) and "
+                f"declared war on **{target.get('name')}** "
+                f"(<@{target['user_id']}>)! First battle next "
+                f"tick — recruit or ally up!")
             target["bot_war_warning_at"] = iso_utc(now)
             touch(target)
 
@@ -1717,6 +1965,25 @@ def tick(db, rng=None, now=None, force=False):
             now=now, touch=touch, events=events)
     except Exception:
         logger.exception("trade route pass failed")
+
+    # --- puppets: tribute / unrest / rebels / independence -------
+    try:
+        from bot import war_goals as _wg
+        _before_land = {str(c["user_id"]): set(
+            c.get("owned_territories") or []) for c in civs
+            if c.get("user_id")}
+        _wg.process_puppets(civs, by_id, touch, events,
+                            wars=ongoing, now=now)
+        for _c in civs:
+            _lost = _before_land.get(str(_c.get("user_id")), set()) \
+                - set(_c.get("owned_territories") or [])
+            for _prov in _lost:  # rebel-seized: free the province
+                dirty_territories[_prov] = {
+                    "owner_id": None, "conquered_at": iso_utc(now),
+                    "previous_owner": str(_c.get("user_id"))}
+                claimed.discard(_prov)
+    except Exception:
+        logger.exception("puppet pass failed")
 
     # --- respawn wiped bots ----------------------------------------
     for bot in bots:

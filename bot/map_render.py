@@ -1040,6 +1040,17 @@ def render_map_png(ownership, highlight_id=None, mode="colors",
         if rgb:
             colors[map_id] = rgb
             used_hex.append(custom)
+    # Puppets: overlord colour, tinted lighter so distinguishable;
+    # label keeps puppet's own name, legend says puppet of X.
+    for map_id, info in ownership.items():
+        if info.get("puppet_of"):
+            over = ownership.get(str(info["puppet_of"])) or {}
+            oc = hex_to_rgb(info.get("overlord_color")
+                            or over.get("color")
+                            or over.get("map_color"))
+            if oc:
+                colors[map_id] = tuple(
+                    int(c + (255 - c) * 0.38) for c in oc)
     for map_id, info in ownership.items():
         if map_id not in colors:
             # Auto colour: distinct from every colour already in
@@ -1061,6 +1072,15 @@ def render_map_png(ownership, highlight_id=None, mode="colors",
             pact = info.get("pact") or {}
             flag_src = dict(info, map_color=info.get("color")
                             or info.get("map_color"))
+            if info.get("puppet_of") and (
+                    info.get("overlord_flag_image_b64")
+                    or (ownership.get(str(info["puppet_of"])) or {})
+                    .get("flag_image_b64")):
+                # Puppet flies overlord flag.
+                flag_src["flag_image_b64"] = (
+                    info.get("overlord_flag_image_b64")
+                    or ownership[str(info["puppet_of"])]
+                    ["flag_image_b64"])
             if mode in ("flags", "pact") and pact.get("flag_image_b64"):
                 # Faction flag flies for every member in flags mode.
                 flag_src["flag_image_b64"] = pact["flag_image_b64"]
@@ -1359,6 +1379,11 @@ def render_map_png(ownership, highlight_id=None, mode="colors",
                  else f"{name} · {count}")
         if pact_tag and mode != "pact":
             label += f" [{pact_tag}]"
+        if info.get("puppet_of"):
+            over_name = info.get("overlord_name") or (
+                ownership.get(str(info["puppet_of"])) or {}
+            ).get("name") or "overlord"
+            label = f"{name} (puppet of {over_name}) · {count}"
         legend.append((colors[map_id], label,
                        legend_flags.get(map_id)))
         if info.get("rebel_provinces"):

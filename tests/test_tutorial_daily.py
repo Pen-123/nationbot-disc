@@ -107,9 +107,9 @@ def gold_of(fake_client, uid=111):
 
 # ---------------------------------------------------------- tutorial unit
 def test_balance_numbers():
-    assert tut.TOTAL_REWARD == 1200          # ~one quest day, one-time
-    assert tut.VETERAN_TOTAL_CAP == 200
-    assert len(tut.STEPS) == 8
+    assert tut.TOTAL_REWARD == 1350          # ~one quest day, one-time
+    assert tut.VETERAN_TOTAL_CAP == 225
+    assert len(tut.STEPS) == 9
     assert daily_core.REWARDS == [100, 125, 150, 175, 200, 250, 350]
     assert max(daily_core.REWARDS) < 750     # below quest income/day
     assert daily_core.WEEK_TOTAL == 1350
@@ -125,12 +125,14 @@ def test_step_detection_from_state_and_actions():
     assert rows["founding"]["satisfied"]
     assert not any(rows[s]["satisfied"] for s in
                    ("gather", "tax", "build_buy", "territory_map",
-                    "quests", "alliance_trade_spy", "wonders_season"))
+                    "quests", "alliance_trade_spy", "war_justify",
+                    "wonders_season"))
 
     progress = {"actions": ["gather", "tax", "quests"]}
     civ["owned_territories"] = ["France"]
     civ["bonuses"] = {"gather_bonus": 1}
     civ["union"] = {"members": ["111", "222"]}
+    civ["war_justifications"] = {"bot:x": {"goal": "conquest"}}
     extras = {"season_snapshot": True}
     rows = {r["step"]["id"]: r
             for r in tut.evaluate_steps(civ, progress, extras)}
@@ -147,17 +149,17 @@ def test_step_detection_from_state_and_actions():
 def test_tutorial_claim_pays_once(db, fake_client):
     seed_starter(fake_client)
     for cmd in ("gather", "tax", "store", "map", "quests", "spy",
-                "wonders"):
+                "justify", "wonders"):
         tut.record_action(db, "111", cmd, NOW)
     result = tut.claim_tutorial(db, "111", NOW)
     assert result["status"] == "claimed"
-    assert len(result["claimed_steps"]) == 8
-    assert result["gold"] == 1200
-    assert gold_of(fake_client) == 500 + 1200
+    assert len(result["claimed_steps"]) == 9
+    assert result["gold"] == 1350
+    assert gold_of(fake_client) == 500 + 1350
     # Double claim (double-click / racing .tutorial claim): pays 0.
     again = tut.claim_tutorial(db, "111", NOW)
     assert again["status"] == "nothing" and again["gold"] == 0
-    assert gold_of(fake_client) == 1700
+    assert gold_of(fake_client) == 1850
     progress = tut.get_progress(db, "111")
     assert progress["completed_at"] and not progress["veteran"]
     assert tut.progress_summary(progress) is None
@@ -196,9 +198,9 @@ def test_existing_player_auto_completes_capped(db, fake_client):
                      {"streak": 3, "total_claimed": 20})
     result = tut.claim_tutorial(db, "111", NOW)
     assert result["veteran"] is True
-    assert len(result["claimed_steps"]) == 8       # auto-completed
-    assert result["gold"] == tut.VETERAN_TOTAL_CAP == 200  # capped
-    assert gold_of(fake_client) == 9200
+    assert len(result["claimed_steps"]) == 9       # auto-completed
+    assert result["gold"] == tut.VETERAN_TOTAL_CAP == 225  # capped
+    assert gold_of(fake_client) == 9225
 
 
 def test_new_player_not_capped_after_slow_start(db, fake_client):
@@ -311,7 +313,7 @@ def test_tutorial_cog_flow_and_buttons(bot, fake_client):
         await cog.tutorial.callback(cog, ctx)
         embed = ctx.sent[0]["embed"]
         assert "Tutorial" in embed.title
-        assert "Step 1/8" in embed.description
+        assert "Step 1/9" in embed.description
         view = ctx.sent[0]["view"]
         assert view is not None
         # Author-only: another user is denied by the view check.
@@ -331,7 +333,7 @@ def test_tutorial_cog_flow_and_buttons(bot, fake_client):
         # Next step button advances the focus.
         interaction3 = FakeInteraction(FakeUser(111))
         await button(view, "Next step").callback(interaction3)
-        assert "Step 3/8" in \
+        assert "Step 3/9" in \
             interaction3.original_edits[-1]["embed"].description
 
     run(scenario())

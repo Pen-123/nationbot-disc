@@ -12,7 +12,7 @@ from bot import adjacency, bot_countries as bc
 from bot.port import PORT_COST_GOLD, has_port, status_line
 from test_integration_local import (FakeBot, FakeCtx, FakeInteraction,
                                     FakeUser, button, gold_of,
-                                    make_civ, run)
+                                    justify_ready, make_civ, run)
 
 
 def _texts(ctx):
@@ -172,6 +172,7 @@ def test_port_declare_and_attack_far_bot(db, fake_client):
     make_civ(fake_client, 111, "Concrete", gold=20000,
              soldiers=3000, territories=("Iceland",))
     fake_client.seed("territories", "Iceland", {"owner_id": "111"})
+    justify_ready(fake_client, 111, bc.bot_id("Kingdom of Egypt"))
     bot = FakeBot(db)
     cog = _military(bot)
     alice = FakeUser(111, "alice")

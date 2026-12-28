@@ -2596,14 +2596,29 @@ def assemble_preview_data(db, war):
     def participant(uid):
         civ = db.get_civilization(uid) or {}
         pact = _pact_by_member.get(str(uid)) or {}
+        color = pact.get("color") or civ.get("map_color")
+        flag_b64 = civ.get("flag_image_b64")
+        puppet_of_name = None
+        if civ.get("puppet_of"):
+            # Puppet: overlord colour (tinted) + overlord flag,
+            # own name — same as .map / interactive map.
+            over = db.get_civilization(
+                str(civ["puppet_of"])) or {}
+            puppet_of_name = over.get("name")
+            oc = _hex_rgb(over.get("map_color"))
+            if oc:
+                color = "#%02x%02x%02x" % tuple(
+                    int(c + (255 - c) * 0.38) for c in oc)
+            flag_b64 = over.get("flag_image_b64") or flag_b64
         return {
             "id": str(uid),
             "name": civ.get("name") or "Unknown",
             "username": civ.get("discord_username"),
             # Pact-mates render in the faction colour family.
-            "color": pact.get("color") or civ.get("map_color"),
+            "color": color,
             "pact": pact.get("name"),
-            "flag_image_b64": civ.get("flag_image_b64"),
+            "puppet_of": puppet_of_name,
+            "flag_image_b64": flag_b64,
             "soldiers": int((civ.get("military") or {})
                             .get("soldiers") or 0),
             "provinces": provinces_by_owner.get(str(uid), []),

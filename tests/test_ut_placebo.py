@@ -8,7 +8,7 @@ import pytest
 from bot.commands.military import MilitaryCommands
 from bot.commands.territory import TerritoryCog
 from test_integration_local import FakeBot, FakeCtx, FakeMessage, FakeUser, \
-    make_civ, run
+    justify_ready, make_civ, run
 from test_ut_war import Member, text_of
 
 
@@ -23,6 +23,7 @@ def world(db, fake_client):
         doc["last_civil_war_at"] = datetime.now(timezone.utc).isoformat()
         doc["population"]["happiness"] = 100
         fake_client.seed("territories", terr, {"owner_id": str(uid)})
+    justify_ready(fake_client, 111, 222)
     bot = FakeBot(db)
     bot.add_cog(TerritoryCog(bot))
     return bot

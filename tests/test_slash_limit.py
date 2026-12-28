@@ -53,12 +53,12 @@ def _real_bot(tmp_path):
 def test_slash_grouped_dot_primary(tmp_path):
     bot = _real_bot(tmp_path)
     # Already grouped by the per-cog organize in _real_bot.
-    assert len(COMMAND_GROUPS) == 224
+    assert len(COMMAND_GROUPS) == 228
     groups, moved = organize_app_commands(bot.tree)
     assert moved == []  # idempotent on the grouped tree
     top = bot.tree.get_commands()
     assert sorted(groups) == sorted(SLASH_GROUPS)
-    assert len(top) == len(SLASH_GROUPS) <= 14
+    assert len(top) == len(SLASH_GROUPS) <= 15
     for group in top:
         subs = group.commands
         assert 0 < len(subs) <= 25, group.name

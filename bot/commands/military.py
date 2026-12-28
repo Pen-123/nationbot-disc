@@ -789,8 +789,45 @@ class MilitaryCommands(commands.Cog):
                                              range_kind="land"):
                 return
 
+            if str(civ.get("puppet_of") or "") == str(target_id):
+                await ctx.send("🎭 They're your overlord — use "
+                               "`.independence` to revolt.")
+                return
+            if str(target_civ.get("puppet_of") or "") == str(user_id):
+                await ctx.send("🎭 They're your puppet — they pay "
+                               "you tribute, no declaring on them.")
+                return
+            # War justification (2026-12-28): no instant declare.
+            # Puppet vs overlord uses .independence instead.
+            from bot import war_goals as _wg
+            _state, _entry, _left = _wg.justification_status(
+                civ, target_id)
+            if _state != "ready":
+                if _state == "pending":
+                    await ctx.send(
+                        f"📜 Justification vs **{target_civ['name']}** "
+                        f"still brewing — ready in **{_left}s**. "
+                        f"Then `.declare {target_civ['name']}`.")
+                else:
+                    await ctx.send(
+                        f"📜 You must justify first! Run `.justify "
+                        f"{target_civ['name']}` and pick a goal "
+                        f"(conquest / liberation / puppet) — takes "
+                        f"1 minute, then `.declare "
+                        f"{target_civ['name']}`.")
+                return
+            _goal = (_entry or {}).get("goal") or "conquest"
+
             war_id = await self.bot.adb.declare_war(
                 user_id, target_id, "declared")
+            if war_id:
+                # Consume justification, stamp goal on war doc.
+                _just = dict(civ.get("war_justifications") or {})
+                _just.pop(str(target_id), None)
+                await self.bot.adb.update_civilization(
+                    user_id, {"war_justifications": _just})
+                await self.bot.adb.update_document(
+                    "wars", war_id, {"war_goal": _goal})
             if not war_id:
                 await ctx.send("❌ Declaring war failed — no war was started. Try again.")
                 return

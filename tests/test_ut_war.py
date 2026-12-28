@@ -18,7 +18,7 @@ from bot.commands.military import MilitaryCommands
 from bot.commands.territory import TerritoryCog
 from bot.commands.war_depth import WarDepthCog
 from test_integration_local import FakeBot, FakeCtx, FakeInteraction, \
-    FakeMessage, FakeUser, button, make_civ, run
+    FakeMessage, FakeUser, button, justify_ready, make_civ, run
 
 
 class Member(FakeUser):
@@ -46,6 +46,7 @@ def world(db, fake_client):
     _civ(fake_client, 111, "Testland", gold=100_000, food=10_000,
          wood=10_000, stone=10_000, soldiers=500)
     _civ(fake_client, 222, "Other Empire", gold=50_000, soldiers=200)
+    justify_ready(fake_client, 111, 222)
     for province, owner in [("France", "111"), ("Spain", "222")]:
         fake_client.seed("territories", province, {"owner_id": owner})
     bot = FakeBot(db)
@@ -182,6 +183,7 @@ def test_accept_peace_no_arg_and_terms_bypass_blocked(world, fake_client):
     assert not [w for w in fake_client.data["wars"].values()
                 if w["result"] == "ongoing"]
 
+    justify_ready(fake_client, 111, 222)  # re-justify after peace
     # A diplomacy offer carrying terms must not be accept-able for free
     # through the military path.
     run(cog.declare_war.callback(cog, FakeCtx(alice), target=bob))

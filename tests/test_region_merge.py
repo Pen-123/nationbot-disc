@@ -101,11 +101,13 @@ def test_seeding_counts_and_polish_partition(db):
     bots = {b["name"]: b for b in bc.list_bots(db)}
     soviet = bots["Soviet Union"]["owned_territories"]
     british = bots["British Empire"]["owned_territories"]
-    assert 25 <= len(soviet) <= 35, len(soviet)
-    assert 35 <= len(british) <= 45, len(british)
-    # British Arabia still British.
-    for prov in ("United Arab Emirates", "Yemen", "Oman"):
-        assert prov in british
+    # Direct land only: republics/Canada/India/UAE/Oman are
+    # puppets (created on first tick, reserved at seed).
+    assert len(soviet) == 8, len(soviet)
+    assert 25 <= len(british) <= 32, len(british)
+    assert "Yemen" in british
+    for prov in ("United Arab Emirates", "Oman"):
+        assert prov not in british  # British puppets now
     # Polish partition: disjoint and sensible.
     prussia = set(bots["Kingdom of Prussia"]
                   ["owned_territories"])
@@ -113,8 +115,8 @@ def test_seeding_counts_and_polish_partition(db):
     commonwealth = set(
         bots["Polish-Lithuanian Commonwealth"]
         ["owned_territories"])
+    # East Prussia reserved for PLC's Duchy of Prussia puppet.
     assert prussia == {"Brandenburg (Germany)",
-                       "East Prussia (Poland)",
                        "Greater Poland (Poland)"}
     assert {"Pomerania (Poland)", "Silesia (Poland)",
             "Bavaria (Germany)"} <= german
@@ -129,9 +131,9 @@ def test_seeding_counts_and_polish_partition(db):
     assert sum(p.endswith("(Egypt)") for p in egypt) == 5
     assert set(bots["Mamluk Sultanate"]["owned_territories"]) \
         == {"Syria", "Lebanon", "Palestine", "Jordan"}
-    # Genoa core: Liguria + Corsica.
+    # Genoa direct: Liguria; Corsica is its puppet (reserved).
     assert set(bots["Republic of Genoa"]["owned_territories"]) \
-        == {"Liguria (Italy)", "Corsica (France)"}
+        == {"Liguria (Italy)"}
     # No overlaps anywhere.
     claimed = [p for b in bots.values()
                for p in b["owned_territories"]]

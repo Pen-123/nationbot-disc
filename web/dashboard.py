@@ -690,6 +690,14 @@ def _ownership():
                     and _as_str(civ.get("flag_image_b64")):
                 info["flag_image_b64"] = civ["flag_image_b64"]
                 info["flag_format"] = _as_str(civ.get("flag_format"))
+            if civ.get("puppet_of"):
+                over = civ_by_id.get(str(civ["puppet_of"])) or {}
+                info["puppet_of"] = str(civ["puppet_of"])
+                info["overlord_name"] = _as_str(over.get("name"))
+                info["overlord_color"] = _as_str(
+                    over.get("map_color"))
+                info["overlord_flag_image_b64"] = _as_str(
+                    over.get("flag_image_b64"))
         info["provinces"].append(province_name)
         rebels = _as_list(_as_dict((civ or {}).get("civil_war"))
                           .get("rebel_territories"))
@@ -723,6 +731,16 @@ def _owner_colors(ownership):
     for i, (map_id, info) in enumerate(_as_dict(ownership).items()):
         colors[map_id] = (parse_color(_as_dict(info).get("color"))
                           or "#%02x%02x%02x" % ordered[i % len(ordered)])
+    # Puppets: overlord colour tinted lighter, own name label.
+    for map_id, info in _as_dict(ownership).items():
+        info = _as_dict(info)
+        if info.get("puppet_of"):
+            oc = parse_color(info.get("overlord_color")) or colors.get(
+                str(info["puppet_of"]))
+            if oc:
+                r, g, b = (int(oc[i:i + 2], 16) for i in (1, 3, 5))
+                colors[map_id] = "#%02x%02x%02x" % tuple(
+                    int(c + (255 - c) * 0.38) for c in (r, g, b))
     return colors
 
 
@@ -993,7 +1011,10 @@ def _ownership_payload():
                   for p in _as_list(info.get("rebel_provinces"))}
         owners.append({
             "id": map_id,
-            "name": _as_str(info.get("name"), "Unknown"),
+            "name": (_as_str(info.get("name"), "Unknown")
+                     + (f" (puppet of {info.get('overlord_name')})"
+                        if info.get("puppet_of")
+                        and info.get("overlord_name") else "")),
             "slug": _as_str(info.get("slug")),
             "owner_username": _as_str(info.get("owner_username")),
             "owner_display_name": _as_str(
@@ -1005,6 +1026,7 @@ def _ownership_payload():
             "flag": flag_data_uri(
                 dict(info, flag_image_b64=(
                     _as_str(pact.get("flag_image_b64"))
+                    or _as_str(info.get("overlord_flag_image_b64"))
                     or _as_str(info.get("flag_image_b64"))))),
             "pact": ({"name": _as_str(pact.get("name")),
                       "color": _as_str(pact.get("color"))}

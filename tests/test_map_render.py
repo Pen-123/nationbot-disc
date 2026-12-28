@@ -268,7 +268,10 @@ def test_castile_sardinia_separate_label_on_spain():
 def test_british_landmasses_each_own_flag_chunk():
     from bot.bot_countries import historic_provinces
     from bot.map_render import landmass_clusters
-    rings = _rings_for(historic_provinces("British Empire"))
+    from bot.bot_countries import puppet_provinces
+    rings = _rings_for(historic_provinces("British Empire")
+                       + puppet_provinces("Canada")
+                       + puppet_provinces("India"))
     clusters = landmass_clusters(rings)
     big = [c for c in clusters if c[2] > 5000]
     assert len(big) >= 3  # Canada, Australia, India separate
