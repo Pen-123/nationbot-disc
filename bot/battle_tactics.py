@@ -232,6 +232,12 @@ def battle_modifiers(attacker_civ, defender_civ, tactic, stance,
     if def_ideology == "pacifist" and stance == "guerrilla":
         dfn *= 1.1
         lines.append("🕊️ Pacifist home defence (+10%)")
+    # Capital defence: the capital province fights hardest —
+    # lose it and the nation crumbles (bot/capital_fall.py).
+    if province and province == capital_of(defender_civ):
+        dfn *= 1.25
+        lines.append("🏛️ Capital defence (+25% defender) — "
+                     "if it falls, the nation crumbles!")
     # Overextension: mega-empires (>15 regions) defend worse,
     # especially far from their capital — supply lines stretch.
     penalty = overextension_penalty(defender_civ, province)
@@ -394,12 +400,16 @@ def capture_count(tactic, won, fortification_broken=False, rng=None):
     return 1
 
 
-def pick_capture_province(defender_provinces, bordering, rng=None):
-    """One bordering province, capital (first owned) last."""
+def pick_capture_province(defender_provinces, bordering, rng=None,
+                          capital=None):
+    """One bordering province, capital last (its fall crumbles
+    the nation, so it is the final prize)."""
     rng = rng or random
     if not bordering:
         return None
-    capital = defender_provinces[0] if defender_provinces else None
+    if capital is None:
+        capital = defender_provinces[0] if defender_provinces \
+            else None
     non_capital = [p for p in bordering if p != capital]
     return rng.choice(non_capital or bordering)
 

@@ -1027,7 +1027,8 @@ class MilitaryCommands(commands.Cog):
                     if scored and scored[0][0] > 0:
                         return scored[0][1]
                     return _bt.pick_capture_province(
-                        _def_land, _bordering)
+                        _def_land, _bordering,
+                        capital=_bt.capital_of(target_civ))
                 _province = await asyncio.to_thread(_best_province)
             elif _port and tactic != "air" and _def_land:
                 # Port expedition: land anywhere — coastal province
@@ -1336,7 +1337,25 @@ class MilitaryCommands(commands.Cog):
                         except Exception:
                             logger.exception(
                                 "war score capture hook failed")
-                    if not _left:
+                    _capital = target_civ.get(
+                        "capital_province") or (
+                        tactic_ctx["def_land"][0]
+                        if tactic_ctx["def_land"] else None)
+                    if _left and _capital in captured:
+                        # CAPITAL FALLEN: nation crumbles —
+                        # winner takes all, big empires split
+                        # into successors, puppets go free,
+                        # player defenders keep a remnant.
+                        from bot import capital_fall as _cf
+                        _summary = await asyncio.to_thread(
+                            _cf.crumble_db, self.db, user_id,
+                            target_id)
+                        if _summary:
+                            await ctx.send(_summary["message"])
+                        asyncio.create_task(
+                            self._send_war_end_preview(
+                                ctx, user_id, target_id))
+                    elif not _left:
                         # War over: auto warpreview (not war film —
                         # .warfilm stays manual-only). Background
                         # task: render takes ~60s, don't block.

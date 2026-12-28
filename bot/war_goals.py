@@ -241,6 +241,9 @@ def process_puppets(civs, by_id, touch, events, wars=(), now=None):
 def free_puppet(puppet, overlord):
     puppet["puppet_of"] = None
     puppet["puppet_unrest"] = 0
+    from datetime import datetime, timezone
+    puppet["puppet_freed_at"] = datetime.now(
+        timezone.utc).isoformat()
     if overlord is not None:
         overlord["puppets"] = [
             p for p in (overlord.get("puppets") or [])
@@ -250,6 +253,7 @@ def free_puppet(puppet, overlord):
 def set_puppet(puppet, overlord, now=None):
     now = _now(now)
     puppet["puppet_of"] = str(overlord.get("user_id"))
+    puppet["puppet_freed_at"] = None
     puppet["puppet_since"] = now.isoformat()
     puppet["last_tribute_at"] = now.isoformat()
     puppet["puppet_unrest"] = int(puppet.get("puppet_unrest", 0) or 0)

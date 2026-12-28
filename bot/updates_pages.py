@@ -13,6 +13,22 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🏛️💥 Capital fall = nation crumbles",
+             "Every nation has a **capital** (+25% defence, "
+             "shown in `.status`, captured last). Enemy takes "
+             "it = **crumble**: small nations collapse, winner "
+             "takes ALL remaining land. **Big empires split "
+             "into successor states** — Soviet→**Free Russia** "
+             "(republic puppets go free), German Empire→**The "
+             "German Reich**, Canada→**Quebec + Newfoundland**, "
+             "India→**Pakistan + Bangladesh**, British→"
+             "Scotland/Wales/Australia/decolonisation, "
+             "Ottoman→Turkey + Arab states, France→Free "
+             "France, Austria→Hungary/Czechoslovakia/"
+             "Yugoslavia. Puppets of a crumbled overlord go "
+             "**independent**. Player capital falls? You "
+             "continue as a **Free remnant** (3 provinces, "
+             "half army, gold/stats kept)."),
             ("🎭 Puppet tribute scales down if you're rich",
              "Puppets no longer print flat 1,000/15min for rich "
              "overlords: tribute is **1,000 at ≤10k overlord "

@@ -624,6 +624,36 @@ invited unprompted at score ≥ 2,500 (max one offer per tick,
 or pulls a bot out of an existing pact.
 
 
+## Capital fall & successor states
+
+Every nation has a **capital province** (+25% defence, shown in
+`.status`, captured last). If an enemy captures it the nation
+**crumbles**: small/medium nations collapse and the conqueror
+takes all remaining provinces; big empires (5+ provinces left)
+split into historically real successor states, unmatched land to
+the conqueror; puppets of the crumbled overlord go independent
+(and stay free). A player whose capital falls continues as a
+**Free remnant** — 3 provinces, half the army, gold/stats kept.
+
+| Empire | Successors on capital fall |
+|---|---|
+| Soviet Union | Free Russia (white-blue-red) + republics; 14 republic puppets freed |
+| German Empire / Prussia | The German Reich (black-white-red imperial tricolour, no swastika) + Poland |
+| British Empire | England, Scotland, Wales, Ireland, Australia, New Zealand, Pakistan, Bangladesh, Sri Lanka, Myanmar, Malaysia, South Africa, Nigeria, Kenya, Ghana, Jordan, Yemen |
+| Canada | Quebec, Newfoundland, Dominion of Canada |
+| India | Pakistan, Bangladesh, Republic of India |
+| Ottoman Empire | Turkey, Iraq, Syria, Jordan, Yemen |
+| Napoleonic France | Free France, Italy, Spain (Catalonia) |
+| Austrian Empire | Austria, Hungary, Czechoslovakia, Yugoslavia |
+| Polish-Lithuanian Commonwealth | Poland, Lithuania, Ukraine, Belarus |
+| Kingdom of Italy | Republic of Italy, Libya |
+| Castile / Mamluk / Qajar | Spain / Syria+Jordan+Hejaz / Persia |
+| Roman Empire | Byzantine Empire, Western Roman Empire |
+
+Successors are ordinary bot civs (own name/flag/colour/capital) —
+justify, war and puppet them like anyone else.
+
+
 ## Tests
 
 No Firebase/Discord credentials needed (fake Firestore in

@@ -215,7 +215,7 @@ HELP_CATEGORIES = {
         "annexland": "🏆 Victory settlement: .annex <nation> annex land 50/prov (1k cap) OR puppet OR liberate",
         "puppet": "🎭 Puppet a losing nation: 500g, tribute ≤1,000/15min (less if rich; bots accept only losing)",
         "independence": "🕊️ Puppet: independence war vs overlord (+30 score = free)",
-        "attack": "Attack: .attack <nation> 5 flank — border/navy/⚓port anywhere (5s cooldown, ⚔️ again button)",
+        "attack": "Attack .attack <nation> 5 flank (5s cooldown); 🏛️ capital fall crumbles nations",
         "buildport": "⚓ Build a port: 5,000 gold ONE-TIME, then attack overseas ANY country (alias: .port)",
         "stance": "Your defensive tactic stance (.stance flank)",
         "tactics": "AI tactics MENU + battle tactic matrix: buttons for domain/formation/level, live simulation, launch",
@@ -1983,6 +1983,8 @@ class BasicCommands(commands.Cog):
             name="🗺️ Territory & Items",
             value=(f"🏞️ Land Size: {format_number(territory.get('land_size', 0))} km² "
                    f"({len(civ.get('owned_territories') or [])} territories)\n"
+                   f"🏛️ Capital: **{civ.get('capital_province') or 'none'}** "
+                   f"(+25% defence — if it falls, your nation crumbles!)\n"
                    f"🎁 HyperItems: {len(hyper_items)}" +
                    (("\n" + "\n".join(f"• {item}" for item in hyper_items[:5])
                      + ("..." if len(hyper_items) > 5 else ""))

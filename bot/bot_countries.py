@@ -462,6 +462,54 @@ FLAG_DESIGNS = {
                          ["#2F6B4F", "#F5F2EA", "#C9A227"]),
     "Emirate of Nejd": ("hband_disc",
                         ["#2F6B4F", "#F5F2EA", "#2F6B4F"]),
+    # Successor states (capital fall, bot/capital_fall.py).
+    # Free Russia: white-blue-red. German Reich: black-white-red
+    # imperial tricolour variant — never a swastika flag.
+    "Free Russia": ("htricolore", ["#F5F2EA", "#2B4A8C", "#B03030"]),
+    "The German Reich": ("htricolore",
+                         ["#232323", "#F5F2EA", "#B03030"]),
+    "Quebec": ("cross", ["#2B4A8C", "#F5F2EA", "#F5F2EA"]),
+    "Newfoundland": ("htricolore", ["#2E7A5E", "#F5F2EA", "#B03030"]),
+    "Dominion of Canada": ("hband_disc",
+                           ["#B03030", "#F5F2EA", "#B03030"]),
+    "Pakistan": ("crescent", ["#2E6B3A", "#F5F2EA", "#F5F2EA"]),
+    "Bangladesh": ("disc", ["#2E7A5E", "#B03030", "#B03030"]),
+    "Republic of India": ("htricolore",
+                          ["#C46A2B", "#F5F2EA", "#2E7A4A"]),
+    "England": ("cross", ["#F5F2EA", "#B03030", "#B03030"]),
+    "Scotland": ("diagonal", ["#2B4A8C", "#F5F2EA", "#F5F2EA"]),
+    "Wales": ("hbands2", ["#F5F2EA", "#2E7A4A", "#B03030"]),
+    "Ireland": ("vtricolore", ["#2E7A4A", "#F5F2EA", "#C46A2B"]),
+    "Australia": ("canton_disc", ["#1F3A66", "#F5F2EA", "#B03030"]),
+    "New Zealand": ("canton_disc", ["#2B2F36", "#F5F2EA", "#B03030"]),
+    "Sri Lanka": ("disc_band", ["#8E5A2A", "#C9A227", "#2E7A4A"]),
+    "Myanmar": ("htricolore", ["#C9A227", "#2E7A4A", "#B03030"]),
+    "Malaysia": ("canton_disc", ["#27436E", "#C9A227", "#B03030"]),
+    "South Africa": ("htricolore", ["#B03030", "#F5F2EA", "#2B4A8C"]),
+    "Nigeria": ("vtricolore", ["#2E7A4A", "#F5F2EA", "#2E7A4A"]),
+    "Kenya": ("htricolore", ["#232323", "#B03030", "#2E7A4A"]),
+    "Ghana": ("htricolore", ["#B03030", "#C9A227", "#2E7A4A"]),
+    "Jordan": ("htricolore", ["#232323", "#F5F2EA", "#2E7A4A"]),
+    "Yemen": ("htricolore", ["#B03030", "#F5F2EA", "#232323"]),
+    "Turkey": ("crescent", ["#A62B2B", "#F5F2EA", "#F5F2EA"]),
+    "Iraq": ("htricolore", ["#B03030", "#F5F2EA", "#232323"]),
+    "Syria": ("htricolore", ["#B03030", "#F5F2EA", "#232323"]),
+    "Free France": ("vtricolore", ["#27436E", "#F5F2EA", "#A63A3A"]),
+    "Italy": ("vtricolore", ["#2E7A5E", "#F5F2EA", "#B03030"]),
+    "Spain": ("hbands2", ["#B03030", "#C9A227", "#B03030"]),
+    "Austria": ("htricolore", ["#B03030", "#F5F2EA", "#B03030"]),
+    "Hungary": ("htricolore", ["#B03030", "#F5F2EA", "#2E7A4A"]),
+    "Czechoslovakia": ("htricolore",
+                       ["#F5F2EA", "#B03030", "#2B4A8C"]),
+    "Yugoslavia": ("htricolore", ["#2B4A8C", "#F5F2EA", "#B03030"]),
+    "Poland": ("hbands2", ["#F5F2EA", "#B03030", "#B03030"]),
+    "Republic of Italy": ("vtricolore",
+                          ["#2E7A5E", "#F5F2EA", "#B03030"]),
+    "Persia": ("htricolore", ["#2E7A4A", "#F5F2EA", "#B03030"]),
+    "Byzantine Empire": ("disc_band",
+                         ["#6B2A5E", "#C9A227", "#C9A227"]),
+    "Western Roman Empire": ("disc_band",
+                             ["#8E2434", "#C9A227", "#C9A227"]),
 }
 # ------------------------------------------------------------------ eras
 # Era rosters (admin `.era`): which historic bot countries seed /
@@ -1257,6 +1305,25 @@ CAPITAL_KEYWORDS = {
     "Sabaean Kingdom": "Yemen",
     "Kingdom of the Iceni": "Southern England",
     "Dacian Kingdom": "Romania",
+    # Puppets + successor states (capital fall).
+    "Canada": "Ontario", "India": "North India",
+    "United Arab Emirates": "United Arab Emirates",
+    "Oman": "Oman", "Ukraine": "Central Ukraine",
+    "Kazakhstan": "Kazakhstan", "Netherlands": "Netherlands",
+    "Belgium": "Belgium", "Algeria": "Algeria",
+    "Free Russia": "Volga", "The German Reich": "Central Germany",
+    "Quebec": "Quebec", "Newfoundland": "Atlantic Canada",
+    "Dominion of Canada": "Ontario",
+    "Pakistan": "West India", "Bangladesh": "East India",
+    "Republic of India": "North India",
+    "England": "Northern England", "Scotland": "Scotland",
+    "Wales": "Wales", "Ireland": "Ireland",
+    "Australia": "New South Wales", "Turkey": "Western Turkey",
+    "Free France": "Northern France", "Italy": "Central Italy",
+    "Spain": "Castile", "Austria": "Vienna",
+    "Poland": "Central Poland", "Persia": "Tehran",
+    "Byzantine Empire": "Greece",
+    "Western Roman Empire": "Central Italy",
 }
 
 
@@ -1329,7 +1396,11 @@ def ensure_historic_puppets(civs, by_id, by_province, claimed, touch,
             existing = next((c for c in civs
                              if c.get("name") == name), None)
             if existing is not None:
-                if is_bot(existing) and not existing.get("puppet_of"):
+                # Freed puppets (independence / overlord crumbled)
+                # stay free; a landless overlord puppets nobody.
+                if is_bot(existing) and not existing.get("puppet_of") \
+                        and not existing.get("puppet_freed_at") \
+                        and (overlord.get("owned_territories")):
                     existing["puppet_of"] = str(overlord["user_id"])
                     existing.setdefault("puppet_since", iso_utc(now))
                     existing.setdefault("last_tribute_at",
@@ -1797,7 +1868,8 @@ def tick(db, rng=None, now=None, force=False):
                 continue  # no land border / no navy: no battles
             event = _resolve_bot_battle(
                 bot, defender, war, rng, now, dirty_territories,
-                by_province)
+                by_province, civs=civs, by_id=by_id, touch=touch,
+                events=events)
             touch(bot)
             touch(defender)
             dirty_wars[war["id"]] = war
@@ -2091,7 +2163,9 @@ def tick(db, rng=None, now=None, force=False):
 
 
 def _resolve_bot_battle(bot, defender, war, rng, now,
-                        dirty_territories, by_province):
+                        dirty_territories, by_province,
+                        civs=None, by_id=None, touch=None,
+                        events=None):
     """One tick battle; mutates civs + war doc in memory."""
     from bot.war_score import battle_points
     from bot import battle_tactics as _bt
@@ -2113,9 +2187,10 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
     tactic = "naval" if _naval else _bt.choose_bot_tactic(
         tier_of(bot), defender_stance=_stance, rng=rng,
         strength_ratio=_strength(bot) / max(1, _strength(defender)))
+    _capital = _bt.capital_of(defender)
     _province = _bt.pick_capture_province(
         _def_land, _sea_bordering if _naval else _land_bordering,
-        rng=rng)
+        rng=rng, capital=_capital)
     _atk_mult, _def_mult, _lines = _bt.battle_modifiers(
         bot, defender, tactic, _stance, province=_province,
         attacker_ships=bot.get("navy_ships") or 0,
@@ -2159,7 +2234,7 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
                              if tactic == "naval" else
                              adjacency.land_borders(_mine, [pr]))]
             pick = _bt.pick_capture_province(
-                provinces, bordering, rng=rng)
+                provinces, bordering, rng=rng, capital=_capital)
             if not pick:
                 break
             provinces.remove(pick)
@@ -2208,6 +2283,23 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
     score["battles_log"] = log[-20:]
     score["last_battle"] = log[-1]
     score["updated_at"] = iso_utc(now)
+    # Capital fall: nation crumbles (winner takes all / big
+    # empires split into successors / player remnant).
+    if _capital and _capital in captured_list \
+            and (defender.get("owned_territories") or []) \
+            and civs is not None:
+        from bot import capital_fall as _cf
+        _events = events if events is not None else []
+        summary = _cf.apply_crumble(
+            civs, by_id or {}, by_province, dirty_territories,
+            touch or (lambda c: None), _events, bot, defender,
+            now=now)
+        war["result"] = "capital_fall"
+        war["ended_at"] = iso_utc(now)
+        from bot import bot_diplomacy as _bd2
+        _until, _hours = _bd2.stamp_truce(bot, defender, now)
+        war["truce_until"] = _until
+        return summary["message"] if summary else None
     # War end: defender wiped or score blowout.
     if not (defender.get("owned_territories") or []):
         war["result"] = "attacker_won"

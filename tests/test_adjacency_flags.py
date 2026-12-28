@@ -424,6 +424,16 @@ def test_bot_overseas_needs_navy(db):
                 prev[bot["name"]] = now  # puppet civ created
                 continue
             gained = now - prev.get(bot["name"], set())
+            # Capital fall exception: winner takes ALL remaining
+            # land of a crumbled nation, even distant remnants
+            # (bot/capital_fall.py) — not a teleport expansion.
+            _terr = db.get_all_territories() or {}
+            _crumbled = {str(c["user_id"]) for c in
+                         db.get_all_civilizations() or []
+                         if c.get("crumbled_at")}
+            gained = {p for p in gained
+                      if str((_terr.get(p) or {}).get(
+                          "previous_owner")) not in _crumbled}
             reachable = set(prev.get(bot["name"], set()))
             pending = set(gained)
             while pending:
