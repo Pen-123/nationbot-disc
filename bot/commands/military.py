@@ -634,7 +634,7 @@ class MilitaryCommands(commands.Cog):
     # TRAIN / DECLARE / ATTACK
     # =================================================================
 
-    @commands.command(name='train')
+    @commands.hybrid_command(name='train')
     @app_commands.describe(unit_type="Type of unit to train", amount="How many units to train")
     @app_commands.choices(unit_type=[
         app_commands.Choice(name="soldiers", value="soldiers"),
@@ -2573,7 +2573,7 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in siege: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
-    @commands.command(name='find')
+    @commands.hybrid_command(name='find')
     @_user_locked
     async def find_soldiers(self, ctx):
         try:
@@ -2852,7 +2852,7 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in peace: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong sending the peace offer. Try again.")
 
-    @commands.command(name='accept_peace')
+    @commands.hybrid_command(name='accept_peace')
     @app_commands.describe(target="Who offered peace (optional — defaults to your latest incoming offer)")
     @_user_locked
     async def accept_peace(self, ctx, *, target: str = None):
@@ -2910,7 +2910,7 @@ class MilitaryCommands(commands.Cog):
     # =================================================================
     # CARDS
     # =================================================================
-    @commands.command(name='cards')
+    @commands.hybrid_command(name='cards')
     @_user_locked
     async def manage_cards(self, ctx, action: str = None, *, card_name: str = None):
         user_id = str(ctx.author.id)
@@ -2978,7 +2978,7 @@ class MilitaryCommands(commands.Cog):
     # BORDERS
     # =================================================================
 
-    @commands.command(name='addborder')
+    @commands.hybrid_command(name='addborder')
     @_user_locked
     async def add_border(self, ctx):
         try:
@@ -3030,7 +3030,7 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in addborder: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
-    @commands.command(name='removeborder')
+    @commands.hybrid_command(name='removeborder')
     @_user_locked
     async def remove_border(self, ctx):
         try:
@@ -3074,7 +3074,7 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in removeborder: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
-    @commands.command(name='rectract', aliases=['retract'])
+    @commands.hybrid_command(name='rectract', aliases=['retract'])
     @_user_locked
     async def rectract_soldiers(self, ctx, percentage: int = None):
         try:
@@ -3137,7 +3137,7 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in rectract: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
-    @commands.command(name='retrieve')
+    @commands.hybrid_command(name='retrieve')
     @_user_locked
     async def retrieve_soldiers(self, ctx, percentage: int = None):
         try:
@@ -3203,7 +3203,7 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in retrieve: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
-    @commands.command(name='borderinfo')
+    @commands.hybrid_command(name='borderinfo')
     async def border_info(self, ctx):
         try:
             user_id = str(ctx.author.id)
@@ -3355,7 +3355,7 @@ class MilitaryCommands(commands.Cog):
                            "charged, check `.status` / `.port`; "
                            "otherwise just try again.")
 
-    @commands.command(name='buildship')
+    @commands.hybrid_command(name='buildship')
     @app_commands.describe(ship_type="Type of ship", amount="How many")
     @app_commands.choices(ship_type=[
         app_commands.Choice(name="frigate", value="frigate"),
@@ -3425,7 +3425,7 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in buildship: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
-    @commands.command(name='buildplane')
+    @commands.hybrid_command(name='buildplane')
     @app_commands.describe(plane_type="Type of plane", amount="How many")
     @app_commands.choices(plane_type=[
         app_commands.Choice(name="fighter", value="fighter"),
@@ -3505,7 +3505,7 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in buildplane: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
-    @commands.command(name='tech')
+    @commands.hybrid_command(name='tech')
     @app_commands.describe(branch="Tech branch", amount="How many levels (default 1)")
     @app_commands.choices(branch=[
         app_commands.Choice(name="ground", value="ground"),
@@ -3576,7 +3576,7 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in tech: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
-    @commands.command(name='trainboost')
+    @commands.hybrid_command(name='trainboost')
     @app_commands.describe(amount="How many training levels (default 1)")
     @_user_locked
     async def train_boost(self, ctx, amount: int = 1):

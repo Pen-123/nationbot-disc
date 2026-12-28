@@ -703,7 +703,7 @@ class WarDepthCog(commands.Cog):
         message = await self._respond(ctx, embed=embed, view=view)
         view.message = message
 
-    @commands.command(name="force")
+    @commands.hybrid_command(name="force")
     async def force_two_word(self, ctx, *, arg: Optional[str] = None):
         """`.force peace <nation>` — two-word spelling of .forcepeace."""
         text = (arg or "").strip()

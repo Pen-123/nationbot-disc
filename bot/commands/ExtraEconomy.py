@@ -561,7 +561,7 @@ class EconomyCog(commands.Cog):
         return "\n".join(lines)
 
     # ---------------- Commands ----------------
-    @commands.command()
+    @commands.hybrid_command()
     async def extrainventory(self, ctx):
         try:
             uid = str(ctx.author.id)
@@ -581,7 +581,7 @@ class EconomyCog(commands.Cog):
             logger.exception("extrainventory command failed")
             await ctx.send("❌ Failed to fetch inventory. No cooldown applied.")
 
-    @commands.command()
+    @commands.hybrid_command()
     @app_commands.describe(action="Store action", item="Item key")
     @app_commands.choices(
         action=[app_commands.Choice(name="buy", value="buy")],
@@ -641,7 +641,7 @@ class EconomyCog(commands.Cog):
             logger.exception("extrastore command failed")
             await ctx.send("❌ Purchase failed. No cooldown applied.")
 
-    @commands.command()
+    @commands.hybrid_command()
     @app_commands.describe(item="Dark web item key")
     @app_commands.choices(item=[
         app_commands.Choice(name="forged_documents", value="forged_documents"),
@@ -690,7 +690,7 @@ class EconomyCog(commands.Cog):
             logger.exception("darkweb command error")
             await ctx.send("❌ Darkweb purchase failed. No cooldown applied.")
 
-    @commands.command()
+    @commands.hybrid_command()
     @_locked
     async def slots(self, ctx, amount: Optional[int] = None):
         cmd = "slots"
@@ -734,7 +734,7 @@ class EconomyCog(commands.Cog):
             logger.exception("slots command error")
             await ctx.send("❌ Slots failed. No cooldown applied.")
 
-    @commands.command()
+    @commands.hybrid_command()
     @_locked
     async def blackjack(self, ctx, amount: Optional[int] = None):
         cmd = "blackjack"
@@ -777,7 +777,7 @@ class EconomyCog(commands.Cog):
             logger.exception("blackjack command failed")
             await ctx.send("❌ Blackjack failed. No cooldown applied.")
 
-    @commands.command()
+    @commands.hybrid_command()
     @_locked
     async def extracards(self, ctx, amount: Optional[int] = None):
         cmd = "extracards"
@@ -821,7 +821,7 @@ class EconomyCog(commands.Cog):
             logger.exception("extracards command failed")
             await ctx.send("❌ Cards failed. No cooldown applied.")
 
-    @commands.command()
+    @commands.hybrid_command()
     @_locked
     async def extragamble(self, ctx, amount: Optional[int] = None):
         cmd = "extragamble"
@@ -889,7 +889,7 @@ class EconomyCog(commands.Cog):
             logger.exception("jobs failed")
             await ctx.send("❌ Failed to fetch jobs. No cooldown applied.")
 
-    @commands.command()
+    @commands.hybrid_command()
     @app_commands.describe(job_type="Job category")
     @app_commands.choices(job_type=[
         app_commands.Choice(name="bank", value="bank"),
@@ -933,7 +933,7 @@ class EconomyCog(commands.Cog):
             logger.exception("job failed")
             await ctx.send("❌ Job application failed. No cooldown applied.")
 
-    @commands.command()
+    @commands.hybrid_command()
     @_locked
     async def extrawork(self, ctx):
         cmd = "extrawork"
@@ -964,7 +964,7 @@ class EconomyCog(commands.Cog):
             logger.exception("extrawork failed")
             await ctx.send("❌ Work failed. No cooldown applied.")
 
-    @commands.command()
+    @commands.hybrid_command()
     @app_commands.describe(target="Target user")
     @_locked
     async def arrest(self, ctx, *, target: str = None):
@@ -1020,7 +1020,7 @@ class EconomyCog(commands.Cog):
             logger.exception("arrest failed")
             await ctx.send("❌ Arrest failed due to an error. No cooldown applied.")
 
-    @commands.command()
+    @commands.hybrid_command()
     @app_commands.describe(target="Target user")
     @_locked
     async def rob(self, ctx, *, target: str = None):
@@ -1077,7 +1077,7 @@ class EconomyCog(commands.Cog):
             logger.exception("rob failed")
             await ctx.send("❌ Rob failed due to an error. No cooldown applied.")
 
-    @commands.command()
+    @commands.hybrid_command()
     @app_commands.describe(project="Coding project")
     @app_commands.choices(project=[
         app_commands.Choice(name="virus", value="virus"),

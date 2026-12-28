@@ -566,7 +566,7 @@ class CountryballCog(commands.Cog):
                 f"Active managers: {len(self._active_names(user_id))}/3 "
                 f"({', '.join(self._active_names(user_id)) or 'none'}).")
 
-    @commands.command(name='evolve')
+    @commands.hybrid_command(name='evolve')
     @_locked
     async def check_evolve(self, ctx):
         """Manually check evolution for all your countryballs."""
@@ -669,7 +669,7 @@ class CountryballCog(commands.Cog):
         embed.set_footer(text=f"Total: {len(collection)} | Active managers: {len(active)}/3 | .activate <name> / .deactivate <name>")
         await ctx.send(embed=embed)
 
-    @commands.command(name='activate')
+    @commands.hybrid_command(name='activate')
     @app_commands.describe(ball_name="Name of the countryball to activate")
     @_locked
     async def activate_manager(self, ctx, *, ball_name: str = None):
@@ -725,7 +725,7 @@ class CountryballCog(commands.Cog):
         else:
             await ctx.send(f"❌ Could not activate **{name}**. Try again, or check `.packs`.")
 
-    @commands.command(name='deactivate')
+    @commands.hybrid_command(name='deactivate')
     @app_commands.describe(ball_name="Name of the countryball to deactivate")
     @_locked
     async def deactivate_manager(self, ctx, *, ball_name: str = None):

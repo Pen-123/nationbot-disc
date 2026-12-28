@@ -582,9 +582,9 @@ class UnionCommands(commands.Cog):
         ref.update({"status": "declined", "resolved_at": now_iso()})
         return True, "❌ Union request declined. Nothing changed."
 
-    @commands.command(name="unite")
+    @commands.hybrid_command(name="unite")
     @commands.cooldown(1, 10, commands.BucketType.user)
-    async def unite(self, ctx, member=None, *,
+    async def unite(self, ctx, member: str = None, *,
                     new_country: str = None):
         """Propose uniting with another player as one country."""
         if member is None:
@@ -688,7 +688,7 @@ class UnionCommands(commands.Cog):
         except Exception:
             pass  # DMs closed: the channel ping above still lands.
 
-    @commands.command(name="acceptunite")
+    @commands.hybrid_command(name="acceptunite")
     async def accept_unite(self, ctx, request_id: str = None):
         """Accept a union request (latest pending one if no id given)."""
         rid, _req = await self._find_request(ctx, request_id, "accept")
@@ -697,7 +697,7 @@ class UnionCommands(commands.Cog):
         _ok, message = await self._accept_union(rid, ctx.author.id)
         await ctx.send(message)
 
-    @commands.command(name="declineunite")
+    @commands.hybrid_command(name="declineunite")
     async def decline_unite(self, ctx, request_id: str = None):
         """Decline a union request (latest pending one if no id given)."""
         rid, _req = await self._find_request(ctx, request_id, "decline")
@@ -706,7 +706,7 @@ class UnionCommands(commands.Cog):
         _ok, message = await self._decline_union(rid, ctx.author.id)
         await ctx.send(message)
 
-    @commands.command(name="leave")
+    @commands.hybrid_command(name="leave")
     async def leave_union(self, ctx):
         """Leave your union: 500 gold fine, everything splits equally."""
         uid = str(ctx.author.id)
@@ -944,7 +944,7 @@ class UnionCommands(commands.Cog):
         return True, (f"❌ Annexation of **{req.get('territory')}** "
                       "declined. Nothing changed.")
 
-    @commands.command(name="annex")
+    @commands.hybrid_command(name="annex")
     @commands.cooldown(1, 10, commands.BucketType.user)
     async def annex(self, ctx, *, country: str = None):
         """Propose peacefully annexing another player's province."""
@@ -1060,7 +1060,7 @@ class UnionCommands(commands.Cog):
         except Exception:
             pass  # DMs closed: the channel ping above still lands.
 
-    @commands.command(name="acceptannex")
+    @commands.hybrid_command(name="acceptannex")
     async def accept_annex(self, ctx, request_id: str = None):
         """Accept an annex request (latest pending one if no id)."""
         rid, _req = await self._find_annex_request(
@@ -1070,7 +1070,7 @@ class UnionCommands(commands.Cog):
         _ok, message = await self._accept_annex(rid, ctx.author.id)
         await ctx.send(message)
 
-    @commands.command(name="declineannex")
+    @commands.hybrid_command(name="declineannex")
     async def decline_annex(self, ctx, request_id: str = None):
         """Decline an annex request (latest pending one if no id)."""
         rid, _req = await self._find_annex_request(

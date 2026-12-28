@@ -539,7 +539,7 @@ Return ONLY valid JSON."""
         embed.add_field(name="😊 Happiness", value=self._ba("Happiness", happiness, min(100, happiness + 3)), inline=True)
         await ctx.send(embed=embed)
 
-    @commands.command(name='drill')
+    @commands.hybrid_command(name='drill')
     @check_cooldown_decorator("drill")
     @daily_limit_decorator("drill")
     async def drill_minerals(self, ctx):
@@ -572,7 +572,7 @@ Return ONLY valid JSON."""
             civ, {"gold": gold_gain, "stone": stone_gain}), inline=False)
         await ctx.send(embed=embed)
 
-    @commands.command(name='labor', aliases=['labour'])
+    @commands.hybrid_command(name='labor', aliases=['labour'])
     @check_cooldown_decorator("labor")
     @daily_limit_decorator("labor")
     async def forced_labor(self, ctx):
@@ -615,7 +615,7 @@ Return ONLY valid JSON."""
             inline=True)
         await ctx.send(embed=embed)
 
-    @commands.command(name='raidcaravan')
+    @commands.hybrid_command(name='raidcaravan')
     @check_cooldown_decorator("raidcaravan")
     @daily_limit_decorator("raidcaravan")
     async def raid_caravan(self, ctx):
@@ -676,7 +676,7 @@ Return ONLY valid JSON."""
     # LATE-GAME COMMANDS
     # =================================================================
 
-    @commands.command(name='globaltrade')
+    @commands.hybrid_command(name='globaltrade')
     @check_cooldown_decorator("globaltrade")
     @daily_limit_decorator("globaltrade")
     @app_commands.describe(resource="Resource to trade away", amount="Amount to trade")
@@ -726,7 +726,7 @@ Return ONLY valid JSON."""
             civ, {resource: -amount, receive: receive_amount}), inline=False)
         await ctx.send(embed=embed)
 
-    @commands.command(name='investmentbank')
+    @commands.hybrid_command(name='investmentbank')
     @check_cooldown_decorator("investmentbank")
     @daily_limit_decorator("investmentbank")
     async def investment_bank(self, ctx, action: str = None, amount: int = None):
@@ -791,7 +791,7 @@ Return ONLY valid JSON."""
             await ctx.send(f"🏦 Withdrew {amount:,} gold.\n{self._ba('🏦 Bank', before_deposits, bank['deposits'])}\n{self._res_ba(civ, {'gold': amount})}")
             return True
 
-    @commands.command(name='revolution')
+    @commands.hybrid_command(name='revolution')
     @check_cooldown_decorator("revolution")
     @daily_limit_decorator("revolution")
     async def revolution(self, ctx):
@@ -841,7 +841,7 @@ Return ONLY valid JSON."""
         embed.add_field(name="🔬 Tech Level", value=self._ba("Tech", 10, 1), inline=True)
         await ctx.send(embed=embed)
 
-    @commands.command(name='cheerup')
+    @commands.hybrid_command(name='cheerup')
     @check_cooldown_decorator("cheerup")
     @daily_limit_decorator("cheerup")
     async def cheer_up(self, ctx):
@@ -867,7 +867,7 @@ Return ONLY valid JSON."""
         embed.add_field(name="Stockpile", value=self._res_ba(civ, {"gold": -2000}), inline=False)
         await ctx.send(embed=embed)
 
-    @commands.command(name='buytech', aliases=['buylevel'])
+    @commands.hybrid_command(name='buytech', aliases=['buylevel'])
     @check_cooldown_decorator("buytech")
     @daily_limit_decorator("buytech")
     async def buy_tech_level(self, ctx):
@@ -898,7 +898,8 @@ Return ONLY valid JSON."""
     # CORPORATIONS
     # =================================================================
 
-    @commands.group(name='corporation', invoke_without_command=True)
+    @commands.hybrid_group(name='corporation', invoke_without_command=True,
+                           description='Corporations: build, upgrade, list')
     async def corporation(self, ctx):
         user_id = str(ctx.author.id)
         civ = (await self.bot.aciv.get_civilization(user_id))
@@ -918,7 +919,7 @@ Return ONLY valid JSON."""
         embed.add_field(name="Total Passive Income", value=f"{format_number(total_income)} gold/hour", inline=False)
         await ctx.send(embed=embed)
 
-    @corporation.command(name='build')
+    @corporation.command(name='build', description='Build a corporation (100,000 gold)')
     @_locked
     async def corp_build(self, ctx):
         user_id = str(ctx.author.id)
@@ -942,7 +943,7 @@ Return ONLY valid JSON."""
         income = self._get_corp_income(civ, 1)
         await ctx.send(f"🏢 Corporation #{len(corps)} built (level 1, ~{income:,} gold/hour)!\n{self._ba('🏢 Corporations', len(corps) - 1, len(corps))}\n{self._res_ba(civ, {'gold': -100000})}")
 
-    @corporation.command(name='upgrade')
+    @corporation.command(name='upgrade', description='Upgrade a corporation by number')
     @_locked
     async def corp_upgrade(self, ctx, corp_number: int = 1):
         user_id = str(ctx.author.id)
@@ -969,7 +970,7 @@ Return ONLY valid JSON."""
             return False
         await ctx.send(f"⬆️ Corporation #{corp_number} upgraded!\n{self._ba('🏢 Level', old_level, old_level + 1)} (~{self._get_corp_income(civ, old_level + 1):,} gold/hour)\n{self._res_ba(civ, {'gold': -200000})}")
 
-    @corporation.command(name='list', aliases=['view'])
+    @corporation.command(name='list', aliases=['view'], description='List your corporations')
     async def corp_list(self, ctx):
         await self.corporation.callback(self, ctx)
 
@@ -977,14 +978,15 @@ Return ONLY valid JSON."""
     # MEGAPROJECTS
     # =================================================================
 
-    @commands.group(name='megaproject', invoke_without_command=True)
+    @commands.hybrid_group(name='megaproject', invoke_without_command=True,
+                           description='Megaprojects: presets and custom builds')
     async def megaproject(self, ctx):
         embed = create_embed("🏗️ Megaprojects",
                              "**Custom:** `.megaproject build <description>`\n**Presets:** `.megaproject preset <name>`\n**List presets:** `.megaproject presets`",
                              guilded.Color.gold())
         await ctx.send(embed=embed)
 
-    @megaproject.command(name='presets')
+    @megaproject.command(name='presets', description='List megaproject presets')
     async def megaproject_presets(self, ctx):
         embed = create_embed("📜 Predefined Megaprojects", "", guilded.Color.blue())
         for key, data in config.MEGAPROJECTS.items():
@@ -995,7 +997,7 @@ Return ONLY valid JSON."""
         embed.add_field(name="Usage", value="`.megaproject preset <name>` (e.g. `.megaproject preset great_wall`)", inline=False)
         await ctx.send(embed=embed)
 
-    @megaproject.command(name='preset')
+    @megaproject.command(name='preset', description='Build a preset megaproject')
     @_locked
     async def megaproject_preset_build(self, ctx, preset_name: str = None):
         user_id = str(ctx.author.id)
@@ -1045,7 +1047,7 @@ Return ONLY valid JSON."""
             civ, {r: -a for r, a in data['cost'].items()}), inline=False)
         await ctx.send(embed=embed)
 
-    @megaproject.command(name='build')
+    @megaproject.command(name='build', description='Build a custom megaproject from a description')
     @_locked
     async def megaproject_build_custom(self, ctx, *, description: str = None):
         user_id = str(ctx.author.id)
@@ -1130,7 +1132,8 @@ Return ONLY valid JSON."""
                 "Valid: " + ", ".join(config.POLICIES) +
                 " — details: `.policieshelp`. Nothing was charged.")
 
-    @commands.group(name='policy', invoke_without_command=True)
+    @commands.hybrid_group(name='policy', invoke_without_command=True,
+                           description='Policies: enable, upgrade, disable, list')
     async def policy(self, ctx):
         user_id = str(ctx.author.id)
         civ = (await self.bot.aciv.get_civilization(user_id))
@@ -1149,7 +1152,7 @@ Return ONLY valid JSON."""
                     embed.add_field(name=f"{pdata['name']} (Level {level})", value=ld['desc'], inline=False)
         await ctx.send(embed=embed)
 
-    @policy.command(name='enable')
+    @policy.command(name='enable', description='Enable a policy')
     @_locked
     async def policy_enable(self, ctx, policy_name: str = None):
         user_id = str(ctx.author.id)
@@ -1181,7 +1184,7 @@ Return ONLY valid JSON."""
         (await asyncio.to_thread(self._apply_policy_effects, user_id, pk, 1, active))
         await ctx.send(f"✅ Enabled **{pdata['name']}**! ({ld['desc']})\n{self._ba('📜 Level', 0, 1)}\n{self._res_ba(civ, {r: -a for r, a in cost.items()})}")
 
-    @policy.command(name='upgrade')
+    @policy.command(name='upgrade', description='Upgrade a policy')
     @_locked
     async def policy_upgrade(self, ctx, policy_name: str = None):
         user_id = str(ctx.author.id)
@@ -1218,7 +1221,7 @@ Return ONLY valid JSON."""
         (await asyncio.to_thread(self._apply_policy_effects, user_id, pk, nl, active))
         await ctx.send(f"⬆️ Upgraded **{pdata['name']}**! ({ld['desc']})\n{self._ba('📜 Level', cl, nl)}\n{self._res_ba(civ, {r: -a for r, a in cost.items()})}")
 
-    @policy.command(name='disable')
+    @policy.command(name='disable', description='Disable a policy')
     @_locked
     async def policy_disable(self, ctx, policy_name: str = None):
         user_id = str(ctx.author.id)
@@ -1238,7 +1241,7 @@ Return ONLY valid JSON."""
         (await asyncio.to_thread(self._apply_all_policies, user_id))
         await ctx.send(f"📜 Disabled **{config.POLICIES[pk]['name']}**.\n{self._ba('📜 Level', old_level, 0)} (bonuses removed; re-enable with `.policy enable {pk}`)")
 
-    @policy.command(name='list')
+    @policy.command(name='list', description='List policies')
     async def policy_list(self, ctx):
         embed = create_embed("📜 Available Policies", "Enable with `.policy enable <name>` (e.g. `.policy enable military_service`), upgrade with `.policy upgrade <name>`.", guilded.Color.blue())
         for key, data in config.POLICIES.items():
@@ -1512,7 +1515,7 @@ Return ONLY valid JSON."""
 
         asyncio.create_task(investment_return())
 
-    @commands.command(name='drive')
+    @commands.hybrid_command(name='drive')
     @_locked
     async def drive_citizens(self, ctx, amount: int = None):
         if amount is None or amount < 1:
@@ -1538,7 +1541,7 @@ Return ONLY valid JSON."""
         embed.add_field(name="😊 Happiness", value=self._ba("Happiness", _happy, max(-100, _happy - 2)), inline=True)
         await ctx.send(embed=embed)
 
-    @commands.command(name='festival')
+    @commands.hybrid_command(name='festival')
     @check_cooldown_decorator("festival")
     @daily_limit_decorator("festival")
     async def hold_festival(self, ctx):
@@ -1567,7 +1570,7 @@ Return ONLY valid JSON."""
         embed.add_field(name="Stockpile", value=self._res_ba(civ, {"gold": -200, "food": -100}), inline=False)
         await ctx.send(embed=embed)
 
-    @commands.command(name='cheer')
+    @commands.hybrid_command(name='cheer')
     @check_cooldown_decorator("cheer")
     @daily_limit_decorator("cheer")
     async def cheer_citizens(self, ctx):
@@ -1595,7 +1598,7 @@ Return ONLY valid JSON."""
         embed.add_field(name="Stockpile", value=self._res_ba(civ, {"gold": -50}), inline=False)
         await ctx.send(embed=embed)
 
-    @commands.command(name='sell')
+    @commands.hybrid_command(name='sell')
     @app_commands.describe(item_name="Hyper item name to sell")
     @app_commands.autocomplete(item_name=_sell_item_autocomplete)
     @_locked
@@ -1641,7 +1644,7 @@ Return ONLY valid JSON."""
         embed.add_field(name="🎒 Hyper Items", value=self._ba("Items", len(hyper_items), len(hyper_items) - 1), inline=True)
         await ctx.send(embed=embed)
 
-    @commands.command(name='advertise')
+    @commands.hybrid_command(name='advertise')
     @check_cooldown_decorator("advertise")
     @daily_limit_decorator("advertise")
     async def advertise_civilization(self, ctx):
@@ -1747,7 +1750,7 @@ Return ONLY valid JSON."""
             embed.add_field(name="😊 Happiness", value=self._ba("Happiness", _happy, max(-100, _happy - 5)), inline=True)
         await ctx.send(embed=embed)
 
-    @commands.command(name='buysoldiers')
+    @commands.hybrid_command(name='buysoldiers')
     @_locked
     async def buy_soldiers(self, ctx, amount: int = None):
         if amount is None or amount < 1:
@@ -1771,7 +1774,7 @@ Return ONLY valid JSON."""
         embed.add_field(name="Stockpile", value=self._res_ba(civ, {"gold": -cost}), inline=False)
         await ctx.send(embed=embed)
 
-    @commands.command(name='burn')
+    @commands.hybrid_command(name='burn')
     @_locked
     async def burn_resources(self, ctx):
         user_id = str(ctx.author.id)
@@ -1813,7 +1816,7 @@ Return ONLY valid JSON."""
             embed.add_field(name=res.capitalize(), value=f"{resources[res]:,} → 1,000", inline=True)
         await ctx.send(embed=embed)
 
-    @commands.command(name='immigration')
+    @commands.hybrid_command(name='immigration')
     @check_cooldown_decorator("immigration")
     @daily_limit_decorator("immigration")
     async def open_immigration(self, ctx):
@@ -1865,7 +1868,7 @@ Return ONLY valid JSON."""
             embed.color = guilded.Color.red()
         await ctx.send(embed=embed)
 
-    @commands.command(name='buycard')
+    @commands.hybrid_command(name='buycard')
     @_locked
     async def buy_card(self, ctx):
         user_id = str(ctx.author.id)

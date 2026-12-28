@@ -53,12 +53,12 @@ def _real_bot(tmp_path):
 def test_slash_grouped_dot_primary(tmp_path):
     bot = _real_bot(tmp_path)
     # Already grouped by the per-cog organize in _real_bot.
-    assert len(COMMAND_GROUPS) == 104
+    assert len(COMMAND_GROUPS) == 217
     groups, moved = organize_app_commands(bot.tree)
     assert moved == []  # idempotent on the grouped tree
     top = bot.tree.get_commands()
     assert sorted(groups) == sorted(SLASH_GROUPS)
-    assert len(top) == len(SLASH_GROUPS) <= 12
+    assert len(top) == len(SLASH_GROUPS) <= 13
     for group in top:
         subs = group.commands
         assert 0 < len(subs) <= 25, group.name
@@ -88,6 +88,21 @@ def test_slash_grouped_dot_primary(tmp_path):
     assert stance.parameters[0].choices
     auction = bot.tree.get_command("economy").get_command("auction")
     assert auction.commands  # /economy auction <sub>
+    # Rest-in-slash round: new groups resolve too.
+    assert bot.tree.get_command("union").get_command("unite")
+    assert bot.tree.get_command("industry").get_command(
+        "industrial_build")
+    assert bot.tree.get_command("casino").get_command("slots")
+    assert bot.tree.get_command("hyper").get_command("nuke")
+    assert bot.tree.get_command("military").get_command("train")
+    assert bot.tree.get_command("commerce").get_command("code")
+    assert bot.tree.get_command("admin").get_command("fullreset")
+    assert bot.tree.get_command("war").get_command("civilwar")
+    # No prefix-only commands left except the shadowed fallback
+    # .status (its hybrid twin is in /nation).
+    hybrid_names = set(COMMAND_GROUPS)
+    # 'help' is discord.py's built-in prefix help.
+    assert {c.name for c in bot.commands} - hybrid_names == {"help"}
     # Dot commands untouched: every hybrid still a prefix command.
     prefix_names = {c.name for c in bot.commands}
     assert set(COMMAND_GROUPS) <= prefix_names

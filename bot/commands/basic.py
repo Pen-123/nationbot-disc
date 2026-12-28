@@ -47,10 +47,13 @@ def help_overview_embed(categories):
     embed = discord.Embed(
         title="🤖 NationBot – Command Categories",
         description="Dot commands are the main way to play "
-                    "(`.attack`, `.move`, …). Slash is grouped: "
-                    "`/war`, `/economy`, `/diplomacy`, `/nation`, "
-                    "`/progress`, `/info`, `/admin` "
-                    "(e.g. `/war attack`, `/economy recruit`).\n"
+                    "(`.attack`, `.move`, …). Every command also "
+                    "works as grouped slash: `/war`, `/economy`, "
+                    "`/diplomacy`, `/nation`, `/progress`, "
+                    "`/info`, `/admin`, `/union`, `/industry`, "
+                    "`/casino`, `/hyper`, `/military`, "
+                    "`/commerce` (e.g. `/war attack`, "
+                    "`/hyper nuke`).\n"
                     "Pick a category from the menu below, or use "
                     "`.warhelp <category>`.",
         color=discord.Color.blue(),
@@ -505,7 +508,7 @@ class BasicCommands(commands.Cog):
     # =================================================================
     # RESET
     # =================================================================
-    @commands.command(name='reset')
+    @commands.hybrid_command(name='reset')
     async def reset_civilization(self, ctx):
         user_id = str(ctx.author.id)
         civ = await self.bot.aciv.get_civilization(user_id)
@@ -583,7 +586,7 @@ class BasicCommands(commands.Cog):
     # =================================================================
     # SAVED CHAT
     # =================================================================
-    @commands.command(name='sv')
+    @commands.hybrid_command(name='sv')
     async def start_saved_chat(self, ctx):
         user_id = str(ctx.author.id)
         if user_id in self.saved_chats:
@@ -605,7 +608,7 @@ class BasicCommands(commands.Cog):
         )
         await ctx.send(embed=embed)
 
-    @commands.command(name='svc')
+    @commands.hybrid_command(name='svc')
     async def close_saved_chat(self, ctx):
         user_id = str(ctx.author.id)
         if user_id not in self.saved_chats:
@@ -1172,7 +1175,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                               filename=f"flag.{fmt}"))
 
     # FULL RESET
-    @commands.command(name='fullreset')
+    @commands.hybrid_command(name='fullreset')
     async def full_reset(self, ctx):
         """Admin-only new-season wipe (bot owner / ADMIN_ALLOWED_IDS /
         the long-standing fallback pair — fallback never removed)."""
@@ -1710,7 +1713,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
     # =================================================================
     # IDEOLOGY
     # =================================================================
-    @commands.command(name='ideology')
+    @commands.hybrid_command(name='ideology')
     @app_commands.describe(ideology_type="Government ideology")
     @app_commands.choices(ideology_type=[
         app_commands.Choice(name="fascism", value="fascism"),

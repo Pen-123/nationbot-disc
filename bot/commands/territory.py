@@ -809,7 +809,7 @@ class TerritoryCog(commands.Cog):
             await ctx.send(f"❌ **{target_state}** was claimed by someone else first — "
                            f"your full payment and soldiers were refunded.")
 
-    @commands.command(name='rapidexpansion')
+    @commands.hybrid_command(name='rapidexpansion')
     @app_commands.describe(country="Name of the country to expand into")
     @_user_locked
     async def rapid_expansion(self, ctx, *, country: str = None):
@@ -938,7 +938,7 @@ class TerritoryCog(commands.Cog):
     # CIVIL WAR — RECLAIM & STATUS
     # =================================================================
 
-    @commands.command(name='reclaim')
+    @commands.hybrid_command(name='reclaim')
     @app_commands.describe(territory="Specific rebel territory to attack (optional)")
     @_user_locked
     async def reclaim_territory(self, ctx, *, territory: str = None):
@@ -1029,7 +1029,7 @@ class TerritoryCog(commands.Cog):
             embed.set_footer(text="Rebel strength increased. Try again with more soldiers.")
             await ctx.send(embed=embed)
 
-    @commands.command(name='civilwar')
+    @commands.hybrid_command(name='civilwar')
     async def civil_war_status(self, ctx):
         """Show your current civil war status."""
         user_id = str(ctx.author.id)

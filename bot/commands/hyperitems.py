@@ -190,7 +190,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # LAST STAND
     # =================================================================
-    @commands.command(name='laststand')
+    @commands.hybrid_command(name='laststand')
     async def last_stand(self, ctx):
         user_id = str(ctx.author.id)
         civ = await self._own_civ(ctx)
@@ -239,7 +239,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # SACRIFICE
     # =================================================================
-    @commands.command(name='sacrifice')
+    @commands.hybrid_command(name='sacrifice')
     @app_commands.describe(target="Target civilization leader")
     async def mutual_destruction(self, ctx, *, target: str = None):
         if not target:
@@ -337,7 +337,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # MIRROR
     # =================================================================
-    @commands.command(name='mirror')
+    @commands.hybrid_command(name='mirror')
     async def mirror_status(self, ctx):
         user_id = str(ctx.author.id)
         civ = await self._own_civ(ctx)
@@ -362,7 +362,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # NUKE
     # =================================================================
-    @commands.command(name='nuke')
+    @commands.hybrid_command(name='nuke')
     @app_commands.describe(target="Target civilization leader")
     async def nuclear_strike(self, ctx, *, target: str = None):
         if not target:
@@ -446,7 +446,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # OBLITERATE — REWORKED
     # =================================================================
-    @commands.command(name='obliterate')
+    @commands.hybrid_command(name='obliterate')
     @app_commands.describe(target="Target civilization leader")
     async def obliterate_civilization(self, ctx, *, target: str = None):
         """
@@ -632,7 +632,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # SHIELD
     # =================================================================
-    @commands.command(name='shield')
+    @commands.hybrid_command(name='shield')
     async def activate_shield(self, ctx):
         user_id = str(ctx.author.id)
         civ = await self._own_civ(ctx)
@@ -653,7 +653,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # LUCKY STRIKE
     # =================================================================
-    @commands.command(name='luckystrike')
+    @commands.hybrid_command(name='luckystrike')
     async def lucky_strike(self, ctx):
         user_id = str(ctx.author.id)
         civ = await self._own_civ(ctx)
@@ -681,7 +681,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # PROPAGANDA
     # =================================================================
-    @commands.command(name='propaganda')
+    @commands.hybrid_command(name='propaganda')
     @app_commands.describe(target="Target civilization leader")
     async def propaganda_campaign(self, ctx, *, target: str = None):
         if not target:
@@ -800,7 +800,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # HIRE MERCS — scaled
     # =================================================================
-    @commands.command(name='hiremercs')
+    @commands.hybrid_command(name='hiremercs')
     async def hire_mercenaries(self, ctx):
         user_id = str(ctx.author.id)
         civ = await self._own_civ(ctx)
@@ -837,7 +837,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # BOOST TECH
     # =================================================================
-    @commands.command(name='boosttech')
+    @commands.hybrid_command(name='boosttech')
     async def boost_technology(self, ctx):
         user_id = str(ctx.author.id)
         civ = await self._own_civ(ctx)
@@ -864,7 +864,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # MINT GOLD — POWER-CURVE SCALED
     # =================================================================
-    @commands.command(name='mintgold')
+    @commands.hybrid_command(name='mintgold')
     async def mint_gold(self, ctx):
         user_id = str(ctx.author.id)
         civ = await self._own_civ(ctx)
@@ -894,7 +894,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # SUPER HARVEST — POWER-CURVE SCALED
     # =================================================================
-    @commands.command(name='superharvest')
+    @commands.hybrid_command(name='superharvest')
     async def super_harvest(self, ctx):
         user_id = str(ctx.author.id)
         civ = await self._own_civ(ctx)
@@ -924,7 +924,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # SUPER SPY
     # =================================================================
-    @commands.command(name='superspy')
+    @commands.hybrid_command(name='superspy')
     @app_commands.describe(target="Target civilization leader")
     async def super_spy_mission(self, ctx, *, target: str = None):
         if not target:
@@ -1003,7 +1003,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # MEGA INVENT
     # =================================================================
-    @commands.command(name='megainvent')
+    @commands.hybrid_command(name='megainvent')
     async def mega_invention(self, ctx):
         user_id = str(ctx.author.id)
         civ = await self._own_civ(ctx)
@@ -1028,7 +1028,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # BACKSTAB — NERFED, ALLY-FOCUSED
     # =================================================================
-    @commands.command(name='backstab')
+    @commands.hybrid_command(name='backstab')
     @app_commands.describe(target="Target civilization leader")
     async def assassination_attempt(self, ctx, *, target: str = None):
         """Dagger assassination. MUCH stronger when target is your ally — this is a betrayal weapon.
@@ -1174,7 +1174,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # BOMB
     # =================================================================
-    @commands.command(name='bomb')
+    @commands.hybrid_command(name='bomb')
     @app_commands.describe(target="Target civilization leader")
     async def missile_strike(self, ctx, *, target: str = None):
         if not target:
@@ -1254,7 +1254,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # CLONE — Bio-Replicator
     # =================================================================
-    @commands.command(name='clone')
+    @commands.hybrid_command(name='clone')
     async def bio_replicator(self, ctx):
         """Use Bio-Replicator. Creates a Shadow Army that mirrors your current military.
 
@@ -1307,7 +1307,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # FAKE FLAG — Decoy Banner
     # =================================================================
-    @commands.command(name='fakeflag')
+    @commands.hybrid_command(name='fakeflag')
     @app_commands.describe(target="@user to frame, or 'status' / 'clear'")
     async def decoy_banner(self, ctx, *, target: str = None):
         """Decoy Banner: frame another nation for your next attack.
@@ -1408,7 +1408,7 @@ class HyperItemCommands(commands.Cog):
     # =================================================================
     # GLITCH PROTOCOL — Corrupted
     # =================================================================
-    @commands.command(name='glitch_protocol')
+    @commands.hybrid_command(name='glitch_protocol')
     @app_commands.describe(mode="'status' to check, 'clear' to remove; empty activates")
     async def glitch_protocol(self, ctx, mode: str = None):
         """Corrupted (Glitch Protocol): randomize the next attack on you.

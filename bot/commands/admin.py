@@ -203,7 +203,7 @@ class AdminCommands(commands.Cog):
             logger.exception("Error exporting database")
             await ctx.send("❌ Error exporting database. Check the bot logs.")
 
-    @commands.command(name='alliancecheck')
+    @commands.hybrid_command(name='alliancecheck')
     @commands.is_owner()
     async def alliance_check(self, ctx, user1: discord.Member = None, user2: discord.Member = None):
         """Owner/admin diagnostic: check if two users share an alliance."""
@@ -228,7 +228,7 @@ class AdminCommands(commands.Cog):
         await ctx.send("✅ Shared alliances:\n" + "\n".join(lines))
 
 
-    @commands.command(name='revokefakevictory')
+    @commands.hybrid_command(name='revokefakevictory')
     async def revoke_fake_victory(self, ctx, target: discord.Member = None):
         """Admin: remove a phantom Victory achievement + its 5,000
         gold (pre-fix conquest bug). Idempotent; legit winners and
@@ -266,7 +266,7 @@ class AdminCommands(commands.Cog):
                 f"ℹ️ Nothing cleaned for {target.mention} "
                 f"(reason: {report.get('reason')}).")
 
-    @commands.command(name='dbping')
+    @commands.hybrid_command(name='dbping')
     async def db_ping(self, ctx):
         """DB diagnostics: backend, host, 1-trip latency, cache and
         trip stats, last command timing, uptime. No secrets."""

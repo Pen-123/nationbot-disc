@@ -13,6 +13,17 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("⌨️ EVERY command has a slash version now",
+             "Dot commands still rule, but all **217** of "
+             "them also work as grouped slash — new groups "
+             "`/union`, `/industry`, `/casino`, `/hyper`, "
+             "`/military`, `/commerce` join `/war`, "
+             "`/economy`, `/diplomacy`, `/nation`, "
+             "`/progress`, `/info`, `/admin` (e.g. "
+             "`/hyper nuke`, `/casino slots`, "
+             "`/union unite`, `/industry industrial_build`). "
+             "Run `.sync` once after redeploy to register "
+             "them."),
             ("⌨️ 34 more commands got slash versions",
              "Dot commands still rule, but now **104** of "
              "them also work as grouped slash: `/war declare`, "

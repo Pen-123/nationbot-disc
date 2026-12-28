@@ -584,6 +584,18 @@ def test_all_cogs_load_on_real_bot_offline(db, tmp_path):
         bot.aciv = AsyncFacade(bot.civ_manager)
         bot.user_locks = UserLockRegistry()
 
+        # Mirror WarBot.add_cog (main.py): organize slash groups
+        # after every cog, else 217 hybrids trip discord.py's
+        # 100-top-level CommandLimitReached during cog load.
+        from bot.slash_commands import organize_app_commands
+        _add_cog = bot.add_cog
+
+        async def _add_cog_grouped(cog, **kwargs):
+            await _add_cog(cog, **kwargs)
+            organize_app_commands(bot.tree)
+
+        bot.add_cog = _add_cog_grouped
+
         from bot.commands.ExtraEconomy import setup as setup_extra_economy
         from bot.commands.achievements import AchievementsCog
         from bot.commands.admin import AdminCommands
@@ -637,7 +649,8 @@ def test_all_cogs_load_on_real_bot_offline(db, tmp_path):
             assert bot.get_command(name) is not None, name
 
         app_commands = bot.tree.get_commands()
-        assert len(app_commands) >= 30
+        from bot.slash_commands import SLASH_GROUPS
+        assert len(app_commands) == len(SLASH_GROUPS)
         for cmd in app_commands:  # payload sync would send to Discord
             payload = cmd.to_dict(bot.tree)
             assert payload["name"] == cmd.name

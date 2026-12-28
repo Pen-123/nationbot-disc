@@ -356,7 +356,7 @@ class IndustrialCog(commands.Cog):
                           f"Power: {power}/1000 - {'Success' if power>=1000 else 'Failure'}"))
 
     # ---------- COMMANDS (with cooldowns via decorator) ----------
-    @commands.command(name='industrial_start')
+    @commands.hybrid_command(name='industrial_start')
     @industrial_cooldown("industrial_start")
     async def industrial_start(self, ctx):
         user_id = str(ctx.author.id)
@@ -423,7 +423,7 @@ class IndustrialCog(commands.Cog):
         await ctx.send(embed=embed)
         (await self.bot.adb.log_event(user_id, "industrial_revolution", "Industrial Revolution Started", "Began the revolution."))
 
-    @commands.command(name='industrial_status')
+    @commands.hybrid_command(name='industrial_status')
     @industrial_cooldown("industrial_status")
     async def industrial_status(self, ctx):
         user_id = str(ctx.author.id)
@@ -479,7 +479,7 @@ class IndustrialCog(commands.Cog):
         )
         await ctx.send(embed=embed)
 
-    @commands.command(name='industrial_build')
+    @commands.hybrid_command(name='industrial_build')
     @industrial_cooldown("industrial_build")
     async def industrial_build(self, ctx):
         user_id = str(ctx.author.id)
@@ -501,7 +501,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send(f"🏗️ Factory built! Power +{gain} (now {stats['industrial_power']}/1000)." + self._delta(before, stats))
 
-    @commands.command(name='industrial_tech')
+    @commands.hybrid_command(name='industrial_tech')
     @industrial_cooldown("industrial_tech")
     async def industrial_tech(self, ctx):
         user_id = str(ctx.author.id)
@@ -520,7 +520,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send(f"🔬 Tech advanced! Level: {stats['tech_level']}." + self._delta(before, stats))
 
-    @commands.command(name='industrial_workers')
+    @commands.hybrid_command(name='industrial_workers')
     @industrial_cooldown("industrial_workers")
     async def industrial_workers(self, ctx):
         user_id = str(ctx.author.id)
@@ -539,7 +539,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("👷 Workers trained! Morale +10, Unrest -5, Power +15." + self._delta(before, stats))
 
-    @commands.command(name='industrial_cleanup')
+    @commands.hybrid_command(name='industrial_cleanup')
     @industrial_cooldown("industrial_cleanup")
     async def industrial_cleanup(self, ctx):
         user_id = str(ctx.author.id)
@@ -558,7 +558,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🌿 Cleanup success! Pollution -15, Env Damage -10, Health +5." + self._delta(before, stats))
 
-    @commands.command(name='industrial_railway')
+    @commands.hybrid_command(name='industrial_railway')
     @industrial_cooldown("industrial_railway")
     async def industrial_railway(self, ctx):
         user_id = str(ctx.author.id)
@@ -578,7 +578,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🚂 Railways built! Infra +20, Coverage +15, Power +10." + self._delta(before, stats))
 
-    @commands.command(name='industrial_transport')
+    @commands.hybrid_command(name='industrial_transport')
     @industrial_cooldown("industrial_transport")
     async def industrial_transport(self, ctx):
         user_id = str(ctx.author.id)
@@ -597,7 +597,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🚚 Transport improved! +15 Network, +15 Power." + self._delta(before, stats))
 
-    @commands.command(name='industrial_army')
+    @commands.hybrid_command(name='industrial_army')
     @industrial_cooldown("industrial_army")
     async def industrial_army(self, ctx):
         user_id = str(ctx.author.id)
@@ -616,7 +616,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🛡️ Military raised! Protection +20, Power +10." + self._delta(before, stats))
 
-    @commands.command(name='industrial_policy')
+    @commands.hybrid_command(name='industrial_policy')
     @industrial_cooldown("industrial_policy")
     async def industrial_policy(self, ctx):
         user_id = str(ctx.author.id)
@@ -635,7 +635,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("📜 Policy enacted! Gov Support +15, Trust +10, Power +10." + self._delta(before, stats))
 
-    @commands.command(name='industrial_import')
+    @commands.hybrid_command(name='industrial_import')
     @industrial_cooldown("industrial_import")
     async def industrial_import(self, ctx):
         user_id = str(ctx.author.id)
@@ -653,7 +653,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("📦 Imports secured! +50 Raw Materials, +20 Power." + self._delta(before, stats))
 
-    @commands.command(name='industrial_export')
+    @commands.hybrid_command(name='industrial_export')
     @industrial_cooldown("industrial_export")
     async def industrial_export(self, ctx):
         user_id = str(ctx.author.id)
@@ -672,7 +672,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("📤 Exported goods! +100 Gold, +15 Trade, +15 Power." + self._delta(before, stats))
 
-    @commands.command(name='industrial_steam')
+    @commands.hybrid_command(name='industrial_steam')
     @industrial_cooldown("industrial_steam")
     async def industrial_steam(self, ctx):
         user_id = str(ctx.author.id)
@@ -690,7 +690,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("💨 Steam research done! Pressure +20, Power +25." + self._delta(before, stats))
 
-    @commands.command(name='industrial_mine')
+    @commands.hybrid_command(name='industrial_mine')
     @industrial_cooldown("industrial_mine")
     async def industrial_mine(self, ctx):
         user_id = str(ctx.author.id)
@@ -709,7 +709,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("⛏️ Mine built! +30 Stockpile, +15 Power." + self._delta(before, stats))
 
-    @commands.command(name='industrial_hospital')
+    @commands.hybrid_command(name='industrial_hospital')
     @industrial_cooldown("industrial_hospital")
     async def industrial_hospital(self, ctx):
         user_id = str(ctx.author.id)
@@ -728,7 +728,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🏥 Hospital built! Health +25, Power +10." + self._delta(before, stats))
 
-    @commands.command(name='industrial_school')
+    @commands.hybrid_command(name='industrial_school')
     @industrial_cooldown("industrial_school")
     async def industrial_school(self, ctx):
         user_id = str(ctx.author.id)
@@ -747,7 +747,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("📚 School built! Education +20, Power +10." + self._delta(before, stats))
 
-    @commands.command(name='industrial_law')
+    @commands.hybrid_command(name='industrial_law')
     @industrial_cooldown("industrial_law")
     async def industrial_law(self, ctx):
         user_id = str(ctx.author.id)
@@ -765,7 +765,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("⚖️ Law enforced! Unrest -20, Trust -5, Power -10." + self._delta(before, stats))
 
-    @commands.command(name='industrial_trade')
+    @commands.hybrid_command(name='industrial_trade')
     @industrial_cooldown("industrial_trade")
     async def industrial_trade(self, ctx):
         user_id = str(ctx.author.id)
@@ -783,7 +783,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🤝 Diplomatic trade! +25 Influence, +30 Power." + self._delta(before, stats))
 
-    @commands.command(name='industrial_aid')
+    @commands.hybrid_command(name='industrial_aid')
     @industrial_cooldown("industrial_aid")
     async def industrial_aid(self, ctx):
         user_id = str(ctx.author.id)
@@ -801,7 +801,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🤲 Aid received! +200 Gold, Power +5." + self._delta(before, stats))
 
-    @commands.command(name='industrial_suppress')
+    @commands.hybrid_command(name='industrial_suppress')
     @industrial_cooldown("industrial_suppress")
     async def industrial_suppress(self, ctx):
         user_id = str(ctx.author.id)
@@ -818,7 +818,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🔫 Revolt suppressed! Unrest -30, Trust -15." + self._delta(before, stats))
 
-    @commands.command(name='industrial_bribe')
+    @commands.hybrid_command(name='industrial_bribe')
     @industrial_cooldown("industrial_bribe")
     async def industrial_bribe(self, ctx):
         user_id = str(ctx.author.id)
@@ -836,7 +836,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("💵 Bribes paid! Morale +20, Unrest -10." + self._delta(before, stats))
 
-    @commands.command(name='industrial_automate')
+    @commands.hybrid_command(name='industrial_automate')
     @industrial_cooldown("industrial_automate")
     async def industrial_automate(self, ctx):
         user_id = str(ctx.author.id)
@@ -853,7 +853,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🤖 Automation complete! Efficiency +15, Power +10." + self._delta(before, stats))
 
-    @commands.command(name='industrial_upgrade')
+    @commands.hybrid_command(name='industrial_upgrade')
     @industrial_cooldown("industrial_upgrade")
     async def industrial_upgrade(self, ctx):
         user_id = str(ctx.author.id)
@@ -872,7 +872,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("⬆️ Factory upgraded! Power +30, Pollution +10." + self._delta(before, stats))
 
-    @commands.command(name='industrial_relief')
+    @commands.hybrid_command(name='industrial_relief')
     @industrial_cooldown("industrial_relief")
     async def industrial_relief(self, ctx):
         user_id = str(ctx.author.id)
@@ -891,7 +891,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🆘 Disaster relief! Health +20, Trust +15, Power -20." + self._delta(before, stats))
 
-    @commands.command(name='industrial_expand')
+    @commands.hybrid_command(name='industrial_expand')
     @industrial_cooldown("industrial_expand")
     async def industrial_expand(self, ctx):
         user_id = str(ctx.author.id)
@@ -911,7 +911,7 @@ class IndustrialCog(commands.Cog):
         await ctx.send("🏙️ City expanded! Urbanization +30, Power +15." + self._delta(before, stats))
 
     # ---- FIXED BANKING COMMAND (no infinite spam) ----
-    @commands.command(name='industrial_banking')
+    @commands.hybrid_command(name='industrial_banking')
     @industrial_cooldown("industrial_banking")
     async def industrial_banking(self, ctx):
         user_id = str(ctx.author.id)
@@ -945,7 +945,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send(f"🏦 Banking invest! Paid 100, returned {gain} Reserves (net {gain - 100:+,}), +20 Power. (Uses: {banking_uses+1}/{max_uses})" + self._delta(before, stats))
 
-    @commands.command(name='industrial_nationalize')
+    @commands.hybrid_command(name='industrial_nationalize')
     @industrial_cooldown("industrial_nationalize")
     async def industrial_nationalize(self, ctx):
         user_id = str(ctx.author.id)

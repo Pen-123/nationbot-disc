@@ -11,13 +11,16 @@ Same callbacks, params, choices and autocomplete — only the slash
 path changes (e.g. /move -> /economy move).  Prefix commands live
 on the bot, not the app-command tree, and are never touched.
 
-Commands with no hybrid registration stay prefix-only (industrial
-verbs, hyperitems, gambling, admin/debug, union verbs — /diplomacy
-is at Discord's 25-subcommand cap).  2026-12-28: 34 more dot
-commands promoted to hybrid (declare/attack/peace/recruit/start/
-expand/...), 70 -> 104 hybrid subcommands under the same 7 groups.
-Any future hybrid not in COMMAND_GROUPS lands in /info so the
-top-level count can never creep back up.
+2026-12-28: 34 more dot commands promoted to hybrid
+(declare/attack/peace/recruit/start/expand/...), 70 -> 104 under
+7 groups; then the REST promoted too — union/industry/casino/
+hyper/military/commerce groups added, 104 -> 217 hybrid
+subcommands under 13 groups, every player-facing (and admin,
+with its in-callback guards) command now has a slash form.  The
+only prefix-only command left is BasicCommands' fallback .status,
+shadowed by UnionCommands' hybrid status/profile hub.  Any future
+hybrid not in COMMAND_GROUPS lands in /info so the top-level
+count can never creep back up.
 """
 import logging
 
@@ -32,7 +35,9 @@ SLASH_GROUPS = {
         # promoted 2026-12-28 (dot forms unchanged)
         "declare", "attack", "peace", "siege", "stealthbattle",
         "navalattack", "airattack", "navalblockade", "stance",
-        "navy", "airforce"]),
+        "navy", "airforce",
+        # rest-in-slash round 2026-12-28
+        "accept_peace", "force", "civilwar"]),
     "diplomacy": ("Allies, pacts, trade, peace offers", [
         "ally", "acceptally", "rejectally", "allies", "break",
         "leavealliance", "pact", "send", "trade", "accepttrade",
@@ -44,21 +49,65 @@ SLASH_GROUPS = {
         "store", "blackmarket", "inventory", "marketinfo",
         "market", "auction", "daily", "move",
         "recruit", "tax", "work", "gather", "farm", "mine",
-        "harvest", "invest", "lottery", "jobs"]),
+        "harvest", "invest", "lottery", "jobs",
+        "industrial_banking"]),
     "nation": ("Your nation, map and identity", [
         "status", "overview", "map", "color", "flag", "bots",
         "scout", "start", "rename", "territories", "expand",
-        "states", "regions", "victory", "census"]),
+        "states", "regions", "victory", "census",
+        "reset", "ideology", "revolution", "cheerup",
+        "festival", "cheer", "advertise", "immigration",
+        "industrial_nationalize", "policy"]),
     "progress": ("Quests, tech, seasons, espionage", [
         "achievements", "quests", "questclaim", "prestige",
         "techtree", "wonders", "season", "seasonclaim", "event",
         "tutorial", "spy", "spyname", "packs", "openpacks",
-        "synergies"]),
+        "synergies", "evolve", "activate", "deactivate",
+        "cards", "buycard"]),
     "info": ("Help, updates, leaderboard, ping", [
         "ping", "updates", "leaderboard", "policieshelp",
-        "indushelp"]),
+        "indushelp", "sv", "svc"]),
     "admin": ("Bot-admin only", [
-        "sync", "exportdb", "rust", "py"]),
+        "sync", "exportdb", "rust", "py",
+        "alliancecheck", "revokefakevictory", "dbping",
+        "fullreset"]),
+    "union": ("Unions: unite, annex, leave", [
+        "unite", "acceptunite", "declineunite", "leave",
+        "annex", "acceptannex", "declineannex"]),
+    "industry": ("Industrial era: factories, railways, policy", [
+        "industrial_start", "industrial_status",
+        "industrial_build", "industrial_tech",
+        "industrial_workers", "industrial_cleanup",
+        "industrial_railway", "industrial_transport",
+        "industrial_army", "industrial_policy",
+        "industrial_import", "industrial_export",
+        "industrial_steam", "industrial_mine",
+        "industrial_hospital", "industrial_school",
+        "industrial_law", "industrial_trade",
+        "industrial_aid", "industrial_suppress",
+        "industrial_bribe", "industrial_automate",
+        "industrial_upgrade", "industrial_relief",
+        "industrial_expand"]),
+    "casino": ("Gambling and street crime", [
+        "slots", "blackjack", "extracards", "extragamble",
+        "arrest", "rob"]),
+    "hyper": ("Hyper items: nukes, shields, superweapons", [
+        "laststand", "sacrifice", "mirror", "nuke",
+        "obliterate", "shield", "luckystrike", "propaganda",
+        "hiremercs", "boosttech", "mintgold", "superharvest",
+        "superspy", "megainvent", "backstab", "bomb", "clone",
+        "fakeflag", "glitch_protocol"]),
+    "military": ("Train, build ships/planes, borders", [
+        "train", "find", "addborder", "removeborder",
+        "rectract", "retrieve", "borderinfo", "buildship",
+        "buildplane", "tech", "trainboost",
+        "rapidexpansion", "reclaim"]),
+    "commerce": ("Extra economy: jobs, coding, trading", [
+        "extrainventory", "extrastore", "darkweb", "job",
+        "extrawork", "code", "drill", "labor", "raidcaravan",
+        "globaltrade", "investmentbank", "buytech", "drive",
+        "sell", "buysoldiers", "burn", "corporation",
+        "megaproject"]),
 }
 COMMAND_GROUPS = {cmd: group
                   for group, (_desc, cmds) in SLASH_GROUPS.items()
