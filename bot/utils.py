@@ -663,6 +663,53 @@ _NOT_FOUND_KINDS = (
 )
 
 
+def _max_concurrency_message(error) -> str:
+    per = getattr(getattr(error, "per", None), "name", "default")
+    scope = {"user": "per person", "member": "per person",
+             "guild": "in this server", "channel": "in this channel",
+             "category": "in this category", "role": "per role",
+             }.get(per, "at once")
+    number = getattr(error, "number", 1)
+    if number and number > 1:
+        return (f"⏳ That command is busy — it can only run "
+                f"**{number} times {scope}** at once. "
+                "Wait for the current run to finish, then try again.")
+    return (f"⏳ That command is already running {scope}. "
+            "Wait for it to finish, then try again.")
+
+
+def _describe_discord_error(error):
+    """Friendly (message, unexpected) for raw discord.py errors a
+    command body can raise (they arrive wrapped in
+    CommandInvokeError), or None if not one of those. Discord's
+    own error text is never echoed."""
+    if isinstance(error, commands.MaxConcurrencyReached):
+        return _max_concurrency_message(error), False
+    if isinstance(error, discord.Forbidden):
+        return ("❌ Discord won't let me do that here — I'm missing "
+                "access to that channel/user, or my DMs to them are "
+                "blocked. A server admin may need to check my roles "
+                "and channel permissions."), False
+    if isinstance(error, discord.NotFound):
+        return ("❌ That message, channel or user disappeared "
+                "before I could finish. Try the command again."), False
+    if isinstance(error, discord.HTTPException):
+        status = getattr(error, "status", None)
+        if status == 429:
+            return ("⏳ Discord is rate-limiting me right now. "
+                    "Give it a few seconds and try again."), False
+        if isinstance(status, int) and status >= 500:
+            return ("❌ Discord is having trouble on its end "
+                    f"({status}). Try again in a moment."), False
+        return ("❌ Discord rejected that request. "
+                "Try again in a moment."), True
+    if isinstance(error, (asyncio.TimeoutError, TimeoutError)):
+        return ("⏳ That took too long and timed out. "
+                "Try again — if it keeps happening, the game "
+                "database may be slow right now."), False
+    return None
+
+
 def describe_command_error(error, *, usage=None, suggestions=(),
                            invoked_with=None):
     """(message, unexpected) for a prefix/hybrid command error."""
@@ -675,6 +722,9 @@ def describe_command_error(error, *, usage=None, suggestions=(),
             return QUOTA_MESSAGE, False
         if isinstance(original, NoCivilizationError):
             return _no_civ_message(original), False
+        described = _describe_discord_error(original)
+        if described is not None:
+            return described
         if isinstance(original, commands.CommandError):
             return describe_command_error(
                 original, usage=usage, suggestions=suggestions,
@@ -685,6 +735,9 @@ def describe_command_error(error, *, usage=None, suggestions=(),
         return QUOTA_MESSAGE, False
     if isinstance(error, NoCivilizationError):
         return _no_civ_message(error), False
+    described = _describe_discord_error(error)
+    if described is not None:
+        return described
     if isinstance(error, commands.CommandNotFound):
         attempted = _clean_echo(invoked_with)
         lines = [f"❌ Command `.{attempted}` not found."] if attempted \
@@ -764,6 +817,9 @@ def describe_app_command_error(error, *, usage=None):
             return QUOTA_MESSAGE, False
         if isinstance(original, NoCivilizationError):
             return _no_civ_message(original), False
+        described = _describe_discord_error(original)
+        if described is not None:
+            return described
         if isinstance(original, app_commands.AppCommandError):
             return describe_app_command_error(original, usage=usage)
         return ("❌ That command failed while executing. "
@@ -772,6 +828,9 @@ def describe_app_command_error(error, *, usage=None):
         return QUOTA_MESSAGE, False
     if isinstance(error, NoCivilizationError):
         return _no_civ_message(error), False
+    described = _describe_discord_error(error)
+    if described is not None:
+        return described
     if isinstance(error, app_commands.CommandOnCooldown):
         return (f"⏳ This command is on cooldown. "
                 f"Try again in **{humanize_cooldown(error.retry_after)}**."), False

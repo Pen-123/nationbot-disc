@@ -37,9 +37,11 @@ class UnionCommands(commands.Cog):
         self.db.invalidate_bulk_cache("civilizations")
 
     def _remove_gold(self, uid, amount):
-        civ=self._civ(uid) or {}; r=dict(civ.get("resources", {}))
-        if r.get("gold",0) < amount: return False
-        r["gold"]-=amount; self._ref(uid).update({"resources":r,"last_active":now_iso()}); self._invalidate([uid]); return True
+        # Transactional spend (shared pool when in a union): the old
+        # read-check-write on one member doc both raced and left
+        # the other members' copies of the pool untouched.
+        return self.civ_manager.spend_resources(str(uid),
+                                                {"gold": amount})
 
     def _reps(self, members):
         reps=[]; seen=set()
@@ -48,44 +50,62 @@ class UnionCommands(commands.Cog):
             if key not in seen: seen.add(key); reps.append(m)
         return reps
 
-    def _aggregate(self, members):
-        fetched={m:(self._civ(m) or {}) for m in dict.fromkeys(str(x) for x in members)}
+    @staticmethod
+    def _num(value):
+        return value if isinstance(value, (int, float)) \
+            and not isinstance(value, bool) else 0
+
+    def _aggregate_from(self, fetched):
+        """Aggregate a {member_id: civ} snapshot (pure; safe to run
+        inside a transaction mutator on freshly-read docs). One rep
+        per union id, so an existing union's shared pool counts
+        once, while pre-union civs sum."""
         reps=[]; seen=set()
         for m, civ in fetched.items():
-            u=civ.get("union") or {}; key=str(u.get("id")) if u.get("id") else m
+            civ=civ if isinstance(civ, dict) else {}
+            u=civ.get("union") or {}; key=str(u.get("id")) if isinstance(u, dict) and u.get("id") else m
             if key not in seen: seen.add(key); reps.append(m)
-        civs=[fetched[m] for m in reps]
+        civs=[fetched[m] for m in reps if isinstance(fetched.get(m), dict)]
         if not civs: return {}
         out=deepcopy(civs[0])
         for field in ("resources","military"):
             result={}; keys=set()
-            for c in civs: keys.update((c.get(field) or {}).keys())
+            for c in civs:
+                raw=c.get(field)
+                if isinstance(raw, dict): keys.update(raw.keys())
             for k in keys:
-                vals=[(c.get(field) or {}).get(k,0) for c in civs]
-                result[k]=max(vals) if k=="tech_level" else sum(v for v in vals if isinstance(v,(int,float)))
+                vals=[self._num((c.get(field) or {}).get(k)) if isinstance(c.get(field), dict) else 0 for c in civs]
+                result[k]=max(vals) if k=="tech_level" else sum(vals)
             out[field]=result
-        pops=[c.get("population") or {} for c in civs]
+        pops=[c.get("population") if isinstance(c.get("population"), dict) else {} for c in civs]
         if pops:
-            p=deepcopy(pops[0]); p["citizens"]=sum(x.get("citizens",0) for x in pops); p["employed"]=sum(x.get("employed",0) for x in pops); p["happiness"]=round(sum(x.get("happiness",0) for x in pops)/len(pops)); p["hunger"]=round(sum(x.get("hunger",0) for x in pops)/len(pops)); out["population"]=p
+            p=deepcopy(pops[0]); p["citizens"]=sum(self._num(x.get("citizens")) for x in pops); p["employed"]=sum(self._num(x.get("employed")) for x in pops); p["happiness"]=round(sum(self._num(x.get("happiness")) for x in pops)/len(pops)); p["hunger"]=round(sum(self._num(x.get("hunger")) for x in pops)/len(pops)); out["population"]=p
         for field in ("bonuses","policies","corporations","megaprojects"):
             merged={}
             for c in civs:
                 v=c.get(field) or {}
                 if isinstance(v,dict):
-                    for k,x in v.items(): merged[k]=merged.get(k,0)+x if isinstance(x,(int,float)) else deepcopy(x)
+                    for k,x in v.items(): merged[k]=merged.get(k,0)+x if isinstance(x,(int,float)) and not isinstance(x,bool) else deepcopy(x)
             if merged: out[field]=merged
         for field in ("wonders","hyper_items","selected_cards","purchased_cards","owned_territories","black_market_history"):
             vals=[]; seen=set()
             for c in civs:
-                for x in (c.get(field) or []):
+                raw=c.get(field)
+                for x in (raw if isinstance(raw, list) else []):
                     marker=repr(x)
                     if marker not in seen: seen.add(marker); vals.append(deepcopy(x))
             if vals: out[field]=vals
-        out.setdefault("territory",{})["land_size"]=sum(
+        if not isinstance(out.get("territory"), dict): out["territory"]={}
+        out["territory"]["land_size"]=sum(
             PROVINCE_AREAS.get(prov, 1000)
-            for civ in fetched.values()
-            for prov in (civ.get("owned_territories") or []))
+            for civ in fetched.values() if isinstance(civ, dict)
+            for prov in (civ.get("owned_territories") or [])
+            if isinstance(civ.get("owned_territories"), list))
         return out
+
+    def _aggregate(self, members):
+        fetched={m:(self._civ(m) or {}) for m in dict.fromkeys(str(x) for x in members)}
+        return self._aggregate_from(fetched)
 
     def _combine_aggregates(self, a, b, members):
         out=deepcopy(a or b or {})
@@ -108,35 +128,71 @@ class UnionCommands(commands.Cog):
             if vals: out[field]=vals
         out.setdefault("territory",{})["land_size"]=sum(self._own_land(m) for m in members); return out
 
-    def _write_union(self, members, union, agg, identity=None):
-        for m in members:
-            current = self._civ(m) or {}
-            updates = {"resources": deepcopy(agg.get("resources", {})),
-                       "military": deepcopy(agg.get("military", {})),
-                       "population": deepcopy(agg.get("population", {})),
-                       "territory.land_size": int(
-                           agg.get("territory", {}).get("land_size", 0)),
-                       "name": union.get("name", agg.get("name", "Union")),
-                       "union": union, "leaders": members,
-                       "last_active": now_iso()}
-            # Remember the pre-union name so .leave can restore it.
-            # (Never overwritten while already in a union.)
-            if len(((current.get("union") or {}).get("members")) or []) < 2:
-                updates["original_union_name"] = current.get("name")
-            if identity:
-                updates.update(identity)
-            self._ref(m).update(updates)
-        self._invalidate(members)
+    def _write_union(self, members, union, agg=None, identity=None):
+        """Write the shared union state to every member atomically.
+
+        The aggregate is recomputed from the member docs re-read
+        inside the transaction (the passed agg is only a hint for
+        land_size): a spend/earn by either side between the
+        caller's aggregate snapshot and this write used to be
+        clobbered by the stale whole-dict write. Returns True on
+        success, False if a member doc vanished."""
+        members=list(dict.fromkeys(str(m) for m in members))
+        land_hint=None
+        if isinstance(agg, dict):
+            territory=agg.get("territory")
+            if isinstance(territory, dict):
+                land_hint=territory.get("land_size")
+
+        def _mutate(docs):
+            fetched={m: docs.get(("civilizations", m)) for m in members}
+            if any(civ is None for civ in fetched.values()):
+                return (False, [])
+            fresh=self._aggregate_from(fetched)
+            land_size=land_hint
+            if not isinstance(land_size, (int, float)):
+                land_size=(fresh.get("territory") or {}).get(
+                    "land_size", 0)
+            writes=[]
+            for m in members:
+                current=fetched[m]
+                updates={"resources": deepcopy(fresh.get("resources", {})),
+                         "military": deepcopy(fresh.get("military", {})),
+                         "population": deepcopy(fresh.get("population", {})),
+                         "territory.land_size": int(land_size or 0),
+                         "name": union.get("name", fresh.get("name", "Union")),
+                         "union": union, "leaders": members,
+                         "last_active": now_iso()}
+                # Remember the pre-union name so .leave can restore it.
+                # (Never overwritten while already in a union.)
+                current_union=current.get("union")
+                current_members=(current_union.get("members")
+                                 if isinstance(current_union, dict)
+                                 else None) or []
+                if len(current_members) < 2:
+                    updates["original_union_name"]=current.get("name")
+                if identity:
+                    updates.update(identity)
+                writes.append(("update", "civilizations", m, updates))
+            return (True, writes)
+
+        ok, result=self.db.transact_documents(
+            [("civilizations", m) for m in members], _mutate)
+        if ok and result:
+            self._invalidate(members)
+            return True
+        return False
 
     def _sync_union(self,members,agg=None):
         members=list(dict.fromkeys(str(x) for x in members))
-        if len(members)<2:return
-        agg=agg or self._aggregate(members); u=self._union(members[0]) or {}; u={**u,"members":members}; self._write_union(members,u,agg)
+        if len(members)<2:return False
+        u=self._union(members[0]) or {}; u={**u,"members":members}
+        return self._write_union(members,u,agg)
 
     def _install_shared_state_hooks(self):
         manager=self.civ_manager
         if getattr(manager,"_union_hooks_installed",False):return
-        original_get=manager.get_civilization; original_resources=manager.update_resources; original_population=manager.update_population; original_military=manager.update_military; original_employment=manager.update_employment; original_territory=manager.update_territory
+        original_get=manager.get_civilization; original_territory=manager.update_territory
         def merged(uid, force=False, members=None):
             # Accept force so cache-refreshing commands keep working after the
             # union cog wraps CivilizationManager.get_civilization.
@@ -157,42 +213,32 @@ class UnionCommands(commands.Cog):
                 members=self._members(uid)
             if len(members)<2:return base
             out=self._aggregate(members); u=out.get("union") or {}; out["name"]=u.get("name",out.get("name")); out["union"]=u; out["leaders"]=members; return out
-        def shared_update(uid,field,changes,original):
-            members=self._members(uid)
-            if len(members)<2:return original(uid,changes)
-            current=merged(uid,members=members).get(field,{})
-            for k,v in changes.items():
-                if k in current and isinstance(v,(int,float)):current[k]=max(0,current[k]+v)
-            for m in members:self._ref(m).update({field:dict(current),"last_active":now_iso()})
-            self._invalidate(members)
-            return True
-        def rh(uid,c):return shared_update(uid,"resources",c,original_resources)
-        def ph(uid,c):
-            members=self._members(uid)
-            if len(members)<2:return original_population(uid,c)
-            cur=merged(uid,members=members).get("population",{})
-            for k,v in c.items():
-                if k in cur and isinstance(v,(int,float)):cur[k]=max(-100,min(100,cur[k]+v)) if k=="happiness" else max(0,cur[k]+v)
-            cur["employed"]=min(cur.get("employed",0),cur.get("citizens",0))
-            for m in members:self._ref(m).update({"population":dict(cur),"last_active":now_iso()})
-            self._invalidate(members)
-            return True
-        def mh(uid,c):return shared_update(uid,"military",c,original_military)
-        def eh(uid,c):
-            members=self._members(uid)
-            if len(members)<2:return original_employment(uid,c)
-            cur=merged(uid,members=members).get("population",{});cur["employed"]=max(0,min(cur.get("citizens",0),cur.get("employed",0)+c))
-            for m in members:self._ref(m).update({"population":dict(cur),"last_active":now_iso()})
-            self._invalidate(members)
-            return True
+        # resources/population/military/employment: the manager
+        # methods themselves are union-transactional now
+        # (CivilizationManager._apply_field_delta), so the old
+        # read-merged-then-write-every-member hooks — the
+        # double-spend race — are gone; only the merged read view
+        # and the shared land_size total still need wrapping.
         def th(uid,c):
             members=self._members(uid)
             if len(members)<2:return original_territory(uid,c)
             result=original_territory(uid,c);total=sum(self._own_land(m) for m in members)
-            for m in members:self._ref(m).update({"territory.land_size":int(total),"last_active":now_iso()})
+            def _mutate(docs):
+                writes=[]
+                for m in members:
+                    civ=docs.get(("civilizations", m))
+                    if civ is None:return (False, [])
+                    current=[str(x) for x in ((civ.get("union") or {}).get("members") or [])]
+                    if set(current)!=set(members):return (False, [])
+                    writes.append(("update", "civilizations", m,
+                                   {"territory.land_size": int(total),
+                                    "last_active": now_iso()}))
+                return (True, writes)
+            self.db.transact_documents(
+                [("civilizations", m) for m in members], _mutate)
             self._invalidate(members)
             return result
-        manager.get_civilization=merged;manager.update_resources=rh;manager.update_population=ph;manager.update_military=mh;manager.update_employment=eh;manager.update_territory=th;manager._union_hooks_installed=True
+        manager.get_civilization=merged;manager.update_territory=th;manager._union_hooks_installed=True
 
     def _profile_handlers(self, uid):
         """Button handlers for .status, reusing other cogs' renderers."""
@@ -706,93 +752,135 @@ class UnionCommands(commands.Cog):
         _ok, message = await self._decline_union(rid, ctx.author.id)
         await ctx.send(message)
 
+    def _leave_union_txn(self, uid, members):
+        """Split the shared pool and leave, in one transaction.
+
+        The split is computed from member docs re-read inside the
+        transaction: a concurrent spend/earn by another leader
+        between the old aggregate snapshot and the split writes
+        used to be clobbered (or double-counted) by the stale
+        whole-dict writes. Returns a result dict for messaging.
+        """
+        uid=str(uid)
+        members=list(dict.fromkeys(str(m) for m in members))
+        land={m: int(self._own_land(m)) for m in members}
+
+        def restore_name(member_civ):
+            return ((member_civ or {}).get("original_union_name")
+                    or "Independent Nation")
+
+        def _mutate(docs):
+            fetched={m: docs.get(("civilizations", m)) for m in members}
+            if any(civ is None for civ in fetched.values()):
+                return ({"status": "missing"}, [])
+            union=fetched[uid].get("union")
+            current=[str(m) for m in
+                     ((union or {}).get("members") or [])
+                     ] if isinstance(union, dict) else []
+            if set(current)!=set(members) or uid not in current:
+                return ({"status": "changed"}, [])
+            shared=self._aggregate_from(fetched)
+            gold=self._num((shared.get("resources") or {}).get("gold"))
+            if gold < UNION_FINE:
+                return ({"status": "insufficient", "gold": gold}, [])
+            count=len(members)
+            remaining=[m for m in members if m!=uid]
+
+            def split(field):
+                total=shared.get(field) or {}
+                mine, rest={}, {}
+                for key, value in total.items():
+                    if isinstance(value, (int, float)) \
+                            and not isinstance(value, bool) \
+                            and key!="tech_level":
+                        mine[key]=int(value)//count
+                        rest[key]=int(value)-mine[key]
+                    else:
+                        mine[key]=rest[key]=value
+                return mine, rest
+
+            my_res, rest_res=split("resources")
+            my_res["gold"]=max(0, my_res.get("gold", 0)-UNION_FINE)
+            my_mil, rest_mil=split("military")
+            my_pop=dict(shared.get("population") or {})
+            rest_pop=dict(my_pop)
+            for key in ("citizens", "employed"):
+                total=int(self._num(my_pop.get(key)))
+                my_pop[key]=total//count
+                rest_pop[key]=total-my_pop[key]
+            my_pop["employed"]=min(my_pop["employed"], my_pop["citizens"])
+            rest_pop["employed"]=min(rest_pop["employed"],
+                                     rest_pop["citizens"])
+            writes=[("update", "civilizations", uid, {
+                "union": None, "leaders": [uid],
+                "name": restore_name(fetched[uid]),
+                "original_union_name": None,
+                "resources": my_res, "military": my_mil,
+                "population": my_pop,
+                "territory.land_size": land[uid],
+                "last_active": now_iso()})]
+            if len(remaining)>=2:
+                new_union={**union, "members": remaining}
+                for m in remaining:
+                    writes.append(("update", "civilizations", m, {
+                        "resources": deepcopy(rest_res),
+                        "military": deepcopy(rest_mil),
+                        "population": deepcopy(rest_pop),
+                        "union": new_union, "leaders": remaining,
+                        "territory.land_size": int(sum(
+                            land[x] for x in remaining)),
+                        "last_active": now_iso()}))
+            elif remaining:  # last member: union dissolves for them too
+                m=remaining[0]
+                writes.append(("update", "civilizations", m, {
+                    "union": None, "leaders": [m],
+                    "name": restore_name(fetched[m]),
+                    "original_union_name": None,
+                    "resources": rest_res, "military": rest_mil,
+                    "population": rest_pop,
+                    "territory.land_size": land[m],
+                    "last_active": now_iso()}))
+            return ({"status": "left", "remaining": remaining,
+                     "union_name": union.get("name", "the union"),
+                     "restored": restore_name(fetched[uid])}, writes)
+
+        ok, result=self.db.transact_documents(
+            [("civilizations", m) for m in members], _mutate)
+        if ok and isinstance(result, dict) \
+                and result.get("status")=="left":
+            self._invalidate(members)
+        return result if ok and isinstance(result, dict) \
+            else {"status": "failed"}
+
     @commands.hybrid_command(name="leave")
     async def leave_union(self, ctx):
         """Leave your union: 500 gold fine, everything splits equally."""
         uid = str(ctx.author.id)
         civ = await asyncio.to_thread(self._civ, uid)
         union = (civ or {}).get("union") or {}
-        members = [str(m) for m in union.get("members") or []]
+        members = [str(m) for m in union.get("members") or []] \
+            if isinstance(union, dict) else []
         if len(members) < 2:
             return await ctx.send("❌ You aren't in a union.")
-        shared = await asyncio.to_thread(self._aggregate, members)
-        gold = (shared.get("resources") or {}).get("gold", 0)
-        if gold < UNION_FINE:
+        result = await asyncio.to_thread(
+            self._leave_union_txn, uid, members)
+        if result.get("status") == "insufficient":
             return await ctx.send(
                 f"❌ Leaving costs **{UNION_FINE} gold** from the shared "
-                f"pool — you only have {gold:,}.")
-        count = len(members)
-        remaining = [m for m in members if m != uid]
-
-        def split(field):
-            """(leaver share, remainder) — equal split, floor to leaver."""
-            total = shared.get(field) or {}
-            mine, rest = {}, {}
-            for key, value in total.items():
-                if isinstance(value, (int, float)) and key != "tech_level":
-                    mine[key] = int(value) // count
-                    rest[key] = int(value) - mine[key]
-                else:
-                    mine[key] = rest[key] = value
-            return mine, rest
-
-        my_res, rest_res = split("resources")
-        my_res["gold"] = max(0, my_res.get("gold", 0) - UNION_FINE)
-        my_mil, rest_mil = split("military")
-        my_pop = dict(shared.get("population") or {})
-        rest_pop = dict(my_pop)
-        for key in ("citizens", "employed"):
-            total = int(my_pop.get(key, 0))
-            my_pop[key] = total // count
-            rest_pop[key] = total - my_pop[key]
-        my_pop["employed"] = min(my_pop["employed"], my_pop["citizens"])
-        rest_pop["employed"] = min(rest_pop["employed"],
-                                   rest_pop["citizens"])
-
-        def restore_name(member_civ):
-            return ((member_civ or {}).get("original_union_name")
-                    or "Independent Nation")
-
-        def do_leave():
-            self._ref(uid).update({
-                "union": None, "leaders": [uid],
-                "name": restore_name(civ), "original_union_name": None,
-                "resources": my_res, "military": my_mil,
-                "population": my_pop,
-                "territory.land_size": int(self._own_land(uid)),
-                "last_active": now_iso()})
-            if len(remaining) >= 2:
-                new_union = {**union, "members": remaining}
-                for m in remaining:
-                    self._ref(m).update({
-                        "resources": rest_res, "military": rest_mil,
-                        "population": rest_pop, "union": new_union,
-                        "leaders": remaining,
-                        "territory.land_size": int(sum(
-                            self._own_land(x) for x in remaining)),
-                        "last_active": now_iso()})
-            elif remaining:  # last member: union dissolves for them too
-                m = remaining[0]
-                self._ref(m).update({
-                    "union": None, "leaders": [m],
-                    "name": restore_name(self._civ(m)),
-                    "original_union_name": None,
-                    "resources": rest_res, "military": rest_mil,
-                    "population": rest_pop,
-                    "territory.land_size": int(self._own_land(m)),
-                    "last_active": now_iso()})
-            self._invalidate(members)
-
-        await asyncio.to_thread(do_leave)
+                f"pool — you only have {result.get('gold', 0):,}.")
+        if result.get("status") != "left":
+            return await ctx.send(
+                "❌ The union changed while you were leaving — "
+                "nothing was split. Try again.")
         fate = ("The union continues without you."
-                if len(remaining) >= 2 else
+                if len(result["remaining"]) >= 2 else
                 "The union is dissolved; both nations are independent "
                 "again with their old names back.")
         await ctx.send(
-            f"🚪 You left **{union.get('name', 'the union')}** and paid "
+            f"🚪 You left **{result['union_name']}** and paid "
             f"the **{UNION_FINE} gold** fine. Resources, population and "
-            "military split equally; your provinces stay yours. "
-            f"{fate} You're **{restore_name(civ)}** again.")
+            f"military split equally; your provinces stay yours. "
+            f"{fate} You're **{result['restored']}** again.")
 
 
     # ------------------------------------------------------------------

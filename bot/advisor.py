@@ -1,7 +1,7 @@
 """Advisor AI system prompt.
 
 The command catalogue is GENERATED from bot.slash_commands.
-SLASH_GROUPS (the actual registry that organizes the 217
+SLASH_GROUPS (the actual registry that organizes the 223
 hybrid commands into 13 slash groups), so the advisor can
 never hallucinate a command that doesn't exist or miss a new
 one — add a command to a group and the prompt updates itself.
@@ -28,6 +28,10 @@ PURPOSES = {
     "daily": "daily reward + streak", "recruit": "raise soldiers",
     "buysoldiers": "buy soldiers fast (20 gold each)",
     "ally": "ally a nation (bots roll acceptance)",
+    "traderoute": "standing caravan route: both sides earn gold/day",
+    "traderoutes": "your routes/embargoes + earnings",
+    "embargo": "block trade with a nation (costs gold + upkeep)",
+    "era": "bot-country era roster (admin switches modern/ancient)",
     "pact": "faction with shared map colour/flag",
     "warhelp": "full command help", "updates": "changelog + roadmap",
     "victory": "victory condition progress",

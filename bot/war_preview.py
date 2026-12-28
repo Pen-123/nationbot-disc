@@ -558,8 +558,14 @@ def _scene(data, sides, participants):
         from bot.regions import expand_owned
     except Exception:
         expand_owned = lambda xs: list(xs or [])
+    end_owner = {}
     for side_index in (0, 1):
         for participant in participants[side_index]:
+            for province in expand_owned(
+                    participant.get("end_provinces")
+                    or participant.get("provinces") or []):
+                end_owner[_normalize(province)] = \
+                    (side_index, participant)
             for province in expand_owned(
                     participant.get("provinces") or []):
                 owner[_normalize(province)] = (side_index, participant)
@@ -570,15 +576,23 @@ def _scene(data, sides, participants):
                "cabo verde": "cape verde"}
 
     def owner_for(name):
+        # War-START owner (opening frame); end-only provinces
+        # (captured from neutral/expansion) paint neutral first.
         key = _normalize(name)
         return owner.get(key) or owner.get(aliases.get(key, ""))
+
+    def any_owner_for(name):
+        key = _normalize(name)
+        return (owner.get(key) or end_owner.get(key)
+                or owner.get(aliases.get(key, ""))
+                or end_owner.get(aliases.get(key, "")))
 
     # Theatre crop: front/contested provinces + nearby home
     # territory (largest ring each, so overseas scraps don't blow
     # the frame out to the world). See _theatre_bbox.
     entries = []
     for name, rings in countries:
-        found = owner_for(name)
+        found = any_owner_for(name)
         if found is None or not rings:
             continue
         biggest = max(rings, key=lambda r: (
@@ -675,7 +689,7 @@ def _scene(data, sides, participants):
                         "L", (W2, H2), 0)
                 ImageDraw.Draw(pmask).polygon(pts2, fill=255)
     for name, rings in countries:
-        found = owner_for(name)
+        found = any_owner_for(name)
         if found is None or not rings:
             continue
         ring_pts = [[tx(p) for p in points]
@@ -1506,6 +1520,35 @@ def render_war_preview_gif(data, progress=None):
                 "rings": unit["rings"], "centroid": (cx, cy),
                 "at": eff_at(cx, cy)})
         capture_units.sort(key=lambda u: u["at"])
+    # Timeline flips: provinces captured during the war change
+    # colour in battles_log order across the battles phase, so the
+    # opening frame is war-start ownership (Norway-only), not the
+    # ending map. Static scene paints start owners.
+    timeline_units = []
+    try:
+        from bot.map_render import _normalize as _norm
+        from bot.regions import expand_owned as _expand
+    except Exception:
+        _norm = lambda x: str(x).strip().lower()
+        _expand = lambda xs: list(xs or [])
+    _by_id = {str(part.get("id")): (si, part)
+              for si in (0, 1) for part in participants[si]}
+    _unit_by_name = {}
+    for unit in scene.get("province_units") or []:
+        _unit_by_name[_norm(unit["name"])] = unit
+        _unit_by_name[_norm(unit["name"].split(" (")[0])] = unit
+    for cap in data.get("captures") or []:
+        dest = _by_id.get(str(cap.get("to_id")))
+        if dest is None:
+            continue
+        for prov in _expand([cap.get("province")]):
+            unit = _unit_by_name.get(_norm(prov)) or \
+                _unit_by_name.get(_norm(str(prov).split(" (")[0]))
+            if unit is None:
+                continue
+            timeline_units.append({
+                "rings": unit["rings"],
+                "color": _participant_color(dest[1], dest[0])})
     front_centroid = None
     if front_points:
         front_centroid = (
@@ -1900,7 +1943,7 @@ def render_war_preview_gif(data, progress=None):
                     sweep_edges[k].convert("RGBA"),
                     sweep_edges[k + 1].convert("RGBA"), frac)
             img.alpha_composite(edge)
-        elif abs(momentum) > 0.04 and sweep_t == 0:
+        elif abs(momentum) > 0.04 and sweep_t == 0 and not timeline_units:
             creep_winner = 0 if momentum > 0 else 1
             level = min(1.0, abs(momentum) * 1.25) * \
                 (0.3 + 0.7 * battle_t)
@@ -1985,6 +2028,22 @@ def render_war_preview_gif(data, progress=None):
                         ImageDraw.Draw(img, "RGBA"),
                         (cx, cy - 14 * pop), unit["name"],
                         _font(int(capture_font * pop)), fill=GOLD, stroke=3)
+
+        # Captured provinces flip in order during battles phase.
+        if timeline_units and battle_t > 0:
+            flip = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            fdraw2 = ImageDraw.Draw(flip)
+            n = len(timeline_units)
+            for i, unit in enumerate(timeline_units):
+                at = (i + 1) / (n + 1)
+                if battle_t < at:
+                    continue
+                fade = min(1.0, (battle_t - at) * (n + 1) * 3)
+                for ring in unit["rings"]:
+                    fdraw2.polygon(
+                        ring,
+                        fill=unit["color"] + (int(208 * fade),))
+            img.alpha_composite(flip)
 
         # Navy: boats sail the sea path, land, troops pour ashore.
         for fleet in fleets:
@@ -2430,6 +2489,102 @@ def _assemble_civil_preview_data(db, war):
     }
 
 
+def ownership_timeline(war, current_by_uid, battles_log):
+    """(start_by_uid, captures) for a war preview.
+
+    Opening frame must be WAR-START ownership, not current: user
+    bug 2026-12-28 — attacker started Norway-only, took Finland/
+    Sweden/Denmark/Germany, preview opened already owning them.
+    Prefer the declare-time ``start_provinces`` snapshot; when it
+    is missing (pre-snapshot wars, coalition members), reconstruct
+    by reversing battles_log captures from current ownership.
+    captures = ordered [{province, from_id, to_id}] flipping start
+    -> current (log order first, then any snapshot/current diff
+    the capped log missed)."""
+    war = war or {}
+    current = {str(uid): [str(x) for x in (provs or [])]
+               for uid, provs in (current_by_uid or {}).items()}
+    owner_now = {}
+    for uid, provs in current.items():
+        for prov in provs:
+            owner_now[prov] = uid
+    log_captures = []
+    for battle in battles_log or []:
+        battle = battle or {}
+        captured = battle.get("province_captured")
+        if not captured:
+            continue
+        outcome = battle.get("outcome")
+        if outcome == "attacker":
+            winner, loser = (str(battle.get("attacker_id") or ""),
+                             str(battle.get("defender_id") or ""))
+        elif outcome == "defender":
+            winner, loser = (str(battle.get("defender_id") or ""),
+                             str(battle.get("attacker_id") or ""))
+        else:
+            continue
+        for prov in (x.strip() for x in str(captured).split(",")):
+            if prov and winner:
+                log_captures.append({"province": prov,
+                                     "from_id": loser or None,
+                                     "to_id": winner})
+    snapshot = war.get("start_provinces") or {}
+    start_owner = {}
+    have_snapshot = False
+    if isinstance(snapshot, dict):
+        for uid, provs in snapshot.items():
+            if isinstance(provs, list) and provs:
+                have_snapshot = True
+                for prov in provs:
+                    start_owner[str(prov)] = str(uid)
+    if not have_snapshot:
+        # Reverse captures from current ownership.
+        start_owner = dict(owner_now)
+        for cap in reversed(log_captures):
+            if cap["from_id"]:
+                start_owner[cap["province"]] = cap["from_id"]
+            else:
+                start_owner.pop(cap["province"], None)
+    else:
+        # Snapshot covers principals; fill coalition members /
+        # provinces the snapshot doesn't mention by reversing log
+        # captures for them, else assume owned since the start.
+        for prov, uid in owner_now.items():
+            start_owner.setdefault(prov, uid)
+        for cap in reversed(log_captures):
+            prov = cap["province"]
+            if prov not in (snapshot.get(cap["to_id"]) or []) and \
+                    cap["from_id"]:
+                # Captured during war: at start it was the loser's,
+                # unless snapshot says winner already had it.
+                if start_owner.get(prov) == cap["to_id"]:
+                    start_owner[prov] = cap["from_id"]
+    # Ordered captures: log order (deduped to net flips), then diff.
+    captures, seen = [], set()
+    for cap in log_captures:
+        prov = cap["province"]
+        if prov in seen:
+            continue
+        if start_owner.get(prov) != owner_now.get(prov):
+            captures.append({"province": prov,
+                             "from_id": start_owner.get(prov),
+                             "to_id": owner_now.get(prov)})
+            seen.add(prov)
+    for prov in sorted(set(start_owner) | set(owner_now)):
+        if prov not in seen and \
+                start_owner.get(prov) != owner_now.get(prov):
+            captures.append({"province": prov,
+                             "from_id": start_owner.get(prov),
+                             "to_id": owner_now.get(prov)})
+    start_by_uid = {uid: [] for uid in current}
+    for prov, uid in start_owner.items():
+        start_by_uid.setdefault(uid, []).append(prov)
+    for uid in start_by_uid:
+        start_by_uid[uid] = sorted(start_by_uid[uid])
+    return start_by_uid, captures
+
+
+
 def assemble_preview_data(db, war):
     """Build renderer input for one war doc (with id)."""
     from bot import civil_war as _cw_mod
@@ -2484,13 +2639,30 @@ def assemble_preview_data(db, war):
             else int(civ.get("planes") or 0),
         }
 
+    battles_log = score.get("battles_log") or \
+        ([score["last_battle"]] if score.get("last_battle") else [])
+    all_uids = [str(uid) for principal in
+                (str(war.get("attacker_id")),
+                 str(war.get("defender_id")))
+                for uid in sides_map.get(principal, [principal])]
+    start_by_uid, captures = ownership_timeline(
+        war, {uid: provinces_by_owner.get(uid, [])
+              for uid in all_uids}, battles_log)
+
+    def participant_start(uid):
+        part = participant(uid)
+        part["end_provinces"] = list(part["provinces"])
+        part["provinces"] = start_by_uid.get(str(uid), [])
+        return part
+
     sides = []
     for principal in (str(war.get("attacker_id")),
                       str(war.get("defender_id"))):
         participants = sides_map.get(principal, [principal])
         sides.append({
-            "principal": participant(principal),
-            "members": [participant(uid) for uid in participants[1:]],
+            "principal": participant_start(principal),
+            "members": [participant_start(uid)
+                        for uid in participants[1:]],
             "points": sum(int(points.get(uid) or 0)
                           for uid in participants),
             "losses_inflicted": sum(int(inflicted.get(uid) or 0)
@@ -2509,8 +2681,8 @@ def assemble_preview_data(db, war):
         "ended_at": war.get("ended_at"),
         "battles": score.get("battles") or 0,
         "estimated": bool(score.get("estimated")),
-        "battles_log": score.get("battles_log") or
-        ([score["last_battle"]] if score.get("last_battle") else []),
+        "battles_log": battles_log,
+        "captures": captures,
         "sides": sides,
     }
 

@@ -688,6 +688,9 @@ def diplomacy_pass(db, *, bots, by_id, ongoing, war_pairs, ally_map,
             player_id = str(player["user_id"])
             if frozenset((bot_id, player_id)) in war_pairs:
                 continue
+            from bot import trade_routes as _tr
+            if _tr.embargo_between(bot, player):
+                continue  # embargo blocks trade offers too
             if str(bot.get("grudge_target") or "") == player_id:
                 continue
             if not (player.get("owned_territories") or []):

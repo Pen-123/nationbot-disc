@@ -668,6 +668,153 @@ class Database:
             user_id, deltas, extra_updates=extra_updates, guard=guard,
             require_nonnegative=True)
 
+    def transact_documents(self, specs, mutator):
+        """Atomically read-modify-write several documents.
+
+        specs: [(collection, doc_id), ...]. mutator(docs) is called
+        inside the transaction with {(collection, doc_id):
+        data_dict_or_None} and must be pure (Firestore may retry
+        it; the Turso shim holds its client lock for the whole
+        callback, so no other thread can interleave either). It
+        returns (result, writes) where writes is a list of
+        ("update"|"set"|"delete", collection, doc_id, data_or_None),
+        or None to abort with no writes. All reads happen before
+        any write, as Firestore transactions require.
+
+        Returns (True, result) when the transaction ran (result may
+        still describe a domain-level refusal with zero writes), or
+        (False, None) on abort/error.
+        """
+        specs = list(dict.fromkeys(
+            (str(coll), str(doc_id)) for coll, doc_id in specs))
+        applied = []
+
+        def _txn(txn):
+            refs, docs = {}, {}
+            for coll, doc_id in specs:
+                ref = self.client.collection(coll).document(doc_id)
+                refs[(coll, doc_id)] = ref
+                snap = ref.get(transaction=txn)
+                docs[(coll, doc_id)] = (snap.to_dict() or {}
+                                        if snap.exists else None)
+            outcome = mutator(docs)
+            if outcome is None:
+                return (False, None)
+            result, writes = outcome
+            for action, coll, doc_id, data in writes or []:
+                key = (str(coll), str(doc_id))
+                ref = refs.get(key) or self.client.collection(
+                    key[0]).document(key[1])
+                if action == "delete":
+                    txn.delete(ref)
+                elif action == "set":
+                    txn.set(ref, data)
+                else:
+                    txn.update(ref, data)
+                applied.append(key)
+            return (True, result)
+
+        try:
+            ok, result = self._run_transaction(_txn)
+        except Exception as e:
+            logger.error(f"transact_documents error: {e}")
+            return (False, None)
+        if ok and applied:
+            civ_ids = [doc_id for coll, doc_id in applied
+                       if coll == "civilizations"]
+            if civ_ids:
+                self.invalidate_bulk_cache("civilizations")
+                for doc_id in dict.fromkeys(civ_ids):
+                    self._notify_civ_write(doc_id)
+            if any(coll == "territories" for coll, _ in applied):
+                self.invalidate_bulk_cache("territories")
+        return (ok, result)
+
+    def adjust_shared_civilizations(self, member_ids, field, deltas,
+                                    require_nonnegative=False,
+                                    clamp_zero=True, bounds=None,
+                                    only_existing=True):
+        """Atomically apply deltas to a union-shared civ field.
+
+        Union members each store a copy of the shared pool
+        (resources/military/population); the canonical value is the
+        first member's copy (same rep _aggregate picks). The old
+        hook read the merged view, applied the delta in Python and
+        wrote the whole dict back to every member non-atomically,
+        so two members spending at once both read the same balance
+        and the second write clobbered the first — a double-spend.
+        Here every member doc is re-read inside one transaction,
+        membership is re-verified, the balance check (when
+        require_nonnegative) happens against the fresh value, and
+        the new shared dict lands on all members atomically.
+
+        Returns (ok, new_field_dict_or_reason_str); reasons:
+        "missing", "union_changed", "insufficient", "failed".
+        """
+        members = list(dict.fromkeys(str(m) for m in member_ids or []))
+        if not members:
+            return (False, "missing")
+        bounds = bounds or {}
+
+        def _mutate(docs):
+            civs = [docs.get(("civilizations", m)) for m in members]
+            if any(civ is None for civ in civs):
+                return ("missing", [])
+            # Membership is re-verified against the fresh docs. A
+            # caller that passed only itself (solo fast path) learns
+            # the real member list here and retries with it, so the
+            # shared pool is never written on one member doc alone.
+            for civ in civs:
+                current = [str(m) for m in
+                           ((civ.get("union") or {})
+                            .get("members") or [])]
+                if len(current) >= 2 and set(current) != set(members):
+                    return (("union_changed", current), [])
+                if len(members) >= 2 and len(current) < 2:
+                    return (("union_changed", members[:1]), [])
+            raw = civs[0].get(field)
+            new = dict(raw) if isinstance(raw, dict) else {}
+            for key, change in (deltas or {}).items():
+                if only_existing and key not in new:
+                    continue
+                current = new.get(key) or 0
+                if not isinstance(current, (int, float)) \
+                        or isinstance(current, bool) \
+                        or not isinstance(change, (int, float)) \
+                        or isinstance(change, bool):
+                    continue
+                value = current + change
+                if require_nonnegative and value < 0:
+                    return ("insufficient", [])
+                lo, hi = bounds.get(key, (0 if clamp_zero else None,
+                                          None))
+                if lo is not None:
+                    value = max(lo, value)
+                if hi is not None:
+                    value = min(hi, value)
+                new[key] = value
+            if field == "population" and "employed" in new \
+                    and "citizens" in new:
+                try:
+                    new["employed"] = min(new["employed"],
+                                          new["citizens"])
+                except TypeError:
+                    pass
+            writes = [("update", "civilizations", m,
+                       {field: dict(new),
+                        "last_active": _utc_now_iso()})
+                      for m in members]
+            return (new, writes)
+
+        ok, result = self.transact_documents(
+            [("civilizations", m) for m in members], _mutate)
+        if ok and isinstance(result, dict):
+            return (True, result)
+        if ok and isinstance(result, (str, tuple)):
+            # "missing" / "insufficient" / ("union_changed", members)
+            return (False, result)
+        return (False, "failed")
+
     def _invalidate_for_collection(self, collection, doc_id=None):
         """Bulk-cache + civ-cache invalidation for generic writes.
         Rename flows write civilizations via update_document; without

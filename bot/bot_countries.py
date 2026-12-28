@@ -161,9 +161,13 @@ HISTORIC_LAND = {
 
 
 def historic_provinces(name):
-    """Historic land expanded to region provinces."""
+    """Historic land expanded to region provinces.  Names are
+    unique across eras, so both rosters are searched (live
+    ancient bots keep their identity whatever the current era)."""
     out = []
-    for entry in HISTORIC_LAND.get(name) or []:
+    entries = HISTORIC_LAND.get(name) \
+        or ANCIENT_HISTORIC_LAND.get(name) or []
+    for entry in entries:
         out.extend(states_of(entry)
                    or [translate_province(entry)])
     return [p for p in dict.fromkeys(out) if p in ALL_PROVINCES]
@@ -223,9 +227,11 @@ CORE_LAND = {
 
 
 def core_provinces(name):
-    """Core/home provinces expanded to state provinces."""
+    """Core/home provinces expanded to state provinces (both
+    eras searched; names are unique across rosters)."""
     out = []
-    for entry in CORE_LAND.get(name) or []:
+    entries = CORE_LAND.get(name) or ANCIENT_CORE_LAND.get(name) or []
+    for entry in entries:
         out.extend(states_of(entry)
                    or [translate_province(entry)])
     return [p for p in dict.fromkeys(out) if p in ALL_PROVINCES]
@@ -303,6 +309,228 @@ FLAG_DESIGNS = {
     "Emirate of Nejd": ("hband_disc",
                         ["#2F6B4F", "#F5F2EA", "#2F6B4F"]),
 }
+# ------------------------------------------------------------------ eras
+# Era rosters (admin `.era`): which historic bot countries seed /
+# respawn.  "modern" (default) is the roster above, unchanged.
+# "ancient" is a second full 20-bot roster (8 easy / 7 medium /
+# 5 hard, same tiers) with its own historic land, disjoint cores,
+# flags and respawn names — every province a real ALL_PROVINCES
+# entry (tested).  Setting the era does NOT replace live bots: it
+# affects fresh seeding (e.g. after .fullreset), extra bots above
+# the roster, and respawns of wiped bots.  Era is stored in the
+# bot_countries config doc (kept across full_reset, like the
+# enabled/target_count settings) and stamped on new bot docs as
+# "bot_era".
+ANCIENT_ROSTER = [
+    # Hard order matters: historic expansion seeds in roster
+    # order, so Macedon (Alexander) claims Anatolia/Levant before
+    # Rome/Persia's overlapping historic lists swallow them.
+    ("Macedonian Empire", "hard", "Greece", "#3E6B8C"),
+    ("Roman Empire", "hard", "Central Italy (Italy)", "#8E2A3C"),
+    ("Han Dynasty", "hard", "Central China (China)", "#B03A2E"),
+    ("Persian Empire", "hard", "Tehran (Iran)", "#2E5E8C"),
+    ("Maurya Empire", "hard", "North India (India)", "#D97B29"),
+    ("Carthage", "medium", "Tunisia", "#6B2A5E"),
+    ("Ptolemaic Egypt", "medium", "Cairo (Egypt)", "#C9A227"),
+    ("Seleucid Empire", "medium", "Syria", "#7A5230"),
+    ("Kingdom of Armenia", "medium", "Armenia", "#A85B38"),
+    ("Xiongnu Confederation", "medium", "Mongolia", "#565D66"),
+    ("Kushan Empire", "medium", "Afghanistan", "#35908A"),
+    ("Kingdom of Aksum", "medium", "Ethiopia", "#3E7A4A"),
+    ("Kingdom of Numidia", "easy", "Algeria", "#8C6B2F"),
+    ("Kingdom of Mauretania", "easy", "Morocco", "#2F6B4F"),
+    ("Kingdom of Colchis", "easy", "Georgia", "#5B84B8"),
+    ("Nabataean Kingdom", "easy", "Jordan", "#C47A24"),
+    ("Kingdom of Judea", "easy", "Israel", "#4A6B8A"),
+    ("Sabaean Kingdom", "easy", "Yemen", "#7A3B2E"),
+    ("Kingdom of the Iceni", "easy",
+     "Southern England (United Kingdom)", "#4E7A3A"),
+    ("Dacian Kingdom", "easy", "Romania", "#9AA3AD"),
+]
+ANCIENT_CORE_LAND = {
+    "Roman Empire": ["Central Italy (Italy)",
+                     "Southern Italy (Italy)", "Sicily (Italy)",
+                     "Sardinia (Italy)"],
+    "Han Dynasty": ["Central China (China)", "East China (China)",
+                    "North China (China)"],
+    "Persian Empire": ["Tehran (Iran)", "Northwest Iran (Iran)",
+                       "Western Iran (Iran)"],
+    "Macedonian Empire": ["Greece", "North Macedonia", "Albania"],
+    "Maurya Empire": ["North India (India)",
+                      "Central India (India)"],
+    "Carthage": ["Tunisia"],
+    "Ptolemaic Egypt": ["Cairo (Egypt)", "Middle Egypt (Egypt)"],
+    "Seleucid Empire": ["Syria", "Lebanon"],
+    "Kingdom of Armenia": ["Armenia"],
+    "Xiongnu Confederation": ["Mongolia"],
+    "Kushan Empire": ["Afghanistan"],
+    "Kingdom of Aksum": ["Ethiopia"],
+    "Kingdom of Numidia": ["Algeria"],
+    "Kingdom of Mauretania": ["Morocco"],
+    "Kingdom of Colchis": ["Georgia"],
+    "Nabataean Kingdom": ["Jordan"],
+    "Kingdom of Judea": ["Israel"],
+    "Sabaean Kingdom": ["Yemen"],
+    "Kingdom of the Iceni": ["Southern England (United Kingdom)"],
+    "Dacian Kingdom": ["Romania"],
+}
+ANCIENT_HISTORIC_LAND = {
+    "Roman Empire": ["Italy", "France", "Spain", "Portugal",
+                     "Belgium", "Switzerland", "Austria", "Croatia",
+                     "Bosnia and Herzegovina", "Serbia", "Albania",
+                     "North Macedonia", "Greece", "Bulgaria",
+                     "Romania", "Western Turkey (Turkey)", "Syria",
+                     "Lebanon", "Palestine", "Israel", "Jordan",
+                     "Egypt", "Libya", "Tunisia", "Algeria",
+                     "Morocco", "Southern England (United Kingdom)",
+                     "Wales (United Kingdom)",
+                     "Northern England (United Kingdom)"],
+    "Han Dynasty": ["China", "North Korea", "South Korea",
+                    "Vietnam"],
+    "Persian Empire": ["Iran", "Iraq", "Turkey", "Syria",
+                       "Lebanon", "Palestine", "Israel", "Jordan",
+                       "Egypt", "Afghanistan", "Pakistan",
+                       "Uzbekistan", "Turkmenistan", "Armenia",
+                       "Georgia", "Azerbaijan", "Cyprus"],
+    "Macedonian Empire": ["Greece", "North Macedonia", "Albania",
+                          "Bulgaria", "Western Turkey (Turkey)",
+                          "Central Anatolia (Turkey)", "Syria",
+                          "Lebanon", "Palestine", "Israel",
+                          "Jordan", "Cyprus"],
+    "Maurya Empire": ["India", "Pakistan", "Bangladesh", "Nepal"],
+    "Carthage": ["Tunisia", "Libya", "Algeria", "Morocco",
+                 "Andalusia (Spain)", "Sardinia (Italy)",
+                 "Sicily (Italy)", "Malta"],
+    "Ptolemaic Egypt": ["Egypt", "Cyprus", "Palestine", "Lebanon",
+                        "Libya"],
+    "Seleucid Empire": ["Syria", "Lebanon", "Palestine", "Israel",
+                        "Jordan", "Iraq", "Western Iran (Iran)",
+                        "Eastern Anatolia (Turkey)",
+                        "Central Anatolia (Turkey)", "Afghanistan",
+                        "Turkmenistan"],
+    "Kingdom of Armenia": ["Armenia", "Georgia", "Azerbaijan",
+                           "Eastern Anatolia (Turkey)"],
+    "Xiongnu Confederation": ["Mongolia", "Manchuria (China)",
+                              "Northwest China (China)"],
+    "Kushan Empire": ["Afghanistan", "Northern Pakistan (Pakistan)",
+                      "Punjab (Pakistan)", "Uzbekistan",
+                      "Tajikistan", "North India (India)"],
+    "Kingdom of Aksum": ["Ethiopia", "Eritrea", "Somalia", "Sudan",
+                         "Yemen"],
+    "Kingdom of Numidia": ["Algeria", "Tunisia", "Morocco"],
+    "Kingdom of Mauretania": ["Morocco", "Algeria",
+                              "Andalusia (Spain)"],
+    "Kingdom of Colchis": ["Georgia", "Armenia"],
+    "Nabataean Kingdom": ["Jordan", "Hejaz (Saudi Arabia)",
+                          "Sinai (Egypt)", "Palestine"],
+    "Kingdom of Judea": ["Israel", "Palestine", "Lebanon",
+                         "Jordan"],
+    "Sabaean Kingdom": ["Yemen", "Oman", "Asir (Saudi Arabia)",
+                        "Hejaz (Saudi Arabia)"],
+    "Kingdom of the Iceni": ["Southern England (United Kingdom)",
+                             "Wales (United Kingdom)",
+                             "Northern England (United Kingdom)"],
+    "Dacian Kingdom": ["Romania", "Moldova", "Hungary", "Bulgaria"],
+}
+ANCIENT_RESPAWN_NAMES = [
+    "Thracian Kingdom", "Kingdom of Pontus", "Galatian Tribes",
+    "Etruscan League", "Kingdom of Illyria", "Bosporan Kingdom",
+    "Kingdom of Cappadocia", "Kingdom of Kush",
+    "Kingdom of Bithynia", "Samnite Tribes", "Kingdom of Lydia",
+    "Garamantes",
+]
+ANCIENT_RESPAWN_HOMES = {
+    "Thracian Kingdom": "Bulgaria",
+    "Kingdom of Pontus": "Black Sea (Turkey)",
+    "Galatian Tribes": "Central Anatolia (Turkey)",
+    "Etruscan League": "Central Italy (Italy)",
+    "Kingdom of Illyria": "Albania",
+    "Bosporan Kingdom": "Southern Ukraine (Ukraine)",
+    "Kingdom of Cappadocia": "Central Anatolia (Turkey)",
+    "Kingdom of Kush": "Sudan",
+    "Kingdom of Bithynia": "Western Turkey (Turkey)",
+    "Samnite Tribes": "Southern Italy (Italy)",
+    "Kingdom of Lydia": "Western Turkey (Turkey)",
+    "Garamantes": "Libya",
+}
+FLAG_DESIGNS.update({
+    "Roman Empire": ("disc", ["#8E2434", "#C9A227", "#C9A227"]),
+    "Han Dynasty": ("disc", ["#232323", "#B03030", "#B03030"]),
+    "Persian Empire": ("disc_band",
+                       ["#2E5E8C", "#C9A227", "#8E2434"]),
+    "Macedonian Empire": ("disc",
+                          ["#27436E", "#E3B93C", "#E3B93C"]),
+    "Maurya Empire": ("hband_disc",
+                      ["#D97B29", "#F2EDDC", "#2F6B4F"]),
+    "Carthage": ("disc", ["#6B2A5E", "#F2EDDC", "#F2EDDC"]),
+    "Ptolemaic Egypt": ("hband_disc",
+                        ["#C9A227", "#27436E", "#8E2434"]),
+    "Seleucid Empire": ("disc_band",
+                        ["#7A5230", "#F2EDDC", "#27436E"]),
+    "Kingdom of Armenia": ("htricolore",
+                           ["#B03030", "#27436E", "#D97B29"]),
+    "Xiongnu Confederation": ("chevron_disc",
+                              ["#565D66", "#232323", "#E3B93C"]),
+    "Kushan Empire": ("disc", ["#35908A", "#F2EDDC", "#C9A227"]),
+    "Kingdom of Aksum": ("htricolore",
+                         ["#2F6B4F", "#E3B93C", "#B03030"]),
+    "Kingdom of Numidia": ("diagonal",
+                           ["#8C6B2F", "#F2EDDC", "#2B2F36"]),
+    "Kingdom of Mauretania": ("disc_band",
+                              ["#2F6B4F", "#E3B93C", "#8E2434"]),
+    "Kingdom of Colchis": ("wave_disc",
+                           ["#5B84B8", "#F2EDDC", "#C9A227"]),
+    "Nabataean Kingdom": ("hband_disc",
+                          ["#C47A24", "#8E2434", "#F2EDDC"]),
+    "Kingdom of Judea": ("disc", ["#4A6B8A", "#F2EDDC", "#4A6B8A"]),
+    "Sabaean Kingdom": ("hbands2",
+                        ["#7A3B2E", "#E3B93C", "#7A3B2E"]),
+    "Kingdom of the Iceni": ("diagonal",
+                             ["#4E7A3A", "#F2EDDC", "#232323"]),
+    "Dacian Kingdom": ("chevron",
+                       ["#9AA3AD", "#2B2F36", "#B03030"]),
+})
+
+ERAS = {
+    "modern": {
+        "label": "Modern (historic empires, 1700s-1900s)",
+        "roster": ROSTER, "historic": HISTORIC_LAND,
+        "core": CORE_LAND, "respawn_names": None,  # _RESPAWN_NAMES
+        "respawn_homes": None,                     # RESPAWN_HOMES
+    },
+    "ancient": {
+        "label": "Ancient (Rome, Han, Persia, Macedon, Maurya...)",
+        "roster": ANCIENT_ROSTER, "historic": ANCIENT_HISTORIC_LAND,
+        "core": ANCIENT_CORE_LAND,
+        "respawn_names": ANCIENT_RESPAWN_NAMES,
+        "respawn_homes": ANCIENT_RESPAWN_HOMES,
+    },
+}
+DEFAULT_ERA = "modern"
+
+
+def normalize_era(value):
+    era = str(value or "").strip().lower()
+    return era if era in ERAS else DEFAULT_ERA
+
+
+def era_roster(era):
+    return ERAS[normalize_era(era)]["roster"]
+
+
+def era_respawn_names(era):
+    names = ERAS[normalize_era(era)]["respawn_names"]
+    return list(names) if names is not None else list(_RESPAWN_NAMES)
+
+
+def all_roster_colors():
+    colors = {}
+    for era in ERAS.values():
+        for name, _tier, _home, color in era["roster"]:
+            colors[name] = color
+    return colors
+
+
 # v6: British historic land += UAE/Yemen/Oman (live bots claim
 # them on identity refresh if free).
 # v7: historic capital_province for overextension supply.
@@ -499,12 +727,14 @@ def get_config(db):
         data = {}
     return {"enabled": data.get("enabled", True),
             "target_count": int(data.get("target_count")
-                                or DEFAULT_COUNT)}
+                                or DEFAULT_COUNT),
+            "era": normalize_era(data.get("era"))}
 
 
 def set_config(db, **updates):
     cfg = get_config(db)
     cfg.update(updates)
+    cfg["era"] = normalize_era(cfg.get("era"))
     db.client.collection("config").document(CONFIG_DOC).set(cfg)
     return cfg
 
@@ -551,16 +781,21 @@ def _home_province(name):
     when the name has no known home."""
     if name in RESPAWN_HOMES:
         return RESPAWN_HOMES[name]
+    if name in ANCIENT_RESPAWN_HOMES:
+        return ANCIENT_RESPAWN_HOMES[name]
     base = str(name or "")
     if base.endswith(" Reborn"):
         base = base[:-len(" Reborn")]
     if base in RESPAWN_HOMES:
         return RESPAWN_HOMES[base]
+    if base in ANCIENT_RESPAWN_HOMES:
+        return ANCIENT_RESPAWN_HOMES[base]
     for provinces in (core_provinces(base),
                       historic_provinces(base)):
         if provinces:
             return provinces[0]
-    for roster_name, _tier, home, _color in ROSTER:
+    for roster_name, _tier, home, _color in \
+            ROSTER + ANCIENT_ROSTER:
         if roster_name == base:
             expanded = states_of(home) or [translate_province(home)]
             for province in expanded:
@@ -612,19 +847,18 @@ FLAG_VERSION = 5
 
 
 def make_flag_b64(color, tier, name=""):
-    """Generated bot flag v4: clean real-flag geometry from
-    FLAG_DESIGNS (stripes/cross/canton/disc/chevron/diagonal/wave),
-    2-3 muted colours. No initials, no tier stripe. Extras get a
-    hashed pattern in their map colour + cream."""
+    """Generated bot flag: clean real-flag geometry from FLAG_DESIGNS
+    (stripes/cross/canton/disc/chevron/diagonal/wave), 2-3 muted
+    colours. No initials, no tier stripe. Extras get a hashed
+    pattern in their map colour + cream. Geometry lives in
+    bot.customize.render_flag_design — the same renderer the player
+    flag editor uses."""
     try:
         import base64
         import hashlib
         import io
-        import math
-        from PIL import Image, ImageDraw
-        def rgb(hex_color):
-            h = str(hex_color).lstrip("#")
-            return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+        from bot.customize import render_flag_design
         design = FLAG_DESIGNS.get(name)
         if design is None:
             patterns = ["hband_disc", "hbands2", "diagonal",
@@ -633,121 +867,15 @@ def make_flag_b64(color, tier, name=""):
             design = (patterns[h % len(patterns)],
                       [color, "#F2EDDC", "#2B2F36"])
         pattern, palette = design
-        field, sec, acc = (rgb(c) for c in palette)
-        W, H = 240, 160
-        img = Image.new("RGB", (W, H), field)
-        draw = ImageDraw.Draw(img)
-        def disc(cx, cy, r, fill):
-            draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fill)
-        if pattern == "htricolore":
-            draw.rectangle([0, H // 3, W, 2 * H // 3], fill=sec)
-            draw.rectangle([0, 2 * H // 3, W, H], fill=acc)
-        elif pattern == "vtricolore":
-            draw.rectangle([W // 3, 0, 2 * W // 3, H], fill=sec)
-            draw.rectangle([2 * W // 3, 0, W, H], fill=acc)
-        elif pattern == "hbands2":
-            draw.rectangle([0, H // 2, W, H], fill=sec)
-        elif pattern == "quarters":
-            draw.rectangle([W // 2, 0, W, H // 2], fill=sec)
-            draw.rectangle([0, H // 2, W // 2, H], fill=sec)
-            disc(W // 4, H // 4, 20, acc)
-            disc(3 * W // 4, 3 * H // 4, 20, field)
-        elif pattern == "venice":
-            draw.rectangle([0, H - 34, W, H], fill=sec)
-            disc(W // 2, (H - 34) // 2, 40, sec)
-            disc(W // 2, (H - 34) // 2, 30, field)
-            disc(W // 2, (H - 34) // 2, 14, acc)
-        elif pattern == "disc":
-            disc(W // 2, H // 2, 42, sec)
-            disc(W // 2, H // 2, 30, field)
-            disc(W // 2, H // 2, 16, sec)
-        elif pattern == "union_jack":
-            # Simplified: white saltire, white cross, red cross.
-            for pts in ([(0, 0), (34, 0), (W, H - 24), (W, H),
-                         (W - 34, H), (0, 24)],
-                        [(W, 0), (W, 24), (34, H), (0, H),
-                         (0, H - 24), (W - 34, 0)]):
-                draw.polygon(pts, fill=sec)
-            draw.rectangle([W // 2 - 26, 0, W // 2 + 26, H], fill=sec)
-            draw.rectangle([0, H // 2 - 26, W, H // 2 + 26], fill=sec)
-            draw.rectangle([W // 2 - 15, 0, W // 2 + 15, H], fill=acc)
-            draw.rectangle([0, H // 2 - 15, W, H // 2 + 15], fill=acc)
-        elif pattern == "soviet":
-            # Gold hammer & sickle, simplified: sickle arc + hammer.
-            import math as _m
-            cx, cy = 84, 76
-            draw.arc([cx - 42, cy - 42, cx + 42, cy + 42],
-                     start=115, end=385, fill=sec, width=11)
-            draw.line([(cx - 34, cy + 38), (cx + 30, cy - 30)],
-                      fill=sec, width=11)
-            draw.polygon([(cx + 12, cy - 48), (cx + 48, cy - 34),
-                          (cx + 36, cy - 8), (cx + 2, cy - 24)],
-                         fill=sec)
-            # Gold star, top-left canton corner.
-            sx, sy, r = 34, 32, 17
-            star = []
-            for i in range(10):
-                ang = -_m.pi / 2 + i * _m.pi / 5
-                rad = r if i % 2 == 0 else r * 0.45
-                star.append((sx + rad * _m.cos(ang),
-                             sy + rad * _m.sin(ang)))
-            draw.polygon(star, fill=sec)
-        elif pattern == "crescent":
-            disc(96, H // 2, 46, sec)
-            disc(112, H // 2, 38, field)
-            import math as _m
-            cx, cy, r = 168, H // 2, 20
-            star = []
-            for i in range(10):
-                ang = -_m.pi / 2 + i * _m.pi / 5
-                rad = r if i % 2 == 0 else r * 0.45
-                star.append((cx + rad * _m.cos(ang),
-                             cy + rad * _m.sin(ang)))
-            draw.polygon(star, fill=sec)
-        elif pattern == "hband_disc":
-            draw.rectangle([0, H // 3, W, 2 * H // 3], fill=sec)
-            disc(W // 2, H // 2, 30, acc)
-        elif pattern == "vbands_disc":
-            draw.rectangle([W // 3, 0, 2 * W // 3, H], fill=sec)
-            disc(W // 2, H // 2, 30, acc)
-        elif pattern == "tricolore_disc":
-            draw.rectangle([W // 3, 0, 2 * W // 3, H], fill=sec)
-            draw.rectangle([2 * W // 3, 0, W, H], fill=acc)
-            disc(W // 2, H // 2, 26, rgb("#C9A227"))
-        elif pattern in ("wave", "wave_disc"):
-            draw.rectangle([0, 2 * H // 3, W, H], fill=acc)
-            pts = [(x, H // 2 + 16 * math.sin(x / W * 2 * math.pi))
-                   for x in range(0, W + 1, 4)]
-            draw.polygon(pts + [(W, 2 * H // 3), (0, 2 * H // 3)],
-                         fill=sec)
-            if pattern == "wave_disc":
-                disc(W // 2, H // 3, 24, acc)
-        elif pattern == "diagonal":
-            draw.polygon([(0, H), (W, 0), (W, 44), (66, H)], fill=sec)
-            draw.polygon([(0, H), (66, H), (W, 44), (W, 62),
-                          (84, H)], fill=acc)
-        elif pattern in ("chevron", "chevron_disc"):
-            draw.polygon([(0, 0), (104, H // 2), (0, H)], fill=sec)
-            draw.polygon([(0, 34), (64, H // 2), (0, H - 34)],
-                         fill=acc)
-            if pattern == "chevron_disc":
-                disc(150, H // 2, 26, acc)
-        elif pattern == "canton_disc":
-            draw.rectangle([0, 0, W // 2, H // 2], fill=sec)
-            disc(W // 4, H // 4, 24, acc)
-            draw.rectangle([0, 2 * H // 3, W, H], fill=sec)
-        elif pattern == "cross":
-            draw.rectangle([W // 2 - 20, 0, W // 2 + 20, H], fill=sec)
-            draw.rectangle([0, H // 2 - 20, W, H // 2 + 20], fill=sec)
-        elif pattern == "disc_band":
-            draw.rectangle([0, H - 28, W, H], fill=acc)
-            disc(W // 2, (H - 28) // 2, 38, sec)
-            disc(W // 2, (H - 28) // 2, 24, field)
+        img = render_flag_design({
+            "pattern": pattern, "primary": palette[0],
+            "secondary": palette[1], "accent": palette[2]})
         buf = io.BytesIO()
         img.save(buf, format="PNG", optimize=True)
         return base64.b64encode(buf.getvalue()).decode()
     except Exception:
         return None
+
 
 _START_CAPS = {"easy": (250, 4000), "medium": (1200, 15000),
                "hard": (3200, 40000)}
@@ -769,11 +897,12 @@ def _scaled_start(tier, province_count):
     return soldiers, gold
 
 
-def _bot_doc(name, tier, color, provinces, now):
+def _bot_doc(name, tier, color, provinces, now, era=DEFAULT_ERA):
     t = TIERS[tier]
     soldiers, gold = _scaled_start(tier, len(provinces))
     return {
         "name": name, "is_bot": True, "bot_tier": tier,
+        "bot_era": normalize_era(era),
         "ideology": None, "map_color": color,
         "resources": {"gold": gold, "food": gold // 2,
                       "stone": gold // 4, "wood": gold // 4},
@@ -841,7 +970,8 @@ def seed_bots(db, rng=None, force_count=None):
     batch = db.client.batch()
     seeded = []
     tier_rank = {"hard": 0, "medium": 1, "easy": 2}
-    roster = sorted(ROSTER, key=lambda r: tier_rank[r[1]])
+    era = cfg["era"]
+    roster = sorted(era_roster(era), key=lambda r: tier_rank[r[1]])
     to_seed = [r for r in roster if r[0] not in existing_names]
     to_seed = to_seed[:max(0, target - len(existing_bots))]
     # Phase 1: every bot's core/home land first (disjoint), so
@@ -889,7 +1019,7 @@ def seed_bots(db, rng=None, force_count=None):
         claimed.update(provinces)
         bid = bot_id(name)
         batch.set(db.client.collection("civilizations").document(bid),
-                  _bot_doc(name, tier, color, provinces, now))
+                  _bot_doc(name, tier, color, provinces, now, era=era))
         for province in provinces:
             batch.set(db.client.collection("territories")
                       .document(province),
@@ -897,7 +1027,8 @@ def seed_bots(db, rng=None, force_count=None):
                        "previous_owner": None})
         seeded.append(name)
     # Admin count above roster size: generated extra bots.
-    extra_names = [n for n in _RESPAWN_NAMES if n not in existing_names]
+    extra_names = [n for n in era_respawn_names(era)
+                   if n not in existing_names]
     while len(existing_bots) + len(seeded) < target and extra_names:
         name = extra_names.pop(0)
         tier = rng.choice(["easy", "easy", "medium", "medium", "hard"])
@@ -913,7 +1044,7 @@ def seed_bots(db, rng=None, force_count=None):
         color = rng.choice(["#5B7A99", "#7E639E", "#3E7A6B",
                             "#B58A3C", "#A85B4A", "#4A6B8A"])
         batch.set(db.client.collection("civilizations").document(bid),
-                  _bot_doc(name, tier, color, provinces, now))
+                  _bot_doc(name, tier, color, provinces, now, era=era))
         for province in provinces:
             batch.set(db.client.collection("territories")
                       .document(province),
@@ -942,6 +1073,21 @@ CAPITAL_KEYWORDS = {
     "Mamluk Sultanate": "Syria", "Kingdom of Egypt": "Cairo",
     "Emirate of Nejd": "Nejd",
     "Polish-Lithuanian Commonwealth": "Central Poland",
+    # Ancient era capitals.
+    "Roman Empire": "Central Italy", "Han Dynasty": "Central China",
+    "Persian Empire": "Tehran", "Macedonian Empire": "Greece",
+    "Maurya Empire": "North India", "Carthage": "Tunisia",
+    "Ptolemaic Egypt": "Cairo", "Seleucid Empire": "Syria",
+    "Kingdom of Armenia": "Armenia",
+    "Xiongnu Confederation": "Mongolia",
+    "Kushan Empire": "Afghanistan", "Kingdom of Aksum": "Ethiopia",
+    "Kingdom of Numidia": "Algeria",
+    "Kingdom of Mauretania": "Morocco",
+    "Kingdom of Colchis": "Georgia",
+    "Nabataean Kingdom": "Jordan", "Kingdom of Judea": "Israel",
+    "Sabaean Kingdom": "Yemen",
+    "Kingdom of the Iceni": "Southern England",
+    "Dacian Kingdom": "Romania",
 }
 
 
@@ -1103,7 +1249,7 @@ def tick(db, rng=None, now=None, force=False):
         return civ
 
     # --- identity fix-up (idempotent, every wake-up) -------------
-    roster_colors = {name: color for name, _t, _h, color in ROSTER}
+    roster_colors = all_roster_colors()
     taken_names = {c.get("name") for c in civs}
     for bot in bots:
         # Rename pre-2026-12-27 silly roster names in place:
@@ -1560,6 +1706,18 @@ def tick(db, rng=None, now=None, force=False):
     except Exception:
         logger.exception("bot diplomacy pass failed")
 
+    # --- trade routes: payout/breaks + bot routes/embargoes ------
+    # Rides this tick (civs already loaded, mirrors on civ docs):
+    # hourly prorated payout, war/embargo breaks, bot proposals.
+    try:
+        from bot import trade_routes as _tr
+        _tr.tick_pass(
+            db, civs=civs, by_id=by_id, bots=bots, due=due,
+            war_pairs=war_pairs, ally_map=ally_map, rng=rng,
+            now=now, touch=touch, events=events)
+    except Exception:
+        logger.exception("trade route pass failed")
+
     # --- respawn wiped bots ----------------------------------------
     for bot in bots:
         if bot.get("owned_territories"):
@@ -1577,7 +1735,9 @@ def tick(db, rng=None, now=None, force=False):
         new_tier = rng.choice(["easy", "easy", "medium", "medium",
                                "hard"])
         used = {str(c.get("name") or "").lower() for c in civs}
-        name = next((n for n in _RESPAWN_NAMES
+        # Respawn names follow the current era (`.era`): a wiped
+        # modern bot rises as an ancient kingdom in ancient era.
+        name = next((n for n in era_respawn_names(cfg["era"])
                      if n.lower() not in used), None)
         if name is None:
             base = f"{bot.get('name')} Reborn"
@@ -1593,7 +1753,8 @@ def tick(db, rng=None, now=None, force=False):
             continue
         claimed.update(provinces)
         fresh = _bot_doc(name, new_tier, bot.get("map_color")
-                         or "#95A5A6", provinces, iso_utc(now))
+                         or "#95A5A6", provinces, iso_utc(now),
+                         era=cfg["era"])
         fresh["user_id"] = bot["user_id"]
         by_id[str(bot["user_id"])] = fresh
         touch(fresh)

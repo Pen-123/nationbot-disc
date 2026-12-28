@@ -62,6 +62,7 @@ canvas#world-map.dragging{cursor:grabbing}
   <button id="mode-colors" class="active">🎨 Colors</button>
   <button id="mode-flags">🏳️ Flags</button>
   <button id="mode-pact">🛡️ Pacts</button>
+  <button id="toggle-fleets" class="active" title="Show/hide fleet &amp; air markers">⚓✈️ Fleets</button>
   <span class="spacer"></span>
   <span id="live-note"></span>
   <button id="zoom-out" title="Zoom out">−</button>
@@ -112,6 +113,7 @@ const COUNTRIES = {{ countries | tojson }};
 let PROVINCES = {{ provinces | tojson }};
 let OWNERS = {{ owners | tojson }};
 let WARS = {{ wars | tojson }};
+let MARKERS = {{ markers | tojson }};  // fleet/air anchors from /api/ownership
 const UNOWNED = {{ unowned_color | tojson }};
 const MAP_W = {{ map_width }}, MAP_H = {{ map_height }};
 const canvas = document.getElementById("world-map");
@@ -122,7 +124,8 @@ const ctx = canvas.getContext("2d");
 let mode = "colors";
 let selectedId = null;
 let hoverId = null;
-let activeWar = null;      // {war, front:Set(province names), owners:Set}
+let activeWar = null;
+let showFleets = true;      // {war, front:Set(province names), owners:Set}
 let view = {x: 0, y: 0, w: MAP_W};
 let anim = null;
 let settleTimer = null;
@@ -565,6 +568,7 @@ function render() {
   const dpr = canvas.width / wrap.getBoundingClientRect().width;
   drawLabels(px, dpr);
   drawMarkers(px, dpr);
+  if (showFleets) drawFleetAirMarkers(px, dpr);
   // snapshot for gesture bitmap transforms
   if (!bitmap) bitmap = {canvas: document.createElement("canvas"),
                          view: {...view}};
@@ -674,6 +678,39 @@ function drawMarkers(px, dpr) {
     ctx.lineWidth = 2 * dpr;
     ctx.strokeStyle = "#ffffff";
     ctx.stroke();
+  }
+}
+
+function drawFleetAirMarkers(px, dpr) {
+  // One ⚓ fleet pill (coastal province/capital) + one ✈️ air pill
+  // (capital) per nation with ships/planes; count = nation total.
+  // Screen-space pills so they stay readable at every zoom; fleet
+  // sits above the anchor, air below, so both show when they share
+  // a province. Nation colour ring ties the pill to its owner.
+  for (const m of MARKERS) {
+    const cx = (m.x - view.x) * px * dpr;
+    const cy = (m.y - view.y) * px * dpr;
+    if (cx < -40 || cy < -40 || cx > canvas.width + 40 ||
+        cy > canvas.height + 40) continue;
+    const label = (m.kind === "fleet" ? "⚓ " : "✈️ ") + m.count;
+    const font = 11 * dpr;
+    ctx.font = `700 ${font}px Inter, system-ui, sans-serif`;
+    const w = ctx.measureText(label).width + 12 * dpr;
+    const h = 17 * dpr;
+    const x = cx - w / 2;
+    const y = cy + (m.kind === "fleet" ? -h - 3 * dpr : 3 * dpr);
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, h / 2);
+    else ctx.rect(x, y, w, h);
+    ctx.fillStyle = "rgba(10,22,38,0.88)";
+    ctx.fill();
+    ctx.lineWidth = 1.6 * dpr;
+    ctx.strokeStyle = m.color || "#ffffff";
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, cx, y + h / 2 + 0.5 * dpr);
   }
 }
 
@@ -982,6 +1019,11 @@ function setMode(next) {
 document.getElementById("mode-colors").addEventListener("click", () => setMode("colors"));
 document.getElementById("mode-flags").addEventListener("click", () => setMode("flags"));
 document.getElementById("mode-pact").addEventListener("click", () => setMode("pact"));
+document.getElementById("toggle-fleets").addEventListener("click", e => {
+  showFleets = !showFleets;
+  e.currentTarget.classList.toggle("active", showFleets);
+  render();
+});
 
 // ---- live refresh ----
 async function refreshLive(manual) {
@@ -992,6 +1034,7 @@ async function refreshLive(manual) {
     OWNERS = data.owners || [];
     PROVINCES = data.provinces || {};
     WARS = data.wars || [];
+    MARKERS = data.markers || [];
     if (activeWar && !WARS.some(
         w => String(w.id) === String(activeWar.war.id)))
       activeWar = null;

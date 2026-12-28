@@ -15,7 +15,8 @@ on the bot, not the app-command tree, and are never touched.
 (declare/attack/peace/recruit/start/expand/...), 70 -> 104 under
 7 groups; then the REST promoted too — union/industry/casino/
 hyper/military/commerce groups added, 104 -> 217 hybrid
-subcommands under 13 groups, every player-facing (and admin,
+subcommands under 13 groups (+ /customize flageditor, since
+/nation is at the 25 cap), every player-facing (and admin,
 with its in-callback guards) command now has a slash form.  The
 only prefix-only command left is BasicCommands' fallback .status,
 shadowed by UnionCommands' hybrid status/profile hub.  Any future
@@ -58,6 +59,11 @@ SLASH_GROUPS = {
         "reset", "ideology", "revolution", "cheerup",
         "festival", "cheer", "advertise", "immigration",
         "industrial_nationalize", "policy"]),
+    # /nation is at Discord's 25-subcommand cap, so identity
+    # customization that arrives later lives here instead of
+    # crowding /progress or /info with off-topic entries.
+    "customize": ("Design your nation's flag", [
+        "flageditor"]),
     "progress": ("Quests, tech, seasons, espionage", [
         "achievements", "quests", "questclaim", "prestige",
         "techtree", "wonders", "season", "seasonclaim", "event",
@@ -70,7 +76,7 @@ SLASH_GROUPS = {
     "admin": ("Bot-admin only", [
         "sync", "exportdb", "rust", "py",
         "alliancecheck", "revokefakevictory", "dbping",
-        "fullreset"]),
+        "fullreset", "era"]),
     "union": ("Unions: unite, annex, leave", [
         "unite", "acceptunite", "declineunite", "leave",
         "annex", "acceptannex", "declineannex"]),
@@ -107,7 +113,10 @@ SLASH_GROUPS = {
         "extrawork", "code", "drill", "labor", "raidcaravan",
         "globaltrade", "investmentbank", "buytech", "drive",
         "sell", "buysoldiers", "burn", "corporation",
-        "megaproject"]),
+        "megaproject",
+        # trade routes + embargoes (2026-12-28)
+        "traderoute", "acceptroute", "rejectroute",
+        "traderoutes", "embargo"]),
 }
 COMMAND_GROUPS = {cmd: group
                   for group, (_desc, cmds) in SLASH_GROUPS.items()

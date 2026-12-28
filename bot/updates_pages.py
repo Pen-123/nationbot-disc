@@ -13,6 +13,27 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🚢 Trade routes, embargoes + Ancient era",
+             "• **`.traderoute <nation>`** — daily gold for "
+             "both sides (max 5 routes, bots propose/accept "
+             "too), `.traderoutes` to manage\n"
+             "• **`.embargo <nation>`** — 250 gold + 20/day, "
+             "breaks routes and blocks trade\n"
+             "• **`.era ancient`** (admin) — Roman/Han/"
+             "Macedonian/Persian/Maurya + 15 more ancient "
+             "bots for fresh seeds & respawns"),
+            ("🎨 Interactive flag editor + fleet markers",
+             "**`.flag editor`** — pattern dropdown, colour "
+             "pickers + custom hex modal, swap/random/reset, "
+             "live preview on every change, Save/Cancel. "
+             "Interactive map now shows ⚓ fleet / ✈️ air "
+             "markers with a toggle."),
+            ("🎬 Warpreview starts at the START",
+             "Opening frame is war-start ownership now — "
+             "Norway-only stays Norway-only, then Finland/"
+             "Sweden/Denmark/Germany flip in battle order. "
+             "Race fixes too: union pool double-spend, peace "
+             "escrow, tunnel bad-token fallback."),
             ("🌱 Starter land guaranteed + full bug sweep",
              "**New players can always start:** `.start` grants "
              "**3 starter provinces** (carved from the weakest "
@@ -29,7 +50,7 @@ PAGES = [
              "can't kill the bot, dashboard is truly read-only."),
             ("🧑‍🏫 Advisor AI actually teaches now",
              "Mention the bot and ask anything: the advisor "
-             "knows **all 217 commands** (catalogue generated "
+             "knows **all 224 commands** (catalogue generated "
              "from the real registry — no hallucinated "
              "commands), reads your provinces/gold/soldiers/"
              "wars, and teaches step-by-step with the exact "
@@ -68,7 +89,7 @@ PAGES = [
              "`.tutorial` and `.warhelp` — once, in the best "
              "channel it can post in."),
             ("⌨️ EVERY command has a slash version now",
-             "Dot commands still rule, but all **217** of "
+             "Dot commands still rule, but all **224** of "
              "them also work as grouped slash — new groups "
              "`/union`, `/industry`, `/casino`, `/hyper`, "
              "`/military`, `/commerce` join `/war`, "
@@ -158,11 +179,10 @@ PAGES = [
              "events • named-tunnel stable link — all shipped, "
              "see Latest."),
             ("Planned (no dates promised)",
-             "• **Trade routes** — gold for safe passage / "
-             "embargoes between nations\n"
-             "• **Flag editor in Discord** — colour/pattern "
-             "picker without leaving the server\n"
-             "• **More historic rosters per era**"),
+             "• **More eras** — medieval / colonial rosters "
+             "next to modern + ancient\n"
+             "• **Named-tunnel setup** — stable dashboard "
+             "link once a domain is connected"),
         ],
     },
     {
@@ -172,8 +192,8 @@ PAGES = [
             ("On the board",
              "• **Rust engine deploy** — the `/rust` "
              "prototype actually running on the host\n"
-             "• Naval/air campaigns with real fleets on "
-             "the interactive map"),
+             "• Naval/air campaigns — fleets/air markers "
+             "shipped; real moving campaigns later"),
             ("Done phases ✅",
              "Core stabilisation • Expansion & war rework "
              "• Victory conditions • Civil wars • Historic "

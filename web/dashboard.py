@@ -64,7 +64,8 @@ def _read_only_guard():
     # write/admin surface can ever be reached through it.
     from flask import request as _req
     if _req.method not in ("GET", "HEAD", "OPTIONS"):
-        return ("Method not allowed", 405)
+        return ("Method not allowed", 405,
+                {"Allow": "GET, HEAD, OPTIONS"})
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -81,6 +82,43 @@ civ_manager = None
 # [{name, member_count, icon_url}], usernames = {user_id:
 # {"username", "display_name"}}. Empty when the bot is offline or has
 # not connected yet; pages render an honest empty state then.
+# ---- malformed-doc guards -------------------------------------------
+# The dashboard renders whatever is in the DB, including legacy /
+# hand-edited / half-migrated docs where a field that should be a
+# dict is a string, a number is text, a list is a dict, etc. One
+# bad doc must degrade to empty/zero for that row, never 500 the
+# whole page. These coercions are applied at every read choke
+# point below; GET handlers stay read-only (see _read_only_guard
+# and the expire=False / settle=False / read_only=True calls).
+
+def _as_dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value):
+    return value if isinstance(value, list) else []
+
+
+def _as_num(value, default=0):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return value
+
+
+def _as_str(value, default=None):
+    return value if isinstance(value, str) and value else default
+
+
+def _dict_rows(value):
+    """List of only the dict rows in value (docs from a scan)."""
+    return [row for row in _as_list(value) if isinstance(row, dict)]
+
+
+def _nested(civ, field, key, default=0):
+    return _as_num(_as_dict(_as_dict(civ).get(field)).get(key),
+                   default)
+
+
 BOT_STATE = {"connected": None, "guilds": [], "usernames": {}}
 _BOT_STATE_LOCK = threading.Lock()
 
@@ -90,9 +128,10 @@ def publish_bot_snapshot(guilds=None, usernames=None):
     threads read. Passing None leaves that half untouched."""
     with _BOT_STATE_LOCK:
         if guilds is not None:
-            BOT_STATE["guilds"] = copy.deepcopy(list(guilds))
+            BOT_STATE["guilds"] = copy.deepcopy(_dict_rows(guilds))
         if usernames is not None:
-            BOT_STATE["usernames"] = copy.deepcopy(dict(usernames))
+            BOT_STATE["usernames"] = copy.deepcopy(
+                _as_dict(usernames))
         BOT_STATE["connected"] = True
 
 
@@ -116,7 +155,7 @@ def clear_bot_snapshot():
 
 def _snapshot_usernames():
     with _BOT_STATE_LOCK:
-        return copy.deepcopy(BOT_STATE.get("usernames") or {})
+        return copy.deepcopy(_as_dict(BOT_STATE.get("usernames")))
 
 
 def _servers():
@@ -124,24 +163,25 @@ def _servers():
     with _BOT_STATE_LOCK:
         if BOT_STATE.get("connected") is not True:
             return []
-        return copy.deepcopy(BOT_STATE.get("guilds") or [])
+        return copy.deepcopy(_dict_rows(BOT_STATE.get("guilds")))
 
 
 def resolve_username(civ):
     """(username, display_name) for a civ dict: stored
     discord_username first, then the live snapshot, else (None, None).
     Never falls back to the raw user_id."""
+    civ = _as_dict(civ)
     if not civ:
         return None, None
-    username = civ.get("discord_username") or None
-    display = civ.get("discord_display_name") or None
+    username = _as_str(civ.get("discord_username"))
+    display = _as_str(civ.get("discord_display_name"))
     if not username:
         live = _snapshot_usernames().get(str(civ.get("user_id") or ""))
         if isinstance(live, dict):
-            username = live.get("username") or None
-            display = display or live.get("display_name") or None
-        elif live:
-            username = str(live)
+            username = _as_str(live.get("username"))
+            display = display or _as_str(live.get("display_name"))
+        elif isinstance(live, str) and live:
+            username = live
     return username, display or username
 
 QUOTA_NOTICE = ("Data temporarily unavailable (Firestore daily quota "
@@ -239,20 +279,24 @@ _HOF_CACHE = {"value": None, "ts": 0.0, "db_id": None}
 HOF_CACHE_TTL = 3600  # seconds (weekly data; was 60)
 
 
+
 def _compute_home_bundle():
     """All homepage sections from shared fetches (one civ snapshot,
     one wars query, one alliances stream, one events query)."""
-    civilizations = db.get_all_civilizations(max_stale_age=300)
-    wars = db.get_wars(status="ongoing", resolve_names=False)
-    alliance_docs = [doc.to_dict() or {} for doc in
+    civilizations = _dict_rows(
+        db.get_all_civilizations(max_stale_age=300))
+    wars = _dict_rows(db.get_wars(status="ongoing",
+                                  resolve_names=False))
+    alliance_docs = [_as_dict(doc.to_dict()) for doc in
                      db.client.collection("alliances").stream()]
-    raw_events = db.get_recent_events(200, resolve_names=False)
+    raw_events = _dict_rows(
+        db.get_recent_events(200, resolve_names=False))
     stats = _compute_dashboard_stats(
         civilizations=civilizations, wars=wars,
         alliance_count=len(alliance_docs), raw_events=raw_events)
     # Warm the stats cache so /api/stats shares this refresh.
     _STATS_CACHE.update(value=copy.deepcopy(stats), ts=time.monotonic())
-    name_by_id = {str(c.get("user_id")): c.get("name")
+    name_by_id = {str(c.get("user_id")): _as_str(c.get("name"))
                   for c in civilizations if c.get("user_id")}
     for event in raw_events:
         uid = event.get("user_id")
@@ -321,7 +365,7 @@ def dashboard():
         bundle, notice = _home_bundle()
         # Username overlay at render time: the bundle is cached 120s,
         # but the live snapshot may have arrived since it was built.
-        for civ in bundle.get("top_civs") or []:
+        for civ in _dict_rows(bundle.get("top_civs")):
             if not civ.get("username"):
                 username, display = resolve_username(civ)
                 civ["username"] = civ["discord_username"] = username
@@ -346,16 +390,17 @@ def _slugify_name(name):
     return value.strip("-")[:48]
 
 
+
 def _find_civilization_by_slug(slug):
     """Find a civilization by its public URL slug."""
     initialize_services()
     if db is None:
         return None
-
     wanted = _slugify_name(slug)
     wanted_compact = re.sub(r"[^a-z0-9]", "", wanted)
-
-    for civ in db.get_all_civilizations(max_stale_age=300):
+    if not wanted:
+        return None
+    for civ in _dict_rows(db.get_all_civilizations(max_stale_age=300)):
         candidates = [
             civ.get("name"),
             civ.get("country_name"),
@@ -371,28 +416,36 @@ def _find_civilization_by_slug(slug):
     return None
 
 
+
 def _civilization_stats(civ):
+    civ = _as_dict(civ)
     username, display = resolve_username(civ)
     from bot import bot_countries as _bc
+    is_bot = False
+    bot_name = None
+    try:
+        is_bot = bool(_bc.is_bot(civ))
+        if is_bot:
+            bot_name = _as_str(_bc.bot_label(civ))
+    except Exception:
+        is_bot, bot_name = False, None
     return {
-        "name": (_bc.bot_label(civ) if _bc.is_bot(civ)
-                 else civ.get("name", "Unknown")),
-        "is_bot": _bc.is_bot(civ),
-        "bot_tier": civ.get("bot_tier") if _bc.is_bot(civ) else None,
+        "name": bot_name or _as_str(civ.get("name"), "Unknown"),
+        "is_bot": is_bot,
+        "bot_tier": _as_str(civ.get("bot_tier")) if is_bot else None,
         "username": username,
         "discord_username": username,
         "discord_display_name": display,
-        "ideology": civ.get("ideology") or "None",
-        "region": civ.get("region") or "Unknown",
-        "population": (civ.get("population") or {}).get("citizens", 0),
-        "happiness": (civ.get("population") or {}).get("happiness", 0),
-        "land": civ.get("territory", {}).get("land_size", 0),
-        "gold": civ.get("resources", {}).get("gold", 0),
-        "food": civ.get("resources", {}).get("food", 0),
-        "soldiers": civ.get("military", {}).get("soldiers", 0),
-        "spies": civ.get("military", {}).get("spies", 0),
+        "ideology": _as_str(civ.get("ideology"), "None"),
+        "region": _as_str(civ.get("region"), "Unknown"),
+        "population": _nested(civ, "population", "citizens"),
+        "happiness": _nested(civ, "population", "happiness"),
+        "land": _nested(civ, "territory", "land_size"),
+        "gold": _nested(civ, "resources", "gold"),
+        "food": _nested(civ, "resources", "food"),
+        "soldiers": _nested(civ, "military", "soldiers"),
+        "spies": _nested(civ, "military", "spies"),
     }
-
 
 
 def _generate_overview(civ):
@@ -415,14 +468,15 @@ def _generate_overview(civ):
         f"{stats['soldiers']:,} soldiers and {stats['spies']:,} spies, "
         f"making it {posture}.",
     ]
-    union = civ.get("union") or {}
-    if union.get("members"):
+    union = _as_dict(_as_dict(civ).get("union"))
+    if _as_list(union.get("members")):
         lines.append(
-            f"It acts as part of the {union.get('name') or 'unnamed'} union "
-            f"({len(union['members'])} members)."
+            f"It acts as part of the "
+            f"{_as_str(union.get('name'), 'unnamed')} union "
+            f"({len(_as_list(union.get('members')))} members)."
         )
-    civil_war = civ.get("civil_war") or {}
-    rebels = civil_war.get("rebel_territories") or []
+    civil_war = _as_dict(_as_dict(civ).get("civil_war"))
+    rebels = _as_list(civil_war.get("rebel_territories"))
     if rebels:
         lines.append(
             f"Warning: rebels currently hold {len(rebels)} "
@@ -432,27 +486,31 @@ def _generate_overview(civ):
     return "\n\n".join(lines)
 
 
+
 def _achievements_summary(civ):
     """Achievements + quest info for the overview page (cheap:
     two single-doc reads). Returns None when unavailable."""
-    user_id = civ.get("user_id")
+    user_id = _as_dict(civ).get("user_id")
     if not user_id or db is None:
         return None
     try:
-        unlocked = db.get_achievements(user_id)
-        profile = db.get_daily_quest_profile(user_id)
-        _newly, rows = evaluate(civ_stats(civ, profile), unlocked.keys())
-        unlocked_rows = [r for r in rows if r["unlocked"]]
+        unlocked = _as_dict(db.get_achievements(user_id))
+        profile = _as_dict(db.get_daily_quest_profile(user_id))
+        _newly, rows = evaluate(civ_stats(_as_dict(civ), profile),
+                                unlocked.keys())
+        rows = _dict_rows(rows)
+        unlocked_rows = [r for r in rows if r.get("unlocked")]
         return {
             "unlocked_count": len(unlocked_rows),
             "total": len(rows),
             "title": title_for(len(unlocked_rows)),
-            "unlocked": [r["achievement"]["title"] for r in unlocked_rows],
-            "quest_streak": int(profile.get("streak", 0) or 0),
-            "quests_claimed": int(profile.get("total_claimed", 0) or 0),
+            "unlocked": [_as_str(_as_dict(r.get("achievement")).get(
+                "title"), "Achievement") for r in unlocked_rows],
+            "quest_streak": int(_as_num(profile.get("streak"))),
+            "quests_claimed": int(_as_num(profile.get("total_claimed"))),
         }
     except Exception:
-        _log_db_error("achievements summary", _e) if False else logger.warning("Achievements summary unavailable")
+        logger.warning("Achievements summary unavailable")
         return None
 
 
@@ -543,9 +601,11 @@ def _ownership():
             return {}
         # Stale snapshots (5 min): map/ownership hits must not stream
         # 176 territory docs + N civs per request.
-        territories = db.get_all_territories(max_stale_age=300) or {}
+        territories = _as_dict(
+            db.get_all_territories(max_stale_age=300))
         try:
-            civs = db.get_all_civilizations(max_stale_age=300)
+            civs = _dict_rows(
+                db.get_all_civilizations(max_stale_age=300))
         except Exception:
             civs = []
     except Exception as e:
@@ -554,7 +614,8 @@ def _ownership():
     civ_by_id = {str(c.get("user_id")): c for c in civs if c.get("user_id")}
     try:
         from bot import pacts as _pacts
-        pact_by_member = _pacts.pact_info_by_member(db) if db else {}
+        pact_by_member = _as_dict(
+            _pacts.pact_info_by_member(db)) if db else {}
     except Exception:
         pact_by_member = {}
     ownership = {}
@@ -574,22 +635,32 @@ def _ownership():
                 expanded.setdefault(state, data)
     territories = expanded
     for province_name, data in territories.items():
-        owner_id = (data or {}).get("owner_id")
-        if not owner_id:
+        if not isinstance(province_name, str):
+            continue
+        owner_id = _as_dict(data).get("owner_id")
+        if not owner_id or isinstance(owner_id, (dict, list)):
             continue
         owner_id = str(owner_id)
         civ = civ_by_id.get(owner_id)
-        union = (civ or {}).get("union")
-        if union and union.get("members"):
-            members = tuple(sorted(str(m) for m in union.get("members", [])))
+        union = _as_dict((civ or {}).get("union"))
+        union_members = [str(m) for m in _as_list(union.get("members"))]
+        if len(union_members) >= 2:
+            members = tuple(sorted(union_members))
             map_id = "union:" + ":".join(members)
-            name = union.get("name") or (civ or {}).get("name") or owner_id[:6]
+            name = (_as_str(union.get("name"))
+                    or _as_str((civ or {}).get("name"))
+                    or owner_id[:6])
         else:
             map_id = owner_id
             from bot import bot_countries as _bc
-            name = (_bc.bot_label(civ) if _bc.is_bot(civ)
-                    else (civ or {}).get("name") or owner_id[:6])
-        if union and union.get("members"):
+            try:
+                name = (_as_str(_bc.bot_label(civ))
+                        if _bc.is_bot(civ) else None)
+            except Exception:
+                name = None
+            name = name or _as_str((civ or {}).get("name")) \
+                or owner_id[:6]
+        if len(union_members) >= 2:
             member_usernames = []
             for member_id in members:
                 member_civ = civ_by_id.get(member_id)
@@ -610,16 +681,19 @@ def _ownership():
             "owner_usernames": member_usernames,
             "provinces": [], "rebel_provinces": [],
             "color": None, "flag_image_b64": None, "flag_format": None,
-            "pact": pact_by_member.get(owner_id),
+            "pact": _as_dict(pact_by_member.get(owner_id)) or None,
         })
         if civ:
-            if not info["color"] and civ.get("map_color"):
+            if not info["color"] and _as_str(civ.get("map_color")):
                 info["color"] = civ["map_color"]
-            if not info["flag_image_b64"] and civ.get("flag_image_b64"):
+            if not info["flag_image_b64"] \
+                    and _as_str(civ.get("flag_image_b64")):
                 info["flag_image_b64"] = civ["flag_image_b64"]
-                info["flag_format"] = civ.get("flag_format")
+                info["flag_format"] = _as_str(civ.get("flag_format"))
         info["provinces"].append(province_name)
-        if civ and province_name in ((civ.get("civil_war") or {}).get("rebel_territories") or []):
+        rebels = _as_list(_as_dict((civ or {}).get("civil_war"))
+                          .get("rebel_territories"))
+        if province_name in rebels:
             info["rebel_provinces"].append(province_name)
     return ownership
 
@@ -646,8 +720,8 @@ def _owner_colors(ownership):
     from bot.customize import parse_color
     ordered = PALETTE[::2] + PALETTE[1::2]
     colors = {}
-    for i, (map_id, info) in enumerate(ownership.items()):
-        colors[map_id] = (parse_color(info.get("color"))
+    for i, (map_id, info) in enumerate(_as_dict(ownership).items()):
+        colors[map_id] = (parse_color(_as_dict(info).get("color"))
                           or "#%02x%02x%02x" % ordered[i % len(ordered)])
     return colors
 
@@ -663,7 +737,7 @@ def _owner_stats(ownership):
     if db is None:
         return stats
     try:
-        civs = db.get_all_civilizations(max_stale_age=120) or []
+        civs = _dict_rows(db.get_all_civilizations(max_stale_age=120))
     except Exception:
         civs = []
     civ_by_id = {str(c.get("user_id")): c for c in civs if c.get("user_id")}
@@ -672,9 +746,9 @@ def _owner_stats(ownership):
         totals = {}
         try:
             for doc in db.client.collection(name).stream():
-                data = doc.to_dict() or {}
+                data = _as_dict(doc.to_dict())
                 totals[str(doc.id)] = sum(
-                    int(data.get(k) or 0) for k in keys)
+                    _as_num(data.get(k)) for k in keys)
         except Exception:
             pass
         return totals
@@ -684,22 +758,24 @@ def _owner_stats(ownership):
                  "aircraft_carrier", "submarine"))
     air = _collection_totals("airforce", ("fighter", "attacker", "bomber"))
     try:
-        wars = db.get_wars(resolve_names=False) or []
+        wars = _dict_rows(db.get_wars(resolve_names=False))
     except Exception:
         wars = []
     alliances = []
     try:
         for doc in db.client.collection("alliances").stream():
-            data = doc.to_dict() or {}
+            data = _as_dict(doc.to_dict())
             alliances.append({
-                "name": data.get("name") or "Alliance",
-                "members": [str(m) for m in data.get("members") or []],
+                "name": _as_str(data.get("name"), "Alliance"),
+                "members": [str(m) for m in
+                            _as_list(data.get("members"))],
             })
     except Exception:
         pass
 
     from bot import bot_countries as _bc
-    for map_id, info in ownership.items():
+    for map_id, info in _as_dict(ownership).items():
+        map_id = str(map_id)
         member_ids = (map_id.split(":")[1:]
                       if map_id.startswith("union:") else [map_id])
         members = [civ_by_id[m] for m in member_ids if m in civ_by_id]
@@ -711,10 +787,15 @@ def _owner_stats(ownership):
                 except Exception:
                     pass
             return total
-        happiness = [((c.get("population") or {}).get("happiness"))
+        happiness = [_nested(c, "population", "happiness", None)
                      for c in members]
-        happiness = [h for h in happiness if isinstance(h, (int, float))]
-        bot = next((c for c in members if _bc.is_bot(c)), None)
+        happiness = [h for h in happiness if h is not None]
+        def _is_bot(civ):
+            try:
+                return bool(_bc.is_bot(civ))
+            except Exception:
+                return False
+        bot = next((c for c in members if _is_bot(c)), None)
         member_set = set(member_ids)
         war_rows = []
         for war in wars:
@@ -723,11 +804,11 @@ def _owner_stats(ownership):
                 enemy_id = dfn if atk in member_set else atk
                 enemy = civ_by_id.get(enemy_id) or {}
                 war_rows.append({
-                    "name": war.get("war_name") or "War",
-                    "enemy": enemy.get("name") or (
+                    "name": _as_str(war.get("war_name"), "War"),
+                    "enemy": _as_str(enemy.get("name")) or (
                         "Rebels" if enemy_id.startswith("rebels:")
                         else "Unknown"),
-                    "score": war.get("war_score"),
+                    "score": _as_num(war.get("war_score"), None),
                 })
         ally_names = []
         for alliance in alliances:
@@ -738,33 +819,158 @@ def _owner_stats(ownership):
                         ally_names.append(civ_by_id[mid].get("name"))
         stats[map_id] = {
             "is_bot": bool(bot),
-            "bot_tier": (str(bot.get("bot_tier") or "").upper()
-                         if bot else None),
+            "bot_tier": ((_as_str(bot.get("bot_tier"), "").upper()
+                          or None) if bot else None),
             "population": _sum(
-                lambda c: (c.get("population") or {}).get("citizens")),
+                lambda c: _nested(c, "population", "citizens")),
             "soldiers": _sum(
-                lambda c: (c.get("military") or {}).get("soldiers")),
-            "navy": sum(navy.get(m, 0) for m in member_ids),
+                lambda c: _nested(c, "military", "soldiers")),
+            # Bot countries keep their fleet as civ navy_ships
+            # (no navy-collection doc), players in the collection.
+            "navy": (sum(navy.get(m, 0) for m in member_ids)
+                     + _sum(lambda c: _as_num(c.get("navy_ships")))),
             "has_port": any(bool(c.get("has_port"))
                             for c in members),
+            # Anchor for fleet/air map markers: a member capital
+            # the owner actually holds, else None (marker falls
+            # back to a coastal/first province).
+            "capital_province": next(
+                (c.get("capital_province") for c in members
+                 if c.get("capital_province")
+                 in (info.get("provinces") or [])), None),
             "airforce": sum(air.get(m, 0) for m in member_ids),
-            "gold": _sum(lambda c: (c.get("resources") or {}).get("gold")),
+            "gold": _sum(lambda c: _nested(c, "resources", "gold")),
             "tech_level": max(
-                [int((c.get("military") or {}).get("tech_level") or 1)
+                [_as_num(_nested(c, "military", "tech_level", 1), 1)
                  for c in members] or [1]),
             "happiness": (round(sum(happiness) / len(happiness))
                           if happiness else None),
-            "ideology": next((c.get("ideology") for c in members
-                              if c.get("ideology")), None),
+            "ideology": next((_as_str(c.get("ideology"))
+                              for c in members
+                              if _as_str(c.get("ideology"))), None),
             "union_members": [
-                (civ_by_id[m].get("name") or m)
+                (_as_str(civ_by_id[m].get("name")) or m)
                 for m in member_ids if m in civ_by_id]
             if map_id.startswith("union:") else [],
-            "alliances": sorted({a for a in ally_names if a}),
+            "alliances": sorted({a for a in ally_names
+                                 if isinstance(a, str) and a}),
             "wars": war_rows,
         }
     return stats
 
+
+
+_CENTROIDS = None
+
+
+def _province_centroids():
+    """{province name lower: (x, y)} in 1600x1032 map units,
+    averaged over the simplified ring points the canvas draws
+    (same delta-encoded paths), so markers sit on their province."""
+    global _CENTROIDS
+    if _CENTROIDS is not None:
+        return _CENTROIDS
+    centroids = {}
+    for country in _map_countries():
+        sx = sy = n = 0
+        for path in country.get("paths") or []:
+            # "Mx,yldx,dy dxdy...Z" — deltas in tenths.
+            head, _, body = path[1:].partition("l")
+            try:
+                x = round(float(head.split(",")[0]) * 10)
+                y = round(float(head.split(",")[1]) * 10)
+            except (ValueError, IndexError):
+                continue
+            points = [(x, y)]
+            for pair in body.rstrip("Z").split():
+                if "," in pair:
+                    dx, dy = pair.split(",", 1)
+                else:  # negative dy glues onto dx: "12-34"
+                    cut = pair.rfind("-", 1)
+                    if cut <= 0:
+                        continue
+                    dx, dy = pair[:cut], pair[cut:]
+                try:
+                    x += int(dx)
+                    y += int(dy)
+                except ValueError:
+                    continue
+                points.append((x, y))
+            for px, py in points:
+                sx += px / 10
+                sy += py / 10
+                n += 1
+        if n:
+            centroids[str(country.get("name", "")).casefold()] = (
+                round(sx / n, 1), round(sy / n, 1))
+    _CENTROIDS = centroids
+    return centroids
+
+
+def _marker_province(provinces, capital, coastal_only=False):
+    """Where a fleet/air marker anchors: capital first (coastal
+    capital for fleets), else first coastal province for fleets,
+    else capital/first province. Deterministic (sorted)."""
+    provinces = sorted(provinces or [])
+    if not provinces:
+        return None
+    try:
+        from bot.adjacency import coastal
+    except Exception:
+        coastal = lambda _p: False
+    if coastal_only:
+        if capital in provinces and coastal(capital):
+            return capital
+        for province in provinces:
+            if coastal(province):
+                return province
+    if capital in provinces:
+        return capital
+    return provinces[0]
+
+
+def _fleet_air_markers(owners):
+    """⚓/✈️ map markers from owner stats: one fleet marker (at a
+    coastal province/capital) and one air marker (at the capital)
+    per owner with ships/planes. Counts are the nation's totals —
+    the game has no per-province fleet positions, so the marker is
+    an anchor, not a unit location. Owners with no drawable
+    province centroid are skipped, never guessed."""
+    centroids = _province_centroids()
+    markers = []
+    for owner in owners or []:
+        stats = owner.get("stats") or {}
+        for kind, count, coastal_only in (
+                ("fleet", stats.get("navy"), True),
+                ("air", stats.get("airforce"), False)):
+            try:
+                count = int(count or 0)
+            except (TypeError, ValueError):
+                count = 0
+            if count <= 0:
+                continue
+            province = _marker_province(
+                owner.get("provinces"),
+                stats.get("capital_province"),
+                coastal_only=coastal_only)
+            if not province:
+                continue
+            point = centroids.get(str(province).casefold())
+            if point is None:
+                alias = _MAP_ALIASES.get(str(province).casefold())
+                point = centroids.get(alias) if alias else None
+            if point is None:
+                continue
+            markers.append({
+                "owner_id": owner.get("id"),
+                "name": owner.get("name"),
+                "color": owner.get("color"),
+                "kind": kind, "count": count,
+                "province": province,
+                "x": point[0], "y": point[1],
+                "has_port": bool(stats.get("has_port")),
+            })
+    return markers
 
 
 def _ownership_payload():
@@ -778,33 +984,48 @@ def _ownership_payload():
     owner_stats = _owner_stats(ownership)
     from bot.customize import flag_data_uri
     owners, provinces = [], {}
-    for map_id, info in ownership.items():
-        rebels = {str(p).casefold() for p in info["rebel_provinces"]}
+    for map_id, info in _as_dict(ownership).items():
+        info = _as_dict(info)
+        pact = _as_dict(info.get("pact"))
+        owner_provinces = [p for p in _as_list(info.get("provinces"))
+                           if isinstance(p, str)]
+        rebels = {str(p).casefold()
+                  for p in _as_list(info.get("rebel_provinces"))}
         owners.append({
-            "id": map_id, "name": info["name"], "slug": info["slug"],
-            "owner_username": info.get("owner_username"),
-            "owner_display_name": info.get("owner_display_name"),
-            "owner_usernames": info.get("owner_usernames") or [],
-            "color": colors[map_id],
+            "id": map_id,
+            "name": _as_str(info.get("name"), "Unknown"),
+            "slug": _as_str(info.get("slug")),
+            "owner_username": _as_str(info.get("owner_username")),
+            "owner_display_name": _as_str(
+                info.get("owner_display_name")),
+            "owner_usernames": [u for u in
+                                _as_list(info.get("owner_usernames"))
+                                if isinstance(u, str)],
+            "color": colors.get(map_id),
             "flag": flag_data_uri(
                 dict(info, flag_image_b64=(
-                    (info.get("pact") or {}).get("flag_image_b64")
-                    or info.get("flag_image_b64")))),
-            "pact": ({"name": info["pact"].get("name"),
-                      "color": info["pact"].get("color")}
-                     if info.get("pact") else None),
-            "province_count": len(info["provinces"]),
-            "provinces": sorted(info["provinces"]),
-            "stats": owner_stats.get(map_id) or {},
+                    _as_str(pact.get("flag_image_b64"))
+                    or _as_str(info.get("flag_image_b64"))))),
+            "pact": ({"name": _as_str(pact.get("name")),
+                      "color": _as_str(pact.get("color"))}
+                     if pact else None),
+            "province_count": len(owner_provinces),
+            "provinces": sorted(owner_provinces),
+            "stats": _as_dict(_as_dict(owner_stats).get(map_id)),
         })
-        for province in info["provinces"]:
+        for province in owner_provinces:
             provinces[province] = {
-                "owner_id": map_id, "owner_name": info["name"],
-                "owner_username": info.get("owner_username"),
-                "owner_usernames": info.get("owner_usernames") or [],
-                "slug": info["slug"], "color": colors[map_id],
-                "pact_name": (info.get("pact") or {}).get("name"),
-                "pact_color": (info.get("pact") or {}).get("color"),
+                "owner_id": map_id,
+                "owner_name": _as_str(info.get("name"), "Unknown"),
+                "owner_username": _as_str(info.get("owner_username")),
+                "owner_usernames": [u for u in
+                                    _as_list(info.get(
+                                        "owner_usernames"))
+                                    if isinstance(u, str)],
+                "slug": _as_str(info.get("slug")),
+                "color": colors.get(map_id),
+                "pact_name": _as_str(pact.get("name")),
+                "pact_color": _as_str(pact.get("color")),
                 "flag_owner": map_id,  # generated fallback flag always exists
                 "rebel": str(province).casefold() in rebels,
             }
@@ -819,9 +1040,10 @@ def _ownership_payload():
         from bot import coalition as _coal
         if db is not None:
             from bot import war_names as _wn
-            _war_names = {str(w.get("id")): w.get("war_name")
-                          for w in _wn.ensure_war_names(db, read_only=True)}
-            for coal in _coal.active_coalitions(db):
+            _war_names = {str(w.get("id")): _as_str(w.get("war_name"))
+                          for w in _dict_rows(
+                              _wn.ensure_war_names(db, read_only=True))}
+            for coal in _dict_rows(_coal.active_coalitions(db)):
                 coalitions.append({
                     "war_id": coal.get("war_id"),
                     "war_name": _war_names.get(
@@ -830,7 +1052,7 @@ def _ownership_payload():
                     "enemy_principal_id": coal.get(
                         "enemy_principal_id"),
                     "members": [str(m) for m in
-                                coal.get("members") or []],
+                                _as_list(coal.get("members"))],
                 })
             # Ongoing wars for the map wars panel: click a war to
             # zoom to its theatre. Sides are map owner ids
@@ -847,8 +1069,8 @@ def _ownership_payload():
             for coal in coalitions:
                 coal_by_war.setdefault(
                     str(coal["war_id"]), []).append(coal)
-            for war in db.get_wars(status="ongoing",
-                                   resolve_names=False) or []:
+            for war in _dict_rows(db.get_wars(
+                    status="ongoing", resolve_names=False)):
                 sides = []
                 for principal in (str(war.get("attacker_id")),
                                   str(war.get("defender_id"))):
@@ -869,14 +1091,19 @@ def _ownership_payload():
                     wars.append({
                         "id": str(war.get("id")),
                         "name": _war_names.get(str(war.get("id")))
-                        or war.get("war_name") or "War",
+                        or _as_str(war.get("war_name")) or "War",
                         "sides": sides,
-                        "score": war.get("war_score"),
+                        "score": _as_num(war.get("war_score"), None),
                     })
     except Exception:
         coalitions = []
         wars = []
+    markers = _fleet_air_markers(owners)
+    for owner in owners:
+        owner["markers"] = [m for m in markers
+                            if m["owner_id"] == owner["id"]]
     return {"owners": owners, "provinces": provinces,
+            "markers": markers,
             "coalitions": coalitions, "wars": wars,
             "unowned_color": "#%02x%02x%02x" % UNOWNED,
             "database_available": db is not None}
@@ -945,13 +1172,16 @@ def _map_countries():
     try:
         with open(path) as f:
             raw = json.load(f)
-        for country in raw:
+        for country in _dict_rows(raw):
             paths = []
-            for ring in country.get("polygons") or []:
-                points = [((lon + 180.0) / 360.0 * _MAP_W,
-                           (85.0 - max(-60.0, min(85.0, lat)))
+            for ring in _as_list(country.get("polygons")):
+                points = [((_as_num(lon) + 180.0) / 360.0 * _MAP_W,
+                           (85.0 - max(-60.0, min(85.0, _as_num(lat))))
                            / 145.0 * _MAP_H)
-                          for lon, lat in ring]
+                          for point in _as_list(ring)
+                          if isinstance(point, (list, tuple))
+                          and len(point) >= 2
+                          for lon, lat in [point[:2]]]
                 if len(points) < 3:
                     continue
                 simplified = _simplify_ring(points)
@@ -974,8 +1204,9 @@ def _map_countries():
                                  else f"{dx}{dy}")
                 paths.append(" ".join(parts) + "Z")
             if paths:
-                countries.append({"name": country.get("name", "?"),
-                                  "paths": paths})
+                countries.append({
+                    "name": _as_str(country.get("name"), "?"),
+                    "paths": paths})
     except Exception:
         logger.exception("Interactive map data unavailable (%s)", path)
         countries = []
@@ -1004,13 +1235,16 @@ def _hall_of_fame():
     if _quota_open():
         return copy.deepcopy(_HOF_CACHE["value"]) or []
     try:
-        weeks = _seasons_hall_of_fame(db, limit=5) or []
+        weeks = _dict_rows(_seasons_hall_of_fame(db, limit=5))
     except Exception as e:
         _log_db_error("hall of fame lookup", e)
         return copy.deepcopy(_HOF_CACHE["value"]) or []
     for week in weeks:
-        for champion in week.get("champions") or []:
-            champion["slug"] = _slugify_name(champion.get("name")) or None
+        champions = _dict_rows(week.get("champions"))
+        week["champions"] = champions
+        for champion in champions:
+            champion["slug"] = _slugify_name(
+                champion.get("name")) or None
     _HOF_CACHE.update(value=copy.deepcopy(weeks), ts=now, db_id=id(db))
     return weeks
 
@@ -1024,6 +1258,7 @@ def interactive_map():
     return render_template(
         'map.html', countries=_map_countries(), owners=payload["owners"],
         provinces=payload["provinces"],
+        markers=payload.get("markers") or [],
         wars=payload.get("wars") or [],
         unowned_color=payload["unowned_color"],
         database_available=payload["database_available"],
@@ -1049,6 +1284,8 @@ def _cached_list(key, fetch):
             return copy.deepcopy(entry["value"]), True, None
         try:
             items = fetch()
+            if not isinstance(items, list):
+                items = []
         except Exception as e:
             quota = _log_db_error(key + " lookup", e)
             if entry and entry["db_id"] == id(db):
@@ -1068,10 +1305,19 @@ def marketplace():
     if db is None:
         return render_template('market.html', listings=[],
                                database_available=False)
+    # Normalize types the template formats/slices, so a malformed
+    # listing doc renders as zeros instead of 500ing the page.
     listings, available, notice = _cached_list("market", lambda: [
-        {**l, "emoji": market_core.SELLABLE.get(l["resource"], "📦"),
-         "unit_price": l["price"] / max(1, l["amount"])}
-        for l in market_core.list_active(db, expire=False)])
+        {**l, "emoji": market_core.SELLABLE.get(
+            _as_str(l.get("resource"), ""), "📦"),
+         "resource": _as_str(l.get("resource"), "unknown"),
+         "amount": _as_num(l.get("amount")),
+         "price": _as_num(l.get("price")),
+         "seller_name": _as_str(l.get("seller_name"), "Unknown"),
+         "expires_at": _as_str(l.get("expires_at"), ""),
+         "unit_price": _as_num(l.get("price"))
+         / max(1, _as_num(l.get("amount"), 1))}
+        for l in _dict_rows(market_core.list_active(db, expire=False))])
     return render_template('market.html', listings=listings,
                            database_available=available, notice=notice)
 
@@ -1085,8 +1331,17 @@ def auctions_page():
         return render_template('auctions.html', auctions=[],
                                database_available=False)
     auctions, available, notice = _cached_list("auctions", lambda: [
-        {**a, "emoji": market_core.SELLABLE.get(a["resource"], "📦")}
-        for a in auction_core.list_active(db, settle=False)])
+        {**a, "emoji": market_core.SELLABLE.get(
+            _as_str(a.get("resource"), ""), "📦"),
+         "resource": _as_str(a.get("resource"), "unknown"),
+         "amount": _as_num(a.get("amount")),
+         "current_bid": _as_num(a.get("current_bid")),
+         "starting_price": _as_num(a.get("starting_price")),
+         "buyout_price": _as_num(a.get("buyout_price")),
+         "seller_name": _as_str(a.get("seller_name"), "Unknown"),
+         "high_bidder_name": _as_str(a.get("high_bidder_name")),
+         "ends_at": _as_str(a.get("ends_at"), "")}
+        for a in _dict_rows(auction_core.list_active(db, settle=False))])
     return render_template('auctions.html', auctions=auctions,
                            database_available=available, notice=notice)
 
@@ -1110,7 +1365,8 @@ def map_png():
     try:
         ownership = _ownership()
         key = hashlib.md5(
-            (json.dumps(ownership, sort_keys=True) + mode).encode()
+            (json.dumps(ownership, sort_keys=True, default=str)
+             + mode).encode()
         ).hexdigest()
         now = time.monotonic()
         with _MAP_LOCK:
@@ -1179,9 +1435,18 @@ def health_check():
         "bot": bot_status,
         "guilds": len(_servers()),
         "quota_breaker_open": quota,
-        "quota_retry_after_seconds": round(_breaker().remaining_seconds())
-                                     if quota and _breaker() else 0,
+        "quota_retry_after_seconds": _quota_retry_after(quota),
     }), 200
+
+
+def _quota_retry_after(quota):
+    try:
+        breaker = _breaker()
+        if quota and breaker:
+            return round(_as_num(breaker.remaining_seconds()))
+    except Exception:
+        pass
+    return 0
 
 
 def get_dashboard_stats():
@@ -1211,23 +1476,28 @@ def get_dashboard_stats():
         return stats
 
 
+
 def _compute_dashboard_stats(civilizations=None, wars=None,
                              alliance_count=None, raw_events=None):
     """Stats from shared fetches when given (homepage bundle), else
     fetch (stale civ snapshot; events capped at 200 reads — the 24h
-    count saturates at 200 instead of streaming up to 1000 docs)."""
+    count saturates at 200 instead of streaming up to 1000 docs).
+    Malformed docs/fields count as zero, never crash the page."""
     if db is None:
         initialize_services()
     if civilizations is None:
         civilizations = db.get_all_civilizations(max_stale_age=300)
+    civilizations = _dict_rows(civilizations)
     if not civilizations:
         return get_empty_stats()
-    total_population = sum((civ.get('population') or {}).get('citizens', 0) for civ in civilizations if 'population' in civ)
+    total_population = sum(_nested(civ, "population", "citizens")
+                           for civ in civilizations)
     total_resources = sum(
-        sum(civ['resources'].values()) for civ in civilizations if 'resources' in civ
-    )
+        sum(_as_num(v) for v in _as_dict(civ.get("resources")).values())
+        for civ in civilizations)
     if wars is None:
         wars = db.get_wars(status="ongoing", resolve_names=False)
+    wars = _dict_rows(wars)
     if alliance_count is None:
         alliance_count = sum(1 for _ in
                              db.client.collection("alliances").stream())
@@ -1236,105 +1506,122 @@ def _compute_dashboard_stats(civilizations=None, wars=None,
         raw_events = db.get_recent_events(
             limit=200, resolve_names=False, since=yesterday.isoformat())
     recent_events = 0
-    for ev in raw_events:
-        ts = ev.get('timestamp')
+    for ev in _dict_rows(raw_events):
+        ts = ev.get("timestamp")
         if ts:
             try:
                 if isinstance(ts, str):
-                    ts = datetime.fromisoformat(ts.replace('Z', '+00:00'))
+                    ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                if not isinstance(ts, datetime):
+                    continue
                 if ts.tzinfo is None:
                     ts = ts.replace(tzinfo=timezone.utc)
                 if ts >= yesterday:
                     recent_events += 1
             except Exception:
                 pass
-    happiness_values = [civ['population']['happiness'] for civ in civilizations if 'population' in civ and 'happiness' in civ['population']]
-    avg_happiness = sum(happiness_values) / len(happiness_values) if happiness_values else 0
+    happiness_values = [
+        _nested(civ, "population", "happiness", None)
+        for civ in civilizations]
+    happiness_values = [h for h in happiness_values if h is not None]
+    avg_happiness = sum(happiness_values) / len(happiness_values) \
+        if happiness_values else 0
     ideology_count = {}
     for civ in civilizations:
-        ideology = civ.get('ideology', 'None') or 'None'
+        ideology = _as_str(civ.get("ideology"), "None")
         ideology_count[ideology] = ideology_count.get(ideology, 0) + 1
     return {
         "total_civilizations": len(civilizations),
         "total_population": total_population,
         "total_resources": total_resources,
         "active_wars": len(wars),
-        "total_alliances": alliance_count,
+        "total_alliances": _as_num(alliance_count),
         "recent_events": recent_events,
         "average_happiness": round(avg_happiness, 1),
         "ideology_distribution": ideology_count
     }
 
 
+
 def get_top_civilizations(limit=10, civilizations=None):
-    """Get top civilizations by power score"""
+    """Get top civilizations by power score (malformed docs rank
+    with zeroed fields instead of crashing the leaderboard)."""
     try:
         if db is None:
             initialize_services()
         if civilizations is None:
             civilizations = db.get_all_civilizations(max_stale_age=300)
-
+        civilizations = _dict_rows(civilizations)
         if not civilizations:
             logger.info("No civilizations found for leaderboard")
             return []
-
         # Bulk power assembly (one prestige stream); per-civ
         # get_civilization_power cost 2 doc reads per civ here.
-        powers = civ_manager.get_powers_for_civs(civilizations)
+        try:
+            powers = _as_dict(
+                civ_manager.get_powers_for_civs(civilizations))
+        except Exception:
+            powers = {}
         civ_scores = []
         for civ in civilizations:
-            power_score = powers.get(str(civ['user_id']), (0, 0))[0]
+            power = powers.get(str(civ.get("user_id")), (0, 0))
+            power_score = _as_num(
+                power[0] if isinstance(power, (tuple, list)) and power
+                else power)
             rank, rank_emoji = get_civilization_rank(power_score)
-            happiness_status, happiness_emoji = get_happiness_status(civ['population']['happiness'])
-
-            ideology = civ.get('ideology', 'None')
-            if ideology is None:
-                ideology = "None"
-
+            happiness = _nested(civ, "population", "happiness")
+            happiness_status, happiness_emoji = \
+                get_happiness_status(happiness)
             username, display = resolve_username(civ)
+            hyper = civ.get("hyper_items")
             civ_scores.append({
-                "name": civ['name'],
-                "user_id": civ['user_id'],
+                "name": _as_str(civ.get("name"), "Unknown"),
+                "user_id": civ.get("user_id"),
                 "username": username,
                 "discord_username": username,
                 "discord_display_name": display,
                 "power_score": power_score,
                 "rank": rank,
                 "rank_emoji": rank_emoji,
-                "ideology": ideology,
-                "population": (civ.get('population') or {}).get('citizens', 0),
-                "happiness": civ['population']['happiness'],
+                "ideology": _as_str(civ.get("ideology"), "None"),
+                "population": _nested(civ, "population", "citizens"),
+                "happiness": happiness,
                 "happiness_status": happiness_status,
                 "happiness_emoji": happiness_emoji,
-                "resources": civ['resources'],
-                "military": civ['military'],
-                "territory": civ['territory']['land_size'],
-                "last_active": civ.get('last_active', ''),
-                "hyper_items": len(civ.get('hyper_items', []))
+                "resources": _as_dict(civ.get("resources")),
+                "military": _as_dict(civ.get("military")),
+                "territory": _nested(civ, "territory", "land_size"),
+                "last_active": _as_str(civ.get("last_active"), ""),
+                "hyper_items": len(hyper) if isinstance(
+                    hyper, (list, dict)) else 0
             })
-
-        civ_scores.sort(key=lambda x: x['power_score'], reverse=True)
+        civ_scores.sort(key=lambda x: x["power_score"], reverse=True)
         return civ_scores[:limit]
-
     except Exception as e:
         _log_db_error("dashboard top civilizations", e)
         return []
 
 
+
 def _format_events(events):
     formatted = []
-    for event in events:
+    for event in _dict_rows(events):
+        event_type = _as_str(event.get("event_type"), "")
         formatted.append({
-            "title": event['title'],
-            "description": event['description'],
-            "event_type": event['event_type'],
-            "event_icon": get_event_icon(event['event_type']),
-            "civilization": event.get('civ_name', 'Global'),
-            "timestamp": event['timestamp'],
-            "time_ago": get_time_ago(parse_timestamp(event.get('timestamp'))),
-            "effects": event.get('effects', {})
+            "title": _as_str(event.get("title"), "Event"),
+            "description": _as_str(event.get("description"), ""),
+            "event_type": event_type,
+            "event_icon": get_event_icon(event_type),
+            "civilization": _as_str(event.get("civ_name"), "Global"),
+            "timestamp": event.get("timestamp")
+            if isinstance(event.get("timestamp"), (str, int, float))
+            else "",
+            "time_ago": get_time_ago(parse_timestamp(
+                event.get("timestamp"))),
+            "effects": _as_dict(event.get("effects"))
         })
     return formatted
+
 
 
 def get_recent_events(limit=20, civilizations=None):
@@ -1342,11 +1629,13 @@ def get_recent_events(limit=20, civilizations=None):
     try:
         if db is None:
             initialize_services()
-        events = db.get_recent_events(limit, resolve_names=False)
+        events = _dict_rows(db.get_recent_events(
+            limit, resolve_names=False))
         if civilizations is None:
             civilizations = db.get_all_civilizations(max_stale_age=300)
-        name_by_id = {str(c.get("user_id")): c.get("name")
-                      for c in civilizations if c.get("user_id")}
+        name_by_id = {str(c.get("user_id")): _as_str(c.get("name"))
+                      for c in _dict_rows(civilizations)
+                      if c.get("user_id")}
         for event in events:
             uid = event.get("user_id")
             event["civ_name"] = (name_by_id.get(str(uid)) or "Unknown") \
@@ -1357,41 +1646,45 @@ def get_recent_events(limit=20, civilizations=None):
         return []
 
 
+
 def parse_timestamp(value):
-    """Parse sqlite/iso timestamps safely."""
+    """Parse sqlite/iso timestamps safely (anything else: now)."""
     if isinstance(value, datetime):
         return value
-    if not value:
+    if not isinstance(value, str) or not value.strip():
         return datetime.now()
-
-    text = str(value).strip()
+    text = value.strip()
     if " " in text and "T" not in text:
         text = text.replace(" ", "T", 1)
-
     try:
         return datetime.fromisoformat(text)
     except ValueError:
-        logger.warning(f"Unexpected timestamp format: {value!r}")
+        logger.warning("Unexpected timestamp format: %r", value)
         return datetime.now()
 
 
+
 def _alliance_info_from(civilizations, wars, alliance_docs):
-    name_by_id = {str(c.get("user_id")): c.get("name")
-                  for c in civilizations if c.get("user_id")}
+    name_by_id = {str(c.get("user_id")): _as_str(c.get("name"))
+                  for c in _dict_rows(civilizations)
+                  if c.get("user_id")}
+    wars = _dict_rows(wars)
     alliances = []
-    for data in alliance_docs:
-        members = data.get("members", [])
+    for data in _dict_rows(alliance_docs):
+        members = [str(m) for m in _as_list(data.get("members"))]
+        member_set = set(members)
         alliances.append({
-            "name": data.get('name', 'Unknown'),
-            "leader_id": data.get('leader_id', ''),
+            "name": _as_str(data.get("name"), "Unknown"),
+            "leader_id": data.get("leader_id")
+            if isinstance(data.get("leader_id"), (str, int)) else "",
             "member_count": len(members),
-            "member_names": [name_by_id[str(m)] for m in members
-                             if name_by_id.get(str(m))],
-            "created_at": data.get('created_at', ''),
+            "member_names": [name_by_id[m] for m in members
+                             if name_by_id.get(m)],
+            "created_at": _as_str(data.get("created_at"), ""),
             "active_wars": sum(
                 1 for war in wars
-                if war.get("attacker_id") in members
-                or war.get("defender_id") in members),
+                if str(war.get("attacker_id")) in member_set
+                or str(war.get("defender_id")) in member_set),
         })
     return alliances
 
@@ -1404,7 +1697,7 @@ def get_alliance_info(civilizations=None):
         if civilizations is None:
             civilizations = db.get_all_civilizations(max_stale_age=300)
         wars = db.get_wars(status="ongoing", resolve_names=False)
-        docs = [doc.to_dict() or {} for doc in
+        docs = [_as_dict(doc.to_dict()) for doc in
                 db.client.collection("alliances").stream()]
         return _alliance_info_from(civilizations, wars, docs)
     except Exception as e:
@@ -1412,70 +1705,80 @@ def get_alliance_info(civilizations=None):
         return []
 
 
+
 def get_leaderboard_by_category(category, limit=20):
-    """Get leaderboard for specific category"""
+    """Get leaderboard for specific category (malformed fields
+    rank as zero)."""
     try:
         if db is None:
             initialize_services()
-        civilizations = db.get_all_civilizations(max_stale_age=300)
-
+        civilizations = _dict_rows(
+            db.get_all_civilizations(max_stale_age=300))
         if not civilizations:
             logger.info("No civilizations found for leaderboard")
             return []
-
-        powers = (civ_manager.get_powers_for_civs(civilizations)
-                  if category == 'power' else {})
+        powers = {}
+        if category == "power":
+            try:
+                powers = _as_dict(
+                    civ_manager.get_powers_for_civs(civilizations))
+            except Exception:
+                powers = {}
         leaderboard = []
         for civ in civilizations:
-            ideology = civ.get('ideology', 'None')
-            if ideology is None:
-                ideology = "None"
-
             entry = {
-                "name": civ['name'],
-                "user_id": civ['user_id'],
-                "ideology": ideology
+                "name": _as_str(civ.get("name"), "Unknown"),
+                "user_id": civ.get("user_id"),
+                "ideology": _as_str(civ.get("ideology"), "None")
             }
-
-            if category == 'power':
-                entry['value'] = powers.get(str(civ['user_id']), (0, 0))[0]
-                entry['display'] = format_number(entry['value'])
-            elif category == 'population':
-                entry['value'] = (civ.get('population') or {}).get('citizens', 0)
-                entry['display'] = format_number(entry['value'])
-            elif category == 'military':
-                entry['value'] = civ['military']['soldiers'] + civ['military']['spies']
-                entry['display'] = format_number(entry['value'])
-            elif category == 'resources':
-                entry['value'] = sum(civ['resources'].values())
-                entry['display'] = format_number(entry['value'])
-            elif category == 'happiness':
-                entry['value'] = civ['population']['happiness']
-                entry['display'] = f"{entry['value']}%"
-
+            if category == "power":
+                power = powers.get(str(civ.get("user_id")), (0, 0))
+                entry["value"] = _as_num(
+                    power[0] if isinstance(power, (tuple, list))
+                    and power else power)
+                entry["display"] = format_number(entry["value"])
+            elif category == "population":
+                entry["value"] = _nested(civ, "population", "citizens")
+                entry["display"] = format_number(entry["value"])
+            elif category == "military":
+                entry["value"] = (
+                    _nested(civ, "military", "soldiers")
+                    + _nested(civ, "military", "spies"))
+                entry["display"] = format_number(entry["value"])
+            elif category == "resources":
+                entry["value"] = sum(
+                    _as_num(v) for v in
+                    _as_dict(civ.get("resources")).values())
+                entry["display"] = format_number(entry["value"])
+            elif category == "happiness":
+                entry["value"] = _nested(civ, "population", "happiness")
+                entry["display"] = f"{entry['value']}%"
+            else:
+                continue
             leaderboard.append(entry)
-
-        leaderboard.sort(key=lambda x: x['value'], reverse=True)
+        leaderboard.sort(key=lambda x: x["value"], reverse=True)
         return leaderboard[:limit]
-
     except Exception as e:
         _log_db_error("dashboard leaderboard", e)
         return []
 
 
+
 def get_time_ago(timestamp):
-    """Get human-readable time ago string"""
+    """Get human-readable time ago string ("Unknown" when the
+    stored value is not a timestamp at all)."""
     now = datetime.now(timezone.utc)
     if isinstance(timestamp, str):
         try:
-            timestamp = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+            timestamp = datetime.fromisoformat(
+                timestamp.replace("Z", "+00:00"))
         except Exception:
             return "Unknown"
+    if not isinstance(timestamp, datetime):
+        return "Unknown"
     if timestamp.tzinfo is None:  # legacy naive-UTC stored strings
         timestamp = timestamp.replace(tzinfo=timezone.utc)
-
     diff = now - timestamp
-
     if diff.days > 0:
         return f"{diff.days} day{'s' if diff.days > 1 else ''} ago"
     elif diff.seconds >= 3600:
@@ -1508,7 +1811,8 @@ def get_event_icon(event_type):
         "espionage": "🕵️"
     }
 
-    return event_icons.get(event_type, "📰")
+    return event_icons.get(event_type, "📰") \
+        if isinstance(event_type, str) else "📰"
 
 
 def get_empty_stats():

@@ -118,61 +118,133 @@ def grant_starter_land(db, user_id, rng=None, now=None):
     """Grant starter land to a 0-province civ. Idempotent: a civ
     that already has land is returned untouched. Returns dict
     with provinces / carved_from_name / topped_up, or None when
-    no civ / no land could be found (all-player full map)."""
+    no civ / no land could be found (all-player full map).
+
+    The grant runs in one transaction that re-reads the civ (and
+    the carved bot + territory docs) at commit time. The old
+    batch wrote whole resources/military dicts snapshotted before
+    planning, so gold/soldiers earned (or spent) between the read
+    and the commit were clobbered back to the snapshot, and a
+    province claimed in between was silently overwritten. Now
+    the top-up is a field-level max(current, floor) computed on
+    the fresh doc, ownership is re-verified, and a lost race
+    replans once instead of overwriting."""
     now = now or utcnow()
     user_id = str(user_id)
-    civ = db.get_civilization(user_id)
-    if not civ:
-        return None
-    if civ.get("owned_territories"):
-        return {"provinces": list(civ["owned_territories"]),
-                "carved_from_name": None, "already": True,
-                "topped_up": False}
-    plan = plan_starter_land(db, user_id, rng=rng)
-    provinces = plan["provinces"]
-    if not provinces:
-        return None
-    carved = plan["carved_from"]
-    batch = db.client.batch()
-    if carved is not None:
-        remaining = [p for p in (carved.get("owned_territories") or [])
-                     if p not in provinces]
-        batch.update(
-            db.client.collection("civilizations")
-              .document(str(carved.get("user_id"))),
-            {"owned_territories": remaining})
-    resources = dict(civ.get("resources") or {})
-    military = dict(civ.get("military") or {})
-    topped = False
-    if resources.get("gold", 0) < STARTER_GOLD_FLOOR:
-        resources["gold"] = STARTER_GOLD_FLOOR
-        topped = True
-    if military.get("soldiers", 0) < STARTER_SOLDIER_FLOOR:
-        military["soldiers"] = STARTER_SOLDIER_FLOOR
-        topped = True
-    batch.update(
-        db.client.collection("civilizations").document(user_id),
-        {"owned_territories": provinces,
-         "capital_province": provinces[0],
-         "region": PROVINCE_TO_SUBREGION.get(provinces[0]),
-         "resources": resources, "military": military})
-    for province in provinces:
-        batch.set(db.client.collection("territories").document(province),
-                  {"owner_id": user_id, "conquered_at": iso_utc(now),
-                   "previous_owner": (str(carved.get("user_id"))
-                                      if carved else None)})
-    batch.commit()
-    db.invalidate_bulk_cache("civilizations", "territories")
-    db._notify_civ_write(user_id)
-    if carved is not None:
-        db._notify_civ_write(str(carved.get("user_id")))
-    logger.info("Starter land for %s: %s (source=%s carved=%s)",
-                user_id, provinces, plan["source"],
-                (carved or {}).get("name"))
-    return {"provinces": provinces,
-            "carved_from_name": (carved or {}).get("name"),
-            "already": False, "topped_up": topped,
-            "source": plan["source"]}
+    for _attempt in range(2):
+        civ = db.get_civilization(user_id)
+        if not civ:
+            return None
+        if civ.get("owned_territories"):
+            return {"provinces": list(civ["owned_territories"]),
+                    "carved_from_name": None, "already": True,
+                    "topped_up": False}
+        plan = plan_starter_land(db, user_id, rng=rng)
+        provinces = plan["provinces"]
+        if not provinces:
+            return None
+        carved = plan["carved_from"]
+        carved_id = str(carved.get("user_id")) if carved else None
+        specs = [("civilizations", user_id)]
+        if carved_id:
+            specs.append(("civilizations", carved_id))
+        specs += [("territories", province) for province in provinces]
+
+        def _mutate(docs):
+            fresh = docs.get(("civilizations", user_id))
+            if fresh is None:
+                return ({"status": "missing"}, [])
+            if fresh.get("owned_territories"):
+                return ({"status": "already",
+                         "provinces": list(
+                             fresh["owned_territories"])}, [])
+            # Ownership re-check: free provinces must still be
+            # free, carved ones must still be the bot's.
+            for province in provinces:
+                territory = docs.get(("territories", province))
+                owner = (territory or {}).get("owner_id")
+                expected = carved_id  # None for free land
+                if owner is not None and str(owner) != str(expected):
+                    return ({"status": "raced"}, [])
+            writes = []
+            if carved_id:
+                bot = docs.get(("civilizations", carved_id))
+                if bot is None:
+                    return ({"status": "raced"}, [])
+                owned = bot.get("owned_territories") or []
+                if not all(p in owned for p in provinces):
+                    return ({"status": "raced"}, [])
+                remaining = [p for p in owned if p not in provinces]
+                writes.append(("update", "civilizations", carved_id,
+                               {"owned_territories": remaining}))
+            # Field-level top-up on the FRESH doc: only the two
+            # floored fields are written, as max(current, floor),
+            # so concurrent changes to gold/soldiers/other
+            # resources survive.
+            resources = fresh.get("resources")
+            military = fresh.get("military")
+            gold = (resources or {}).get("gold") \
+                if isinstance(resources, dict) else None
+            soldiers = (military or {}).get("soldiers") \
+                if isinstance(military, dict) else None
+            if not isinstance(gold, (int, float)) \
+                    or isinstance(gold, bool):
+                gold = 0
+            if not isinstance(soldiers, (int, float)) \
+                    or isinstance(soldiers, bool):
+                soldiers = 0
+            updates = {"owned_territories": list(provinces),
+                       "capital_province": provinces[0],
+                       "region": PROVINCE_TO_SUBREGION.get(
+                           provinces[0])}
+            # Dotted field writes need the parent to be a map; a
+            # malformed non-dict parent gets replaced wholesale.
+            if isinstance(resources, dict):
+                updates["resources.gold"] = max(
+                    gold, STARTER_GOLD_FLOOR)
+            else:
+                updates["resources"] = {"gold": STARTER_GOLD_FLOOR}
+            if isinstance(military, dict):
+                updates["military.soldiers"] = max(
+                    soldiers, STARTER_SOLDIER_FLOOR)
+            else:
+                updates["military"] = {
+                    "soldiers": STARTER_SOLDIER_FLOOR}
+            topped = gold < STARTER_GOLD_FLOOR \
+                or soldiers < STARTER_SOLDIER_FLOOR
+            writes.append(("update", "civilizations", user_id,
+                           updates))
+            for province in provinces:
+                writes.append(("set", "territories", province, {
+                    "owner_id": user_id,
+                    "conquered_at": iso_utc(now),
+                    "previous_owner": carved_id}))
+            return ({"status": "granted", "topped_up": topped}, writes)
+
+        ok, result = db.transact_documents(specs, _mutate)
+        if not ok or not isinstance(result, dict):
+            return None
+        if result["status"] == "already":
+            return {"provinces": result["provinces"],
+                    "carved_from_name": None, "already": True,
+                    "topped_up": False}
+        if result["status"] == "missing":
+            return None
+        if result["status"] == "raced":
+            continue  # replan against the new map, once
+        db.invalidate_bulk_cache("civilizations", "territories")
+        db._notify_civ_write(user_id)
+        if carved_id:
+            db._notify_civ_write(carved_id)
+        logger.info("Starter land for %s: %s (source=%s carved=%s)",
+                    user_id, provinces, plan["source"],
+                    (carved or {}).get("name"))
+        return {"provinces": provinces,
+                "carved_from_name": (carved or {}).get("name"),
+                "already": False,
+                "topped_up": result["topped_up"],
+                "source": plan["source"]}
+    return None
 
 
 def starter_text(result, civ_name="Your nation"):

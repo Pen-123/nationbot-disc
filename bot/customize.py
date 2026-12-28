@@ -280,6 +280,244 @@ def flag_data_uri(civ, fallback=True):
     return "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
 
 
+# ------------------------------------------------- flag editor designs
+# The pattern geometry below is THE flag-pattern renderer: historic
+# bot flags (bot/bot_countries.make_flag_b64) and the player flag
+# editor (.flag editor) both draw through it, so a pattern looks the
+# same whoever flies it. Colours are (primary/field, secondary,
+# accent). Keys are stored on the civ as flag_design, so never rename
+# a key — add new patterns instead.
+FLAG_PATTERNS = {
+    "hband_disc": "Horizontal band + disc",
+    "hbands2": "Two horizontal bands",
+    "htricolore": "Horizontal tricolour",
+    "vtricolore": "Vertical tricolour",
+    "vbands_disc": "Vertical band + disc",
+    "tricolore_disc": "Tricolour + disc",
+    "cross": "Cross",
+    "diagonal": "Diagonal sash",
+    "chevron": "Chevron",
+    "chevron_disc": "Chevron + disc",
+    "canton_disc": "Canton + disc",
+    "disc": "Rings",
+    "disc_band": "Disc + bottom band",
+    "quarters": "Quarters",
+    "wave": "Wave",
+    "wave_disc": "Wave + disc",
+    "crescent": "Crescent + star",
+    "union_jack": "Saltire + cross",
+    "venice": "Ring + band",
+    "soviet": "Hammer & sickle",
+}
+
+# Preset palette for the editor's colour dropdowns (Discord selects
+# cap at 25 options; 21 leaves room). (label, hex)
+FLAG_PALETTE = [
+    ("Crimson", "#c92a2a"), ("Red", "#e03131"),
+    ("Orange", "#f76707"), ("Gold", "#e8b400"),
+    ("Yellow", "#f2c94c"), ("Lime", "#74b816"),
+    ("Green", "#2f9e44"), ("Emerald", "#0ca678"),
+    ("Teal", "#1098ad"), ("Sky", "#4dabf7"),
+    ("Blue", "#1971c2"), ("Navy", "#1b3a6b"),
+    ("Indigo", "#3b5bdb"), ("Violet", "#7048e8"),
+    ("Purple", "#862e9c"), ("Pink", "#e64980"),
+    ("Brown", "#8d5a2b"), ("Cream", "#f2eddc"),
+    ("White", "#f8f9fa"), ("Silver", "#adb5bd"),
+    ("Black", "#212529"),
+]
+
+
+def validate_flag_design(design):
+    """Normalized {pattern, primary, secondary, accent} or FlagError.
+
+    Colours accept anything parse_color does (hex or name) and come
+    back as '#rrggbb'. Primary must differ from secondary or most
+    patterns render as a blank rectangle."""
+    design = design or {}
+    pattern = str(design.get("pattern") or "").strip()
+    if pattern not in FLAG_PATTERNS:
+        raise FlagError(
+            f"Unknown flag pattern {pattern!r} — pick one of: "
+            + ", ".join(FLAG_PATTERNS))
+    colors = {}
+    for slot in ("primary", "secondary", "accent"):
+        parsed = parse_color(design.get(slot))
+        if not parsed:
+            raise FlagError(
+                f"The {slot} colour {design.get(slot)!r} isn't a "
+                "colour I know — use a hex code like #ff0000 or a "
+                "name like red.")
+        colors[slot] = parsed
+    if colors["primary"] == colors["secondary"]:
+        raise FlagError(
+            "Primary and secondary colours are the same — the "
+            "pattern would be invisible. Pick two different colours.")
+    return {"pattern": pattern, **colors}
+
+
+def render_flag_design(design, size=(FLAG_W, FLAG_H)):
+    """PIL RGB flag for a design dict (validated first).
+
+    Geometry is authored on the 240x160 reference and scaled, so
+    editor previews (480x320) and stored flags (240x160) match."""
+    import math
+
+    from PIL import ImageDraw
+    design = validate_flag_design(design)
+    field = hex_to_rgb(design["primary"])
+    sec = hex_to_rgb(design["secondary"])
+    acc = hex_to_rgb(design["accent"])
+    W, H = size
+    sx, sy = W / 240.0, H / 160.0
+
+    def X(v):
+        return v * sx
+
+    def Y(v):
+        return v * sy
+
+    img = Image.new("RGB", size, field)
+    draw = ImageDraw.Draw(img)
+    pattern = design["pattern"]
+
+    def disc(cx, cy, r, fill):
+        draw.ellipse([X(cx - r), Y(cy - r), X(cx + r), Y(cy + r)],
+                     fill=fill)
+
+    def rect(x0, y0, x1, y1, fill):
+        draw.rectangle([X(x0), Y(y0), X(x1), Y(y1)], fill=fill)
+
+    def poly(pts, fill):
+        draw.polygon([(X(x), Y(y)) for x, y in pts], fill=fill)
+
+    def star(cx, cy, r, fill):
+        pts = []
+        for i in range(10):
+            ang = -math.pi / 2 + i * math.pi / 5
+            rad = r if i % 2 == 0 else r * 0.45
+            pts.append((cx + rad * math.cos(ang),
+                        cy + rad * math.sin(ang)))
+        poly(pts, fill)
+
+    if pattern == "htricolore":
+        rect(0, 160 // 3, 240, 2 * 160 // 3, sec)
+        rect(0, 2 * 160 // 3, 240, 160, acc)
+    elif pattern == "vtricolore":
+        rect(240 // 3, 0, 2 * 240 // 3, 160, sec)
+        rect(2 * 240 // 3, 0, 240, 160, acc)
+    elif pattern == "hbands2":
+        rect(0, 80, 240, 160, sec)
+    elif pattern == "quarters":
+        rect(120, 0, 240, 80, sec)
+        rect(0, 80, 120, 160, sec)
+        disc(60, 40, 20, acc)
+        disc(180, 120, 20, field)
+    elif pattern == "venice":
+        rect(0, 126, 240, 160, sec)
+        disc(120, 63, 40, sec)
+        disc(120, 63, 30, field)
+        disc(120, 63, 14, acc)
+    elif pattern == "disc":
+        disc(120, 80, 42, sec)
+        disc(120, 80, 30, field)
+        disc(120, 80, 16, sec)
+    elif pattern == "union_jack":
+        # Simplified: white saltire, white cross, red cross.
+        for pts in ([(0, 0), (34, 0), (240, 136), (240, 160),
+                     (206, 160), (0, 24)],
+                    [(240, 0), (240, 24), (34, 160), (0, 160),
+                     (0, 136), (206, 0)]):
+            poly(pts, sec)
+        rect(94, 0, 146, 160, sec)
+        rect(0, 54, 240, 106, sec)
+        rect(105, 0, 135, 160, acc)
+        rect(0, 65, 240, 95, acc)
+    elif pattern == "soviet":
+        cx, cy = 84, 76
+        draw.arc([X(cx - 42), Y(cy - 42), X(cx + 42), Y(cy + 42)],
+                 start=115, end=385, fill=sec,
+                 width=max(1, round(11 * sx)))
+        draw.line([(X(cx - 34), Y(cy + 38)), (X(cx + 30), Y(cy - 30))],
+                  fill=sec, width=max(1, round(11 * sx)))
+        poly([(cx + 12, cy - 48), (cx + 48, cy - 34),
+              (cx + 36, cy - 8), (cx + 2, cy - 24)], sec)
+        star(34, 32, 17, sec)
+    elif pattern == "crescent":
+        disc(96, 80, 46, sec)
+        disc(112, 80, 38, field)
+        star(168, 80, 20, sec)
+    elif pattern == "hband_disc":
+        rect(0, 160 // 3, 240, 2 * 160 // 3, sec)
+        disc(120, 80, 30, acc)
+    elif pattern == "vbands_disc":
+        rect(80, 0, 160, 160, sec)
+        disc(120, 80, 30, acc)
+    elif pattern == "tricolore_disc":
+        rect(80, 0, 160, 160, sec)
+        rect(160, 0, 240, 160, acc)
+        disc(120, 80, 26, acc)
+    elif pattern in ("wave", "wave_disc"):
+        rect(0, 2 * 160 // 3, 240, 160, acc)
+        pts = [(x, 80 + 16 * math.sin(x / 240 * 2 * math.pi))
+               for x in range(0, 241, 4)]
+        poly(pts + [(240, 2 * 160 // 3), (0, 2 * 160 // 3)], sec)
+        if pattern == "wave_disc":
+            disc(120, 160 // 3, 24, acc)
+    elif pattern == "diagonal":
+        poly([(0, 160), (240, 0), (240, 44), (66, 160)], sec)
+        poly([(0, 160), (66, 160), (240, 44), (240, 62),
+              (84, 160)], acc)
+    elif pattern in ("chevron", "chevron_disc"):
+        poly([(0, 0), (104, 80), (0, 160)], sec)
+        poly([(0, 34), (64, 80), (0, 126)], acc)
+        if pattern == "chevron_disc":
+            disc(150, 80, 26, acc)
+    elif pattern == "canton_disc":
+        rect(0, 0, 120, 80, sec)
+        disc(60, 40, 24, acc)
+        rect(0, 2 * 160 // 3, 240, 160, sec)
+    elif pattern == "cross":
+        rect(100, 0, 140, 160, sec)
+        rect(0, 60, 240, 100, sec)
+    elif pattern == "disc_band":
+        rect(0, 132, 240, 160, acc)
+        disc(120, 66, 38, sec)
+        disc(120, 66, 24, field)
+    return img
+
+
+def default_flag_design(civ):
+    """Editor starting point: the civ's saved design if it has one,
+    else a band+disc in its map colour (cream/gold, like the
+    generated fallback flag)."""
+    civ = civ or {}
+    try:
+        return validate_flag_design(civ.get("flag_design"))
+    except FlagError:
+        pass
+    primary = civ_color(civ) or "#1b3a6b"
+    secondary = "#f2eddc" if primary != "#f2eddc" else "#1b3a6b"
+    return {"pattern": "hband_disc", "primary": primary,
+            "secondary": secondary, "accent": "#e8b400"}
+
+
+def flag_design_fields(design, updated_at=None):
+    """Civ-doc fields persisting an editor design.
+
+    The rendered PNG lands in flag_image_b64 — the same field an
+    uploaded flag uses — so .map flags mode, .status and the
+    dashboard pick the design up with no extra plumbing; the design
+    dict rides along so the editor reopens where you left off."""
+    design = validate_flag_design(design)
+    data = _encode_png(render_flag_design(design))
+    return {
+        "flag_image_b64": base64.b64encode(data).decode("ascii"),
+        "flag_format": "png",
+        "flag_design": design,
+        "flag_updated_at": updated_at,
+    }
+
+
 # ------------------------------------------------------------- URL fetching
 def check_public_url(url):
     """Raise FlagError unless url is public http(s).

@@ -52,7 +52,8 @@ def help_overview_embed(categories):
                     "`/diplomacy`, `/nation`, `/progress`, "
                     "`/info`, `/admin`, `/union`, `/industry`, "
                     "`/casino`, `/hyper`, `/military`, "
-                    "`/commerce` (e.g. `/war attack`, "
+                    "`/commerce`, `/customize` "
+                    "(e.g. `/war attack`, "
                     "`/hyper nuke`).\n"
                     "Pick a category from the menu below, or use "
                     "`.warhelp <category>`.",
@@ -107,7 +108,7 @@ class HelpView(AuthorOnlyView):
 
 
 
-# Every registered command (198 top-level + 20 group subcommands) in
+# Every registered command (199 top-level + 20 group subcommands) in
 # exactly one category. tests/test_polish_phase3.py asserts coverage
 # against the real bot assembly, so adding a command without a
 # warhelp entry fails CI. Aliases shown in parentheses.
@@ -118,6 +119,7 @@ HELP_CATEGORIES = {
         "rename": "Rename your civilization: .rename <new name> (union-wide in a union)",
         "color": "Set your map colour (.color #ff0000 / red / reset; union-wide)",
         "flag": "Set your flag image (attach an image, URL, or reset; union-wide)",
+        "flageditor": "Design your flag in Discord: pattern + colours, live preview (.flag editor)",
         "ideology": "Choose your government ideology (one-time; .ideology lists options)",
         "regions": "View subregions / pick yours once: .regions <subregion>",
         "reset": "Delete YOUR civilization (confirm buttons; irreversible; leave union first)",
@@ -250,6 +252,11 @@ HELP_CATEGORIES = {
         "acceptcall": "Answer a call to war (join your ally's war)",
         "rejectcall": "Decline a call to war",
         "trade": "Propose a trade: .trade @player gold 500 food 300 (24h expiry)",
+        "traderoute": "Standing caravan route: .traderoute <nation> — BOTH earn gold/day, paid hourly; break <nation> ends it",
+        "acceptroute": "Accept a trade-route proposal (no ID needed if only one)",
+        "rejectroute": "Reject a trade-route proposal (no ID needed if only one)",
+        "traderoutes": "Your trade routes + embargoes and what they earn",
+        "embargo": "Embargo a nation: blocks routes/.trade both ways (gold + daily upkeep; run again to lift)",
         "accepttrade": "Accept a trade (no ID needed; balances re-checked)",
         "rejecttrade": "Reject a trade (no ID needed)",
         "myoffers": "Your pending peace/ceasefire offers (sent + received)",
@@ -373,6 +380,7 @@ HELP_CATEGORIES = {
         "bots": "🤖 Bot countries by tier 🟢🟡🔴 + your conquer odds (admin: on/off/reseed/count)",
         "scout": "Intel card on any nation: army, land, gold, your conquer odds + advice",
         "fullreset": "New-season wipe of ALL game data (bot admin; button + typed confirm)",
+        "era": "Bot-country era roster: .era lists; .era ancient|modern switches seeding/respawns (bot admin)",
         "rust": "Toggle experimental Rust mode for this server (server admin; /rust status for anyone)",
         "py": "Switch this server back to Python engine (server admin only)",
     }},
@@ -1062,10 +1070,52 @@ class BasicCommands(commands.Cog):
                         raise FlagError("That image is too big (max 8 MB).")
                 return bytes(body)
 
+    async def _open_flag_editor(self, ctx, civ, targets):
+        """Send the interactive flag editor for this civ.
+
+        Apply persists the design (rendered PNG + design dict) to
+        every target — union members share one flag, same rule as
+        .flag/.color/.rename."""
+        from bot.customize import default_flag_design, flag_design_fields
+        from bot.flag_editor import FlagEditorView
+
+        async def apply_design(design):
+            fields = flag_design_fields(
+                design,
+                updated_at=datetime.now(timezone.utc).isoformat())
+            ok = True
+            for target in targets:
+                ok = await self.bot.adb.update_civilization(
+                    target, fields) and ok
+                self.civ_manager._invalidate_civ(target)
+            return ok
+
+        view = FlagEditorView(
+            ctx.author.id, default_flag_design(civ), apply_design,
+            nation_name=civ.get("name", "your nation"))
+        view.message = await ctx.send(
+            embed=view.embed(), view=view, file=view.preview_file())
+        return view
+
+    @commands.hybrid_command(name='flageditor')
+    @commands.cooldown(1, 10, commands.BucketType.user)
+    async def flag_editor(self, ctx):
+        """Design your flag in Discord: pattern + colours, live
+        preview, Apply to save. Same as `.flag editor`."""
+        user_id = str(ctx.author.id)
+        civ = await self.bot.aciv.get_civilization(user_id)
+        if not civ:
+            await ctx.send("❌ You need to start a civilization first! Use .start <name>")
+            return
+        members = [str(m) for m in
+                   ((civ.get("union") or {}).get("members") or [])]
+        targets = members if len(members) >= 2 else [user_id]
+        await self._open_flag_editor(ctx, civ, targets)
+
     @commands.hybrid_command(name='flag')
     @commands.cooldown(1, 10, commands.BucketType.user)
     @app_commands.describe(image="Flag image to upload",
-                           url="…or a public image URL, or 'reset'")
+                           url="…or a public image URL, 'reset', or 'editor'")
     async def set_flag(self, ctx, image: Optional[discord.Attachment] = None,
                        *, url: str = None):
         """Set your flag: attach an image, give a URL, or reset."""
@@ -1089,11 +1139,15 @@ class BasicCommands(commands.Cog):
                    ((civ.get("union") or {}).get("members") or [])]
         targets = members if len(members) >= 2 else [user_id]
         union_note = " (union-wide)" if len(targets) > 1 else ""
+        if text.lower() in ("editor", "edit", "design", "customize"):
+            await self._open_flag_editor(ctx, civ, targets)
+            return
         if text.lower() in ("reset", "remove", "clear", "none"):
             ok = True
             for target in targets:
                 ok = await self.bot.adb.update_civilization(target, {
                     "flag_image_b64": None, "flag_format": None,
+                    "flag_design": None,
                     "flag_updated_at": None}) and ok
                 self.civ_manager._invalidate_civ(target)
             if ok:
@@ -1108,13 +1162,16 @@ class BasicCommands(commands.Cog):
             if raw:
                 await ctx.send(
                     f"🚩 Current flag of **{civ.get('name', 'your nation')}**. "
-                    "Attach a new image to change it, or `.flag reset`.",
+                    "Attach a new image to change it, design one with "
+                    "`.flag editor`, or `.flag reset`.",
                     file=discord.File(BytesIO(raw), filename=f"flag.{fmt}"))
             else:
                 await ctx.send(
-                    "🚩 No flag yet. Attach an image to `.flag` (PNG/JPG/"
-                    "WebP/GIF), or `.flag <image-url>`. It fills your "
-                    "territory on `.map` and shows on `.status`.")
+                    "🚩 No flag yet. Design one with `.flag editor` "
+                    "(pattern + colours, live preview), attach an image "
+                    "to `.flag` (PNG/JPG/WebP/GIF), or `.flag "
+                    "<image-url>`. It fills your territory on `.map` "
+                    "and shows on `.status`.")
             return
 
         try:
@@ -1142,6 +1199,9 @@ class BasicCommands(commands.Cog):
         for target in targets:
             ok = await self.bot.adb.update_civilization(target, {
                 "flag_image_b64": b64, "flag_format": fmt,
+                # An uploaded image replaces any editor design, so
+                # the editor doesn't reopen on a stale design.
+                "flag_design": None,
                 "flag_updated_at": datetime.now(timezone.utc).isoformat()}
             ) and ok
             self.civ_manager._invalidate_civ(target)

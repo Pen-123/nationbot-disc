@@ -53,12 +53,12 @@ def _real_bot(tmp_path):
 def test_slash_grouped_dot_primary(tmp_path):
     bot = _real_bot(tmp_path)
     # Already grouped by the per-cog organize in _real_bot.
-    assert len(COMMAND_GROUPS) == 217
+    assert len(COMMAND_GROUPS) == 224
     groups, moved = organize_app_commands(bot.tree)
     assert moved == []  # idempotent on the grouped tree
     top = bot.tree.get_commands()
     assert sorted(groups) == sorted(SLASH_GROUPS)
-    assert len(top) == len(SLASH_GROUPS) <= 13
+    assert len(top) == len(SLASH_GROUPS) <= 14
     for group in top:
         subs = group.commands
         assert 0 < len(subs) <= 25, group.name
@@ -80,6 +80,7 @@ def test_slash_grouped_dot_primary(tmp_path):
     assert bot.tree.get_command("nation").get_command("start")
     assert bot.tree.get_command("nation").get_command("expand")
     assert bot.tree.get_command("progress").get_command("packs")
+    assert bot.tree.get_command("customize").get_command("flageditor")
     # ...with slash params (attack: target/level/tactic options).
     attack = bot.tree.get_command("war").get_command("attack")
     assert [p.name for p in attack.parameters][:3] == [

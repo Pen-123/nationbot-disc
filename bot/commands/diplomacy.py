@@ -20,6 +20,7 @@ pool. Mail between union partners is harmless and stays allowed.
 import asyncio
 import logging
 import random
+import uuid
 from datetime import timedelta
 from typing import Optional, List
 
@@ -1467,6 +1468,13 @@ class DiplomacyCommands(commands.Cog):
         if not pair:
             return
         user_id, civ, target_id, target_civ = pair
+        from bot import trade_routes as _tr
+        if _tr.embargo_between(civ, target_civ):
+            await self._respond(
+                ctx, content="❌ An embargo blocks trade between "
+                             "you (`.embargo <nation>` lifts yours; "
+                             "routes: `.traderoutes`).")
+            return
         if isinstance(target, str):
             from bot import bot_countries as _bc
             target = _bc._BotMember(target_civ)
@@ -1573,6 +1581,11 @@ class DiplomacyCommands(commands.Cog):
                 await self.bot.adb.delete_trade_proposal(trade_id)
                 return ("❌ You're in the same union now — you already "
                         "share one economy, so the trade is void.")
+            from bot import trade_routes as _tr
+            if _tr.embargo_between(proposer_civ, target_civ):
+                await self.bot.adb.delete_trade_proposal(trade_id)
+                return ("❌ An embargo now blocks trade between "
+                        "you — the trade is void, nothing moved.")
             # One Firestore transaction: re-checks both balances and
             # swaps atomically, so double-accepts can't dupe and a
             # payer who spent meanwhile fails with no movement.
@@ -2224,6 +2237,132 @@ class DiplomacyCommands(commands.Cog):
     # ============================================================
     # ACCEPT / REJECT PEACE
     # ============================================================
+    # ---- peace escrow -------------------------------------------------
+    # Accepting used to credit the offerer BEFORE annexing, then
+    # "roll back" by spending the costs back off the offerer. If
+    # the offerer spent the credited gold in between, that spend
+    # silently failed (return value ignored) while the receiver
+    # was refunded in full — gold created from nothing. Escrow
+    # instead: claim the offer + deduct the receiver atomically
+    # (status pending -> settling, so no second accept can claim
+    # it), do the annex/ceasefire/war-end steps, and only then
+    # credit the offerer + delete the offer in one transaction.
+    # Every rollback path refunds the receiver from escrow; the
+    # offerer is never clawed back. Union pools are written on
+    # every member doc inside the same transaction.
+
+    @staticmethod
+    def _pool_members(civ, user_id):
+        members = [str(m) for m in
+                   ((civ or {}).get("union") or {}).get("members") or []]
+        return members if len(members) >= 2 and str(user_id) in members \
+            else [str(user_id)]
+
+    def _escrow_txn(self, phase, offer_id, token, user_id,
+                    other_id, costs, members):
+        """One escrow phase in one transaction. phase is
+        "claim" (deduct user_id), "rollback" (refund user_id +
+        offer back to pending) or "finalize" (credit user_id +
+        delete offer). Returns a status dict."""
+        members = list(dict.fromkeys(str(m) for m in members))
+        specs = [("peace_offers", str(offer_id))] + \
+            [("civilizations", m) for m in members]
+
+        def _mutate(docs):
+            offer = docs.get(("peace_offers", str(offer_id)))
+            if offer is None:
+                return ({"status": "gone"}, [])
+            if phase == "claim":
+                if offer.get("status") != "pending":
+                    return ({"status": "gone"}, [])
+                if str(offer.get("receiver_id")) != str(user_id) \
+                        or str(offer.get("offerer_id")) != str(other_id):
+                    return ({"status": "changed"}, [])
+            elif offer.get("status") != "settling" \
+                    or offer.get("escrow_token") != token:
+                return ({"status": "gone"}, [])
+            civs = [docs.get(("civilizations", m)) for m in members]
+            if any(civ is None for civ in civs):
+                return ({"status": "missing"}, [])
+            for civ in civs:
+                current = [str(m) for m in
+                           ((civ.get("union") or {})
+                            .get("members") or [])]
+                if len(current) >= 2 and set(current) != set(members):
+                    return ({"status": "union_changed",
+                             "members": current}, [])
+                if len(members) >= 2 and len(current) < 2:
+                    return ({"status": "union_changed",
+                             "members": [str(user_id)]}, [])
+            raw = civs[0].get("resources")
+            resources = dict(raw) if isinstance(raw, dict) else {}
+            if phase == "claim":
+                have = {}
+                for resource, amount in costs.items():
+                    balance = resources.get(resource) or 0
+                    if not isinstance(balance, (int, float)) \
+                            or isinstance(balance, bool):
+                        balance = 0
+                    have[resource] = balance
+                    if balance < amount:
+                        return ({"status": "insufficient",
+                                 "have": have}, [])
+                for resource, amount in costs.items():
+                    resources[resource] = have[resource] - amount
+                writes = [("update", "peace_offers", str(offer_id), {
+                    "status": "settling", "escrow_token": token,
+                    "escrow_costs": dict(costs),
+                    "settling_at": iso_utc()})]
+            elif phase == "rollback":
+                for resource, amount in costs.items():
+                    balance = resources.get(resource) or 0
+                    if not isinstance(balance, (int, float)) \
+                            or isinstance(balance, bool):
+                        balance = 0
+                    resources[resource] = balance + amount
+                writes = [("update", "peace_offers", str(offer_id), {
+                    "status": "pending", "escrow_token": None,
+                    "escrow_costs": None, "settling_at": None})]
+            else:  # finalize: credit + delete the offer atomically
+                for resource, amount in costs.items():
+                    balance = resources.get(resource) or 0
+                    if not isinstance(balance, (int, float)) \
+                            or isinstance(balance, bool):
+                        balance = 0
+                    resources[resource] = balance + amount
+                writes = [("delete", "peace_offers", str(offer_id),
+                           None)]
+            if costs:
+                writes += [("update", "civilizations", m,
+                            {"resources": dict(resources)})
+                           for m in members]
+            return ({"status": "ok"}, writes)
+
+        ok, result = self.db.transact_documents(specs, _mutate)
+        return result if ok and isinstance(result, dict) \
+            else {"status": "failed"}
+
+    async def _peace_escrow(self, phase, offer_id, token, user_id,
+                            other_id, costs, civ):
+        """Run an escrow phase, retrying with the fresh union
+        member list if membership moved under us."""
+        members = self._pool_members(civ, user_id)
+        result = {"status": "failed"}
+        for _attempt in range(3):
+            result = await asyncio.to_thread(
+                self._escrow_txn, phase, offer_id, token, user_id,
+                other_id, costs, members)
+            if result.get("status") != "union_changed":
+                break
+            discovered = [str(m) for m in result.get("members") or []]
+            if str(user_id) not in discovered \
+                    or discovered == members:
+                break
+            members = discovered
+        if result.get("status") == "ok":
+            self._invalidate(user_id, *members)
+        return result
+
     async def _peace_decision_text(self, user_id, offer_id, accept):
         """Shared accept/reject core for commands + buttons. Serialized
         per offer; every term is re-validated before anything moves,
@@ -2330,15 +2469,25 @@ class DiplomacyCommands(commands.Cog):
                     await self.bot.adb.delete_peace_offer(offer_id)
                     return ("❌ There's already an active ceasefire "
                             "between you — this offer is void.")
-            costs = {r: int(terms.get(r, 0) or 0) for r in RESOURCES}
+            try:
+                costs = {r: int(terms.get(r, 0) or 0) for r in RESOURCES}
+            except (TypeError, ValueError):
+                await self.bot.adb.delete_peace_offer(offer_id)
+                return "❌ That offer has invalid terms — voided."
             if any(amt < 0 for amt in costs.values()):
                 await self.bot.adb.delete_peace_offer(offer_id)
                 return "❌ That offer has invalid terms — voided."
             costs = {r: amt for r, amt in costs.items() if amt > 0}
             have = receiver_civ.get("resources") or {}
-            short = [f"{amt:,} {r} (you have {have.get(r, 0):,})"
+            if not isinstance(have, dict):
+                have = {}
+            def _balance(resource):
+                value = have.get(resource) or 0
+                return value if isinstance(value, (int, float)) \
+                    and not isinstance(value, bool) else 0
+            short = [f"{amt:,} {r} (you have {_balance(r):,})"
                      for r, amt in costs.items()
-                     if have.get(r, 0) < amt]
+                     if _balance(r) < amt]
             if short:
                 # Keep the offer: they may earn the difference before
                 # the 24h expiry. Nothing has moved.
@@ -2346,7 +2495,9 @@ class DiplomacyCommands(commands.Cog):
                         + ", ".join(short)
                         + ". Nothing was paid; the offer stays open "
                           "until it expires.")
-            annex_list = list(terms.get("annex_territories") or [])
+            annex_raw = terms.get("annex_territories") or []
+            annex_list = [t for t in annex_raw if isinstance(t, str)] \
+                if isinstance(annex_raw, list) else []
             owned = set(await self.bot.adb.get_player_territories(
                 str(user_id)))
             missing = [t for t in annex_list if t not in owned]
@@ -2355,20 +2506,44 @@ class DiplomacyCommands(commands.Cog):
                         "Nothing was paid; the offer stays open until "
                         "it expires.")
 
-            # Pay first (one atomic spend), credit only on success,
-            # refund if crediting fails. No charge-then-fail, no
-            # credit-without-charge.
-            if costs:
-                if not await self.bot.aciv.spend_resources(
-                        str(user_id), costs):
-                    return ("❌ Payment failed before charging you — "
-                            "nothing moved. Try again.")
-                if not await self.bot.aciv.update_resources(
-                        offerer_id, costs):
-                    await self.bot.aciv.update_resources(
-                        str(user_id), costs)
-                    return ("❌ Payment couldn't be delivered and you "
-                            "were refunded in full — nothing moved.")
+            # Escrow: claim the offer and deduct the receiver in
+            # one transaction. The offerer is credited LAST (see
+            # _escrow_txn), so no rollback ever has to claw gold
+            # back off them.
+            escrow_token = uuid.uuid4().hex
+            claim = await self._peace_escrow(
+                "claim", offer_id, escrow_token, str(user_id),
+                offerer_id, costs, receiver_civ)
+            if claim.get("status") == "insufficient":
+                fresh = claim.get("have") or {}
+                short = [f"{amt:,} {r} (you have "
+                         f"{fresh.get(r, 0):,})"
+                         for r, amt in costs.items()
+                         if (fresh.get(r) or 0) < amt]
+                return ("❌ You can't cover those terms right now: "
+                        + ", ".join(short)
+                        + ". Nothing was paid; the offer stays open "
+                          "until it expires.")
+            if claim.get("status") != "ok":
+                return ("❌ That offer changed while you were "
+                        "accepting it — nothing was paid. "
+                        "Check `.peaceinfo` and try again.")
+
+            async def _rollback(transferred):
+                """Undo annexation + refund escrow + reopen offer."""
+                for territory in transferred:
+                    await self.bot.adb.conquer_territory(
+                        str(user_id), offerer_id, territory)
+                    area = (territory_cog.province_areas.get(
+                        territory, 1000) if territory_cog else 1000)
+                    await self.bot.aciv.update_territory(
+                        offerer_id, {"land_size": -area})
+                    await self.bot.aciv.update_territory(
+                        str(user_id), {"land_size": area})
+                await self._peace_escrow(
+                    "rollback", offer_id, escrow_token, str(user_id),
+                    offerer_id, costs, receiver_civ)
+                self._invalidate(offerer_id, user_id)
 
             transferred = []
             territory_cog = self.bot.get_cog("TerritoryCog")
@@ -2383,27 +2558,22 @@ class DiplomacyCommands(commands.Cog):
                         str(user_id), {"land_size": -area})
                     transferred.append(territory)
             if len(transferred) != len(annex_list):
-                # Roll the whole deal back rather than keep a partial
-                # annexation + full payment.
-                for territory in transferred:
-                    await self.bot.adb.conquer_territory(
-                        str(user_id), offerer_id, territory)
-                if costs:
-                    await self.bot.aciv.spend_resources(offerer_id, costs)
-                    await self.bot.aciv.update_resources(
-                        str(user_id), costs)
-                self._invalidate(offerer_id, user_id)
+                await _rollback(transferred)
                 return ("❌ A territory changed hands mid-deal, so "
                         "the whole deal was rolled back — nothing "
-                        "was paid. Ask for a fresh offer.")
+                        "was paid and the offer stays open. "
+                        "Ask for a fresh offer if it keeps happening.")
 
+            war_name = "The War"
             if ceasefire_hours > 0:
                 created = await self.bot.adb.create_ceasefire(
                     offerer_id, str(user_id), ceasefire_hours)
                 war_ended = False
                 if not created:
-                    return ("❌ Couldn't start the ceasefire — the "
-                            "offer stays open, try again.")
+                    await _rollback(transferred)
+                    return ("❌ Couldn't start the ceasefire — "
+                            "nothing was paid and the offer stays "
+                            "open, try again.")
             else:
                 from bot import war_names as _wn
                 _wars = await asyncio.to_thread(
@@ -2414,14 +2584,35 @@ class DiplomacyCommands(commands.Cog):
                          str(w.get("defender_id"))} ==
                      {str(offerer_id), str(user_id)}
                      and w.get("result") == "ongoing"), "The War")
-                await self.bot.adb.end_war(offerer_id, str(user_id),
-                                           "peace")
+                ended = await self.bot.adb.end_war(
+                    offerer_id, str(user_id), "peace")
+                if not ended:
+                    await _rollback(transferred)
+                    return ("❌ That war couldn't be ended — "
+                            "nothing was paid and the offer stays "
+                            "open, try again.")
                 war_ended = True
+
+            # Finalize: credit the offerer and delete the offer in
+            # one transaction. If that somehow fails, refund the
+            # receiver from escrow and undo the annexation rather
+            # than clawing anything back (the war/ceasefire change
+            # stands, but no gold is created or lost).
+            finalize = await self._peace_escrow(
+                "finalize", offer_id, escrow_token, offerer_id,
+                str(user_id), costs, offerer_civ)
+            if finalize.get("status") != "ok":
+                logger.error(
+                    "peace escrow finalize failed for offer %s: %s",
+                    offer_id, finalize)
+                await _rollback(transferred)
+                return ("❌ Payment couldn't be delivered, so you "
+                        "were refunded in full and the annexation "
+                        "was undone — the offer stays open.")
             await self.bot.aciv.update_population(
                 str(user_id), {"happiness": 15})
             await self.bot.aciv.update_population(
                 offerer_id, {"happiness": 15})
-            await self.bot.adb.delete_peace_offer(offer_id)
             self._invalidate(offerer_id, user_id)
 
             lines = [

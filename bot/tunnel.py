@@ -28,6 +28,9 @@ Priority:
      host is assumed to serve that URL itself.
   3. Cloudflare quick tunnel (changing trycloudflare URL).
   NATIONBOT_TUNNEL=0 disables both tunnel modes.
+  A named tunnel that repeatedly exits without ever registering
+  (bad/expired token) falls back to mode 3 after a capped number
+  of retries, and the quick URL then wins over DASHBOARD_URL.
 
 Everything here is best-effort: any download/tunnel failure logs a
 warning, hides the button, and never affects the bot. The dashboard
@@ -61,7 +64,18 @@ _ASSETS = {
 }
 _TUNNEL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 
-_state = {"url": None, "process": None}
+_state = {"url": None, "process": None, "fallback_quick": False}
+
+# Supervisor retry caps: a named tunnel that never registers a
+# connection (bad/expired token, wrong hostname config) is tried
+# this many times, then the supervisor falls back to a quick
+# tunnel instead of leaving the dashboard link dead. A named
+# tunnel that DID register keeps the plain retry cap — that is a
+# transient network drop, and the stable hostname is worth more
+# than a changing quick URL. Quick tunnels get their own cap.
+MAX_NAMED_ATTEMPTS = 3
+MAX_QUICK_ATTEMPTS = 3
+RETRY_DELAY_SECONDS = 15
 _lock = threading.Lock()
 
 
@@ -142,7 +156,14 @@ def public_dashboard_url():
 
     Named tunnel: DASHBOARD_URL (the stable hostname). Configured
     env without a token: that URL. Quick tunnel: the live
-    trycloudflare URL, or None until it is up."""
+    trycloudflare URL, or None until it is up. Once the named
+    tunnel has repeatedly failed to register and the supervisor
+    fell back to a quick tunnel, the quick URL wins — the stable
+    hostname is dead (bad token) and must not shadow it."""
+    with _lock:
+        fallback = _state["fallback_quick"]
+    if fallback:
+        return get_tunnel_url()
     return configured_dashboard_url() or get_tunnel_url()
 
 
@@ -232,72 +253,116 @@ def ensure_cloudflared():
 _UNSET = object()
 
 
+def _run_one_tunnel(binary, port, token, configured):
+    """Run cloudflared once until it exits. Returns True if it
+    ever came up (named: registered a connection; quick: printed
+    its URL), False if it died without coming up (bad token /
+    bad config), or None if it could not even start."""
+    try:
+        process = subprocess.Popen(
+            _tunnel_command(binary, port, token),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, bufsize=1)
+    except Exception as exc:
+        logger.warning("cloudflared failed to start (%s)",
+                       _redact(exc, token))
+        return None
+    with _lock:
+        _state["process"] = process
+    announced = False
+    try:
+        if token and configured:
+            _set_tunnel_url(configured)
+        for line in process.stdout:
+            if token:
+                # Named tunnel: the hostname lives in the
+                # Cloudflare config, not in this output. Only
+                # note the first registered connection; never
+                # log output lines (they could echo secrets).
+                if not announced and \
+                        "Registered tunnel connection" in line:
+                    announced = True
+                    if configured:
+                        logger.info(
+                            "🌐 Named dashboard tunnel live: %s/map",
+                            configured)
+                    else:
+                        logger.info(
+                            "🌐 Named dashboard tunnel connected "
+                            "(DASHBOARD_URL unset, .map link hidden)")
+            else:
+                url = parse_tunnel_url(line)
+                if url:
+                    announced = True
+                    if url != get_tunnel_url():
+                        _set_tunnel_url(url)
+                        logger.info("🌐 Dashboard tunnel live: %s/map",
+                                    url)
+        process.wait()
+    except Exception as exc:
+        logger.warning("cloudflared tunnel error (%s)",
+                       _redact(exc, token))
+    finally:
+        _set_tunnel_url(None)
+        with _lock:
+            _state["process"] = None
+    return announced
+
+
 def _run_tunnel(port, token=_UNSET):
-    """Blocking tunnel supervisor (daemon thread). Retries a few
-    times; the stored URL is cleared whenever the tunnel dies so
-    the .map button never points at a dead link. `token` defaults
-    to the env token (named tunnel); pass None to force the quick
+    """Blocking tunnel supervisor (daemon thread).
+
+    Named tunnel: up to MAX_NAMED_ATTEMPTS tries. If it never
+    registers a connection (bad/expired token), fall back to a
+    quick tunnel (up to MAX_QUICK_ATTEMPTS) so the dashboard
+    still gets a working link; public_dashboard_url then serves
+    the quick URL instead of the dead stable hostname. If the
+    named tunnel registered at least once, exhausting its retries
+    just hides the link (transient outage; stable URL kept).
+    The stored URL is cleared whenever the tunnel dies so the
+    .map button never points at a dead link. `token` defaults to
+    the env token (named tunnel); pass None to force the quick
     tunnel. The token is never logged."""
     if token is _UNSET:
         token = tunnel_token()
     binary = ensure_cloudflared()
     if binary is None:
         return
-    configured = configured_dashboard_url() if token else None
-    for attempt in range(3):
-        try:
-            process = subprocess.Popen(
-                _tunnel_command(binary, port, token),
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, bufsize=1)
-        except Exception as exc:
-            logger.warning("cloudflared failed to start (%s)",
-                           _redact(exc, token))
-            return
-        with _lock:
-            _state["process"] = process
-        announced = False
-        try:
-            if token and configured:
-                _set_tunnel_url(configured)
-            for line in process.stdout:
-                if token:
-                    # Named tunnel: the hostname lives in the
-                    # Cloudflare config, not in this output. Only
-                    # note the first registered connection; never
-                    # log output lines (they could echo secrets).
-                    if not announced and \
-                            "Registered tunnel connection" in line:
-                        announced = True
-                        if configured:
-                            logger.info(
-                                "🌐 Named dashboard tunnel live: %s/map",
-                                configured)
-                        else:
-                            logger.info(
-                                "🌐 Named dashboard tunnel connected "
-                                "(DASHBOARD_URL unset, .map link hidden)")
-                else:
-                    url = parse_tunnel_url(line)
-                    if url and url != get_tunnel_url():
-                        _set_tunnel_url(url)
-                        logger.info("🌐 Dashboard tunnel live: %s/map", url)
-            process.wait()
-        except Exception as exc:
-            logger.warning("cloudflared tunnel error (%s)",
-                           _redact(exc, token))
-        finally:
-            _set_tunnel_url(None)
-            with _lock:
-                _state["process"] = None
-        if attempt < 2:
-            logger.warning("cloudflared tunnel exited; retrying in 15s")
-            time.sleep(15)
+    with _lock:
+        _state["fallback_quick"] = False
     if token:
-        logger.warning("cloudflared named tunnel gave up; "
-                       "stable dashboard link is down")
-    else:
-        logger.warning("cloudflared tunnel gave up; .map link hidden")
+        configured = configured_dashboard_url()
+        ever_registered = False
+        for attempt in range(MAX_NAMED_ATTEMPTS):
+            came_up = _run_one_tunnel(binary, port, token, configured)
+            if came_up is None:
+                return  # cannot even exec cloudflared; quick won't help
+            ever_registered = ever_registered or came_up
+            if attempt < MAX_NAMED_ATTEMPTS - 1:
+                logger.warning(
+                    "cloudflared named tunnel exited; retrying in %ss",
+                    RETRY_DELAY_SECONDS)
+                time.sleep(RETRY_DELAY_SECONDS)
+        if ever_registered:
+            logger.warning("cloudflared named tunnel gave up; "
+                           "stable dashboard link is down")
+            return
+        logger.warning(
+            "cloudflared named tunnel never registered after %s "
+            "attempts (bad/expired CLOUDFLARE_TUNNEL_TOKEN?) — "
+            "falling back to a quick tunnel; fix the token and "
+            "restart for the stable link", MAX_NAMED_ATTEMPTS)
+        with _lock:
+            _state["fallback_quick"] = True
+    for attempt in range(MAX_QUICK_ATTEMPTS):
+        came_up = _run_one_tunnel(binary, port, None, None)
+        if came_up is None:
+            return
+        if attempt < MAX_QUICK_ATTEMPTS - 1:
+            logger.warning("cloudflared tunnel exited; retrying in %ss",
+                           RETRY_DELAY_SECONDS)
+            time.sleep(RETRY_DELAY_SECONDS)
+    logger.warning("cloudflared tunnel gave up; .map link hidden")
 
 
 def start_tunnel_async(port=None):
@@ -315,6 +380,8 @@ def start_tunnel_async(port=None):
             logger.info("Dashboard URL from env: %s",
                         configured_dashboard_url())
             return False
+        with _lock:
+            _state["fallback_quick"] = False
         token = tunnel_token() if mode == "named" else None
         if mode == "named":
             url = configured_dashboard_url()

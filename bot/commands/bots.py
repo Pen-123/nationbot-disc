@@ -7,11 +7,14 @@ import asyncio
 import logging
 
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 from bot import bot_countries as bc
+from bot import trade_routes as tr
 from bot.commands.admin import is_bot_admin
 from bot.utils import format_number
+from bot.views import ProposalView
 
 logger = logging.getLogger(__name__)
 
@@ -300,6 +303,268 @@ class BotsCog(commands.Cog):
         flag_file = discord.File(BytesIO(raw), filename="flag.png")
         embed.set_thumbnail(url="attachment://flag.png")
         await ctx.send(embed=embed, file=flag_file)
+
+
+    # ------------------------------------------------ trade routes
+    async def _resolve_nation(self, ctx, target):
+        """(target_id, target_civ) or (None, None) after replying.
+        Target may be a Member, <@id>, or a nation name."""
+        if hasattr(target, "id"):
+            target_id = str(target.id)
+            civ = await asyncio.to_thread(
+                self.db.get_civilization, target_id)
+        else:
+            target_id, civ = await asyncio.to_thread(
+                bc.resolve_target, self.db, str(target))
+            if civ is None and target_id:
+                civ = await asyncio.to_thread(
+                    self.db.get_civilization, str(target_id))
+        if not civ:
+            hint = ""
+            if isinstance(target, str):
+                hint = await asyncio.to_thread(
+                    bc.did_you_mean, self.db, target)
+            await ctx.send("❌ No civilization by that name — check "
+                           "`.bots` / `.leaderboard`." + hint)
+            return None, None
+        return str(target_id), civ
+
+    def _allied(self, a_id, b_id):
+        try:
+            for doc in self.db.client.collection("alliances").where(
+                    "members", "array_contains", str(a_id)).stream():
+                if str(b_id) in [str(m) for m in
+                                  (doc.to_dict() or {}).get(
+                                      "members") or []]:
+                    return True
+        except Exception:
+            logger.exception("trade route ally check failed")
+        return False
+
+    @commands.hybrid_command(name="traderoute")
+    @commands.cooldown(1, 5, commands.BucketType.user)
+    @app_commands.describe(
+        target="Nation to open a trade route with "
+               "(or 'break <nation>' to break one)")
+    async def traderoute(self, ctx, *, target: str = None):
+        """Trade route: .traderoute <nation> — both sides earn
+        gold/day (paid hourly). Break: .traderoute break <nation>"""
+        if not target:
+            await ctx.send(
+                "🐪 **Trade Routes** — standing caravans: both "
+                "nations earn gold/day scaled by size + distance, "
+                "paid hourly. War/embargo breaks a route.\n"
+                "Usage: `.traderoute <nation>` (150 gold setup, "
+                f"max {tr.MAX_ACTIVE_ROUTES} active) · "
+                "`.traderoutes` lists yours · "
+                "`.traderoute break <nation>` ends one · "
+                "`.embargo <nation>` blocks trade with them.")
+            return
+        breaking = False
+        if isinstance(target, str):
+            words = target.strip().split(None, 1)
+            if words and words[0].lower() in ("break", "cancel",
+                                              "end") \
+                    and len(words) > 1:
+                breaking = True
+                target = words[1]
+        me = await asyncio.to_thread(
+            self.db.get_civilization, str(ctx.author.id))
+        if not me:
+            await ctx.send("❌ You need a civilization first "
+                           "(`.start <name>`).")
+            return
+        target_id, target_civ = await self._resolve_nation(
+            ctx, target)
+        if target_id is None:
+            return
+        if breaking:
+            _ok, message = await asyncio.to_thread(
+                tr.break_route, self.db, str(ctx.author.id),
+                target_id, reason="broken by you")
+            await ctx.send(message)
+            return
+        from bot import adjacency
+        neighbouring = adjacency.borders(
+            me.get("owned_territories") or [],
+            target_civ.get("owned_territories") or [])
+        allied = await asyncio.to_thread(
+            self._allied, str(ctx.author.id), target_id)
+        status, message, route = await asyncio.to_thread(
+            tr.propose, self.db, str(ctx.author.id), target_id,
+            allied=allied, neighbouring=neighbouring)
+        if status != "pending":
+            await ctx.send(message)
+            return
+        # Player target: Accept/Decline buttons (target-only, like
+        # .trade proposals) + the .acceptroute command fallback.
+        embed = discord.Embed(
+            title="🐪 Trade Route Proposal",
+            description=message, color=discord.Color.gold())
+        embed.add_field(
+            name="Respond",
+            value=(f"Buttons below, or `.acceptroute {route['id']}` "
+                   f"/ `.rejectroute {route['id']}` "
+                   f"(expires in {tr.PROPOSAL_TTL_HOURS}h)."),
+            inline=False)
+
+        async def _decide(accept):
+            _ok, text = await asyncio.to_thread(
+                tr.decide, self.db, target_id, route["id"],
+                accept=accept)
+            return text
+
+        view = ProposalView(
+            target_id,
+            on_accept=lambda i: _decide(True),
+            on_decline=lambda i: _decide(False),
+            timeout=tr.PROPOSAL_TTL_HOURS * 3600,
+            reopen_on_error=True)
+        ping = (f"<@{target_id}> — trade route proposal for you!"
+                if target_id.isdigit() else "Trade route proposal!")
+        view.message = await ctx.send(ping, embed=embed, view=view)
+
+    async def _route_decision(self, ctx, route_id, accept):
+        _ok, message = await asyncio.to_thread(
+            tr.decide, self.db, str(ctx.author.id), route_id,
+            accept=accept)
+        await ctx.send(message)
+
+    @commands.hybrid_command(name="acceptroute")
+    @app_commands.describe(
+        route_id="Pending route ID or nation name (optional if "
+                 "only one is waiting)")
+    async def acceptroute(self, ctx, *, route_id: str = None):
+        """Accept a pending trade-route proposal."""
+        await self._route_decision(ctx, route_id, True)
+
+    @commands.hybrid_command(name="rejectroute")
+    @app_commands.describe(
+        route_id="Pending route ID or nation name (optional if "
+                 "only one is waiting)")
+    async def rejectroute(self, ctx, *, route_id: str = None):
+        """Reject a pending trade-route proposal."""
+        await self._route_decision(ctx, route_id, False)
+
+    @commands.hybrid_command(name="traderoutes")
+    async def traderoutes(self, ctx):
+        """Your trade routes + embargoes, and what they earn."""
+        me = await asyncio.to_thread(
+            self.db.get_civilization, str(ctx.author.id))
+        if not me:
+            await ctx.send("❌ You need a civilization first "
+                           "(`.start <name>`).")
+            return
+        me["user_id"] = str(ctx.author.id)
+        civs = await asyncio.to_thread(
+            self.db.get_all_civilizations) or []
+        by_id = {str(c["user_id"]): c for c in civs
+                 if c.get("user_id")}
+        lines = tr.describe_routes(me, by_id)
+        earned = int(me.get("trade_route_earned") or 0)
+        embed = discord.Embed(
+            title=f"🐪 Trade Routes — {me.get('name')}",
+            description="\n".join(lines) if lines else
+            "No routes yet. Open one: `.traderoute <nation>` — "
+            "both sides earn gold/day, paid hourly.",
+            color=discord.Color.gold())
+        embed.set_footer(
+            text=f"Max {tr.MAX_ACTIVE_ROUTES} active · extra routes "
+                 f"pay less (x0.75/x0.55/x0.4/x0.3) · war or "
+                 f"embargo breaks a route"
+                 + (f" · lifetime route earnings: {earned:,} gold"
+                    if earned else ""))
+        await ctx.send(embed=embed)
+
+    @commands.hybrid_command(name="embargo")
+    @commands.cooldown(1, 5, commands.BucketType.user)
+    @app_commands.describe(
+        target="Nation to embargo (run again on them to lift it)")
+    async def embargo(self, ctx, *, target: str = None):
+        """Embargo a nation: blocks routes + .trade both ways,
+        breaks your route with them. Costs gold + daily upkeep.
+        Run again on the same nation to lift."""
+        if not target:
+            await ctx.send(
+                f"🚫 **Embargo** — usage: `.embargo <nation>` "
+                f"({tr.EMBARGO_COST} gold + "
+                f"{tr.EMBARGO_UPKEEP_PER_DAY}/day upkeep, max "
+                f"{tr.MAX_EMBARGOES}). Blocks trade routes and "
+                f"`.trade` deals with them both ways and breaks "
+                f"your route. Run it again on them to lift. "
+                f"Yours: `.traderoutes`.")
+            return
+        me = await asyncio.to_thread(
+            self.db.get_civilization, str(ctx.author.id))
+        if not me:
+            await ctx.send("❌ You need a civilization first "
+                           "(`.start <name>`).")
+            return
+        target_id, _target_civ = await self._resolve_nation(
+            ctx, target)
+        if target_id is None:
+            return
+        _status, message = await asyncio.to_thread(
+            tr.impose_embargo, self.db, str(ctx.author.id),
+            target_id)
+        await ctx.send(message)
+
+    # ---------------------------------------------------------- era
+    @commands.hybrid_command(name="era")
+    @app_commands.describe(
+        action="list (default), or an era name to switch "
+               "(bot-admin only)")
+    @app_commands.choices(action=[
+        app_commands.Choice(name="list", value="list"),
+        app_commands.Choice(name="modern", value="modern"),
+        app_commands.Choice(name="ancient", value="ancient"),
+    ])
+    async def era(self, ctx, action: str = None):
+        """Bot-country era: .era lists eras; .era ancient|modern
+        (admin) switches which roster seeds/respawns."""
+        action = (action or "list").lower().strip()
+        cfg = await asyncio.to_thread(bc.get_config, self.db)
+        if action in ("list", "show", ""):
+            lines = []
+            for key, era in bc.ERAS.items():
+                roster = era["roster"]
+                names = ", ".join(
+                    f"{name} ({tier.upper()})"
+                    for name, tier, _home, _color in roster)
+                marker = " ← current" if key == cfg["era"] else ""
+                lines.append(
+                    f"**{key}**{marker} — {era['label']}\n{names}")
+            embed = discord.Embed(
+                title="🏛️ Bot Country Eras",
+                description="\n\n".join(lines),
+                color=discord.Color.blurple())
+            embed.set_footer(
+                text="Admin: .era ancient / .era modern. Switching "
+                     "doesn't replace live bots — it changes fresh "
+                     "seeding (e.g. after .fullreset), extra bots "
+                     "and respawns of wiped bots.")
+            await ctx.send(embed=embed)
+            return
+        if action not in bc.ERAS:
+            await ctx.send(
+                "❌ Unknown era. Available: "
+                + ", ".join(f"`{key}`" for key in bc.ERAS)
+                + " (`.era` lists them).")
+            return
+        if not await is_bot_admin(self.bot, ctx.author):
+            await ctx.send("❌ `.era <name>` is bot-admin only "
+                           "(`.era` lists the eras).")
+            return
+        if action == cfg["era"]:
+            await ctx.send(f"🏛️ Era is already **{action}**.")
+            return
+        cfg = await asyncio.to_thread(
+            bc.set_config, self.db, era=action)
+        await ctx.send(
+            f"🏛️ Era set to **{cfg['era']}** — "
+            f"{bc.ERAS[cfg['era']]['label']}. Live bots stay as "
+            f"they are; fresh seeding (after `.fullreset`), extra "
+            f"bots and respawns now use this roster.")
 
 
 async def setup(bot):

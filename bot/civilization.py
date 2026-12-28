@@ -535,63 +535,83 @@ class CivilizationManager:
             logger.error(f"Error setting region for {user_id}: {e}")
             return False
 
-    def update_resources(self, user_id: str, resource_changes: Dict[str, int]) -> bool:
-        """Transactional delta apply (clamped at zero, as before)."""
-        try:
-            ok, _ = self.db.adjust_resources_transactional(
-                user_id, resource_changes,
-                require_nonnegative=False, clamp_zero=True)
+    def _apply_field_delta(self, user_id, field, deltas, bounds=None,
+                           only_existing=True,
+                           require_nonnegative=False):
+        """Transactional delta on resources/military/population.
+
+        Solo civs write their one doc; union members write the
+        shared pool on every member doc in the same transaction
+        (Database.adjust_shared_civilizations re-reads all member
+        docs and re-checks the balance there). The first attempt
+        passes only user_id — if that doc turns out to be in a
+        union, the transaction reports the member list and we
+        retry against the whole pool, so two members spending at
+        once can no longer both spend the same gold. Returns
+        (ok, new_field_dict_or_reason).
+        """
+        members = [str(user_id)]
+        for _attempt in range(3):
+            ok, result = self.db.adjust_shared_civilizations(
+                members, field, deltas, bounds=bounds,
+                only_existing=only_existing,
+                require_nonnegative=require_nonnegative)
             if ok:
-                self._invalidate_civ(user_id)
+                for member in members:
+                    self._invalidate_civ(member)
+                return True, result
+            if isinstance(result, tuple) and result[0] == "union_changed":
+                discovered = [str(m) for m in result[1]]
+                # The pool we must write is the one containing us.
+                if str(user_id) in discovered and discovered != members:
+                    members = discovered
+                    continue
+                if len(members) >= 2:
+                    members = [str(user_id)]
+                    continue
+            return False, result
+        return False, "union_changed"
+
+    def update_resources(self, user_id: str, resource_changes: Dict[str, int]) -> bool:
+        """Transactional delta apply (clamped at zero, as before;
+        union-shared when the civ is in a union)."""
+        try:
+            ok, _ = self._apply_field_delta(
+                user_id, "resources", resource_changes,
+                only_existing=False)
             return ok
         except Exception as e:
             logger.error(f"Error updating resources for {user_id}: {e}")
             return False
 
     def update_population(self, user_id: str, population_changes: Dict[str, int]) -> bool:
-        def _mutate(civ):
-            population = dict(civ.get('population') or {})
-            for stat, change in population_changes.items():
-                if stat in population:
-                    if stat == 'happiness':
-                        population[stat] = max(-100, min(100, population[stat] + change))
-                    elif stat == 'hunger':
-                        population[stat] = max(0, min(100, population[stat] + change))
-                    elif stat == 'citizens':
-                        population['citizens'] = max(0, population['citizens'] + change)
-                        population['employed'] = min(population.get('employed', 0), population['citizens'])
-                    else:
-                        population[stat] = max(0, population[stat] + change)
-            return {"population": population}
         try:
-            ok, _before, _u = self.db.mutate_civilization(user_id, _mutate)
-            if ok:
-                self._invalidate_civ(user_id)
+            ok, _ = self._apply_field_delta(
+                user_id, "population", population_changes,
+                bounds={"happiness": (-100, 100), "hunger": (0, 100)})
             return ok
         except Exception as e:
             logger.error(f"Error updating population for {user_id}: {e}")
             return False
 
     def update_military(self, user_id: str, military_changes: Dict[str, int]) -> bool:
-        seen = {}
-        def _mutate(civ):
-            military = dict(civ.get('military') or {})
-            seen['old_tech'] = military.get('tech_level', 1)
-            for stat, change in military_changes.items():
-                if stat in military:
-                    if stat == 'tech_level':
-                        military[stat] = min(10, max(1, military[stat] + change))
-                    else:
-                        military[stat] = max(0, military[stat] + change)
-            seen['new_tech'] = military.get('tech_level', 1)
-            seen['military'] = military
-            return {"military": military}
         try:
-            ok, _before, _u = self.db.mutate_civilization(user_id, _mutate)
-            if ok:
-                self._invalidate_civ(user_id)
-                new_tech = seen.get('new_tech', 1)
-                if new_tech > seen.get('old_tech', 1) and new_tech <= 10:
+            old_tech = None
+            if military_changes.get("tech_level"):
+                civ = self.get_civilization(user_id)
+                old_tech = ((civ or {}).get("military") or {}).get(
+                    "tech_level", 1)
+                if not isinstance(old_tech, (int, float)) \
+                        or isinstance(old_tech, bool):
+                    old_tech = 1
+            ok, military = self._apply_field_delta(
+                user_id, "military", military_changes,
+                bounds={"tech_level": (1, 10)})
+            if ok and old_tech is not None:
+                new_tech = military.get("tech_level", 1)
+                if not isinstance(new_tech, (int, float)):
+                    new_tech = old_tech
+                if new_tech > old_tech and new_tech <= 10:
                     self.db.generate_card_selection(user_id, new_tech)
                     self.db.log_event(user_id, "tech_advance", "Tech Level Increased",
                                       f"Reached tech level {new_tech}. New card selection available!")
@@ -601,15 +621,10 @@ class CivilizationManager:
             return False
 
     def update_employment(self, user_id: str, change: int) -> bool:
-        def _mutate(civ):
-            population = dict(civ.get('population') or {})
-            employed = population.get('employed', 0) + change
-            population['employed'] = max(0, min(population.get('citizens', 0), employed))
-            return {"population": population}
         try:
-            ok, _b, _u = self.db.mutate_civilization(user_id, _mutate)
-            if ok:
-                self._invalidate_civ(user_id)
+            ok, _ = self._apply_field_delta(
+                user_id, "population", {"employed": change},
+                only_existing=False)
             return ok
         except Exception as e:
             logger.error(f"Error updating employment for {user_id}: {e}")
@@ -957,22 +972,15 @@ class CivilizationManager:
 
     def spend_resources(self, user_id: str, costs: Dict[str, int]) -> bool:
         """Atomic spend: re-checks balance inside the transaction, so
-        two simultaneous commands can't spend the same gold twice."""
+        two simultaneous commands can't spend the same gold twice.
+        Union members spend from the shared pool: the transaction
+        covers every member doc (see _apply_field_delta), so two
+        leaders spending the pool at once can't double-spend it."""
         try:
-            # Union shared-state hook wraps update_resources; a direct
-            # transactional spend on one member doc would break the
-            # shared-total bookkeeping, so unions keep the hooked path
-            # (race window remains for unions only — see report).
-            civ = self.get_civilization(user_id)
-            members = ((civ or {}).get("union") or {}).get("members") or []
-            if len(members) >= 2:
-                if not self.can_afford(user_id, costs):
-                    return False
-                return self.update_resources(
-                    user_id, {r: -c for r, c in costs.items()})
-            ok, _reason = self.db.spend_resources_transactional(user_id, costs)
-            if ok:
-                self._invalidate_civ(user_id)
+            ok, _reason = self._apply_field_delta(
+                user_id, "resources",
+                {r: -abs(c) for r, c in (costs or {}).items()},
+                only_existing=False, require_nonnegative=True)
             return ok
         except Exception as e:
             logger.error(f"Error spending resources for {user_id}: {e}")
