@@ -16,6 +16,21 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("📺 War livestream + 🗺️ roadmap",
+             "• **Watch war like a livestream** on the website: "
+             "`/wars/<id>/live` plays the **war-preview map "
+             "animation** (same renderer as `.warpreview`) "
+             "refreshed on new battles, with LIVE overlay, "
+             "ticker, capture meters, play/pause, replay "
+             "scrubber + speed. `.livewar` gets a **Watch "
+             "livestream** button\n"
+             "• **`/roadmap`** on the website + **`.roadmap`** "
+             "in Discord: done / in progress / next / later "
+             "with progress bars\n"
+             "• Quick-tunnel link can take **~10 min** to "
+             "resolve (DNS propagation) — don't restart "
+             "repeatedly, a new URL resets it. Redeploy + "
+             "`.sync` once"),
             ("🌐 Quick tunnel actually registers (http2 first)",
              "• Printed trycloudflare URL was announced live "
              "before cloudflared connected to the edge — on "

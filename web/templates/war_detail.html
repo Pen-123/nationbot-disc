@@ -30,6 +30,17 @@ ul.timeline{list-style:none;padding:0;margin:0}
 ul.timeline li{border-left:3px solid #2b4365;padding:8px 0 8px 14px;margin-left:6px}
 ul.timeline .when{color:#91a4bd;font-size:13px}
 code{color:#9ed0ff}
+.player{border:1px solid #20334d;border-radius:16px;background:#050d18;padding:14px;margin:18px 0}
+.stage{position:relative;border-radius:12px;overflow:hidden;background:#000;min-height:220px}
+.stage img,.stage canvas{width:100%;display:block}
+.overlay{position:absolute;left:0;right:0;padding:8px 12px;background:rgba(3,8,16,.72);font-size:14px}
+.overlay.top{top:0;display:flex;justify-content:space-between;gap:10px}
+.overlay.bottom{bottom:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.controls button,.controls select{background:#12263f;color:#eaf2ff;border:1px solid #2b4365;border-radius:8px;padding:7px 12px;cursor:pointer}
+.controls input[type=range]{flex:1;min-width:140px}
+.minimeter{height:8px;border-radius:4px;background:#16263f;overflow:hidden;margin:3px 0 8px}
+.minimeter .fill{background:#e0a32e;height:100%;transition:width .5s}
 @media(max-width:640px){.sides{grid-template-columns:1fr}.side.def{text-align:left}.vs{text-align:center;padding:0}}
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏛️%3C/text%3E%3C/svg%3E">
@@ -41,7 +52,7 @@ code{color:#9ed0ff}
 <div class="notice">{{ notice or 'This war could not be loaded right now.' }}</div>
 <p><a href="/wars">← All wars</a> · <a href="/map">World map</a></p>
 {% else %}
-<p class="muted"><a href="/wars">← All wars</a> · <a href="/map">🗺️ World map</a> · <a href="/logs?war={{ war.id }}">War logs</a></p>
+<p class="muted"><a href="/wars">← All wars</a> · <a href="/map">🗺️ World map</a> · <a href="/logs?war={{ war.id }}">War logs</a> · <a href="{{ war.live_url }}">📺 Livestream player</a></p>
 <h1>{{ war.name }}</h1>
 <div>
 <span id="status-badge" class="badge {% if war.live %}live{% else %}ended{% endif %}">{% if war.live %}🔴 LIVE{% else %}Ended · {{ war.result }}{% endif %}</span>
@@ -50,6 +61,33 @@ code{color:#9ed0ff}
 </div>
 {% if notice %}<div class="notice">{{ notice }}</div>{% endif %}
 <div id="ended-summary" class="notice" {% if not war.ended_summary %}hidden{% endif %}>{{ war.ended_summary or '' }}</div>
+
+
+<div class="player" id="player">
+<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+<strong>📺 War livestream</strong>
+<span class="muted">War-preview map animation, refreshed on new battles · overlay = live score, ticker, capture meters</span>
+</div>
+<div class="stage">
+<img id="preview-gif" alt="Animated war map preview"
+ src="{{ war.preview_gif_url }}?v={{ war.preview_version }}">
+<canvas id="freeze" hidden></canvas>
+<div class="overlay top"><span id="ov-score"></span><span id="ov-live">{% if war.live %}🔴 LIVE{% else %}🏁 REPLAY{% endif %}</span></div>
+<div class="overlay bottom" id="ov-ticker"></div>
+</div>
+<div class="controls">
+<button id="btn-play" type="button">⏸️ Pause</button>
+<input id="scrub" type="range" min="0" step="1" value="0" aria-label="Replay scrubber">
+<select id="speed" aria-label="Replay speed">
+<option value="0.5">0.5×</option><option value="1" selected>1×</option>
+<option value="2">2×</option><option value="4">4×</option></select>
+<button id="btn-live" type="button">🔴 Go live</button>
+</div>
+<div id="frame-label" style="margin-top:8px"></div>
+<div id="frame-text" class="muted"></div>
+<div id="frame-meters" style="margin-top:8px"></div>
+<p class="muted" id="player-note"></p>
+</div>
 
 <div class="sides">
 <div class="side atk">
@@ -108,6 +146,121 @@ code{color:#9ed0ff}
 <li><div class="muted">No battles recorded yet — the first clash will appear here live.</div></li>
 {% endfor %}
 </ul>
+
+<script>
+// Livestream player: war-preview GIF (bot.war_preview renderer)
+// is the picture; this adds play/pause (freeze-frame canvas),
+// replay scrubber over server frames, speed, go-live, and live
+// overlay. Poll updates arrive via window.__playerUpdate.
+(function () {
+  var frames = {{ war.frames | tojson }};
+  var version = {{ war.preview_version | tojson }};
+  var gifUrl = {{ war.preview_gif_url | tojson }};
+  var live = {{ war.live | tojson }};
+  var idx = Math.max(0, frames.length - 1);
+  var follow = live, playing = true, timer = null;
+  var img = document.getElementById('preview-gif');
+  var freeze = document.getElementById('freeze');
+  var scrub = document.getElementById('scrub');
+  var btnPlay = document.getElementById('btn-play');
+  function el(tag, text, cls) {
+    var n = document.createElement(tag);
+    if (text != null) n.textContent = text;
+    if (cls) n.className = cls;
+    return n;
+  }
+  function draw() {
+    if (!frames.length) return;
+    idx = Math.max(0, Math.min(frames.length - 1, idx));
+    var f = frames[idx];
+    scrub.max = frames.length - 1; scrub.value = idx;
+    document.getElementById('frame-label').textContent =
+      (follow && live ? '🔴 LIVE · ' : '⏪ Replay · ') + f.label +
+      ' (' + (idx + 1) + '/' + frames.length + ')' +
+      (f.simulated ? ' · simulated front' : '');
+    document.getElementById('frame-text').textContent = f.text || '';
+    var box = document.getElementById('frame-meters');
+    box.replaceChildren();
+    (f.campaigns || []).forEach(function (c) {
+      box.appendChild(el('div', c.province + ' — ' +
+        Math.round(c.progress) + '%'));
+      var m = el('div', null, 'minimeter');
+      var fill = el('div', null, 'fill');
+      fill.style.width = c.progress + '%';
+      m.appendChild(fill); box.appendChild(m);
+    });
+    document.getElementById('player-note').textContent = f.simulated
+      ? 'Front interpolated from current meters — no recorded ' +
+        'offensives yet. Map animation is the .warpreview renderer.'
+      : 'Frames from recorded campaign history. Map animation ' +
+        'is the .warpreview renderer, refreshed on new battles.';
+  }
+  function tick() {
+    if (!playing || follow) return;
+    if (idx < frames.length - 1) { idx++; draw(); }
+    else setPlaying(false);
+  }
+  function arm() {
+    if (timer) clearInterval(timer);
+    var speed = parseFloat(document.getElementById('speed').value);
+    timer = setInterval(tick, 1400 / speed);
+  }
+  function setPlaying(on) {
+    playing = on;
+    btnPlay.textContent = on ? '⏸️ Pause' : '▶️ Play';
+    if (!on && img.complete && img.naturalWidth) {
+      freeze.width = img.naturalWidth;
+      freeze.height = img.naturalHeight;
+      freeze.getContext('2d').drawImage(img, 0, 0);
+      freeze.hidden = false; img.hidden = true;
+    } else if (on) {
+      freeze.hidden = true; img.hidden = false;
+      img.src = gifUrl + '?v=' + version + '&t=' + Date.now();
+    }
+  }
+  btnPlay.addEventListener('click', function () {
+    setPlaying(!playing);
+  });
+  scrub.addEventListener('input', function () {
+    follow = false; idx = parseInt(scrub.value, 10); draw();
+  });
+  document.getElementById('speed').addEventListener('change', arm);
+  document.getElementById('btn-live').addEventListener('click',
+    function () {
+      follow = live; idx = frames.length - 1;
+      setPlaying(true); draw();
+    });
+  window.__playerUpdate = function (w) {
+    document.getElementById('ov-score').textContent =
+      w.sides.attacker.label + ' ' + w.score.attacker_points +
+      ' — ' + w.score.defender_points + ' ' +
+      w.sides.defender.label;
+    document.getElementById('ov-ticker').textContent =
+      (w.ticker || [])[0] || '';
+    if (w.frames && w.frames.length) {
+      frames = w.frames;
+      if (follow) idx = frames.length - 1;
+      draw();
+    }
+    if (w.preview_version && w.preview_version !== version) {
+      version = w.preview_version;
+      if (playing) img.src = gifUrl + '?v=' + version;
+    }
+    if (!w.live) {
+      live = false; follow = false;
+      document.getElementById('ov-live').textContent = '🏁 REPLAY';
+    }
+  };
+  // Seed overlay from server render, then arm replay timer.
+  document.getElementById('ov-score').textContent =
+    {{ (war.sides.attacker.label ~ ' ' ~ war.score.attacker_points
+        ~ ' — ' ~ war.score.defender_points ~ ' '
+        ~ war.sides.defender.label) | tojson }};
+  document.getElementById('ov-ticker').textContent =
+    {{ (war.ticker[0] if war.ticker else '') | tojson }};
+  draw(); arm();
+})();
+</script>
 
 <script>
 // Live action viewing: poll the JSON endpoint every 10s and patch
@@ -218,6 +371,7 @@ code{color:#9ed0ff}
         'appear here live.', 'muted'));
       timeline.appendChild(empty);
     }
+    if (window.__playerUpdate) window.__playerUpdate(w);
     var badge = document.getElementById('status-badge');
     var state = document.getElementById('poll-state');
     if (!w.live) {

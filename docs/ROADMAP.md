@@ -1,0 +1,41 @@
+# NationBot Roadmap
+
+Single source of truth: `bot/roadmap.py` — rendered on the website
+at [/roadmap](/roadmap) and summarised in-game by `.roadmap`.
+Mirror changes here for contributors reading the repo.
+
+## ✅ Done
+
+- Alliance wars + call to arms (bots trigger them; Join / Send aid /
+  Stay neutral buttons)
+- 3 AI agents from top bot nations (thinking/plans/goals published,
+  awake 13:00–01:00 GST, replaced on death)
+- Province campaigns (direct strategy, 25/50/75/100% meter, story
+  renders, war film)
+- Tactics button menu + land/sea/air/combined formations
+- Power scores rescaled big (Town ~52k–105k, Superpower 1.75M+)
+- Website wars / logs / agents / updates with live polling
+- War preview GIF (`.warpreview`, Pillow, real-border frontline)
+- `.ping` diagnostics + slash-command guardrail
+
+## 🔨 In progress
+
+- War livestream viewing on the website (war-preview GIF refreshed
+  on new battles + live overlay + replay scrubber)
+- Stable website link (named Cloudflare tunnel; quick-tunnel DNS
+  can take ~10 minutes to propagate — don't restart repeatedly,
+  a new URL resets propagation)
+- Roadmap page (this doc + `/roadmap` + `.roadmap`)
+
+## ⏭️ Next
+
+- Named tunnel live on host (`CLOUDFLARE_TUNNEL_TOKEN` +
+  `DASHBOARD_URL`)
+- War film playable on the website war page
+- Economy theatre reacting live to wars/agents
+
+## 🔭 Later
+
+- True frame streaming instead of GIF refresh
+- Spectator predictions on live wars
+- Season world wars with agent-led blocs

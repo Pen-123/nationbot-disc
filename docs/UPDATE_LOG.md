@@ -6,6 +6,35 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-29 — War livestream player + roadmap page
+
+- **Watch war like a video/livestream:** `/wars/<id>/live` (also
+  embedded on `/wars/<id>`) is a player whose picture is the
+  existing **war-preview renderer** (`bot/war_preview.py`, same
+  as `.warpreview`: Pillow map animation, real shared-border
+  frontline, flag unit markers gliding, troop numbers ticking,
+  date counter, 30fps 12s loop) served at
+  `/api/wars/<id>/preview.gif`, cached by data hash and refreshed
+  when battles/score/meters change. Canvas/DOM overlay adds LIVE
+  badge, score, ticker and capture meters; controls: play/pause
+  (freeze-frame), replay scrubber over frames built from real
+  campaign history (labelled simulated front when no offensives
+  recorded), speed 0.5–4×, Go live. `.livewar` gains a
+  **Watch livestream** website button when a public URL exists.
+- **Roadmap on the website:** `/roadmap` + `/api/roadmap`, nav
+  link, Done / In progress / Next / Later with status badges and
+  progress bars. Single source `bot/roadmap.py`, mirrored in
+  `docs/ROADMAP.md`, summarised in-game by new `.roadmap`
+  (slash `/info roadmap`).
+- **Quick-tunnel DNS delay:** a fresh trycloudflare hostname can
+  take ~10 minutes to resolve publicly. The announce log and
+  README now say so; don't restart repeatedly (new URL resets
+  propagation), the bot keeps the same tunnel.
+- Host: redeploy/restart + `.sync` once for `/info roadmap`.
+  Test: open `/roadmap`, `.roadmap`, `.livewar` → Watch
+  livestream, scrub/pause/speed, wait for a battle and watch
+  the GIF refresh.
+
 ## 2026-12-29 — Quick tunnel registration gating + http2-first
 
 - **Root cause of "website does not load":** cloudflared

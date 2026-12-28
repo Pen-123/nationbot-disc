@@ -400,7 +400,7 @@ def test_updates_pages_latest_entry():
     for embed in build_embeds():
         assert len(embed.fields) <= 25
     name, value = next(
-        (n, v) for n, v in latest["fields"] if ".livewar" in v)
+        (n, v) for n, v in latest["fields"] if "AI agents" in v)
     assert ".livewar" in value and "/wars" in value
     assert "AI agents" in value
     assert "13:00–01:00 GST" in value

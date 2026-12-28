@@ -62,6 +62,7 @@ Environment variables (see `.env.example`):
 | `GROQ_API_KEY`, `OPENROUTER`, `OPENAI_API_KEY` | no | Optional AI-flavoured commands |
 | `AI_AGENTS_ENABLED` | no (on) | Top-3 bot-country AI agents (`.aiagents`): one action each per tick, published thinking/plans/goals. Active **13:00–01:00 GST (Asia/Dubai)**, sleep 01:00–13:00 GST |
 | `AI_AGENTS_INTERVAL_MINUTES` | no (10) | AI-agent tick interval (aligned, first tick not immediate) |
+| `AI_AGENTS_STATUS_TTL` | no (15) | Seconds `.aiagents` status is cached |
 | `AI_AGENTS_LLM` | no (off) | `1` lets an LLM only rephrase each agent's concise strategic rationale (hard timeout/token cap); default deterministic, zero tokens |
 | `AI_AGENTS_CHANNEL_ID` | no | Announcement channel for agent actions/call-to-arms; unset = last command channel, else pending in `.aiagents` |
 
@@ -148,6 +149,12 @@ to do.
 
 Troubleshooting:
 
+- **Quick-tunnel link takes ~10 minutes to start working** —
+  normal DNS propagation for a fresh `*.trycloudflare.com`
+  hostname. Wait, don't restart repeatedly: every restart mints
+  a new URL and resets propagation. The bot keeps the same
+  tunnel and does not churn it; a named tunnel (above) avoids
+  this entirely.
 - **Quick-tunnel page does not load / hostname does not
   resolve** — cloudflared printed a URL but never registered
   with the Cloudflare edge (usually QUIC/UDP egress blocked).

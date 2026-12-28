@@ -357,7 +357,7 @@ def live_war_embed(snap):
                         inline=False)
     embed.set_footer(
         text="Refresh (10s cooldown) · Watch auto-updates ~5 min · "
-             ".wars for peace terms · .warpreview for the GIF")
+             ".wars for peace terms · Watch livestream = website player")
     return embed
 
 
@@ -371,6 +371,17 @@ class LiveWarView(AuthorOnlyView):
         self.war = war
         self._last_refresh = 0.0
         self._watch_task = None
+        # Livestream player on the website (war-preview GIF +
+        # overlay + replay scrubber), when a public URL exists.
+        try:
+            from bot.tunnel import public_dashboard_url
+            base = public_dashboard_url()
+        except Exception:
+            base = None
+        if base and war.get("id"):
+            self.add_item(discord.ui.Button(
+                label="Watch livestream", emoji="📺",
+                url=f"{base}/wars/{war['id']}/live", row=1))
 
     async def _refresh(self, interaction=None):
         snap = await asyncio.to_thread(

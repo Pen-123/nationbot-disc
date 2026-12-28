@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Roadmap | NationBot</title>
+<style>
+body{margin:0;background:#07111f;color:#eaf2ff;font-family:Inter,system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:32px 22px}
+h1{font-size:32px;margin:0 0 6px}h2{margin:30px 0 12px}.muted{color:#91a4bd}
+a{color:#9ed0ff;text-decoration:none}a:hover{text-decoration:underline}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}
+.card{border:1px solid #20334d;border-radius:14px;padding:16px;background:#0a1830}
+.card h3{margin:0 0 6px;font-size:17px}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700}
+.done{background:#0d2e1a;color:#7fe3a8;border:1px solid #1f5c36}
+.in_progress{background:#2e240d;color:#ffd98a;border:1px solid #5c4a1f}
+.next{background:#0d2138;color:#9ed0ff;border:1px solid #1f4365}
+.later{background:#16263f;color:#91a4bd;border:1px solid #2b4365}
+.bar{height:10px;border-radius:5px;background:#16263f;overflow:hidden;margin:10px 0 4px}
+.bar .fill{height:100%;background:#2e7dd6;transition:width .6s}
+</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏛️%3C/text%3E%3C/svg%3E">
+</head>
+<body><main>
+{% include "_nav.html" %}
+<h1>🗺️ Roadmap</h1>
+<p class="muted">{{ roadmap.done }} of {{ roadmap.total }} shipped ·
+{{ roadmap.overall_pct }}% overall · also in-game with
+<code>.roadmap</code> · shipped detail in <a href="/updates">Updates</a></p>
+<div class="bar"><div class="fill" style="width:{{ roadmap.overall_pct }}%"></div></div>
+{% for section in roadmap.sections %}
+<h2>{{ section.title }}</h2>
+<div class="grid">
+{% for item in section['items'] %}
+<div class="card">
+<span class="badge {{ item.status }}">{{ item.status_label }}</span>
+<h3>{{ item.title }}</h3>
+<div class="muted">{{ item.detail }}</div>
+<div class="bar"><div class="fill" style="width:{{ item.progress }}%"></div></div>
+<div class="muted">{{ item.progress }}%</div>
+</div>
+{% endfor %}
+</div>
+{% endfor %}
+</main></body>
+</html>

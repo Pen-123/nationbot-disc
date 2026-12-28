@@ -129,7 +129,8 @@ HELP_CATEGORIES = {
         "warhelp": "This help menu: .warhelp [category] (alias: .commands)",
         "ping": "Latency check: gateway, REST, DB + event-loop lag (host vs code verdict)",
         "help": "Default discord.py help",
-        "updates": "Roadmap and update log",
+        "updates": "Update log (what shipped)",
+        "roadmap": "Roadmap: done / in progress / next / later (+ website /roadmap)",
         "sv": "Start a saved AI chat (no 30-min timeout; in-memory only)",
         "svc": "Close and delete your saved AI chat (confirm buttons)",
     }},
@@ -1467,6 +1468,33 @@ class BasicCommands(commands.Cog):
     # =================================================================
     # UPDATES
     # =================================================================
+    @commands.hybrid_command(name='roadmap')
+    async def show_roadmap(self, ctx):
+        """Roadmap summary + website link (bot/roadmap.py)."""
+        from bot.roadmap import roadmap_payload, roadmap_summary_lines
+        from bot.tunnel import public_dashboard_url
+        payload = roadmap_payload()
+        embed = discord.Embed(
+            title="🗺️ NationBot Roadmap",
+            description=(f"{payload['done']}/{payload['total']} "
+                         f"shipped · {payload['overall_pct']}% overall"),
+            color=discord.Color.blurple())
+        embed.add_field(name="Plan",
+                        value="\n".join(roadmap_summary_lines())[:1024],
+                        inline=False)
+        base = public_dashboard_url()
+        view = None
+        if base:
+            view = discord.ui.View()
+            view.add_item(discord.ui.Button(
+                label="Open roadmap on website", emoji="🌐",
+                url=f"{base}/roadmap"))
+            embed.set_footer(text="Full roadmap with progress bars "
+                                  "on the website. Quick-tunnel link "
+                                  "may take a few minutes to resolve "
+                                  "after a restart (DNS propagation).")
+        await ctx.send(embed=embed, view=view)
+
     @commands.hybrid_command(name='updates')
     async def show_updates(self, ctx):
         """Paginated changelog + roadmap (Prev/Next buttons)."""

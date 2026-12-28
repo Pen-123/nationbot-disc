@@ -647,7 +647,11 @@ def _run_one_tunnel(binary, port, token, configured,
             announced = True
             _set_tunnel_url(pending["url"])
             logger.info("🌐 Dashboard tunnel live: %s/map "
-                        "(protocol=%s)", pending["url"], protocol)
+                        "(protocol=%s) — quick-tunnel DNS can "
+                        "take a few minutes (~10) to propagate; "
+                        "do not restart repeatedly, a new URL "
+                        "resets propagation", pending["url"],
+                        protocol)
 
     try:
         for line in process.stdout:

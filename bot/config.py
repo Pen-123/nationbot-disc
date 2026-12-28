@@ -36,7 +36,7 @@ COOLDOWNS = {
     "buytech": 0, "buysoldiers": 0, "burn": 0, "buycard": 0,
     "train": 2, "find": 1, "addborder": 3, "removeborder": 1, "rectract": 1, "retrieve": 1, "borderinfo": 0,
     "buildship": 0, "buildplane": 0, "tech": 0, "trainboost": 0,
-    "livewar": 0, "aiagents": 0, "ally": 0, "allies": 0, "acceptally": 0, "rejectally": 0, "break": 0, "leavealliance": 0, "pact": 0, "send": 0, "trade": 0, "accepttrade": 0, "rejecttrade": 0, "mail": 0, "inbox": 0, "coalition": 0,
+    "livewar": 0, "aiagents": 0, "roadmap": 0, "ally": 0, "allies": 0, "acceptally": 0, "rejectally": 0, "break": 0, "leavealliance": 0, "pact": 0, "send": 0, "trade": 0, "accepttrade": 0, "rejecttrade": 0, "mail": 0, "inbox": 0, "coalition": 0,
     "blackmarket": 0, "store": 0, "inventory": 0, "market": 0,
     "expand": 0, "rapidexpansion": 0, "territories": 0, "map": 0,
     "openpacks": 0, "evolve": 0, "packs": 0, "activate": 0, "deactivate": 0, "synergies": 0,

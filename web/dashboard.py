@@ -2381,6 +2381,13 @@ def _war_campaigns(bundle, participant_ids):
             or progress >= 100,
             "last_story": _as_str(history[-1].get("story"))
             if history else None,
+            "history": [{
+                "ts": _as_num(h.get("ts")),
+                "before": _as_num(h.get("before")),
+                "after": _as_num(h.get("after")),
+                "won": bool(h.get("won")),
+                "story": _as_str(h.get("story")),
+            } for h in history[-30:]],
         })
     out.sort(key=lambda c: -c["progress"])
     return out[:20]
@@ -2438,7 +2445,7 @@ def _war_detail(bundle, war_id):
             f"battles"
             + (f", {leader} ahead on points." if leader
                else ", honours even on points."))
-    return {
+    detail = {
         **summary,
         "live": summary["status"] == "ongoing",
         "poll_seconds": 10,
@@ -2459,9 +2466,104 @@ def _war_detail(bundle, war_id):
         },
         "timeline": timeline,
         "campaigns": _war_campaigns(bundle, participant_ids),
+        "preview_gif_url": f"/api/wars/{war_id}/preview.gif",
+        "live_url": f"/wars/{war_id}/live",
         "ticker": ticker[:10],
         "ended_summary": ended_summary,
     }
+    detail["frames"] = _war_frames(detail)
+    detail["preview_version"] = (
+        f"{detail['score']['battles']}-"
+        f"{detail['score']['attacker_points']}-"
+        f"{detail['score']['defender_points']}-"
+        f"{sum(c['progress'] for c in detail['campaigns']):.0f}")
+    return detail
+
+
+def _war_frames(detail):
+    """Replay frames for the livestream player scrubber.
+
+    Built from real campaign history (each offensive's before/after
+    meter + story) when present; otherwise a labelled simulated
+    front interpolated from current meters. attacker_pct is the
+    mean campaign progress (or score share with no campaigns)."""
+    camps = detail.get("campaigns") or []
+    events = []
+    for camp in camps:
+        for h in camp.get("history") or []:
+            events.append((h["ts"], camp["province"], h))
+    frames = []
+    if events:
+        events.sort(key=lambda e: e[0])
+        state = {c["province"]: 0.0 for c in camps}
+        frames.append({"label": "Declaration", "text": "The war begins.",
+                       "attacker_pct": 50.0, "simulated": False,
+                       "campaigns": [{"province": k, "progress": v}
+                                     for k, v in state.items()]})
+        for _ts, province, h in events:
+            state[province] = max(0.0, min(100.0, h["after"]))
+            mean = sum(state.values()) / max(1, len(state))
+            frames.append({
+                "label": province,
+                "text": h.get("story") or
+                        f"{province} meter moves to {h['after']:.0f}%.",
+                "attacker_pct": round(mean, 1), "simulated": False,
+                "campaigns": [{"province": k, "progress": v}
+                              for k, v in state.items()]})
+    else:
+        # No recorded offensives: interpolate current meters in
+        # stages, clearly labelled simulated in the player.
+        for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
+            snap = [{"province": c["province"],
+                     "progress": round(c["progress"] * frac, 1)}
+                    for c in camps]
+            mean = (sum(x["progress"] for x in snap) / len(snap)
+                    if snap else detail["score"]["attacker_pct"])
+            frames.append({
+                "label": f"Front {int(frac * 100)}%",
+                "text": "Simulated front from current capture "
+                        "meters (no recorded offensives yet).",
+                "attacker_pct": round(mean, 1), "simulated": True,
+                "campaigns": snap})
+    frames.append({
+        "label": "Now" if detail.get("live") else "Final",
+        "text": (detail.get("timeline") or [{}])[0].get("text")
+                or "Current state of the war.",
+        "attacker_pct": detail["score"]["attacker_pct"],
+        "simulated": not events,
+        "campaigns": [{"province": c["province"],
+                       "progress": c["progress"]} for c in camps]})
+    return frames[-60:]
+
+
+_PREVIEW_CACHE = {}
+_PREVIEW_LOCK = threading.Lock()
+
+
+def _war_preview_gif(bundle, war_id):
+    """Looping war-preview GIF bytes via bot.war_preview (the same
+    Pillow renderer as .warpreview: real-border frontline, flag
+    markers, troop counters, 30fps 12s), cached by data hash so a
+    new battle re-renders and unchanged wars serve instantly.
+    Returns (gif_bytes, version) or (None, None)."""
+    raw = bundle["raw_wars"].get(str(war_id))
+    if raw is None or db is None:
+        return None, None
+    from bot import war_preview
+    data = war_preview.assemble_preview_data(db, dict(raw))
+    version = hashlib.md5(json.dumps(
+        data, sort_keys=True, default=str).encode()).hexdigest()[:12]
+    with _PREVIEW_LOCK:
+        cached = _PREVIEW_CACHE.get(version)
+    if cached is not None:
+        return cached, version
+    gif = war_preview.render_war_preview_gif(data)
+    with _PREVIEW_LOCK:
+        if len(_PREVIEW_CACHE) >= 8:
+            _PREVIEW_CACHE.pop(next(iter(_PREVIEW_CACHE)), None)
+        _PREVIEW_CACHE[version] = gif
+    return gif, version
+
 
 
 def _log_entries(bundle):
@@ -2757,6 +2859,58 @@ def api_war_detail(war_id):
     return jsonify({**war,
                     "database_available": bundle["available"],
                     "notice": notice})
+
+
+@app.route('/wars/<war_id>/live')
+def war_live_page(war_id):
+    """Livestream-style player: war-preview GIF + live overlay,
+    replay scrubber. Same template, player mode."""
+    bundle, notice = _wars_bundle()
+    war = _war_detail(bundle, war_id)
+    if war is None:
+        if not bundle["available"]:
+            return render_template(
+                'war_detail.html', war=None, war_id=war_id,
+                database_available=False, notice=notice), 503
+        return not_found(None)
+    return render_template(
+        'war_detail.html', war=war, war_id=war_id, player=True,
+        database_available=bundle["available"], notice=notice)
+
+
+@app.route('/api/wars/<war_id>/preview.gif')
+def api_war_preview_gif(war_id):
+    """Looping war-preview GIF (bot.war_preview renderer, cached
+    by data hash; ?v= busts the browser cache on new battles)."""
+    bundle, _notice = _wars_bundle()
+    if _war_detail(bundle, war_id) is None:
+        return jsonify({"error": "war not found"}), 404
+    try:
+        gif, version = _war_preview_gif(bundle, war_id)
+    except Exception:
+        logger.exception("war preview gif render failed")
+        gif, version = None, None
+    if gif is None:
+        return jsonify({"error": "preview unavailable"}), 503
+    response = make_response(send_file(
+        BytesIO(gif), mimetype='image/gif'))
+    response.headers["Cache-Control"] = "public, max-age=60"
+    response.headers["X-Preview-Version"] = version or ""
+    return response
+
+
+@app.route('/roadmap')
+def roadmap_page():
+    """Roadmap from bot/roadmap.py (single source of truth)."""
+    from bot.roadmap import roadmap_payload
+    return render_template('roadmap.html',
+                           roadmap=roadmap_payload())
+
+
+@app.route('/api/roadmap')
+def api_roadmap():
+    from bot.roadmap import roadmap_payload
+    return jsonify(roadmap_payload())
 
 
 def _log_filter_args():

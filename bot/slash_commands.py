@@ -80,7 +80,7 @@ SLASH_GROUPS = {
         # Round 6: dynasties & heirs 2026-12-28 (/nation is full)
         "dynasty"]),
     "info": ("Help, updates, leaderboard, ping", [
-        "ping", "updates", "leaderboard", "policieshelp",
+        "ping", "updates", "roadmap", "leaderboard", "policieshelp",
         "indushelp", "sv", "svc", "cities",
         # AI council: top-3 bot agents + thinking/plans
         "aiagents"]),

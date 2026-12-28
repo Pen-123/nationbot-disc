@@ -1,0 +1,127 @@
+"""Single source of truth for the NationBot roadmap.
+
+Rendered on the website at /roadmap (web/dashboard.py), summarised
+in-game by .roadmap, and mirrored for contributors in
+docs/ROADMAP.md. Edit ROADMAP here first, then mirror the doc.
+
+status: done | in_progress | next | later
+progress: 0-100 (honest estimate, shown as a bar)
+"""
+
+ROADMAP = [
+    {"id": "done", "title": "✅ Done", "items": [
+        {"title": "Alliance wars + call to arms",
+         "detail": "Pact-vs-pact wars, bots can trigger them, human "
+                   "allies get THE GREAT X–Y WAR NEEDS YOU with "
+                   "Join / Send aid / Stay neutral buttons.",
+         "status": "done", "progress": 100},
+        {"title": "3 AI agents (top bot nations)",
+         "detail": "Personas, published thinking/optimal plans/goals, "
+                   "one action per 10 min, awake 13:00–01:00 GST, "
+                   "replaced on death. .aiagents + /agents filter.",
+         "status": "done", "progress": 100},
+        {"title": "Province campaigns",
+         "detail": "Direct strategy per province or it won't work, "
+                   "25/50/75/100% capture meter, much harder capture, "
+                   "story stage renders, war film at the end.",
+         "status": "done", "progress": 100},
+        {"title": "Tactics button menu + formations",
+         "detail": ".tactics menu: land/sea/air/combined formations "
+                   "with real win%/loss simulation vs AI pick.",
+         "status": "done", "progress": 100},
+        {"title": "Power scores rescaled big",
+         "detail": "Town ~52k–105k power, Superpower 1.75M–3.5M, "
+                   "bot + dashboard consistent.",
+         "status": "done", "progress": 100},
+        {"title": "Website wars, logs, agents, updates",
+         "detail": "/wars, /logs, /agents, /updates on the dashboard "
+                   "tunnel, live polling.",
+         "status": "done", "progress": 100},
+        {"title": "War preview GIF (.warpreview)",
+         "detail": "Pillow map animation: real shared-border "
+                   "frontline, flag unit markers gliding, troop "
+                   "numbers ticking, date counter, 30fps 12s loop.",
+         "status": "done", "progress": 100},
+        {"title": "Ping diagnostics + slash guardrail",
+         "detail": ".ping//ping host-vs-code verdict; slash groups "
+                   "keep top-level commands under Discord's 100 cap.",
+         "status": "done", "progress": 100},
+    ]},
+    {"id": "in_progress", "title": "🔨 In progress", "items": [
+        {"title": "War livestream viewing",
+         "detail": "Watch a war like a video/livestream on the "
+                   "website: looping war-preview GIF refreshed on new "
+                   "battles, live ticker/meters overlay, replay "
+                   "scrubber over the war timeline.",
+         "status": "in_progress", "progress": 80},
+        {"title": "Stable website link",
+         "detail": "Quick-tunnel URL changes per restart and DNS can "
+                   "take ~10 minutes to propagate. Named Cloudflare "
+                   "tunnel (token + DASHBOARD_URL) gives a permanent "
+                   "hostname — host setup pending.",
+         "status": "in_progress", "progress": 60},
+        {"title": "Roadmap page",
+         "detail": "This page + .roadmap in-game, single source in "
+                   "bot/roadmap.py.",
+         "status": "in_progress", "progress": 90},
+    ]},
+    {"id": "next", "title": "⏭️ Next", "items": [
+        {"title": "Named tunnel live on host",
+         "detail": "Set CLOUDFLARE_TUNNEL_TOKEN + DASHBOARD_URL so "
+                   "the website link never changes or waits on DNS.",
+         "status": "next", "progress": 0},
+        {"title": "War film on website",
+         "detail": "Play the end-of-war film (.warfilm) on the war "
+                   "page, not only in Discord.",
+         "status": "next", "progress": 0},
+        {"title": "Economy theatre",
+         "detail": "Market shocks, war bonds and headlines reacting "
+                   "live to wars and agent actions on the dashboard.",
+         "status": "next", "progress": 20},
+    ]},
+    {"id": "later", "title": "🔭 Later", "items": [
+        {"title": "True frame streaming",
+         "detail": "Server-sent war frames instead of GIF refresh "
+                   "if render cost/host bandwidth allows.",
+         "status": "later", "progress": 0},
+        {"title": "Spectator predictions",
+         "detail": "Bet/predict on live wars from Discord + website.",
+         "status": "later", "progress": 0},
+        {"title": "Season world wars",
+         "detail": "Scheduled alliance-vs-alliance seasons with "
+                   "agent-led blocs and a final war film.",
+         "status": "later", "progress": 0},
+    ]},
+]
+
+STATUS_LABELS = {
+    "done": "Done", "in_progress": "In progress",
+    "next": "Next", "later": "Later",
+}
+
+
+def roadmap_payload():
+    """JSON-safe roadmap with counts + overall progress."""
+    sections = []
+    total = done = 0
+    for section in ROADMAP:
+        items = []
+        for item in section["items"]:
+            total += 1
+            done += item["status"] == "done"
+            items.append({**item,
+                          "status_label": STATUS_LABELS[item["status"]]})
+        sections.append({"id": section["id"],
+                         "title": section["title"], "items": items})
+    return {"sections": sections, "total": total, "done": done,
+            "overall_pct": round(100 * done / total) if total else 0}
+
+
+def roadmap_summary_lines(limit=8):
+    """Short lines for the .roadmap Discord embed."""
+    lines = []
+    for section in ROADMAP:
+        lines.append(f"**{section['title']}**")
+        for item in section["items"][:limit]:
+            lines.append(f"• {item['title']} — {item['progress']}%")
+    return lines
