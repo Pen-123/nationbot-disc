@@ -306,6 +306,7 @@ class Database:
             "training", "borders", "player_countryballs",
             "active_managers", "union_requests", "annex_requests",
             "coalitions", "coalition_calls", "province_campaigns",
+            "alliance_wars",
             "pacts", "pact_invites", "pending_investments",
             "wonder_race",
             # "config" deliberately kept: testing-mode flags, not game data.

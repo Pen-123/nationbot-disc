@@ -134,7 +134,10 @@ class MapCog(commands.Cog):
             info = ownership.setdefault(
                 map_id, {"provinces": [], "name": name, "rebel_provinces": [],
                          "color": None, "flag_image_b64": None,
-                         "pact": pact_by_member.get(owner_id)}
+                         "pact": pact_by_member.get(owner_id),
+                         "capital_province": (civ or {}).get(
+                             "capital_province"),
+                         "at_war_with": []}
             )
             # Customization: first member with a colour/flag wins
             # (union members share one map identity).
@@ -154,6 +157,27 @@ class MapCog(commands.Cog):
             if civ and province_name in ((civ.get("civil_war") or {}).get("rebel_territories") or []):
                 info["rebel_provinces"].append(province_name)
 
+        # HOI4 frontlines: who is at war with whom (principal ids;
+        # union map_ids matched by member where possible).
+        try:
+            id_to_map = {}
+            for map_id in ownership:
+                if map_id.startswith("union:"):
+                    for member in map_id.split(":")[1:]:
+                        id_to_map[member] = map_id
+                else:
+                    id_to_map[map_id] = map_id
+            for war in self.db.get_wars(
+                    status="ongoing", resolve_names=False) or []:
+                a = id_to_map.get(str(war.get("attacker_id")))
+                d = id_to_map.get(str(war.get("defender_id")))
+                if a and d and a != d:
+                    if d not in ownership[a]["at_war_with"]:
+                        ownership[a]["at_war_with"].append(d)
+                    if a not in ownership[d]["at_war_with"]:
+                        ownership[d]["at_war_with"].append(a)
+        except Exception:
+            pass
         self._ownership_cache = ownership
         self._ownership_cache_at = now
         return ownership

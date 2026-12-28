@@ -626,7 +626,46 @@ applying — `.pact join <name>`, strength score
 vote (hostile relations / war with a member = no) — or by being
 invited unprompted at score ≥ 2,500 (max one offer per tick,
 7-day cooldown per player). Seeding never forces a player nation
-or pulls a bot out of an existing pact.
+or pulls a bot out of an existing pact. Pact names resolve fuzzily
+(`.pact info warsaw`, `.pact war nato`).
+
+### Alliance wars & rivalries
+
+`.pact war <pact>` (leader only) declares a pact-vs-pact war: the
+normal justification rule applies against the enemy leader
+(`.justify <leader> conquest` first; an existing leader-vs-leader
+war is attached to instead), then every member auto-joins as a
+co-belligerent under the usual coalition reachability rules —
+members who cannot join are named with the exact fix. Battles feed
+one **shared war score** (`.pact war` / `.pact info`). `.pact peace`
+(leader) offers coalition peace priced from that score — white
+peace when even, tribute from the losing leader at a ±30 lead —
+through the normal peace-offer transaction; bot leaders roll
+instantly, players answer `.pact peace accept|decline`.
+
+`.rivalry [nation]` shows the head-to-head record derived from all
+past wars (W-L-D, provinces, points). Lost your last war to them?
+`.rematch <nation>` starts a revenge justification in 30 seconds
+(half the normal time).
+
+### HOI4 presentation & cities
+
+HOI4 dressing, same simple dot commands: the map uses HOI4 sea
+tint/parchment land/dark borders, brass-on-dark title and legend,
+spaced country labels, ⭐ capital stars and red frontline arrows
+between warring neighbours. `.wars` and `.pact war` show a
+war-score bar plus enemy capitulation %; `.status` shows a
+🎯 national focus (next milestone) and 📋 decisions with exact
+commands; `.justify` is the war-goal screen; `.pact info` is the
+faction screen.
+
+**Cities:** 457 real cities across all 292 provinces
+(`bot/cities.py`), each with HOI4 victory points (VP 1–5).
+`.cities [province|city|nation]` inspects them; city dots/labels
+render on the map (VP≥4 dots + VP5 labels on world view, all
+cities labelled on region zooms). VP pays +25 gold per point on
+each `.tax`, carries a manpower value (100/VP), and drives
+capitulation % (share of the enemy's war-start VP taken).
 
 
 ## Capital fall & successor states

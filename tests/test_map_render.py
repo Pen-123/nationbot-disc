@@ -43,7 +43,7 @@ def test_niger_does_not_colour_nigeria():
         "1": {"name": "Testland", "provinces": ["Niger"], "rebel_provinces": []},
     })
     assert has_color_near(png, 9, 17, FIRST_COLOR)  # Niger
-    assert pixel(png, 8, 9.5) == UNOWNED         # Nigeria stays grey
+    assert pixel(png, 5, 10) == UNOWNED          # Nigeria stays grey (off Lagos dot)
 
 
 def test_rebel_provinces_are_darker():

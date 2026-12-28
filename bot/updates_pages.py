@@ -13,6 +13,25 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("⚔️ Alliance wars + 🔥 rivalries + 🏙️ HOI4 cities",
+             "• **`.pact war <pact>`** (leader, justify vs their "
+             "leader first) — every member piles in, **shared "
+             "score bar** in `.pact war`; **`.pact peace`** "
+             "coalition peace priced from it (white/tribute ±30, "
+             "bot leaders roll)\n"
+             "• **`.rivalry [nation]`** head-to-head record; "
+             "**`.rematch <nation>`** revenge justify in **30s**\n"
+             "• **🏙️ Cities:** 457 real cities, every province, "
+             "**victory points** (Paris/London/Berlin 5 VP...). "
+             "`.cities [province|city|nation]`; VP pays "
+             "+25 gold each on `.tax`, capitulation % in `.wars`\n"
+             "• **HOI4 map:** sea tint, parchment land, dark "
+             "borders, city dots+labels (`.map europe`), ⭐ "
+             "capital stars, red frontline arrows; war-score "
+             "bar, 🎯 focus + 📋 decisions in `.status`, war-goal "
+             "screen in `.justify` — same simple dot commands\n"
+             "• **QoL:** fuzzy pact names (`.pact war nato`); "
+             "spent justifications no longer stay 'ready'"),
             ("🌍 Colonial era + 🏁 wonders race + QoL",
              "• **`.era colonial`** (admin) — c.1750 roster: "
              "**Spanish Empire, Kingdom of Great Britain, "
@@ -234,10 +253,6 @@ PAGES = [
              "home — no more Kingdom of Sicily in Mexico or "
              "Free City of Hamburg in Madagascar. Existing "
              "misplaced bots stay until wiped and respawned."),
-            ("📄 This menu",
-             "`.updates` is now paginated — use ◀ Prev / "
-             "Next ▶ for the changelog, roadmap and a "
-             "how-to-play refresher."),
         ],
     },
     {
@@ -278,23 +293,23 @@ PAGES = [
         "color": discord.Color.orange(),
         "fields": [
             ("Conquered ✅",
-             "Colonial era (`.era colonial`, c.1750) • "
-             "wonders race (first-builder refund + credit) • "
-             "medieval era • profile cards (`.card`) • slash "
-             "nation autocomplete everywhere + fuzzy "
-             "`.wonders <id>` — see Latest."),
+             "Alliance wars • rivalries/rematches • HOI4 map + "
+             "cities/VP/capitulation (`.cities`) • focus/decisions "
+             "lite • fuzzy pact names • colonial/medieval eras • "
+             "wonders race • profile cards — see Latest."),
             ("Planned (no dates promised)",
-             "• **Alliance wars** — pact vs pact, shared war "
-             "score, coalition peace terms\n"
+             "• **Espionage depth** — steal tech, propaganda "
+             "campaigns, counter-intel (next up: builds on "
+             "`.spy`)\n"
              "• **Tournaments & duels** — brackets, 1v1 "
              "challenges, champion titles\n"
-             "• **Espionage depth** — steal tech, propaganda "
-             "campaigns, counter-intel\n"
              "• **World congress** — UN-style votes on "
              "sanctions, embargoes and world events\n"
-             "• **Rivalries & rematches** — grudge tracking, "
-             "revenge bonuses, head-to-head records"),
+             "• **Real focus tree + decisions** — timed national "
+             "focuses with bonuses, decision missions"),
             ("Also on deck",
+             "• **War bonds & loans** — borrow against future "
+             "tax to fund a war, repay or default\n"
              "• **Playable rebels** — join a civil war as "
              "the rebel side\n"
              "• **Map timelapse export** — your empire's "
@@ -328,7 +343,9 @@ PAGES = [
              "• **Mobile dashboard + i18n** — phone-friendly "
              "map, more languages\n"
              "• **Era crises** — scripted Seven-Years-War / "
-             "Punic-War style flashpoints per era roster"),
+             "Punic-War style flashpoints per era roster\n"
+             "• **Refugee flows** — wars push citizens into "
+             "neighbours: population, happiness, border events"),
             ("Parked 🅿️",
              "• **Rust engine — scrapped for now.** The "
              "`rust` branch is kept just in case, and "
@@ -364,6 +381,9 @@ PAGES = [
         "title": "📜 Older Log",
         "color": discord.Color.dark_grey(),
         "fields": [
+            ("📄 Paginated .updates",
+             "`.updates` became paginated — ◀ Prev / Next ▶ "
+             "for changelog, roadmap and how-to-play."),
             ("v2.6.0",
              "• Full civil war system with territory splits\n"
              "• AI news on war outbreak, `.reclaim` +30%\n"

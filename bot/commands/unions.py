@@ -583,6 +583,34 @@ class UnionCommands(commands.Cog):
                                 value=NL.join(_lines), inline=False)
         except Exception:
             pass
+        try:
+            from bot import cities as _cities
+            from bot import hoi4 as _hoi4
+            from bot.wonders import owned_ids as _owned_wonders
+            _provs = civ.get("owned_territories") or []
+            _focus, _next = _hoi4.national_focus(
+                civ, provinces=len(_provs),
+                wonders=len(_owned_wonders(civ)))
+            _vp = _cities.vp_total(_provs)
+            _top = ", ".join(
+                f"{name} ({vp})" for name, _p, vp
+                in _cities.top_cities(_provs, 3))
+            embed.add_field(
+                name="🎯 National Focus",
+                value=(f"**{_focus}** — next: `{_next}`\n"
+                       f"🏙️ Cities: **{_vp} victory points**"
+                       + (f" ({_top})" if _top else "")
+                       + f" · tax bonus "
+                         f"+{_cities.city_tax_bonus(_provs):,} gold"
+                         f" · `.cities` for all"),
+                inline=False)
+            embed.add_field(
+                name="📋 Decisions",
+                value=NL.join(_hoi4.decisions(
+                    civ, provinces=len(_provs))),
+                inline=False)
+        except Exception:
+            pass
         embed.set_footer(text="Buttons below: map, quests, achievements, "
                               "leaderboard, wonders, market, auction, "
                               "card · .warhelp for all commands")

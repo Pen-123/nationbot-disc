@@ -21,6 +21,7 @@ def test_embeds_within_discord_limits_and_paged():
     for i, embed in enumerate(embeds, 1):
         assert embed.footer.text.startswith(
             f"Page {i}/{len(embeds)}")
+        assert len(embed.fields) <= 25, embed.title
         for field in embed.fields:
             assert len(field.value) <= 1024, field.name
             assert len(field.name) <= 256

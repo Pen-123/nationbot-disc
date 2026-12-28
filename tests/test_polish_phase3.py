@@ -28,8 +28,8 @@ def test_warhelp_covers_every_command_exactly_once(tmp_path):
     assert set(listed) == registered, (
         f"missing from warhelp: {sorted(registered - set(listed))}; "
         f"listed but not registered: {sorted(set(listed) - registered)}")
-    # Top-level (incl. help) + group subcommands; +1 .card.
-    assert len(listed) == 250
+    # Top-level (incl. help) + group subcommands; +.rivalry/.rematch.
+    assert len(listed) == 253
     for cat in HELP_CATEGORIES.values():
         assert cat["commands"], "empty category"
         for desc in cat["commands"].values():

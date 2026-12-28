@@ -795,6 +795,11 @@ class DiplomacyCommands(commands.Cog):
         "`.pact union` — leader proposes merging the pact into one "
         "union (unanimous vote; `.pact unionaccept` / "
         "`.pact uniondecline`)\n"
+        "⚔️ **Alliance wars:** `.pact war <pact>` (leader; justify "
+        "vs their leader first) — every member piles in, shared "
+        "war score. `.pact war` = status. `.pact peace` (leader) "
+        "offers coalition peace priced from the shared score; "
+        "enemy leader answers `.pact peace accept|decline`\n"
         "Members are allies: `.coalition call` works on them.")
 
     async def _my_pact(self, ctx, need_leader=False):
@@ -807,9 +812,15 @@ class DiplomacyCommands(commands.Cog):
                              "`.pact create <name>` founds one.")
             return None
         if need_leader and str(pact.get("leader_id")) != user_id:
+            leader = await self.bot.aciv.get_civilization(
+                str(pact.get("leader_id")))
             await self._respond(
                 ctx, content=f"❌ Only the leader of "
-                             f"**{pact.get('name')}** can do that.")
+                             f"**{pact.get('name')}** "
+                             f"({self._label(leader) if leader else '?'}) "
+                             "can do that. Next: ask them, or "
+                             "`.pact leave` and `.pact create <name>` "
+                             "your own.")
             return None
         return pact
 
@@ -829,13 +840,35 @@ class DiplomacyCommands(commands.Cog):
             title=f"🛡️ {pact.get('name')}",
             description="\n".join(lines) or "No members.",
             color=discord.Color.blue())
+        from bot import cities as _cities
+        _vp = sum(_cities.vp_total(
+            (row["civ"] or {}).get("owned_territories"))
+            for row in rows)
         embed.add_field(
-            name="Combined",
+            name="🛡️ Faction — Combined",
             value=(f"{totals['provinces']} provinces · "
                    f"{totals['soldiers']:,} soldiers · "
                    f"{totals['gold']:,} gold · "
-                   f"{totals['citizens']:,} citizens"),
+                   f"{totals['citizens']:,} citizens · "
+                   f"🏙️ {_vp} victory points"),
             inline=False)
+        try:
+            from bot import alliance_wars as _aw
+            aw = await asyncio.to_thread(
+                _aw.alliance_war_for_pact, self.db, pact.get("id"))
+            if aw:
+                atk, dfn, _war = await asyncio.to_thread(
+                    _aw.shared_score, self.db, aw)
+                embed.add_field(
+                    name="⚔️ Alliance war",
+                    value=(f"**{aw.get('attacker_pact_name')}** "
+                           f"{atk} — {dfn} "
+                           f"**{aw.get('defender_pact_name')}** "
+                           "(shared score). `.pact war` for status, "
+                           "leader: `.pact peace` to offer terms."),
+                    inline=False)
+        except Exception:
+            logger.exception("pact embed alliance war failed")
         vote = pact.get("union_vote") or {}
         if vote.get("accepts") is not None and vote:
             embed.add_field(
@@ -850,7 +883,7 @@ class DiplomacyCommands(commands.Cog):
     @commands.cooldown(1, 5, commands.BucketType.user)
     @app_commands.describe(
         action="create/invite/join/decline/leave/kick/list/info/"
-               "color/flag/union/unionaccept/uniondecline",
+               "color/flag/union/unionaccept/uniondecline/war/peace",
         arg="Name / nation / colour, depending on the action")
     async def pact_cmd(self, ctx, action: str = None, *, arg: str = None):
         from bot import pacts as _pacts
@@ -916,12 +949,16 @@ class DiplomacyCommands(commands.Cog):
 
         if action == "info":
             if arg:
-                pact = await asyncio.to_thread(
-                    _pacts.pact_by_name, self.db, arg)
+                pact, candidates = await asyncio.to_thread(
+                    _pacts.find_pact, self.db, arg)
                 if not pact:
+                    hint = (" Did you mean: " + ", ".join(
+                        f"`.pact info {c}`" for c in candidates[:5])
+                        if candidates else "")
                     await self._respond(
-                        ctx, content=f"❌ No pact called **{arg}** — "
-                                     "`.pact list` shows them all.")
+                        ctx, content=f"❌ No pact matching **{arg}**."
+                                     f"{hint} `.pact list` shows "
+                                     "them all.")
                     return
             else:
                 pact = await asyncio.to_thread(
@@ -1027,13 +1064,17 @@ class DiplomacyCommands(commands.Cog):
             return
 
         if action == "join" and arg:
-            # Application to a (historic) pact by name.
-            pact = await asyncio.to_thread(
-                _pacts.pact_by_name, self.db, arg)
+            # Application to a (historic) pact by name (fuzzy).
+            pact, candidates = await asyncio.to_thread(
+                _pacts.find_pact, self.db, arg)
             if not pact:
+                hint = (" Did you mean: " + ", ".join(
+                    f"`.pact join {c}`" for c in candidates[:5])
+                    if candidates else "")
                 await self._respond(
-                    ctx, content=f"❌ No pact called **{arg}** — "
-                                 "`.pact list` shows them all.")
+                    ctx, content=f"❌ No pact matching **{arg}**."
+                                 f"{hint} `.pact list` shows "
+                                 "them all.")
                 return
             if await asyncio.to_thread(
                     _pacts.pact_for, self.db, user_id):
@@ -1200,7 +1241,268 @@ class DiplomacyCommands(commands.Cog):
                     ctx, pact, action == "unionaccept"))
             return
 
-        await self._respond(ctx, content=self.PACT_HELP)
+        if action == "war":
+            await self._respond(
+                ctx, content=await self._pact_war(ctx, civ, arg))
+            return
+
+        if action == "peace":
+            await self._respond(
+                ctx, content=await self._pact_peace(ctx, civ, arg))
+            return
+
+        await self._respond(
+            ctx, content=f"❌ Unknown pact action **{action}**.\n"
+                         + self.PACT_HELP)
+
+    async def _alliance_war_status(self, pact):
+        from bot import alliance_wars as _aw
+        aw = await asyncio.to_thread(
+            _aw.alliance_war_for_pact, self.db, pact.get("id"))
+        if not aw:
+            return None, None
+        atk, dfn, war = await asyncio.to_thread(
+            _aw.shared_score, self.db, aw)
+        war_name = (war or {}).get("war_name") or "the war"
+        from bot import hoi4 as _hoi4
+        _bar = _hoi4.score_bar(atk, dfn)
+        text = (f"⚔️ **{aw.get('attacker_pact_name')}** vs "
+                f"**{aw.get('defender_pact_name')}** — {war_name}\n"
+                f"{atk} {_bar} {dfn}\n"
+                f"Shared score: **{atk} — {dfn}** "
+                f"({len(aw.get('attacker_members') or [])} vs "
+                f"{len(aw.get('defender_members') or [])} nations). "
+                "Fight with `.attack <enemy nation> 5 flank`; "
+                "watch `.warpreview`. Leader ends it with "
+                "`.pact peace` (terms priced from the shared "
+                "score).")
+        return aw, text
+
+    async def _pact_war(self, ctx, civ, arg):
+        """`.pact war [pact]` — status with no arg; leader declares
+        an alliance war with a pact name (fuzzy)."""
+        from bot import alliance_wars as _aw
+        from bot import pacts as _pacts
+        user_id = str(ctx.author.id)
+        pact = await asyncio.to_thread(
+            _pacts.pact_for, self.db, user_id)
+        if not pact:
+            return ("❌ You're not in a pact. Next: "
+                    "`.pact create <name>` or `.pact join <name>` "
+                    "(`.pact list` shows factions).")
+        if not arg:
+            _aw_doc, text = await self._alliance_war_status(pact)
+            if text:
+                return text
+            return (f"🛡️ **{pact.get('name')}** is at peace. "
+                    "Leader: `.pact war <pact>` declares an "
+                    "alliance war (justify vs their leader first: "
+                    "`.justify <their leader> conquest`). "
+                    "`.pact list` shows targets.")
+        if str(pact.get("leader_id")) != user_id:
+            leader = await self.bot.aciv.get_civilization(
+                str(pact.get("leader_id")))
+            return (f"❌ Only the leader of **{pact.get('name')}** "
+                    f"({self._label(leader) if leader else '?'}) "
+                    "can declare an alliance war. Next: ask them "
+                    f"to run `.pact war {arg}`.")
+        enemy, candidates = await asyncio.to_thread(
+            _pacts.find_pact, self.db, arg)
+        if not enemy:
+            hint = (" Did you mean: " + ", ".join(
+                f"`.pact war {c}`" for c in candidates[:5])
+                if candidates else "")
+            return (f"❌ No pact matching **{arg}**.{hint} "
+                    "`.pact list` shows them all.")
+        if str(enemy.get("id")) == str(pact.get("id")):
+            return ("❌ That's your own pact. Next: "
+                    "`.pact list` and pick a rival faction.")
+        enemy_leader = await self.bot.aciv.get_civilization(
+            str(enemy.get("leader_id")))
+        result = await asyncio.to_thread(
+            _aw.declare_alliance_war, self.db, pact, enemy)
+        if result.get("status") != "ok":
+            reason = result.get("reason")
+            leader_name = (enemy_leader or {}).get("name") or "them"
+            if reason == "already_alliance_war":
+                return (f"⚔️ **{result.get('pact_name')}** is "
+                        "already in an alliance war. Next: "
+                        "`.pact war` for the score, leader: "
+                        "`.pact peace` to offer terms.")
+            if reason == "justification_pending":
+                return (f"📜 Justification vs **{leader_name}** "
+                        f"still brewing — ready in "
+                        f"**{result.get('seconds')}s**. Then "
+                        f"`.pact war {enemy.get('name')}`.")
+            if reason == "truce":
+                return (f"🕊️ A truce/ceasefire with "
+                        f"**{leader_name}** is still active — "
+                        "alliance wars don't break truces. Next: "
+                        "`.ceasefires` shows when it lifts, or "
+                        "`.pact list` for another target.")
+            if reason == "allied":
+                return (f"🤝 You're bilaterally allied to "
+                        f"**{leader_name}**. Next: `.break "
+                        f"{leader_name}` first, then justify and "
+                        f"`.pact war {enemy.get('name')}`.")
+            if reason == "puppet":
+                return ("🎭 Puppet/overlord relationship with "
+                        f"**{leader_name}** — puppets use "
+                        "`.independence`, overlords don't declare "
+                        "on their own puppets.")
+            if reason in ("justification_none",
+                          "justification_expired"):
+                return (f"📜 Justify first (same rule as "
+                        f"`.declare`): `.justify {leader_name} "
+                        "conquest`, wait 1 minute, then "
+                        f"`.pact war {enemy.get('name')}`.")
+            return ("❌ Alliance war declaration failed — nothing "
+                    "changed. Next: `.pact war` to check status, "
+                    "then retry.")
+        self._invalidate(user_id, str(enemy.get("leader_id")),
+                         *result.get("joined") or [])
+        aw = result["alliance_war"]
+        lines = [
+            f"⚔️ **ALLIANCE WAR!** **{aw.get('attacker_pact_name')}** "
+            f"vs **{aw.get('defender_pact_name')}** — "
+            f"{len(result.get('joined') or [])} member(s) piled in "
+            "as co-belligerents"
+            + (" (attached to the leaders' existing war)."
+               if result.get("attached") else "."),
+            "Shared score starts 0 — 0. Fight: "
+            "`.attack <enemy nation> 5 flank` · `.warpreview` · "
+            "`.pact war` for the score. Leader: `.pact peace` "
+            "offers coalition peace."]
+        skip_reasons = {
+            "no_border": "no border/port/navy reach — build a "
+                         "port (`.buildport`) or join later via "
+                         "`.coalition`",
+            "allied_to_enemy": "bilaterally allied to the enemy "
+                               "leader — `.break` them first",
+            "puppet_of_enemy": "puppet of the enemy side",
+            "rejoin_cooldown": "left a coalition <24h ago",
+        }
+        for uid, why in result.get("skipped") or []:
+            member = await self.bot.aciv.get_civilization(uid)
+            lines.append(
+                f"• {self._label(member) if member else uid} "
+                f"couldn't pile in: "
+                f"{skip_reasons.get(why, why)}.")
+        return "\n".join(lines)
+
+    async def _pact_peace(self, ctx, civ, arg):
+        """`.pact peace [accept|decline]` — leader offers coalition
+        peace priced from the shared score; enemy leader answers.
+        Bot leaders roll instantly, like .wars peace offers."""
+        from bot import alliance_wars as _aw
+        from bot import bot_countries as _bc
+        from bot import pacts as _pacts
+        user_id = str(ctx.author.id)
+        pact = await asyncio.to_thread(
+            _pacts.pact_for, self.db, user_id)
+        if not pact:
+            return ("❌ You're not in a pact. Next: "
+                    "`.pact list` / `.pact create <name>`.")
+        if str(pact.get("leader_id")) != user_id:
+            leader = await self.bot.aciv.get_civilization(
+                str(pact.get("leader_id")))
+            return (f"❌ Only the leader of **{pact.get('name')}** "
+                    f"({self._label(leader) if leader else '?'}) "
+                    "negotiates coalition peace. Next: ask them "
+                    "to run `.pact peace`.")
+        arg = (arg or "").strip().lower()
+        if arg in ("accept", "decline"):
+            result = await asyncio.to_thread(
+                _aw.decide_alliance_peace, self.db, pact,
+                arg == "accept")
+            if result.get("status") == "accepted":
+                self._invalidate(user_id)
+                amount = result.get("amount") or 0
+                return ("🕊️ **Coalition peace!** The alliance war "
+                        "is over"
+                        + (f", {amount:,} gold tribute paid"
+                           if amount else " (white peace)")
+                        + ", truces in effect. `.pact war` "
+                          "confirms you're at peace.")
+            if result.get("status") == "declined":
+                return ("✖ Coalition peace declined — the alliance "
+                        "war goes on. `.pact war` for the score.")
+            if result.get("reason") == "no_offer":
+                return ("❌ No coalition peace offer is waiting "
+                        "for you. Next: `.pact peace` offers your "
+                        "own terms.")
+            if result.get("reason") == "no_alliance_war":
+                return ("❌ Your pact isn't in an alliance war. "
+                        "Next: `.pact war` for status.")
+            return ("❌ Couldn't decide that offer (payer may be "
+                    "short on gold). Next: `.pact war`, then "
+                    "`.pact peace accept` again.")
+        if arg:
+            return ("❌ Usage: `.pact peace` (offer terms), "
+                    "`.pact peace accept`, or "
+                    "`.pact peace decline`.")
+        result = await asyncio.to_thread(
+            _aw.offer_alliance_peace, self.db, pact)
+        if result.get("status") != "ok":
+            if result.get("reason") == "no_alliance_war":
+                return ("❌ Your pact isn't in an alliance war. "
+                        "Next: `.pact war <pact>` to start one, "
+                        "`.pact list` for targets.")
+            if result.get("reason") == "duplicate":
+                return ("⏳ A peace offer is already pending with "
+                        "their leader. Next: wait for "
+                        "`.pact peace accept|decline` from them, "
+                        "or check `.wars`.")
+            return ("❌ Peace offer failed — nothing changed. "
+                    "Next: `.pact war` for the score, then "
+                    "`.pact peace` again.")
+        terms = result["terms"]
+        enemy_leader = await self.bot.aciv.get_civilization(
+            result["enemy_leader_id"])
+        if terms["kind"] == "tribute":
+            terms_text = (f"they pay **{terms['amount']:,} gold** "
+                          f"tribute (you lead {terms['lead']:+d} "
+                          "shared score)")
+        elif terms["kind"] == "offer":
+            terms_text = (f"you pay **{terms['amount']:,} gold** "
+                          f"goodwill (you trail {terms['lead']:+d} "
+                          "shared score)")
+        else:
+            terms_text = (f"white peace (shared score "
+                          f"{terms['atk']} — {terms['dfn']})")
+        if _bc.is_bot(enemy_leader):
+            from bot import ally_calls as _ac
+            from bot import bot_reactions as _br
+            points = (terms["enemy_points"],
+                      terms["offerer_points"])
+            chance, factors = _br.peace_accept_chance(
+                enemy_leader or {}, civ or {},
+                {"gold": terms["amount"]
+                 if terms["kind"] == "tribute" else 0},
+                "peace", points)
+            accept = random.random() < chance
+            enemy_pact = await asyncio.to_thread(
+                _pacts.pact_for, self.db, result["enemy_leader_id"])
+            decided = await asyncio.to_thread(
+                _aw.decide_alliance_peace, self.db, enemy_pact,
+                accept)
+            self._invalidate(user_id, result["enemy_leader_id"])
+            if decided.get("status") == "accepted":
+                return (f"🤖 {_bc.bot_label(enemy_leader)} accepted "
+                        f"coalition peace (**{chance:.0%}** chance) "
+                        f"— {terms_text}. Alliance war over, "
+                        f"truces in effect.\n"
+                        f"{_ac.format_factors(factors)}")
+            return (f"🤖 {_bc.bot_label(enemy_leader)} rejected "
+                    f"coalition peace (**{chance:.0%}** chance) "
+                    f"— {terms_text} wasn't enough. Win more "
+                    "battles, then `.pact peace` again.\n"
+                    f"{_ac.format_factors(factors)}")
+        return (f"🕊️ Coalition peace offered to "
+                f"{self._label(enemy_leader)}: {terms_text}. "
+                f"<@{result['enemy_leader_id']}> answer with "
+                "`.pact peace accept` / `.pact peace decline` "
+                "(or `.acceptpeace`).")
 
     async def _pact_invite_decision(self, user_id, invite_id, accept):
         from bot import pacts as _pacts

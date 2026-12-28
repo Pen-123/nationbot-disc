@@ -1348,6 +1348,11 @@ Return ONLY valid JSON."""
             territory_factor = min(1.0 + 0.15 * math.log10(land / 1000 + 1), 1.5)
 
         total_tax = int(base_tax * happiness_modifier * employment_factor * territory_factor)
+        # HOI4 cities: victory points pay tax (25 gold/VP).
+        from bot import cities as _cities
+        city_bonus = _cities.city_tax_bonus(
+            civ.get("owned_territories"))
+        total_tax += city_bonus
         # Wonder tax buff applies before the hard cap, so the cap binds.
         total_tax = _wonder_scale(total_tax, wonder_buffs(civ)["tax_pct"])
 
@@ -1409,6 +1414,11 @@ Return ONLY valid JSON."""
                              f"Collected {format_number(total_tax)} gold in taxes.",
                              guilded.Color.gold())
         embed.add_field(name="Social Cost", value=f"😡 Happiness: {happiness_cost}", inline=True)
+        if city_bonus:
+            embed.add_field(
+                name="🏙️ Cities",
+                value=f"+{city_bonus:,} gold from victory points "
+                      f"(`.cities`)", inline=True)
         embed.add_field(name="Stockpile", value=self._res_ba(civ, {"gold": total_tax}), inline=False)
         embed.add_field(name="😊 Happiness", value=self._ba("Happiness", happiness, max(-100, min(100, happiness + happiness_cost))), inline=True)
         if population_loss:

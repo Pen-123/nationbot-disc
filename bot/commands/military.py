@@ -828,7 +828,11 @@ class MilitaryCommands(commands.Cog):
             if war_id:
                 # Consume justification, stamp goal on war doc.
                 _just = dict(civ.get("war_justifications") or {})
-                _just.pop(str(target_id), None)
+                # Tombstone, not pop: dict updates deep-merge in
+                # the Turso shim, a popped key would stay "ready".
+                _just[str(target_id)] = {
+                    "goal": _goal,
+                    "expires_at": "1970-01-01T00:00:00+00:00"}
                 await self.bot.adb.update_civilization(
                     user_id, {"war_justifications": _just})
                 await self.bot.adb.update_document(

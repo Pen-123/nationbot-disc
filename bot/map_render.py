@@ -37,9 +37,13 @@ PALETTE = [
     (227, 119, 194), (247, 182, 210), (127, 127, 127), (199, 199, 199),
     (188, 189, 34), (219, 219, 141), (23, 190, 207), (158, 218, 229),
 ]
-OCEAN = (94, 124, 152)      # muted slate blue
-UNOWNED = (196, 198, 194)   # neutral warm grey
-BORDER = (228, 232, 234)
+# HOI4 palette (2026-12-28): deep slate-teal sea, parchment
+# unowned land, dark state borders, brass-on-dark UI chrome.
+OCEAN = (49, 74, 92)        # HOI4 sea tint
+UNOWNED = (171, 166, 151)   # parchment grey
+BORDER = (74, 70, 60)       # dark state border
+HOI4_PANEL = (30, 34, 30)   # top bar / legend panel
+HOI4_BRASS = (216, 183, 106)
 
 WIDTH, HEIGHT = 1600, 1000
 TITLE_H = 58
@@ -979,6 +983,119 @@ def _draw_nation_outlines(image, outline_groups):
                     edge)
 
 
+def _star_points(cx, cy, r):
+    pts = []
+    for i in range(10):
+        ang = -math.pi / 2 + i * math.pi / 5
+        rad = r if i % 2 == 0 else r * 0.45
+        pts.append((cx + rad * math.cos(ang),
+                    cy + rad * math.sin(ang)))
+    return pts
+
+
+def _draw_hoi4_layer(image, draw, ownership, countries, owners,
+                     region):
+    """Cities (dots + labels), capital stars, frontline arrows.
+
+    World view: VP>=4 city dots, VP5 labels. Region zoom: every
+    city dot, VP>=2 labels. Capital = gold star at the capital
+    province's top city. Frontlines: red segments/arrows between
+    neighbouring provinces of owners flagged at_war_with."""
+    from bot.cities import CITIES, cities_in
+    project = _region_transform(region) if region else _project
+    # Province centroids (largest ring bbox centre) for frontlines.
+    centroids = {}
+    for (name, rings), owner in zip(countries, owners):
+        best = None
+        for points, _c in rings:
+            xs = [p[0] for p in points]
+            ys = [p[1] for p in points]
+            area = (max(xs) - min(xs)) * (max(ys) - min(ys))
+            if best is None or area > best[0]:
+                best = (area, ((min(xs) + max(xs)) / 2,
+                               (min(ys) + max(ys)) / 2))
+        if best:
+            centroids[_normalize(name)] = best[1]
+    # Frontlines first (under city dots).
+    try:
+        from bot import adjacency as _adj
+        drawn_pairs = set()
+        segments = 0
+        for map_id, info in ownership.items():
+            for enemy_id in info.get("at_war_with") or []:
+                enemy = ownership.get(str(enemy_id)) or {}
+                key = frozenset((str(map_id), str(enemy_id)))
+                if key in drawn_pairs or not enemy:
+                    continue
+                drawn_pairs.add(key)
+                for prov_a, prov_b, _sea in _adj.border_pairs(
+                        info.get("provinces") or [],
+                        enemy.get("provinces") or [], sea=False):
+                    a = centroids.get(_normalize(prov_a))
+                    b = centroids.get(_normalize(prov_b))
+                    if not a or not b or segments >= 140:
+                        continue
+                    segments += 1
+                    mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+                    draw.line([a, b], fill=(198, 40, 40, 170),
+                              width=3)
+                    # Arrowhead at midpoint toward the enemy side.
+                    ang = math.atan2(b[1] - a[1], b[0] - a[0])
+                    tip = (mx + 9 * math.cos(ang),
+                           my + 9 * math.sin(ang))
+                    for off in (2.6, -2.6):
+                        draw.line(
+                            [tip, (mx + 9 * math.cos(ang + off),
+                                   my + 9 * math.sin(ang + off))],
+                            fill=(198, 40, 40, 220), width=3)
+    except Exception:
+        logger.exception("frontline draw failed")
+    # City dots + labels.
+    label_font = _font(15 if region else 13)
+    placed = []
+    for province, cities in CITIES.items():
+        for name, lon, lat, vp in cities:
+            if region is None and vp < 4:
+                continue
+            x, y = project(lon, lat)
+            if not (4 <= x <= WIDTH - 4
+                    and TITLE_H + 4 <= y <= HEIGHT - 4):
+                continue
+            r = 2 + vp if region else 1 + vp
+            draw.ellipse([x - r, y - r, x + r, y + r],
+                         fill=(245, 240, 220),
+                         outline=(40, 36, 28), width=1)
+            show_label = vp >= 2 if region else vp >= 5
+            if not show_label:
+                continue
+            if any(abs(x - px) < 52 and abs(y - py) < 15
+                   for px, py in placed):
+                continue
+            placed.append((x, y))
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                draw.text((x + r + 3 + dx, y + dy), name,
+                          fill=(24, 26, 22, 220), font=label_font,
+                          anchor="lm")
+            draw.text((x + r + 3, y), name,
+                      fill=(250, 246, 230), font=label_font,
+                      anchor="lm")
+    # Capital stars on top.
+    for map_id, info in ownership.items():
+        capital = info.get("capital_province")
+        if not capital:
+            continue
+        cities = cities_in(capital)
+        if not cities:
+            continue
+        _name, lon, lat, _vp = cities[0]
+        x, y = project(lon, lat)
+        if not (8 <= x <= WIDTH - 8
+                and TITLE_H + 8 <= y <= HEIGHT - 8):
+            continue
+        draw.polygon(_star_points(x, y, 9),
+                     fill=(255, 205, 60), outline=(60, 44, 8))
+
+
 def render_map_png(ownership, highlight_id=None, mode="colors",
                    region=None, province_lines=True) -> bytes:
     """Render the world map as PNG bytes.
@@ -1334,15 +1451,26 @@ def render_map_png(ownership, highlight_id=None, mode="colors",
             logger.warning("map label failed for %s", map_id)
     draw = ImageDraw.Draw(image, "RGBA")
 
+    # --- HOI4 layer: cities, capital stars, frontlines ---
+    try:
+        _draw_hoi4_layer(image, draw, ownership, countries,
+                         owners, region)
+        draw = ImageDraw.Draw(image, "RGBA")
+    except Exception:
+        logger.exception("HOI4 map layer failed")
+
     # Title
     title_font = _font(34)
-    draw.rectangle([0, 0, WIDTH, TITLE_H], fill=(24, 34, 46, 215))
+    draw.rectangle([0, 0, WIDTH, TITLE_H],
+                   fill=HOI4_PANEL + (235,))
+    draw.line([(0, TITLE_H - 2), (WIDTH, TITLE_H - 2)],
+              fill=HOI4_BRASS, width=2)
     draw.text((22, TITLE_H / 2),
               ("NationBot Map - " + MAP_REGIONS[region][0]
                if region else "NationBot World Map") + (
                   " - Flags" if mode == "flags"
                   else " - Pacts" if mode == "pact" else ""),
-              fill=(255, 255, 255), font=title_font, anchor="lm")
+              fill=HOI4_BRASS, font=title_font, anchor="lm")
 
     # Legend
     legend = []
@@ -1399,8 +1527,9 @@ def render_map_png(ownership, highlight_id=None, mode="colors",
         box_w = int(pad * 2 + 32 + text_w)
         box_h = pad * 2 + row_h * (len(shown) + (1 if extra else 0))
         x0, y0 = 16, HEIGHT - 16 - box_h
-        draw.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=10,
-                               fill=(255, 255, 255, 225), outline=(120, 140, 160))
+        draw.rounded_rectangle([x0, y0, x0 + box_w, y0 + box_h], radius=6,
+                               fill=HOI4_PANEL + (228,),
+                               outline=HOI4_BRASS)
         for i, (color, label, flag) in enumerate(shown):
             y = y0 + pad + i * row_h
             if flag is not None:
@@ -1411,11 +1540,12 @@ def render_map_png(ownership, highlight_id=None, mode="colors",
             else:
                 draw.rectangle([x0 + pad, y + 3, x0 + pad + 16, y + 19],
                                fill=color, outline=(90, 90, 90))
-            draw.text((x0 + pad + 32, y + 11), label, fill=(20, 30, 45),
-                      font=font, anchor="lm")
+            draw.text((x0 + pad + 32, y + 11), label,
+                      fill=(232, 228, 214), font=font, anchor="lm")
         if extra:
             draw.text((x0 + pad, y0 + pad + len(shown) * row_h + 11),
-                      f"+{extra} more", fill=(90, 100, 115), font=font, anchor="lm")
+                      f"+{extra} more", fill=(180, 176, 160),
+                      font=font, anchor="lm")
 
     buf = BytesIO()
     # No optimize=True (cost ~190ms, measured 2026-12-26) and

@@ -72,7 +72,7 @@ SLASH_GROUPS = {
         "cards", "buycard", "card"]),
     "info": ("Help, updates, leaderboard, ping", [
         "ping", "updates", "leaderboard", "policieshelp",
-        "indushelp", "sv", "svc"]),
+        "indushelp", "sv", "svc", "cities"]),
     "admin": ("Bot-admin only", [
         "sync", "exportdb", "rust", "py",
         "alliancecheck", "revokefakevictory", "dbping",
@@ -95,7 +95,9 @@ SLASH_GROUPS = {
         "industrial_upgrade", "industrial_relief",
         "industrial_expand"]),
     "settlement": ("Justify wars, annex, puppets, independence", [
-        "justify", "annexland", "puppet", "independence"]),
+        "justify", "annexland", "puppet", "independence",
+        # alliance wars ride .pact; rivalries/rematches 2026-12-28
+        "rivalry", "rematch"]),
     "casino": ("Gambling and street crime", [
         "slots", "blackjack", "extracards", "extragamble",
         "arrest", "rob"]),

@@ -1,0 +1,409 @@
+"""Alliance wars: pact vs pact (roadmap Next, 2026-12-28).
+
+A pact leader declares war on another pact (``.pact war <pact>``).
+This is NOT a parallel war system: it rides the existing pairwise
+principal war (leader vs leader, normal ``.justify`` first — the
+justification/annex/puppet/capital rules are untouched) plus the
+existing coalition machinery. Every pact member is auto-joined as a
+co-belligerent on their leader's side where the normal coalition
+rules allow (border/port/navy reachability); members who cannot
+join are reported with the exact command to fix it, never silently
+dropped. Battles feed the principal war's ``war_score`` as usual,
+so the SHARED alliance score is just the sum of each side's points.
+
+Coalition peace (``.pact peace``): the leader offers terms priced
+from the shared score — white peace when even, tribute from the
+losing leader when a side leads by >= PEACE_LEAD — through the
+existing peace-offer transaction (tribute caps, union mirroring,
+coalition dissolve, truce). A bot leader rolls the same
+peace-accept chance as ``.wars`` offers; a player leader answers
+with ``.pact peace accept|decline`` (or the normal ``.acceptpeace``).
+
+Storage (additive, wiped by Database.full_reset):
+  alliance_wars/{war_id}: {war_id, attacker_pact_id/name/leader_id,
+    defender_pact_id/name/leader_id, attacker_members[],
+    defender_members[], status: ongoing|ended, declared_at,
+    ended_at}
+The doc is keyed by the principal war id; if that war ends by any
+path (annex/puppet/forcepeace/plain peace) the alliance war is
+lazily marked ended on next read, like coalitions.
+
+All functions are synchronous; async callers use asyncio.to_thread.
+"""
+import logging
+from datetime import datetime, timezone
+
+logger = logging.getLogger(__name__)
+
+COLLECTION = "alliance_wars"
+# Shared-score lead needed before peace terms carry tribute.
+PEACE_LEAD = 30
+
+
+def _now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _int(value, default=0):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+# ---- reads ---------------------------------------------------------------
+
+def _doc(db, war_id):
+    try:
+        snap = db.client.collection(COLLECTION).document(
+            str(war_id)).get()
+    except Exception:
+        logger.exception("alliance war read failed")
+        return None
+    if not snap.exists:
+        return None
+    data = snap.to_dict() or {}
+    data["id"] = snap.id
+    return data
+
+
+def _principal_war(db, a_id, b_id):
+    """Ongoing pairwise war between the two leaders, or None."""
+    pair = {str(a_id), str(b_id)}
+    try:
+        for doc in db.client.collection("wars").where(
+                "result", "==", "ongoing").stream():
+            data = doc.to_dict() or {}
+            if {str(data.get("attacker_id")),
+                    str(data.get("defender_id"))} == pair:
+                data["id"] = doc.id
+                return data
+    except Exception:
+        logger.exception("principal war scan failed")
+    return None
+
+
+def _war_ongoing(db, war_id):
+    try:
+        snap = db.client.collection("wars").document(
+            str(war_id)).get()
+        return snap.exists and \
+            (snap.to_dict() or {}).get("result") == "ongoing"
+    except Exception:
+        logger.exception("war ongoing check failed")
+        return False
+
+
+def active_alliance_wars(db):
+    """Ongoing alliance wars; lazily ends ones whose principal war
+    is over (any peace path), mirroring coalition lazy-dissolve."""
+    out = []
+    try:
+        docs = list(db.client.collection(COLLECTION).stream())
+    except Exception:
+        logger.exception("alliance war scan failed")
+        return out
+    for doc in docs:
+        data = doc.to_dict() or {}
+        data["id"] = doc.id
+        if data.get("status") != "ongoing":
+            continue
+        if not _war_ongoing(db, data.get("war_id")):
+            try:
+                db.client.collection(COLLECTION).document(
+                    doc.id).update({"status": "ended",
+                                    "ended_at": _now_iso()})
+            except Exception:
+                logger.exception("alliance war lazy-end failed")
+            continue
+        out.append(data)
+    return out
+
+
+def alliance_war_for_pact(db, pact_id):
+    for aw in active_alliance_wars(db):
+        if str(pact_id) in (str(aw.get("attacker_pact_id")),
+                            str(aw.get("defender_pact_id"))):
+            return aw
+    return None
+
+
+def side_of(aw, pact_id):
+    """'attacker'|'defender'|None for a pact in an alliance war."""
+    if str(pact_id) == str(aw.get("attacker_pact_id")):
+        return "attacker"
+    if str(pact_id) == str(aw.get("defender_pact_id")):
+        return "defender"
+    return None
+
+
+def shared_score(db, aw):
+    """(attacker_points, defender_points, war) — sum of war_score
+    points over each side's members (principals + co-belligerents
+    record points under their own uid on the principal war doc)."""
+    war = None
+    try:
+        snap = db.client.collection("wars").document(
+            str(aw.get("war_id"))).get()
+        if snap.exists:
+            war = snap.to_dict() or {}
+            war["id"] = snap.id
+    except Exception:
+        logger.exception("alliance war score read failed")
+    points = ((war or {}).get("war_score") or {}).get("points") or {}
+    atk = sum(_int(points.get(str(m)))
+              for m in aw.get("attacker_members") or [])
+    dfn = sum(_int(points.get(str(m)))
+              for m in aw.get("defender_members") or [])
+    return atk, dfn, war
+
+
+# ---- declare -------------------------------------------------------------
+
+def _auto_join(db, war_id, pact, enemy_pact):
+    """Join every non-leader member to their leader's coalition.
+    Returns (joined_ids, skipped[(uid, reason)])."""
+    from bot import coalition as _coal
+    leader = str(pact.get("leader_id"))
+    enemy_leader = str(enemy_pact.get("leader_id"))
+    enemy_members = {str(m) for m in enemy_pact.get("members") or []}
+    joined, skipped = [], []
+    for member in pact.get("members") or []:
+        member = str(member)
+        if member == leader:
+            continue
+        civ = db.get_civilization(member) or {}
+        if str(civ.get("puppet_of") or "") in enemy_members:
+            skipped.append((member, "puppet_of_enemy"))
+            continue
+        # A bilateral alliance with the enemy leader would make the
+        # member fight their own ally — skip, tell them the fix.
+        if enemy_leader in _coal.alliance_member_ids(db, member):
+            skipped.append((member, "allied_to_enemy"))
+            continue
+        result = _coal.join_coalition(db, member, war_id, leader)
+        if result.get("status") == "ok":
+            joined.append(member)
+        elif result.get("reason") == "already_in":
+            joined.append(member)  # already fighting on this side
+        else:
+            skipped.append((member, result.get("reason") or "failed"))
+    return joined, skipped
+
+
+def declare_alliance_war(db, attacker_pact, defender_pact):
+    """Leader-vs-leader principal war + both pacts pile in.
+
+    If the leaders are already at war, the alliance war attaches to
+    that war (it was already justified). Otherwise the attacking
+    leader needs a READY justification vs the defending leader —
+    same rule as .declare, consumed the same way.
+
+    Returns {status: ok|error, reason, alliance_war, war, joined,
+    skipped, attached}. Reasons: same_pact, justification_none,
+    justification_pending (+seconds), justification_expired,
+    already_alliance_war, declare_failed."""
+    atk_leader = str(attacker_pact.get("leader_id"))
+    def_leader = str(defender_pact.get("leader_id"))
+    if str(attacker_pact.get("id")) == str(defender_pact.get("id")):
+        return {"status": "error", "reason": "same_pact"}
+    for pact in (attacker_pact, defender_pact):
+        existing = alliance_war_for_pact(db, pact.get("id"))
+        if existing:
+            return {"status": "error",
+                    "reason": "already_alliance_war",
+                    "alliance_war": existing,
+                    "pact_name": pact.get("name")}
+    war = _principal_war(db, atk_leader, def_leader)
+    attached = war is not None
+    if war is None:
+        # Same guards .declare enforces — no truce-breaking, no
+        # declaring on your ally/puppet/overlord via the pact door.
+        atk_civ = db.get_civilization(atk_leader) or {}
+        def_civ = db.get_civilization(def_leader) or {}
+        if str(atk_civ.get("puppet_of") or "") == def_leader or \
+                str(def_civ.get("puppet_of") or "") == atk_leader:
+            return {"status": "error", "reason": "puppet"}
+        from bot import coalition as _coal
+        if def_leader in _coal.alliance_member_ids(db, atk_leader):
+            return {"status": "error", "reason": "allied"}
+        try:
+            from bot import bot_diplomacy as _bd
+            if _bd.truce_active(atk_civ, def_civ) or \
+                    db.get_active_ceasefire(atk_leader, def_leader):
+                return {"status": "error", "reason": "truce"}
+        except Exception:
+            logger.exception("alliance war truce check failed")
+        from bot import war_goals as _wg
+        civ = db.get_civilization(atk_leader) or {}
+        state, entry, left = _wg.justification_status(civ, def_leader)
+        if state != "ready":
+            return {"status": "error",
+                    "reason": f"justification_{state}",
+                    "seconds": left}
+        goal = (entry or {}).get("goal") or "conquest"
+        war_id = db.declare_war(atk_leader, def_leader, "declared")
+        if not war_id:
+            return {"status": "error", "reason": "declare_failed"}
+        just = dict(civ.get("war_justifications") or {})
+        # Tombstone, not pop: dict updates deep-merge in the Turso
+        # shim, so a popped key would resurrect as still-ready.
+        just[def_leader] = {"goal": goal,
+                            "expires_at": "1970-01-01T00:00:00+00:00"}
+        db.update_civilization(
+            atk_leader, {"war_justifications": just})
+        try:
+            db.client.collection("wars").document(str(war_id)).update(
+                {"war_goal": goal})
+        except Exception:
+            logger.exception("alliance war goal stamp failed")
+        war = {"id": str(war_id), "attacker_id": atk_leader,
+               "defender_id": def_leader, "result": "ongoing",
+               "war_goal": goal}
+    # Sides follow the principal war's attacker/defender (attached
+    # wars may have the defending pact's leader as attacker).
+    if str(war.get("attacker_id")) == atk_leader:
+        atk_pact, def_pact = attacker_pact, defender_pact
+    else:
+        atk_pact, def_pact = defender_pact, attacker_pact
+    aw = {
+        "war_id": str(war["id"]),
+        "attacker_pact_id": str(atk_pact.get("id")),
+        "attacker_pact_name": atk_pact.get("name"),
+        "attacker_leader_id": str(atk_pact.get("leader_id")),
+        "attacker_members": [str(m)
+                             for m in atk_pact.get("members") or []],
+        "defender_pact_id": str(def_pact.get("id")),
+        "defender_pact_name": def_pact.get("name"),
+        "defender_leader_id": str(def_pact.get("leader_id")),
+        "defender_members": [str(m)
+                             for m in def_pact.get("members") or []],
+        "status": "ongoing",
+        "declared_at": _now_iso(),
+        "ended_at": None,
+    }
+    db.client.collection(COLLECTION).document(
+        str(war["id"])).set(aw)
+    aw["id"] = str(war["id"])
+    joined, skipped = [], []
+    for pact, enemy in ((atk_pact, def_pact), (def_pact, atk_pact)):
+        j, s = _auto_join(db, war["id"], pact, enemy)
+        joined.extend(j)
+        skipped.extend(s)
+    # Stamp the war doc so .wars/warpreview can tag it.
+    try:
+        db.client.collection("wars").document(str(war["id"])).update(
+            {"alliance_war": {
+                "attacker_pact": atk_pact.get("name"),
+                "defender_pact": def_pact.get("name")}})
+    except Exception:
+        logger.exception("alliance war stamp failed")
+    return {"status": "ok", "alliance_war": aw, "war": war,
+            "joined": joined, "skipped": skipped,
+            "attached": attached}
+
+
+# ---- coalition peace -----------------------------------------------------
+
+def peace_terms(db, aw, offerer_pact):
+    """Terms priced from the shared score, from the offerer's side.
+    Returns {kind: white|tribute|offer, amount, lead, atk, dfn}
+    where lead is the offerer side's shared-score lead."""
+    from bot import war_score as _ws
+    atk, dfn, _war = shared_score(db, aw)
+    side = side_of(aw, offerer_pact.get("id"))
+    lead = (atk - dfn) if side == "attacker" else (dfn - atk)
+    offerer_points = atk if side == "attacker" else dfn
+    enemy_points = dfn if side == "attacker" else atk
+    if lead >= PEACE_LEAD:
+        enemy_leader = aw.get("defender_leader_id") \
+            if side == "attacker" else aw.get("attacker_leader_id")
+        gold = _int(((db.get_civilization(str(enemy_leader)) or {})
+                     .get("resources") or {}).get("gold"))
+        return {"kind": "tribute",
+                "amount": _ws.suggested_tribute(lead, gold),
+                "lead": lead, "atk": atk, "dfn": dfn,
+                "offerer_points": offerer_points,
+                "enemy_points": enemy_points}
+    if lead <= -PEACE_LEAD:
+        offerer_leader = str(offerer_pact.get("leader_id"))
+        gold = _int(((db.get_civilization(offerer_leader) or {})
+                     .get("resources") or {}).get("gold"))
+        amount = min(_ws.GOODWILL_MAX,
+                     _ws.suggested_tribute(-lead, gold))
+        return {"kind": "offer", "amount": amount,
+                "lead": lead, "atk": atk, "dfn": dfn,
+                "offerer_points": offerer_points,
+                "enemy_points": enemy_points}
+    return {"kind": "white", "amount": 0,
+            "lead": lead, "atk": atk, "dfn": dfn,
+                "offerer_points": offerer_points,
+                "enemy_points": enemy_points}
+
+
+def offer_alliance_peace(db, offerer_pact):
+    """Create the peace offer leader-to-leader via war_score (caps,
+    duplicate guard, principal check all inherited). Returns the
+    war_score result plus terms/alliance_war/enemy_leader_id."""
+    from bot import war_score as _ws
+    aw = alliance_war_for_pact(db, offerer_pact.get("id"))
+    if not aw:
+        return {"status": "error", "reason": "no_alliance_war"}
+    side = side_of(aw, offerer_pact.get("id"))
+    enemy_leader = str(aw.get("defender_leader_id")
+                       if side == "attacker"
+                       else aw.get("attacker_leader_id"))
+    terms = peace_terms(db, aw, offerer_pact)
+    result = _ws.create_peace_offer(
+        db, str(offerer_pact.get("leader_id")), enemy_leader,
+        terms["kind"], terms["amount"])
+    result.update(terms=terms, alliance_war=aw,
+                   enemy_leader_id=enemy_leader)
+    return result
+
+
+def pending_alliance_peace(db, pact):
+    """Pending peace offer addressed to this pact's leader from the
+    enemy leader, or None."""
+    from bot import war_score as _ws
+    aw = alliance_war_for_pact(db, pact.get("id"))
+    if not aw:
+        return None, None
+    side = side_of(aw, pact.get("id"))
+    enemy_leader = str(aw.get("defender_leader_id")
+                       if side == "attacker"
+                       else aw.get("attacker_leader_id"))
+    for offer in _ws.pending_offers_for(
+            db, str(pact.get("leader_id"))):
+        if str(offer.get("offerer_id")) == enemy_leader and \
+                str(offer.get("receiver_id")) == \
+                str(pact.get("leader_id")):
+            return aw, offer
+    return aw, None
+
+
+def decide_alliance_peace(db, pact, accept):
+    """Enemy leader answers. Accept runs the existing peace
+    transaction + truce and ends the alliance war."""
+    aw, offer = pending_alliance_peace(db, pact)
+    if not aw:
+        return {"status": "error", "reason": "no_alliance_war"}
+    if not offer:
+        return {"status": "error", "reason": "no_offer",
+                "alliance_war": aw}
+    leader = str(pact.get("leader_id"))
+    if accept:
+        from bot.bot_diplomacy import accept_bot_peace_offer
+        result = accept_bot_peace_offer(db, offer["id"], leader)
+    else:
+        from bot import war_score as _ws
+        result = _ws.decline_peace_offer(db, offer["id"], leader)
+    if result.get("status") == "accepted":
+        try:
+            db.client.collection(COLLECTION).document(
+                str(aw["war_id"])).update(
+                    {"status": "ended", "ended_at": _now_iso()})
+        except Exception:
+            logger.exception("alliance war end stamp failed")
+    result["alliance_war"] = aw
+    return result

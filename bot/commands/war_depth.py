@@ -317,6 +317,10 @@ class WarDepthCog(commands.Cog):
                 "suggested_goodwill": goodwill,
                 "is_principal": is_principal,
                 "force_peace": fp_progress,
+                "my_points": my_points, "opp_points": opp_points,
+                "capitulation": __import__(
+                    "bot.cities", fromlist=["capitulation_pct"]
+                ).capitulation_pct(war, opponent_id, opponent_civ),
                 "my_side_size": len(sides.get(my_principal, [])),
                 "opp_side_size": len(sides.get(opponent_id, [])),
                 "coalition_members": [
@@ -414,10 +418,16 @@ class WarDepthCog(commands.Cog):
                     f"lead {fp['lead']:+d} — end it now with "
                     f"`.forcepeace {row['opponent_name']}` "
                     f"(you keep the land, no consent needed).")
+            from bot import hoi4 as _hoi4
+            _bar = _hoi4.war_screen_line(
+                row["my_name"], row["opponent_name"],
+                row.get("my_points", 0), row.get("opp_points", 0),
+                capitulation=row.get("capitulation"))
             embed.add_field(
                 name=(f"⚔️ {row['war'].get('war_name') or 'The War'}"
                       f" — vs {vs_name}"),
-                value=(f"{score_line} — {verdict}{coalition_line}\n"
+                value=(f"{_bar}\n{score_line} — {verdict}"
+                       f"{coalition_line}\n"
                        f"Suggested tribute: "
                        f"**{row['suggested_tribute']:,} gold** · "
                        f"goodwill offer: "

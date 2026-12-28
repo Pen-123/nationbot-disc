@@ -82,6 +82,37 @@ def pact_by_name(db, name):
     return None
 
 
+def find_pact(db, name):
+    """Fuzzy pact lookup (QoL): exact, then unique prefix, then
+    unique substring — `.pact info warsaw` just works. Returns
+    (pact|None, candidate_names): candidates are the did-you-mean
+    list when the match is ambiguous or missing."""
+    wanted = str(name or "").strip().lower()
+    pacts = all_pacts(db)
+    if not wanted:
+        return None, [p.get("name") for p in pacts]
+    for pact in pacts:
+        if str(pact.get("name") or "").lower() == wanted:
+            return pact, []
+    for tier in ("prefix", "substring", "word"):
+        hits = []
+        for pact in pacts:
+            low = str(pact.get("name") or "").lower()
+            if tier == "prefix" and low.startswith(wanted):
+                hits.append(pact)
+            elif tier == "substring" and wanted in low:
+                hits.append(pact)
+            elif tier == "word" and any(
+                    word.startswith(wanted)
+                    for word in low.replace("-", " ").split()):
+                hits.append(pact)
+        if len(hits) == 1:
+            return hits[0], []
+        if len(hits) > 1:
+            return None, [p.get("name") for p in hits]
+    return None, [p.get("name") for p in pacts]
+
+
 def pact_member_ids(db, user_id):
     pact = pact_for(db, user_id)
     if not pact:

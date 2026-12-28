@@ -39,7 +39,7 @@ class GoalView(AuthorOnlyView):
     def _make(self, goal):
         async def cb(interaction):
             await interaction.response.defer()
-            msg = await self.cog._start_justification(
+            msg, seconds = await self.cog._start_justification(
                 str(interaction.user.id), self.target_id, goal)
             self.disable_all()
             await interaction.edit_original_response(
@@ -47,7 +47,7 @@ class GoalView(AuthorOnlyView):
             # Ready ping in 1 minute (best effort).
             asyncio.create_task(self.cog._ready_ping(
                 interaction.channel, interaction.user.id,
-                self.target_name, goal))
+                self.target_name, goal, seconds))
         return cb
 
 
@@ -153,9 +153,11 @@ class WarGoalsCog(commands.Cog):
                 return war
         return None
 
-    async def _ready_ping(self, channel, user_id, target_name, goal):
+    async def _ready_ping(self, channel, user_id, target_name, goal,
+                          seconds=None):
         try:
-            await asyncio.sleep(wg.JUSTIFY_SECONDS)
+            await asyncio.sleep(
+                wg.JUSTIFY_SECONDS if seconds is None else seconds)
             await channel.send(
                 f"<@{user_id}> 📜 Justification ready vs "
                 f"**{target_name}** ({goal}) — `.declare "
@@ -167,18 +169,27 @@ class WarGoalsCog(commands.Cog):
         def _do():
             civ = self.db.get_civilization(uid)
             if not civ:
-                return "❌ Use `.start` first."
+                return "❌ Use `.start` first.", wg.JUSTIFY_SECONDS
+            # Rivalries: lost your last war vs them = revenge
+            # justification brews in half the time.
+            from bot import rivalries as _riv
+            seconds, revenge = _riv.justify_seconds(
+                self.db, uid, target_id)
             just = dict(civ.get("war_justifications") or {})
-            just[str(target_id)] = wg.make_justification(goal)
+            just[str(target_id)] = _riv.make_justification(
+                goal, seconds)
             self.db.update_civilization(
                 uid, {"war_justifications": just})
             target = self.db.get_civilization(str(target_id)) or {}
+            ready = (f"**{seconds} seconds** 🔥 revenge grudge — "
+                     "half time!" if revenge
+                     else "**1 minute**")
             return (f"📜 Justifying **{goal}** war vs "
                     f"**{target.get('name', 'them')}** — ready in "
-                    f"**1 minute**, then `.declare "
+                    f"{ready}, then `.declare "
                     f"{target.get('name', '')}` (expires in 30 min "
                     f"unused). Goal discount at victory: matching "
-                    f"settlement option is 20% cheaper.")
+                    f"settlement option is 20% cheaper."), seconds
         return await asyncio.to_thread(_do)
 
     def _discount(self, war, option):
@@ -391,21 +402,250 @@ class WarGoalsCog(commands.Cog):
             await self._no_nation(ctx, target, ".justify <nation>")
             return
         if goal:
-            await ctx.send(await self._start_justification(
-                str(ctx.author.id), tid, goal))
+            msg, seconds = await self._start_justification(
+                str(ctx.author.id), tid, goal)
+            await ctx.send(msg)
             asyncio.create_task(self._ready_ping(
-                ctx.channel, ctx.author.id, civ.get("name"), goal))
+                ctx.channel, ctx.author.id, civ.get("name"), goal,
+                seconds))
             return
+        from bot import cities as _cities
+        _vp = _cities.vp_total(civ.get("owned_territories"))
+        _top = ", ".join(
+            f"{name} ({vp} VP)" for name, _p, vp
+            in _cities.top_cities(civ.get("owned_territories"), 3))
         embed = discord.Embed(
-            title=f"📜 Justify war vs {civ.get('name')}",
-            description="Pick your war goal. Justification takes "
+            title=f"🎯 War Goal — {civ.get('name')}",
+            description=(f"🏙️ Victory points: **{_vp}**"
+                         + (f" — top cities: {_top}" if _top else "")
+                         + "\nPick your war goal. Justification takes "
                         "**1 minute**, then `.declare` unlocks "
                         "(expires 30 min unused). At victory you "
                         "can still choose annex/puppet/liberate — "
-                        "your goal's option is 20% cheaper.",
+                        "your goal's option is 20% cheaper."),
             color=discord.Color.orange())
         view = GoalView(self, ctx.author.id, tid, civ.get("name"))
         view.message = await ctx.send(embed=embed, view=view)
+
+    @commands.hybrid_command(name="rivalry")
+    @app_commands.describe(
+        target="Nation for head-to-head record (blank = your "
+               "top rivals)")
+    @app_commands.autocomplete(target=_nation_autocomplete)
+    async def rivalry(self, ctx, *, target: Optional[str] = None):
+        """Rivalries: .rivalry [nation] — head-to-head record."""
+        from bot import rivalries as _riv
+        uid = str(ctx.author.id)
+        civ = await self.bot.aciv.get_civilization(uid)
+        if not civ:
+            await ctx.send("❌ Use `.start <name>` first, then "
+                           "`.rivalry` tracks your grudges.")
+            return
+        if not target:
+            rows = await asyncio.to_thread(
+                _riv.top_rivals, self.db, uid)
+            if not rows:
+                await ctx.send(
+                    "🔥 No rivals yet — fight a war (`.justify "
+                    "<nation> conquest`) and your head-to-head "
+                    "record starts here.")
+                return
+            lines = ["🔥 **Your rivals** (wars · W-L-D · "
+                     "provinces taken-lost):"]
+            for other_id, rec in rows:
+                other = await self.bot.aciv.get_civilization(
+                    other_id)
+                name = (other or {}).get("name") or other_id
+                tag = (" ⚔️ at war now" if rec["ongoing"] else
+                       " 🔥 revenge armed — `.rematch " + name + "`"
+                       if rec["revenge"] else "")
+                lines.append(
+                    f"• **{name}** — {rec['wars']} war(s) · "
+                    f"{rec['wins']}-{rec['losses']}-{rec['draws']} "
+                    f"· {rec['provinces_taken']}-"
+                    f"{rec['provinces_lost']} provinces{tag}")
+            lines.append("Detail: `.rivalry <nation>`.")
+            await ctx.send("\n".join(lines))
+            return
+        tid, other = await self._resolve(target)
+        if not tid or not other:
+            await self._no_nation(ctx, target, ".rivalry <nation>")
+            return
+        if str(tid) == uid:
+            await ctx.send("❌ Your only rival is yourself. Next: "
+                           "`.rivalry` lists the real ones.")
+            return
+        rec = await asyncio.to_thread(
+            _riv.head_to_head, self.db, uid, tid)
+        name = other.get("name") or str(tid)
+        if not rec["wars"]:
+            await ctx.send(
+                f"🔥 No wars vs **{name}** yet — no grudge on "
+                f"record. Start one: `.justify {name} conquest`, "
+                f"wait 1 minute, `.declare {name}`.")
+            return
+        last = rec["last_war"] or {}
+        last_name = last.get("war_name") or "last war"
+        if rec["ongoing"]:
+            status = (f"⚔️ **At war now** ({last_name}) — "
+                      f"`.attack {name} 5 flank` or `.wars` for "
+                      "the score.")
+        elif rec["revenge"]:
+            status = (f"🔥 You lost {last_name}. **Revenge "
+                      f"armed:** `.rematch {name}` justifies in "
+                      "half the time (30s).")
+        elif rec["last_result"] == "win":
+            status = (f"🏆 You won {last_name}. They may come "
+                      f"for revenge — `.rivalry {name}` after "
+                      "the next war.")
+        else:
+            status = f"🤝 {last_name} ended level."
+        await ctx.send(
+            f"🔥 **{civ.get('name')} vs {name}** — "
+            f"{rec['wars']} war(s): **{rec['wins']}W-"
+            f"{rec['losses']}L-{rec['draws']}D** · provinces "
+            f"taken-lost **{rec['provinces_taken']}-"
+            f"{rec['provinces_lost']}** · war-score points "
+            f"**{rec['points_for']}-{rec['points_against']}**\n"
+            f"{status}")
+
+    @commands.hybrid_command(name="rematch")
+    @app_commands.describe(
+        target="Nation you lost to — revenge justification, "
+               "half time")
+    @app_commands.autocomplete(target=_nation_autocomplete)
+    async def rematch(self, ctx, *, target: Optional[str] = None):
+        """Rematch: .rematch <nation> — revenge justify (30s)."""
+        from bot import rivalries as _riv
+        uid = str(ctx.author.id)
+        if not target:
+            await ctx.send(
+                "🔥 Usage: `.rematch <nation>` — if they beat "
+                "you last war, justification brews in **30s** "
+                "instead of 1 minute. `.rivalry` lists who "
+                "owes you one.")
+            return
+        tid, other = await self._resolve(target)
+        if not tid or not other:
+            await self._no_nation(ctx, target, ".rematch <nation>")
+            return
+        if str(tid) == uid:
+            await ctx.send("❌ Can't rematch yourself. Next: "
+                           "`.rivalry` lists your grudges.")
+            return
+        name = other.get("name") or str(tid)
+        rec = await asyncio.to_thread(
+            _riv.head_to_head, self.db, uid, tid)
+        if rec["ongoing"]:
+            await ctx.send(
+                f"⚔️ You're already at war with **{name}** — "
+                f"next: `.attack {name} 5 flank` (`.wars` for "
+                "the score).")
+            return
+        civ = await self.bot.aciv.get_civilization(uid)
+        state, _entry, left = wg.justification_status(civ, tid)
+        if state == "ready":
+            await ctx.send(
+                f"📜 Justification vs **{name}** is ready — "
+                f"next: `.declare {name}`.")
+            return
+        if state == "pending":
+            await ctx.send(
+                f"📜 Justification vs **{name}** brewing — "
+                f"ready in **{left}s**, then `.declare {name}`.")
+            return
+        msg, seconds = await self._start_justification(
+            uid, tid, "conquest")
+        prefix = ("🔥 **REMATCH!** " if rec["revenge"] else
+                  "🔥 No grudge on record, but war is war. ")
+        await ctx.send(prefix + msg)
+        asyncio.create_task(self._ready_ping(
+            ctx.channel, ctx.author.id, name, "conquest", seconds))
+
+    @commands.hybrid_command(name="cities")
+    @app_commands.describe(
+        target="Province, city or nation (blank = your cities)")
+    @app_commands.autocomplete(target=_nation_autocomplete)
+    async def cities_cmd(self, ctx, *, target: Optional[str] = None):
+        """Cities: .cities [province|city|nation] — victory points."""
+        from bot import cities as _cities
+        uid = str(ctx.author.id)
+        civ = await self.bot.aciv.get_civilization(uid)
+        if not target:
+            if not civ:
+                await ctx.send("❌ Use `.start <name>` first, then "
+                               "`.cities` lists your victory points.")
+                return
+            provs = civ.get("owned_territories") or []
+            rows = _cities.top_cities(provs, 10)
+            if not rows:
+                await ctx.send(
+                    "🏙️ No cities yet — `.expand <province>` to "
+                    "take land with cities (`.map europe` shows "
+                    "them).")
+                return
+            lines = [f"🏙️ **{civ.get('name')}** — "
+                     f"**{_cities.vp_total(provs)} victory points** "
+                     f"· tax bonus "
+                     f"+{_cities.city_tax_bonus(provs):,} gold"
+                     f"/`.tax` · manpower value "
+                     f"{_cities.manpower_value(provs):,}"]
+            lines += [f"• **{name}** ({province}) — {vp} VP"
+                      for name, province, vp in rows]
+            lines.append("Detail: `.cities <province|city|nation>` "
+                         "· dots/labels on `.map <region>`.")
+            await ctx.send("\n".join(lines))
+            return
+        # City?
+        province, city = await asyncio.to_thread(
+            _cities.find_city, target)
+        if city:
+            name, _lon, _lat, vp = city
+            await ctx.send(
+                f"🏙️ **{name}** — in **{province}**, **{vp} "
+                f"victory point(s)**. Holding it: "
+                f"+{vp * _cities.TAX_GOLD_PER_VP} gold/`.tax`, "
+                f"manpower value "
+                f"{vp * _cities.MANPOWER_PER_VP:,}. "
+                f"Province: `.cities {province}`.")
+            return
+        # Province?
+        from bot.regions import resolve_province
+        prov = resolve_province(target)
+        if prov:
+            rows = _cities.cities_in(prov)
+            lines = [f"🏙️ **{prov}** — "
+                     f"**{_cities.vp_of_province(prov)} VP** total"]
+            lines += [f"• **{name}** — {vp} VP" for name, _a, _b, vp
+                      in rows]
+            await ctx.send("\n".join(lines))
+            return
+        # Nation?
+        tid, other = await self._resolve(target)
+        if tid and other:
+            provs = other.get("owned_territories") or []
+            rows = _cities.top_cities(provs, 8)
+            lines = [f"🏙️ **{other.get('name')}** — "
+                     f"**{_cities.vp_total(provs)} victory points** "
+                     f"across {len(provs)} province(s)"]
+            lines += [f"• **{name}** ({province}) — {vp} VP"
+                      for name, province, vp in rows]
+            if rows:
+                lines.append("Capitulation = % of these VP taken "
+                             "(`.wars` shows it live).")
+            await ctx.send("\n".join(lines))
+            return
+        hint = ""
+        if city is None and province:
+            pass
+        _p, candidates = _cities.find_city(target)
+        if candidates:
+            hint = " Did you mean: " + ", ".join(
+                f"`.cities {c}`" for c in candidates[:5]) + "?"
+        await ctx.send(
+            f"❌ No city, province or nation matching "
+            f"**{target}**.{hint} Next: `.cities` (yours) or "
+            "`.map europe` to browse.")
 
     @commands.hybrid_command(name="annexland")
     @app_commands.describe(
