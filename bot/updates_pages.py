@@ -13,6 +13,8 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🎬 Find YOUR war instantly",
+             "Plain **`.warpreview`** now jumps straight to **your** active war — no hunting through everyone else's. Several wars? Picker lists **⭐ your wars first** (with score). `.warpreview all` = full picker (**⭐ your wars → 🤖 bot wars → ⚔️ other wars**), and `.wars` has a **🎬 Preview** button per war."),
             ("🗺️ Roadmap conquered + regional maps",
              "• **`.map europe`** / `africa` / `north america` "
              "/ `asia` / `middle east` / `oceania` — zoomed "

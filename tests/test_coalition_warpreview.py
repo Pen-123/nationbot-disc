@@ -400,7 +400,7 @@ def test_warpreview_command_picker_direct_and_cooldown():
     async def scenario():
         # Picker lists the war with a select.
         ctx = FakeCtx(alice)
-        await cog.warpreview.callback(cog, ctx)
+        await cog.warpreview.callback(cog, ctx, query="all")
         embed = ctx.sent[-1]["embed"]
         assert "War Preview" in embed.title
         assert any("The First European War" in f.name and "Testland + Thirdland vs Other Empire" in f.name

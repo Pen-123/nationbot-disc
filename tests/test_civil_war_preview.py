@@ -204,7 +204,7 @@ def test_civil_war_in_picker_resolve_and_wars(monkeypatch):
 
     async def scenario():
         ctx = FakeCtx(Member(111, "alice"))
-        await cog.warpreview.callback(cog, ctx)
+        await cog.warpreview.callback(cog, ctx, query="all")
         embed = ctx.sent[-1]["embed"]
         assert any("🏴" in f.name and "Civil War" in f.name
                    and "Free Testland Rebels" in f.name
