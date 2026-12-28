@@ -13,6 +13,15 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🏴 Rebels actually rise now + `.rebels incite`",
+             "• Rebellions spawn in **puppets & big empires** "
+             "as unrest grows each tick (certain at **70%**), "
+             "announced in chat — `.rebels` lists active rebel "
+             "factions + 🌡️ unrest hotspots\n"
+             "• **`.rebels incite <nation>`** (500g, +40 "
+             "unrest) — spark a rebellion yourself, then "
+             "`.rebels join <nation>` to lead it. No `.sync` "
+             "needed (same command)"),
             ("🏴 Playable rebels + 👑 dynasties + 🏢 companies",
              "• **🏴 `.rebels`** — civil wars are playable from "
              "the other side: `.rebels join <nation>` rides "

@@ -47,8 +47,8 @@ class Round6Cog(commands.Cog):
         description="Playable rebels: join a civil war on the "
                     "rebel side, attack, fund, or settle")
     @app_commands.describe(
-        query="join <nation> · attack [province] · fund <gold> · "
-              "leave · amnesty (blank = list wars)")
+        query="join <nation> · incite <nation> · attack · fund "
+              "<gold> · leave · amnesty (blank = list)")
     async def rebels(self, ctx, *, query: Optional[str] = None):
         """🏴 .rebels — list. .rebels join <nation> · attack ·
         fund <gold> · leave · amnesty (government)"""
@@ -102,6 +102,54 @@ class Round6Cog(commands.Cog):
             await ctx.send(msgs.get(
                 result.get("reason"),
                 "🏴 Couldn't join — `.rebels` for the list."))
+            return
+
+        if action == "incite":
+            if not rest:
+                await ctx.send(
+                    f"🏴 Usage: `.rebels incite <nation>` "
+                    f"({_rebels.INCITE_COST} gold, +"
+                    f"{_rebels.INCITE_UNREST} unrest — sparks a "
+                    "rebellion you can join). `.rebels` lists "
+                    "unrest hotspots.")
+                return
+            target = await asyncio.to_thread(
+                _resolve_nation, self.db, rest, uid)
+            if not target:
+                await ctx.send(f"🏴 No nation matching **{rest}** "
+                               "— `.rebels` lists hotspots.")
+                return
+            result = await asyncio.to_thread(
+                _rebels.incite_rebels, self.db, uid,
+                str(target.get("user_id")))
+            if result.get("status") == "ok" and result.get("spawned"):
+                await ctx.send(
+                    f"🏴🔥 **REBELLION in {result['name']}!** Your "
+                    f"{result['cost']} gold lit the fuse — rebels "
+                    f"seized {len(result['rebel'])} provinces. "
+                    f"Join them: `.rebels join {result['name']}`")
+            elif result.get("status") == "ok":
+                await ctx.send(
+                    f"🏴🕯️ Unrest stirred in **{result['name']}** "
+                    f"(now {result['unrest']}%). At "
+                    f"{_rebels.SPAWN_UNREST}% rebellion is "
+                    f"certain — incite again or wait for the tick.")
+            elif result.get("reason") == "already":
+                await ctx.send(
+                    f"🏴 **{result.get('name')}** already has a "
+                    f"rebellion — `.rebels join "
+                    f"{result.get('name')}`")
+            elif result.get("reason") == "insufficient":
+                await ctx.send(
+                    f"💰 Inciting costs {result['cost']} gold "
+                    f"(you have {result['gold']:,}). `.tax` first.")
+            elif result.get("reason") == "too_small":
+                await ctx.send("🏴 Too small to rebel (needs 3+ "
+                               "provinces). Pick a hotspot: "
+                               "`.rebels`")
+            else:
+                await ctx.send("🏴 Incite failed — `.rebels` for "
+                               "hotspots.")
             return
 
         if action == "attack":
@@ -257,9 +305,21 @@ class Round6Cog(commands.Cog):
                     + f" → `.rebels join {war['name']}`")
         else:
             lines.append(
-                "No civil wars raging right now. When a nation's "
-                "happiness crashes, its rebels will need a "
-                "commander — check back here.")
+                "No civil wars raging right now — spark one "
+                "below, or wait: puppets and big empires breed "
+                "rebels every tick.")
+        hotspots = await asyncio.to_thread(
+            _rebels.unrest_hotspots, self.db)
+        if hotspots:
+            lines.append("\n🌡️ **Unrest hotspots** (rebellion "
+                         f"certain at {_rebels.SPAWN_UNREST}%):")
+            for h in hotspots:
+                lines.append(
+                    f"• **{h['name']}** {h['unrest']}% unrest, "
+                    f"{h['provinces']} provinces"
+                    + (" (puppet)" if h["puppet"] else "")
+                    + f" → `.rebels incite {h['name']}` "
+                      f"({_rebels.INCITE_COST}g)")
         embed = create_embed(
             "🏴 Playable Rebels",
             "\n".join(lines)
@@ -276,7 +336,8 @@ class Round6Cog(commands.Cog):
     async def rebels_autocomplete(self, interaction, current):
         try:
             needle = (current or "").lower()
-            options = ["attack", "fund 500", "leave", "amnesty"]
+            options = ["attack", "fund 500", "leave", "amnesty",
+                       "incite "]
             wars = await asyncio.to_thread(
                 _rebels.active_civil_wars, self.db)
             options += [f"join {w['name']}" for w in wars]

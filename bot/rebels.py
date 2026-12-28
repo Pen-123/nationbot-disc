@@ -42,6 +42,11 @@ VICTORY_SHARE = 0.75
 REWARD_BASE = 500
 REWARD_PER_WIN = 250
 AMNESTY_CONSOLATION_PER_WIN = 100
+INCITE_COST = 500
+INCITE_UNREST = 40
+SPAWN_UNREST = 70
+MAX_ACTIVE_REBELLIONS = 3
+REBEL_COOLDOWN_HOURS = 6
 
 
 def _num(value, default=0):
@@ -101,8 +106,6 @@ def active_civil_wars(db):
         logger.exception("rebels: civ scan failed")
         return out
     for civ in civs:
-        if civ.get("is_bot"):
-            continue
         cw = civil_war_of(civ)
         if not cw:
             continue
@@ -115,6 +118,7 @@ def active_civil_wars(db):
             "strength": int(_num(cw.get("rebel_strength"))),
             "share": rebel_share(cw),
             "volunteers": len(volunteers_of(cw)),
+            "is_bot": bool(civ.get("is_bot")),
         })
     out.sort(key=lambda w: -len(w["rebel"]))
     return out
@@ -555,6 +559,221 @@ def amnesty(db, uid, now=None):
     if result.get("status") == "ok":
         _mirror_end(db, uid, civ_pre, cw_pre, victory=True)
     return result
+
+
+def unrest_of(civ):
+    """0-100 rebel unrest: stored unrest + puppet resentment +
+    empire size + low happiness."""
+    civ = civ or {}
+    land = len(civ.get("owned_territories") or [])
+    happiness = int(_num((civ.get("population") or {})
+                         .get("happiness"), 50))
+    score = int(_num(civ.get("rebel_unrest")))
+    score += int(_num(civ.get("puppet_unrest"))) // 2
+    if civ.get("puppet_of"):
+        score += 25
+    if land >= 20:
+        score += 20
+    elif land >= 12:
+        score += 12
+    elif land >= 8:
+        score += 6
+    if happiness < 50:
+        score += (50 - happiness) // 2
+    return max(0, min(100, score))
+
+
+def unrest_hotspots(db, limit=5):
+    """Nations closest to rebellion (no active civil war)."""
+    try:
+        civs = db.get_all_civilizations() or []
+    except Exception:
+        return []
+    out = []
+    for civ in civs:
+        land = civ.get("owned_territories") or []
+        if len(land) < 3 or civil_war_of(civ):
+            continue
+        out.append({"gov_id": str(civ.get("user_id") or ""),
+                    "name": civ.get("name") or "Unknown",
+                    "unrest": unrest_of(civ),
+                    "provinces": len(land),
+                    "is_bot": bool(civ.get("is_bot")),
+                    "puppet": bool(civ.get("puppet_of"))})
+    out.sort(key=lambda h: (-h["unrest"], -h["provinces"]))
+    return out[:limit]
+
+
+def spawn_rebellion_on(civ, rng=None, now=None):
+    """Mutate civ dict: start a civil war. Returns info or None.
+    Rebels take ~1/3 of non-capital provinces."""
+    rng = rng or random
+    now = _now(now)
+    land = list((civ or {}).get("owned_territories") or [])
+    if len(land) < 3 or civil_war_of(civ):
+        return None
+    capital = civ.get("capital_province")
+    pool = [p for p in land if p != capital] or land[1:]
+    rng.shuffle(pool)
+    count = max(1, min(len(pool) - 1 if len(pool) > 1 else 1,
+                       round(len(land) / 3)))
+    rebel = pool[:count]
+    loyalist = [p for p in land if p not in rebel]
+    if not loyalist or not rebel:
+        return None
+    strength = max(50, int(_soldiers(civ) * rng.uniform(0.35, 0.55)))
+    civ["civil_war"] = {
+        "active": True, "started_at": _iso(now),
+        "loyalist_territories": loyalist,
+        "rebel_territories": rebel,
+        "rebel_strength": strength,
+        "player_wins": 0, "rebel_wins": 0, "volunteers": {}}
+    civ["last_civil_war_at"] = _iso(now)
+    civ["rebel_unrest"] = 0
+    return {"name": civ.get("name") or "Unknown",
+            "rebel": rebel, "loyalist": loyalist,
+            "strength": strength}
+
+
+def tick_pass(civs, touch, events, rng=None, now=None, db=None):
+    """Bot-tick rebel pass: unrest grows in puppets/big empires,
+    rebellions actually spawn (announced, joinable)."""
+    rng = rng or random
+    now = _now(now)
+    active = sum(1 for c in civs if civil_war_of(c))
+    candidates = []
+    for civ in civs:
+        land = civ.get("owned_territories") or []
+        if len(land) < 3 or civil_war_of(civ):
+            continue
+        # Seed + grow stored unrest so hotspots heat up over time.
+        stored = int(_num(civ.get("rebel_unrest")))
+        growth = 0
+        if civ.get("puppet_of"):
+            growth += 4
+            stored = max(stored, 30)
+        if len(land) >= 20:
+            growth += 3
+            stored = max(stored, 25)
+        elif len(land) >= 12:
+            growth += 2
+            stored = max(stored, 15)
+        happiness = int(_num((civ.get("population") or {})
+                             .get("happiness"), 50))
+        if happiness < 40:
+            growth += 3
+        if growth:
+            civ["rebel_unrest"] = min(100, stored + growth)
+            touch(civ)
+        last = _parse(civ.get("last_civil_war_at"))
+        if last and (now - last).total_seconds() \
+                < REBEL_COOLDOWN_HOURS * 3600:
+            continue
+        candidates.append(civ)
+    if active >= MAX_ACTIVE_REBELLIONS or not candidates:
+        return 0
+    candidates.sort(key=lambda c: -unrest_of(c))
+    spawned = 0
+    for civ in candidates:
+        if active + spawned >= MAX_ACTIVE_REBELLIONS:
+            break
+        unrest = unrest_of(civ)
+        # Clear rules: >=70 always rises; 45-69 chance scales;
+        # if NO rebellion exists anywhere, the hottest nation
+        # gets a pity roll so rebels are never absent for long.
+        if unrest >= SPAWN_UNREST:
+            chance = 1.0
+        elif unrest >= 45:
+            chance = (unrest - 35) / 100.0
+        elif active == 0 and spawned == 0 and unrest >= 35:
+            chance = 0.40
+        else:
+            continue
+        if rng.random() > chance:
+            continue
+        info = spawn_rebellion_on(civ, rng=rng, now=now)
+        if not info:
+            continue
+        spawned += 1
+        touch(civ)
+        if db is not None:
+            try:
+                from bot import civil_war as _cw
+                war_id = _cw.start_mirror(
+                    db, civ.get("user_id"), civ, civ["civil_war"])
+                if war_id:
+                    civ["civil_war"]["war_id"] = war_id
+            except Exception:
+                logger.exception("rebel mirror failed")
+        events.append(
+            f"🏴 **REBELLION in {info['name']}!** Rebels seized "
+            f"{len(info['rebel'])} provinces "
+            f"({', '.join(info['rebel'][:4])}). Join them: "
+            f"`.rebels join {info['name']}`")
+        if spawned >= 1 and active > 0:
+            break  # one new rebellion per tick normally
+    return spawned
+
+
+def incite_rebels(db, uid, target_id, now=None, rng=None):
+    """Pay gold to stir unrest; may spark a joinable rebellion."""
+    now, uid, target_id = _now(now), str(uid), str(target_id)
+    rng = rng or random
+    if uid == target_id:
+        return {"status": "error", "reason": "own_nation"}
+
+    def mutator(docs):
+        mine = docs[("civilizations", uid)]
+        target = docs[("civilizations", target_id)]
+        if not mine:
+            return {"status": "error", "reason": "no_civ"}, []
+        if not target:
+            return {"status": "error", "reason": "no_target"}, []
+        if civil_war_of(target):
+            return ({"status": "error", "reason": "already",
+                     "name": target.get("name")}, [])
+        if len(target.get("owned_territories") or []) < 3:
+            return ({"status": "error", "reason": "too_small",
+                     "name": target.get("name")}, [])
+        if _gold(mine) < INCITE_COST:
+            return ({"status": "error", "reason": "insufficient",
+                     "cost": INCITE_COST, "gold": _gold(mine)}, [])
+        target = dict(target)
+        target["rebel_unrest"] = min(
+            100, int(_num(target.get("rebel_unrest")))
+            + INCITE_UNREST)
+        unrest = unrest_of(target)
+        spawned = None
+        if unrest >= SPAWN_UNREST or rng.random() < unrest / 150.0:
+            spawned = spawn_rebellion_on(target, rng=rng, now=now)
+        writes = [
+            ("update", "civilizations", uid,
+             {"resources": _with_gold(mine, _gold(mine)
+                                      - INCITE_COST)}),
+            ("update", "civilizations", target_id,
+             {"rebel_unrest": target.get("rebel_unrest", 0),
+              **({"civil_war": target["civil_war"],
+                  "last_civil_war_at":
+                  target["last_civil_war_at"]}
+                 if spawned else {})})]
+        return ({"status": "ok", "name": target.get("name"),
+                 "unrest": unrest, "spawned": bool(spawned),
+                 "rebel": (spawned or {}).get("rebel") or [],
+                 "cost": INCITE_COST,
+                 "gold": _gold(mine) - INCITE_COST}, writes)
+
+    result = _transact(db, [("civilizations", uid),
+                            ("civilizations", target_id)], mutator)
+    if result.get("spawned"):
+        try:
+            from bot import civil_war as _cw
+            target = db.get_civilization(target_id) or {}
+            _cw.start_mirror(db, target_id, target,
+                             civil_war_of(target) or {})
+        except Exception:
+            logger.exception("incite mirror failed")
+    return result
+
 
 
 def rebels_line(civ):

@@ -33,6 +33,9 @@ class FakeRng:
     def randint(self, a, b):
         return a
 
+    def shuffle(self, seq):
+        pass
+
 
 def civil_war_civ(fake_client, uid=222, name="Govland",
                   loyalist=("Italy", "France", "Spain", "Portugal"),
@@ -388,3 +391,51 @@ def test_round6_cog_commands(db, fake_client):
         assert "Nothing banked" in ctx.sent[-1]["content"]
 
     asyncio.run(run())
+
+
+# ---------------- rebel spawns (no-rebels fix) ----------------
+def test_bot_rebellion_spawns_and_is_joinable(db, fake_client):
+    # Bot empire, no civil war: tick must be able to spawn one.
+    make_civ(fake_client, "bot:big", "Big Empire", gold=5000,
+             soldiers=400, happiness=60,
+             territories=["A", "B", "C", "D", "E", "F", "G", "H",
+                          "I", "J", "K", "L"],
+             capital_province="A", is_bot=True, rebel_unrest=80)
+    make_civ(fake_client, 111, "Volunteerland", gold=5000,
+             soldiers=500, territories=["Egypt"])
+    civs = db.get_all_civilizations()
+    events, touched = [], []
+    spawned = rebels.tick_pass(
+        civs, touched.append, events, rng=FakeRng(0.0), now=NOW)
+    assert spawned == 1
+    assert events and "REBELLION in Big Empire" in events[0]
+    # Persist like the bot tick diff-write would.
+    big = next(c for c in civs if c["name"] == "Big Empire")
+    fake_client.seed("civilizations", "bot:big",
+                     {k: v for k, v in big.items()
+                      if k != "user_id"})
+    db.invalidate_bulk_cache("civilizations")
+    wars = rebels.active_civil_wars(db)
+    assert len(wars) == 1 and wars[0]["is_bot"]
+    joined = rebels.join_rebels(db, "111", "bot:big", now=NOW)
+    assert joined["status"] == "ok" and joined["rebel"]
+
+
+def test_incite_sparks_rebellion(db, fake_client):
+    make_civ(fake_client, "bot:puppet", "Puppetland", gold=1000,
+             soldiers=200, happiness=50,
+             territories=["A", "B", "C", "D", "E", "F"],
+             capital_province="A", is_bot=True,
+             puppet_of="bot:overlord", rebel_unrest=10)
+    make_civ(fake_client, 111, "Inciter", gold=5000,
+             soldiers=500, territories=["Egypt"])
+    hot = rebels.unrest_hotspots(db)
+    assert hot and hot[0]["name"] == "Puppetland"
+    assert hot[0]["unrest"] >= 35  # puppet bonus visible
+    result = rebels.incite_rebels(db, "111", "bot:puppet",
+                                  now=NOW, rng=FakeRng(0.0))
+    assert result["status"] == "ok" and result["spawned"]
+    assert civ(fake_client, 111)["resources"]["gold"] == 4500
+    assert rebels.active_civil_wars(db)[0]["name"] == "Puppetland"
+    again = rebels.incite_rebels(db, "111", "bot:puppet", now=NOW)
+    assert again["reason"] == "already"

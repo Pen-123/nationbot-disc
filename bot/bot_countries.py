@@ -2531,6 +2531,14 @@ def tick(db, rng=None, now=None, force=False):
     except Exception:
         logger.exception("puppet pass failed")
 
+    # --- rebels: unrest grows, rebellions spawn (joinable) -------
+    try:
+        from bot import rebels as _rebels
+        _rebels.tick_pass(civs, touch, events, rng=rng, now=now,
+                          db=db)
+    except Exception:
+        logger.exception("rebel pass failed")
+
     # --- respawn wiped bots ----------------------------------------
     for bot in bots:
         if bot.get("owned_territories"):
