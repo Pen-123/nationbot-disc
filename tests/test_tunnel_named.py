@@ -1,0 +1,246 @@
+"""Named Cloudflare tunnel (stable dashboard link) selection,
+supervision, and token secrecy. Subprocess/threading are mocked —
+no cloudflared is downloaded or run."""
+import logging
+from types import SimpleNamespace
+
+import pytest
+
+import bot.tunnel as tunnel
+
+TOKEN = "eyJtest-secret-tunnel-token-do-not-log"
+ENV_VARS = ("CLOUDFLARE_TUNNEL_TOKEN", "TUNNEL_TOKEN", "DASHBOARD_URL",
+            "WEBSITE_URL", "NATIONBOT_TUNNEL")
+
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch):
+    for var in ENV_VARS:
+        monkeypatch.delenv(var, raising=False)
+    tunnel._set_tunnel_url(None)
+    yield
+    tunnel._set_tunnel_url(None)
+
+
+class FakeProcess:
+    def __init__(self, lines=()):
+        self.stdout = iter(lines)
+        self.waited = False
+
+    def wait(self):
+        self.waited = True
+        return 0
+
+
+def _mock_supervisor(monkeypatch, lines=(), popen_error=None):
+    """Mock ensure_cloudflared/Popen/sleep; return (calls, sleeps)."""
+    calls, sleeps = [], []
+
+    def fake_popen(argv, **kwargs):
+        calls.append((argv, kwargs))
+        if popen_error is not None:
+            raise popen_error
+        return FakeProcess(lines)
+
+    monkeypatch.setattr(tunnel, "ensure_cloudflared",
+                        lambda: "/cache/cloudflared")
+    monkeypatch.setattr(tunnel, "subprocess", SimpleNamespace(
+        Popen=fake_popen, PIPE="PIPE", STDOUT="STDOUT"))
+    monkeypatch.setattr(tunnel, "time",
+                        SimpleNamespace(sleep=sleeps.append))
+    return calls, sleeps
+
+
+def _mock_thread(monkeypatch):
+    created = []
+
+    class FakeThread:
+        def __init__(self, target=None, args=(), name=None, daemon=None):
+            self.target, self.args = target, args
+            self.name, self.daemon = name, daemon
+            self.started = False
+            created.append(self)
+
+        def start(self):
+            self.started = True
+
+    monkeypatch.setattr(tunnel, "threading",
+                        SimpleNamespace(Thread=FakeThread))
+    return created
+
+
+# ---- env selection ----
+
+def test_token_precedence_and_fallback(monkeypatch):
+    assert tunnel.tunnel_token() is None
+    monkeypatch.setenv("TUNNEL_TOKEN", " fallback-token ")
+    assert tunnel.tunnel_token() == "fallback-token"
+    monkeypatch.setenv("CLOUDFLARE_TUNNEL_TOKEN", " primary-token ")
+    assert tunnel.tunnel_token() == "primary-token"
+    # Empty primary falls through to the fallback name.
+    monkeypatch.setenv("CLOUDFLARE_TUNNEL_TOKEN", "  ")
+    assert tunnel.tunnel_token() == "fallback-token"
+
+
+def test_mode_named_runs_even_with_dashboard_url(monkeypatch):
+    monkeypatch.setenv("CLOUDFLARE_TUNNEL_TOKEN", TOKEN)
+    monkeypatch.setenv("DASHBOARD_URL", "https://map.example.com/")
+    assert tunnel.tunnel_mode() == "named"
+    # Unlike plain configured mode, the tunnel must run: it is
+    # what serves the stable hostname.
+    assert tunnel.should_start_tunnel() is True
+    assert tunnel.public_dashboard_url() == "https://map.example.com"
+
+
+def test_mode_named_without_dashboard_url_still_starts(monkeypatch):
+    monkeypatch.setenv("TUNNEL_TOKEN", TOKEN)
+    assert tunnel.tunnel_mode() == "named"
+    assert tunnel.should_start_tunnel() is True
+    # Hostname unknown to the bot: no public URL until it is set.
+    assert tunnel.public_dashboard_url() is None
+
+
+def test_mode_named_website_url_fallback(monkeypatch):
+    monkeypatch.setenv("CLOUDFLARE_TUNNEL_TOKEN", TOKEN)
+    monkeypatch.setenv("WEBSITE_URL", "https://map.example.com")
+    assert tunnel.tunnel_mode() == "named"
+    assert tunnel.public_dashboard_url() == "https://map.example.com"
+
+
+def test_mode_configured_quick_and_off(monkeypatch):
+    assert tunnel.tunnel_mode() == "quick"
+    assert tunnel.should_start_tunnel() is True
+    monkeypatch.setenv("DASHBOARD_URL", "https://example.com")
+    assert tunnel.tunnel_mode() == "configured"
+    assert tunnel.should_start_tunnel() is False
+    monkeypatch.delenv("DASHBOARD_URL")
+    # NATIONBOT_TUNNEL=0 disables the named tunnel too.
+    monkeypatch.setenv("CLOUDFLARE_TUNNEL_TOKEN", TOKEN)
+    monkeypatch.setenv("NATIONBOT_TUNNEL", "0")
+    assert tunnel.tunnel_mode() == "off"
+    assert tunnel.should_start_tunnel() is False
+
+
+def test_tunnel_command_shapes():
+    # Token is in argv (only way `tunnel run` accepts it) but the
+    # command list must never be logged — see secrecy tests below.
+    assert tunnel._tunnel_command("/bin/cloudflared", 5000, TOKEN) == [
+        "/bin/cloudflared", "tunnel", "run", "--token", TOKEN]
+    assert tunnel._tunnel_command("/bin/cloudflared", 25638) == [
+        "/bin/cloudflared", "tunnel", "--no-autoupdate",
+        "--url", "http://127.0.0.1:25638"]
+
+
+def test_redact_scrubs_token():
+    assert tunnel._redact(f"boom {TOKEN} boom", TOKEN) == "boom *** boom"
+    assert tunnel._redact("plain", None) == "plain"
+
+
+# ---- supervisor (mocked subprocess) ----
+
+def test_named_supervisor_runs_token_command_and_retries(
+        monkeypatch, caplog):
+    monkeypatch.setenv("CLOUDFLARE_TUNNEL_TOKEN", TOKEN)
+    monkeypatch.setenv("DASHBOARD_URL", "https://map.example.com")
+    lines = [f"INF token echo {TOKEN}\n",
+             "INF Registered tunnel connection connIndex=0\n"]
+    calls, sleeps = _mock_supervisor(monkeypatch, lines)
+    with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
+        tunnel._run_tunnel(25638)
+    # Same supervision as the quick tunnel: 3 attempts, 15s apart.
+    assert len(calls) == 3
+    assert sleeps == [15, 15]
+    for argv, kwargs in calls:
+        assert argv == ["/cache/cloudflared", "tunnel", "run",
+                        "--token", TOKEN]
+        assert kwargs["stdout"] == "PIPE"
+    # Token never logged, even when cloudflared output echoes it.
+    assert TOKEN not in caplog.text
+    assert "Named dashboard tunnel live: https://map.example.com/map" \
+        in caplog.text
+    # Stored URL cleared after the tunnel dies; the configured
+    # stable URL is still what the button uses.
+    assert tunnel.get_tunnel_url() is None
+    assert tunnel.public_dashboard_url() == "https://map.example.com"
+
+
+def test_named_supervisor_without_dashboard_url(monkeypatch, caplog):
+    monkeypatch.setenv("CLOUDFLARE_TUNNEL_TOKEN", TOKEN)
+    lines = ["INF Registered tunnel connection connIndex=0\n"]
+    calls, _ = _mock_supervisor(monkeypatch, lines)
+    with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
+        tunnel._run_tunnel(5000)
+    assert len(calls) == 3  # tunnel still runs
+    assert TOKEN not in caplog.text
+    assert "DASHBOARD_URL unset" in caplog.text
+    assert tunnel.public_dashboard_url() is None
+
+
+def test_quick_tunnel_fallback_unchanged(monkeypatch, caplog):
+    lines = ["INF | https://brave-otter-1234.trycloudflare.com |\n"]
+    calls, sleeps = _mock_supervisor(monkeypatch, lines)
+    with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
+        tunnel._run_tunnel(5000)
+    assert len(calls) == 3
+    assert sleeps == [15, 15]
+    for argv, _kwargs in calls:
+        assert argv == ["/cache/cloudflared", "tunnel",
+                        "--no-autoupdate",
+                        "--url", "http://127.0.0.1:5000"]
+    assert "Dashboard tunnel live: " \
+        "https://brave-otter-1234.trycloudflare.com/map" in caplog.text
+    assert tunnel.get_tunnel_url() is None  # cleared on exit
+
+
+def test_popen_error_redacts_token(monkeypatch, caplog):
+    monkeypatch.setenv("CLOUDFLARE_TUNNEL_TOKEN", TOKEN)
+    _mock_supervisor(monkeypatch,
+                     popen_error=OSError(f"exec failed: --token {TOKEN}"))
+    with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
+        tunnel._run_tunnel(5000)  # must not raise
+    assert TOKEN not in caplog.text
+    assert "***" in caplog.text
+
+
+# ---- start_tunnel_async ----
+
+def test_start_named_missing_dashboard_url_warns_but_starts(
+        monkeypatch, caplog):
+    monkeypatch.setenv("CLOUDFLARE_TUNNEL_TOKEN", TOKEN)
+    created = _mock_thread(monkeypatch)
+    with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
+        assert tunnel.start_tunnel_async(5000) is True
+    assert len(created) == 1
+    assert created[0].started is True
+    assert created[0].args == (5000, TOKEN)
+    assert "DASHBOARD_URL" in caplog.text
+    assert "will still run" in caplog.text
+    assert TOKEN not in caplog.text
+
+
+def test_start_named_with_dashboard_url_no_warning(monkeypatch, caplog):
+    monkeypatch.setenv("CLOUDFLARE_TUNNEL_TOKEN", TOKEN)
+    monkeypatch.setenv("DASHBOARD_URL", "https://map.example.com")
+    created = _mock_thread(monkeypatch)
+    with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
+        assert tunnel.start_tunnel_async(5000) is True
+    assert created[0].args == (5000, TOKEN)
+    assert "stable dashboard URL https://map.example.com" in caplog.text
+    assert TOKEN not in caplog.text
+
+
+def test_start_quick_passes_no_token(monkeypatch):
+    created = _mock_thread(monkeypatch)
+    assert tunnel.start_tunnel_async(5000) is True
+    assert created[0].args == (5000, None)
+
+
+def test_start_configured_and_disabled_spawn_nothing(monkeypatch):
+    created = _mock_thread(monkeypatch)
+    monkeypatch.setenv("DASHBOARD_URL", "https://example.com")
+    assert tunnel.start_tunnel_async(5000) is False
+    monkeypatch.delenv("DASHBOARD_URL")
+    monkeypatch.setenv("CLOUDFLARE_TUNNEL_TOKEN", TOKEN)
+    monkeypatch.setenv("NATIONBOT_TUNNEL", "0")
+    assert tunnel.start_tunnel_async(5000) is False
+    assert created == []

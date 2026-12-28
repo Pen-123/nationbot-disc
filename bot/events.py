@@ -28,12 +28,30 @@ logger = logging.getLogger(__name__)
 # Persistence (new collection only): choice_events/{user_id}
 #   {user_id, last_trigger_at, last_event_id, last_resolved_instance,
 #    resolved_count,
-#    pending: {instance_id, event_id, offered_at, expires_at} | None}
+#    pending: {instance_id, event_id, offered_at, expires_at,
+#              chain: {...} | None} | None}
 # Offering and resolving are single Firestore transactions that also
 # write the civilization effects, so a double-click, a timeout racing
 # a click, or a bot restart can never apply an outcome twice. A
 # pending event that expires while the bot is down is resolved to its
 # default outcome on the player's next .event (see start_choice_event).
+#
+# Chained events: some outcomes schedule a follow-up event ~24h later
+# whose text references the original choice (see FOLLOW_UP_EVENTS;
+# follow-ups are never in the random pool). Pending chains live on
+# the civilization doc itself, so they survive restarts and are
+# visible wherever the civ is read:
+#   civilizations/{user_id}.event_chains_pending: [
+#     {chain_id, follow_up_event_id, source_event_id, source_choice_id,
+#      source_instance_id, context, scheduled_at, due_at}, ...]  (max 3)
+# A due chain is offered by the next start_choice_event ahead of the
+# cooldown check (it was earned yesterday), but offering it restarts
+# the 6h cooldown — a follow-up replaces the player's next regular
+# event instead of stacking on top of it, so chains can't farm extra
+# event income. Follow-up outcomes never schedule further chains
+# (depth 1, enforced in _resolve_pending_in_txn): no loops. Follow-up
+# payoffs are modest trade-offs (~+150-250 gold-equivalent best case),
+# in line with a regular safe choice.
 # =====================================================================
 
 CHOICE_EVENTS_COLLECTION = "choice_events"
@@ -44,6 +62,10 @@ CHOICE_EVENT_TIMEOUT_SECONDS = 180
 # random-event DM the player would have received, so this adds no
 # extra DM volume.
 CHOICE_EVENT_LOCAL_SHARE = 0.15
+# Chained follow-ups: due this long after the choice that caused them,
+# at most this many waiting on one civilization doc at once.
+CHAIN_DELAY_HOURS = 24
+MAX_PENDING_CHAINS = 3
 
 
 def _choice(choice_id, label, emoji, description, outcomes):
@@ -51,8 +73,19 @@ def _choice(choice_id, label, emoji, description, outcomes):
             "description": description, "outcomes": outcomes}
 
 
-def _outcome(effects, text, weight=1):
-    return {"effects": effects, "text": text, "weight": weight}
+def _outcome(effects, text, weight=1, chain=None):
+    """One outcome. `chain` optionally schedules a follow-up event:
+    {chain_id, follow_up_event_id, context, delay_hours?} — context is
+    shown with the follow-up and must reference the original choice."""
+    outcome = {"effects": effects, "text": text, "weight": weight}
+    if chain:
+        outcome["chain"] = chain
+    return outcome
+
+
+def _chain(chain_id, follow_up_event_id, context):
+    return {"chain_id": chain_id, "follow_up_event_id": follow_up_event_id,
+            "context": context, "delay_hours": CHAIN_DELAY_HOURS}
 
 
 CHOICE_EVENTS = [
@@ -66,7 +99,12 @@ CHOICE_EVENTS = [
             _choice("trade_fairly", "Trade fairly", "🤝",
                     "Honest prices, honest profit.",
                     [_outcome({"gold": 250, "happiness": 5},
-                              "The merchants leave happy and your markets fuller.")]),
+                              "The merchants leave happy and your markets fuller.",
+                              chain=_chain(
+                                  "caravan_guild", "caravan_guild_returns",
+                                  "Because you traded fairly with the "
+                                  "mysterious caravan, their guild-master "
+                                  "has sought you out in person."))]),
             _choice("haggle_hard", "Haggle hard", "🎲",
                     "60% they fold and you profit big; 40% they take offence.",
                     [_outcome({"gold": 600, "happiness": 5},
@@ -91,7 +129,13 @@ CHOICE_EVENTS = [
             _choice("buy_grain", "Buy grain now", "🌾",
                     "Pay 300 gold for 500 food before prices spike.",
                     [_outcome({"gold": -300, "food": 500},
-                              "Your granaries fill while neighbours panic-buy.")]),
+                              "Your granaries fill while neighbours panic-buy.",
+                              chain=_chain(
+                                  "grain_surplus", "grain_surplus_market",
+                                  "Because you bought grain before the "
+                                  "drought prices spiked, you now hold a "
+                                  "surplus while your neighbours go "
+                                  "short."))]),
             _choice("gamble_on_rain", "Gamble on rain", "🎲",
                     "50% the rains come anyway; 50% crops wither.",
                     [_outcome({"food": 400, "happiness": 10},
@@ -116,7 +160,12 @@ CHOICE_EVENTS = [
             _choice("pay_tribute", "Pay tribute", "🪙",
                     "300 gold buys a quiet season.",
                     [_outcome({"gold": -300, "happiness": 5},
-                              "The riders melt away. Peace, at a price.")]),
+                              "The riders melt away. Peace, at a price.",
+                              chain=_chain(
+                                  "bandit_tribute", "bandits_return",
+                                  "Because you paid the bandit chief "
+                                  "tribute, he has decided you are a "
+                                  "reliable source of income."))]),
             _choice("fight_them", "Fight them", "⚔️",
                     "55% you rout them and seize their loot; "
                     "45% the ambush goes the other way.",
@@ -242,7 +291,12 @@ CHOICE_EVENTS = [
             _choice("welcome_them", "Welcome them", "🏠",
                     "Share food; gain citizens.",
                     [_outcome({"food": -250, "citizens": 60, "happiness": 10},
-                              "New families, new hands, new songs in the streets.")]),
+                              "New families, new hands, new songs in the streets.",
+                              chain=_chain(
+                                  "refugee_district", "refugees_settle",
+                                  "Because you welcomed the refugee "
+                                  "column, the new families have begun "
+                                  "building a district of their own."))]),
             _choice("hire_as_labour", "Hire as labourers", "🎲",
                     "65% they rebuild your walls gladly; "
                     "35% resentment boils over.",
@@ -262,11 +316,155 @@ CHOICE_EVENTS = [
     },
 ]
 
+# Follow-up events: only ever offered via a due chain on the civ doc,
+# never picked at random (their premise assumes the original choice).
+# Their outcomes carry no `chain` — chains are exactly one deep.
+FOLLOW_UP_EVENTS = [
+    {
+        "id": "caravan_guild_returns",
+        "name": "The Guild-Master Returns",
+        "emoji": "🐪",
+        "description": "The caravan's guild-master offers you a stake in "
+                       "a permanent trade route — if you fund the first "
+                       "convoy.",
+        "choices": [
+            _choice("accept_gift", "Accept their gift", "🎁",
+                    "A modest thank-you for honest dealing.",
+                    [_outcome({"gold": 150, "happiness": 5},
+                              "Silk, spice, and a standing invitation to "
+                              "their markets.")]),
+            _choice("invest_in_route", "Invest in the route", "🎲",
+                    "400 gold funds the convoy: 70% it returns laden; "
+                    "30% raiders take it.",
+                    [_outcome({"gold": 500, "happiness": 5},
+                              "The convoy returns laden — your stake "
+                              "more than doubles.", weight=70),
+                     _outcome({"gold": -400, "happiness": -5},
+                              "Raiders took the convoy. The guild-master "
+                              "sends condolences, not refunds.", weight=30)]),
+            _choice("decline_politely", "Decline politely", "🚪",
+                    "Keep it simple. (Default if you don't choose.)",
+                    [_outcome({"food": 50},
+                              "They leave dates and depart as friends.")]),
+        ],
+        "default_choice": "decline_politely",
+    },
+    {
+        "id": "grain_surplus_market",
+        "name": "The Surplus Granaries",
+        "emoji": "🌾",
+        "description": "Your granaries are full while neighbouring "
+                       "towns queue for bread. Your stewards await "
+                       "orders.",
+        "choices": [
+            _choice("sell_surplus", "Sell the surplus", "🪙",
+                    "300 food at drought prices.",
+                    [_outcome({"gold": 350, "food": -300},
+                              "Your grain sells dear. The treasury "
+                              "recovers what the drought cost it.")]),
+            _choice("share_grain", "Share it freely", "🤝",
+                    "Feed the neighbours; be remembered for it.",
+                    [_outcome({"food": -200, "citizens": 30,
+                               "happiness": 15},
+                              "Grateful families settle under your "
+                              "banner, and your name travels well.")]),
+            _choice("store_it", "Store it carefully", "🏺",
+                    "Keep the reserve. (Default if you don't choose.)",
+                    [_outcome({"food": 50},
+                              "Careful storage saves grain that would "
+                              "have spoiled.")]),
+        ],
+        "default_choice": "store_it",
+    },
+    {
+        "id": "bandits_return",
+        "name": "The Bandits Return",
+        "emoji": "🏴",
+        "description": "The bandit chief rides back — with a bigger "
+                       "demand, and a surprising alternative.",
+        "choices": [
+            _choice("hire_the_bandits", "Hire them as guards", "🛡️",
+                    "300 gold turns raiders into road wardens: "
+                    "10 soldiers join you.",
+                    [_outcome({"gold": -300, "soldiers": 10,
+                               "happiness": -5},
+                              "Yesterday's bandits now patrol your "
+                              "roads. The farmers are… adjusting.")]),
+            _choice("refuse_and_fight", "Refuse and fight", "⚔️",
+                    "55% you rout them for good and take their loot; "
+                    "45% they burn the toll houses.",
+                    [_outcome({"gold": 300, "happiness": 10},
+                              "This time your troops were ready. The "
+                              "chief's hoard is yours.", weight=55),
+                     _outcome({"gold": -250, "soldiers": -10,
+                               "happiness": -10},
+                              "They knew you would refuse. The toll "
+                              "houses burn.", weight=45)]),
+            _choice("pay_again", "Pay again", "🪙",
+                    "200 gold, and quiet — for now. "
+                    "(Default if you don't choose.)",
+                    [_outcome({"gold": -200, "happiness": -5},
+                              "The chief pockets the tribute and "
+                              "promises to 'visit' again.")]),
+        ],
+        "default_choice": "pay_again",
+    },
+    {
+        "id": "refugees_settle",
+        "name": "The New District",
+        "emoji": "🏠",
+        "description": "The refugee families are raising homes and "
+                       "workshops. With help, the district could "
+                       "thrive; without, it may still manage.",
+        "choices": [
+            _choice("fund_district", "Fund the district", "🏗️",
+                    "300 gold for wells, a market and a school.",
+                    [_outcome({"gold": -300, "citizens": 40,
+                               "happiness": 10},
+                              "The district blooms, and more families "
+                              "arrive to join it.")]),
+            _choice("tax_newcomers", "Tax the newcomers", "🪙",
+                    "They owe you for shelter, after all.",
+                    [_outcome({"gold": 250, "happiness": -10},
+                              "The tax fills your coffers and cools "
+                              "the welcome considerably.")]),
+            _choice("leave_them_be", "Leave them be", "🌱",
+                    "They have managed so far. "
+                    "(Default if you don't choose.)",
+                    [_outcome({"happiness": 5},
+                              "The district grows slowly, on its own "
+                              "terms.")]),
+        ],
+        "default_choice": "leave_them_be",
+    },
+]
+
+FOLLOW_UP_EVENTS_BY_ID = {e["id"]: e for e in FOLLOW_UP_EVENTS}
 CHOICE_EVENTS_BY_ID = {e["id"]: e for e in CHOICE_EVENTS}
+ALL_CHOICE_EVENTS_BY_ID = {**CHOICE_EVENTS_BY_ID,
+                           **FOLLOW_UP_EVENTS_BY_ID}
 
 
 def choice_event_by_id(event_id):
-    return CHOICE_EVENTS_BY_ID.get(event_id)
+    """Any choice event, including chain follow-ups."""
+    return ALL_CHOICE_EVENTS_BY_ID.get(event_id)
+
+
+def pending_chains(civ):
+    """Sanitized pending-chain list from a civ dict (never raises)."""
+    chains = (civ or {}).get("event_chains_pending") or []
+    return [dict(c) for c in chains if isinstance(c, dict)
+            and c.get("follow_up_event_id")]
+
+
+def due_chain(civ, now=None):
+    """Earliest due chain on a civ dict, or None. Pure/read-only."""
+    now = _choice_now(now)
+    due = [c for c in pending_chains(civ)
+           if (_parse_iso(c.get("due_at")) or now) <= now]
+    if not due:
+        return None
+    return min(due, key=lambda c: str(c.get("due_at") or ""))
 
 
 def pick_choice_event(rng=None, exclude_id=None):
@@ -366,6 +564,34 @@ def _resolve_pending_in_txn(db, txn, user_id, state, choice_id, now, rng):
     outcome = _roll_outcome(choice, rng)
     updates = apply_effects_to_civ(state["_civ"], outcome["effects"])
     updates["last_active"] = now.isoformat()
+    # Chained follow-up: schedule on the civ doc in the same write as
+    # the effects, so the consequence can neither be lost nor doubled.
+    # Depth 1 only — a follow-up's own outcomes never chain further,
+    # even if a future definition mistakenly gives them a chain.
+    scheduled_chain = None
+    chain_spec = outcome.get("chain")
+    if chain_spec and not pending.get("chain"):
+        chains = pending_chains(state["_civ"])
+        if len(chains) < MAX_PENDING_CHAINS:
+            scheduled_chain = {
+                "chain_id": chain_spec.get("chain_id"),
+                "follow_up_event_id": chain_spec["follow_up_event_id"],
+                "source_event_id": event["id"],
+                "source_choice_id": choice["id"],
+                "source_instance_id": pending.get("instance_id"),
+                "context": chain_spec.get("context", ""),
+                "scheduled_at": now.isoformat(),
+                "due_at": (now + timedelta(
+                    hours=chain_spec.get("delay_hours",
+                                         CHAIN_DELAY_HOURS))).isoformat(),
+            }
+            chains.append(scheduled_chain)
+            updates["event_chains_pending"] = chains
+            # Keep the caller's in-memory civ current: start_choice_event
+            # may go on to pop a due chain in this same transaction and
+            # must not overwrite the chain just scheduled here.
+            if isinstance(state.get("_civ"), dict):
+                state["_civ"]["event_chains_pending"] = chains
     txn.update(state["_civ_ref"], updates)
     new_state = {k: v for k, v in state.items() if not k.startswith("_")}
     new_state.update({
@@ -381,7 +607,9 @@ def _resolve_pending_in_txn(db, txn, user_id, state, choice_id, now, rng):
     txn.set(state["_state_ref"], new_state)
     return {"status": "resolved", "event": event, "choice": choice,
             "outcome_text": outcome["text"], "effects": dict(outcome["effects"]),
-            "instance_id": pending.get("instance_id")}
+            "instance_id": pending.get("instance_id"),
+            "chain": pending.get("chain"),
+            "scheduled_chain": scheduled_chain}
 
 
 def _read_choice_state(db, txn, user_id):
@@ -396,21 +624,38 @@ def _read_choice_state(db, txn, user_id):
     return state
 
 
+def _event_with_chain(event, chain):
+    """Event copy carrying its chain context for embed/text rendering.
+    The shared definition dict is never mutated."""
+    if not chain:
+        return event
+    return {**event, "chain_context": chain.get("context", ""),
+            "chain": chain}
+
+
 def start_choice_event(db, user_id, now=None, rng=None, event_id=None):
     """Offer (or resume) a choice event for one player.
 
     Returns {status, event, instance_id, expires_at,
-    cooldown_remaining_seconds, expired_resolution} where status is:
-      offered   — new pending event created, cooldown started
+    cooldown_remaining_seconds, expired_resolution, chain,
+    is_follow_up} where status is:
+      offered   — new pending event created, cooldown started. When a
+                  chained follow-up is due on the civ doc it is
+                  offered instead of a random event (ahead of the
+                  cooldown check, but restarting the cooldown), with
+                  is_follow_up=True and chain = the popped chain dict
       resumed   — an unexpired pending event already existed (e.g. the
                   bot restarted, or a random-event DM offered it);
                   re-present it, no new cooldown
       cooldown  — last trigger < CHOICE_EVENT_COOLDOWN_SECONDS ago
+                  (and no follow-up due)
       no_civilization
     An expired pending event is first resolved to its default outcome
     (exactly once) and reported in expired_resolution, then the
-    cooldown/offer logic proceeds — so a timeout default is applied
-    even if the view died with the bot.
+    chain/cooldown/offer logic proceeds — so a timeout default is
+    applied even if the view died with the bot. An explicit event_id
+    (tests/admin) bypasses the due-chain offer and leaves chains
+    untouched on the civ doc.
     """
     now = _choice_now(now)
     user_id = str(user_id)
@@ -425,23 +670,30 @@ def start_choice_event(db, user_id, now=None, rng=None, event_id=None):
             expires = _parse_iso(pending.get("expires_at"))
             event = choice_event_by_id(pending.get("event_id"))
             if event is not None and expires is not None and now < expires:
-                return {"status": "resumed", "event": event,
+                chain = pending.get("chain")
+                return {"status": "resumed",
+                        "event": _event_with_chain(event, chain),
                         "instance_id": pending.get("instance_id"),
                         "expires_at": pending.get("expires_at"),
-                        "expired_resolution": None}
+                        "expired_resolution": None,
+                        "chain": chain, "is_follow_up": bool(chain)}
             if event is not None:  # expired (or unparseable): default it
                 expired_resolution = _resolve_pending_in_txn(
                     db, txn, user_id, state, event["default_choice"], now, rng)
                 expired_resolution["timed_out"] = True
                 # _resolve wrote cleared state; continue with a local
                 # copy reflecting that (Firestore txns don't re-read
-                # their own writes).
+                # their own writes). _civ is preserved: _resolve kept
+                # its event_chains_pending current, and the due-chain
+                # check below reads it.
+                civ = state.get("_civ")
                 state = {k: v for k, v in state.items()
                          if not k.startswith("_")}
                 state.update({"pending": None,
                               "last_event_id": event["id"],
                               "resolved_count":
                                   int(state.get("resolved_count", 0)) + 1})
+                state["_civ"] = civ
                 state["_civ_ref"] = db.client.collection(
                     "civilizations").document(user_id)
                 state["_state_ref"] = db.client.collection(
@@ -449,6 +701,55 @@ def start_choice_event(db, user_id, now=None, rng=None, event_id=None):
             else:  # unknown event id (definition removed): clear it
                 txn.set(state["_state_ref"], {"pending": None}, merge=True)
                 state["pending"] = None
+        # Due chained follow-up: offered ahead of the cooldown (earned
+        # by yesterday's choice), but it restarts the cooldown below,
+        # so it replaces the next regular event rather than stacking.
+        # Popping it off the civ doc and creating the pending event are
+        # one transaction: it can be offered exactly once.
+        if not event_id:
+            chains = pending_chains(state.get("_civ"))
+            while chains:
+                chain = due_chain({"event_chains_pending": chains}, now)
+                if chain is None:
+                    break
+                chains.remove(chain)
+                follow_up = FOLLOW_UP_EVENTS_BY_ID.get(
+                    chain["follow_up_event_id"])
+                if follow_up is None:
+                    # Definition removed since scheduling: drop the
+                    # chain, check the next one, else fall through.
+                    txn.update(state["_civ_ref"],
+                               {"event_chains_pending": chains})
+                    if isinstance(state.get("_civ"), dict):
+                        state["_civ"]["event_chains_pending"] = chains
+                    continue
+                instance_id = uuid.uuid4().hex
+                expires_at = now + timedelta(
+                    seconds=CHOICE_EVENT_TIMEOUT_SECONDS)
+                txn.update(state["_civ_ref"],
+                           {"event_chains_pending": chains})
+                if isinstance(state.get("_civ"), dict):
+                    state["_civ"]["event_chains_pending"] = chains
+                new_state = {k: v for k, v in state.items()
+                             if not k.startswith("_")}
+                new_state.update({
+                    "user_id": user_id,
+                    "last_trigger_at": now.isoformat(),
+                    "pending": {
+                        "instance_id": instance_id,
+                        "event_id": follow_up["id"],
+                        "offered_at": now.isoformat(),
+                        "expires_at": expires_at.isoformat(),
+                        "chain": chain,
+                    },
+                })
+                txn.set(state["_state_ref"], new_state)
+                return {"status": "offered",
+                        "event": _event_with_chain(follow_up, chain),
+                        "instance_id": instance_id,
+                        "expires_at": expires_at.isoformat(),
+                        "expired_resolution": expired_resolution,
+                        "chain": chain, "is_follow_up": True}
         last_trigger = _parse_iso(state.get("last_trigger_at"))
         if last_trigger is not None:
             remaining = (last_trigger
@@ -478,7 +779,8 @@ def start_choice_event(db, user_id, now=None, rng=None, event_id=None):
         return {"status": "offered", "event": event,
                 "instance_id": instance_id,
                 "expires_at": expires_at.isoformat(),
-                "expired_resolution": expired_resolution}
+                "expired_resolution": expired_resolution,
+                "chain": None, "is_follow_up": False}
 
     result = db._run_transaction(_txn)
     _after_choice_write(db, user_id, result)
@@ -569,6 +871,9 @@ def choice_event_embed(event, timeout_seconds=CHOICE_EVENT_TIMEOUT_SECONDS):
         description=event["description"],
         color=discord.Color.blurple(),
     )
+    if event.get("chain_context"):
+        embed.add_field(name="⏳ Consequence of your earlier choice",
+                        value=event["chain_context"], inline=False)
     for choice in event["choices"]:
         embed.add_field(
             name=f"{choice['emoji']} {choice['label']}",
@@ -584,9 +889,16 @@ def choice_event_embed(event, timeout_seconds=CHOICE_EVENT_TIMEOUT_SECONDS):
 def resolution_text(resolution):
     event, choice = resolution["event"], resolution["choice"]
     prefix = "⏰ Time ran out — " if resolution.get("timed_out") else ""
-    return (f"{prefix}**{event['name']}** → {choice['emoji']} "
+    text = (f"{prefix}**{event['name']}** → {choice['emoji']} "
             f"**{choice['label']}**\n{resolution['outcome_text']}\n"
             f"Effects: {format_effects(resolution['effects'])}")
+    chain = resolution.get("chain") or {}
+    if chain.get("context"):
+        text = f"⏳ {chain['context']}\n{text}"
+    if resolution.get("scheduled_chain"):
+        text += ("\n⏳ This choice may have consequences — check "
+                 "`.event` tomorrow.")
+    return text
 
 
 class ChoiceEventView(AuthorOnlyView):

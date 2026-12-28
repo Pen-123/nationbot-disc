@@ -356,4 +356,4 @@ def test_seasonclaim_no_civ_message():
     _client, _db, bot = _world()
     cog = SeasonsCog(bot)
     text = asyncio.run(cog.claim_text("999"))
-    assert ".start" in text or "top 3" in text
+    assert ".start" in text or "top 50" in text

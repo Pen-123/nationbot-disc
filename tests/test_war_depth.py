@@ -419,3 +419,13 @@ def test_record_territory_capture_adds_points_only(db, fake_client, world):
     war = fake_client.data["wars"]["war1"]
     assert war["war_score"]["battles"] == 1  # not a second battle
     assert war["war_score"]["last_battle"]["territory"] == "Spain"
+
+
+def test_war_end_auto_preview_not_warfilm():
+    """Annexation war-end sends warpreview; .warfilm manual only."""
+    import inspect
+    from bot.commands import military
+    src = inspect.getsource(military)
+    assert "_send_war_end_preview" in src
+    # auto path in attack flow uses preview, film only in command
+    assert src.count("_send_war_film(") == 2  # def + manual command

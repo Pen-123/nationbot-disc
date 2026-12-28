@@ -120,8 +120,10 @@ def test_map_view_toggle_and_link_button(monkeypatch):
     monkeypatch.delenv("WEBSITE_URL", raising=False)
     assert dashboard_map_url() is None
     view = MapRefreshView(None, 123)
-    labels = [b.label for b in view.children]
-    assert labels == ["Refresh map", "Flags"]  # no link when unknown
+    labels = [getattr(b, "label", None) for b in view.children]
+    # Refresh, mode toggle, lines toggle, region dropdown (no
+    # label), and no link button when the URL is unknown.
+    assert labels == ["Refresh map", "Flags", "Lines: On", None]
     view.mode = "flags"
     view._sync_toggle()
     assert view.toggle_button.label == "Pacts"  # colors->flags->pact
@@ -131,8 +133,8 @@ def test_map_view_toggle_and_link_button(monkeypatch):
     monkeypatch.setenv("DASHBOARD_URL", "https://example.com/")
     assert dashboard_map_url() == "https://example.com/map"
     view = MapRefreshView(None, 123, mode="flags")
-    assert [b.label for b in view.children] == [
-        "Refresh map", "Pacts", "Interactive Map"]
+    assert [getattr(b, "label", None) for b in view.children] == [
+        "Refresh map", "Pacts", "Lines: On", None, "Interactive Map"]
 
 
 # ---- dashboard URL: env > Cloudflare tunnel ----
@@ -280,3 +282,178 @@ def test_warpreview_flag_fill_not_tiled():
     src = open("bot/war_preview.py").read()
     assert "_flag_landmass_layer" in src
     assert "tile_w" not in src and "_cover(flag, 132" not in src
+
+
+# ---- render caches (speedup round) ----
+
+def test_cached_render_identical_bytes_and_hits():
+    from bot.map_render import _clear_caches, cache_stats
+    ownership = {
+        "1": {"name": "Testland", "color": "#c0392b",
+              "provinces": ["France", "Germany", "Spain"],
+              "rebel_provinces": []},
+        "2": {"name": "Otherland", "color": "#2471a3",
+              "provinces": ["Italy", "Poland"], "rebel_provinces": []},
+    }
+    _clear_caches()
+    cold = render_map_png(ownership, mode="flags")
+    stats_cold = cache_stats()
+    warm = render_map_png(ownership, mode="flags")
+    assert warm == cold  # cache path is pixel/byte identical
+    stats_warm = cache_stats()
+    assert stats_warm["labels"]["hits"] > stats_cold["labels"]["hits"]
+    assert stats_warm["clusters"]["hits"] > \
+        stats_cold["clusters"]["hits"]
+    _clear_caches()
+    assert render_map_png(ownership, mode="flags") == cold
+
+
+def test_changed_ownership_renders_new_colors():
+    before = {"1": {"name": "Testland", "color": "#c0392b",
+                    "provinces": ["France"], "rebel_provinces": []}}
+    after = {"1": {"name": "Testland", "color": "#c0392b",
+                   "provinces": [], "rebel_provinces": []},
+             "2": {"name": "Otherland", "color": "#2471a3",
+                   "provinces": ["France"], "rebel_provinces": []}}
+    png_before = render_map_png(before)
+    png_after = render_map_png(after)  # caches warm from `before`
+    assert has_color_near(png_before, 2, 46, (0xC0, 0x39, 0x2B))
+    assert has_color_near(png_after, 2, 46, (0x24, 0x71, 0xA3))
+    assert not has_color_near(png_after, 2, 46, (0xC0, 0x39, 0x2B))
+
+
+# ---- regions + province lines ----
+
+def test_region_parsing():
+    from bot.commands.map_cog import parse_map_args
+    from bot.map_render import is_map_region, normalize_map_region
+    assert normalize_map_region("Europe") == "europe"
+    assert normalize_map_region("north america") == "north_america"
+    assert normalize_map_region("north-america") == "north_america"
+    assert normalize_map_region("NA") == "north_america"
+    assert normalize_map_region("middle east") == "middle_east"
+    assert normalize_map_region("world") is None
+    assert normalize_map_region("banana") is None
+    assert is_map_region("world") and not is_map_region("banana")
+    assert parse_map_args() == ("colors", None, True)
+    assert parse_map_args("europe") == ("colors", "europe", True)
+    assert parse_map_args("north", "america") == \
+        ("colors", "north_america", True)
+    assert parse_map_args("flags", "africa") == \
+        ("flags", "africa", True)
+    assert parse_map_args("middle", "east", "nolines") == \
+        ("colors", "middle_east", False)
+    assert parse_map_args("flags", "north_america", "off") == \
+        ("flags", "north_america", False)  # slash values
+    assert parse_map_args("banana") is None
+
+
+def _region_pixel(png, region, lon, lat):
+    from bot.map_render import _region_transform
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    x, y = _region_transform(region)(lon, lat)
+    return image.getpixel((int(x), int(y)))
+
+
+def test_region_render_zooms_and_crops():
+    from bot.map_render import OCEAN
+    ownership = {"1": {"name": "Testland", "color": "#c0392b",
+                       "provinces": ["France"], "rebel_provinces": []}}
+    europe = render_map_png(ownership, region="europe")
+    assert europe[:8] == b"\x89PNG\r\n\x1a\n"
+    # France is red at its zoomed position (label may cover the
+    # centre, so scan a window in region coords).
+    from bot.map_render import _region_transform
+    image = Image.open(io.BytesIO(europe)).convert("RGB")
+    x, y = _region_transform("europe")(2, 46)
+    window = [image.getpixel((int(x) + dx, int(y) + dy))
+              for dx in range(-30, 31, 3) for dy in range(-30, 31, 3)]
+    assert (0xC0, 0x39, 0x2B) in window
+    # Africa view: slack margins stay ocean (no Brazil/India).
+    africa = render_map_png(ownership, region="africa")
+    img = Image.open(io.BytesIO(africa)).convert("RGB")
+    assert img.getpixel((60, 500)) == OCEAN
+    assert img.getpixel((1540, 500)) == OCEAN
+    # Unknown region falls back to the world map, never crashes.
+    assert render_map_png(ownership, region="banana") == \
+        render_map_png(ownership)
+
+
+def test_province_lines_toggle():
+    ownership = {"1": {"name": "Testland", "color": "#c0392b",
+                       "provinces": ["France", "Germany", "Spain",
+                                     "Italy", "Poland"],
+                       "rebel_provinces": []}}
+    on = render_map_png(ownership, region="europe",
+                        province_lines=True)
+    off = render_map_png(ownership, region="europe",
+                         province_lines=False)
+    assert on != off
+    # Internal province borders (darker outline colour) mostly
+    # vanish with lines off; the nation outline remains.
+    outline = _darker((0xC0, 0x39, 0x2B))
+
+    def outline_pixels(png):
+        image = Image.open(io.BytesIO(png)).convert("RGB")
+        return sum(1 for px in image.getdata() if px == outline)
+    assert 0 < outline_pixels(off) < outline_pixels(on) * 0.75
+    # Fill colour is still there with lines off.
+    image = Image.open(io.BytesIO(off)).convert("RGB")
+    assert (0xC0, 0x39, 0x2B) in set(image.getdata())
+
+
+def test_region_dropdown_and_lines_preserve_state():
+    import asyncio
+    from bot.commands.map_cog import MapRefreshView
+
+    calls = []
+
+    class FakeCog:
+        async def render_current_map(self, **kwargs):
+            calls.append(kwargs)
+            return b"png"
+
+    class FakeResponse:
+        async def defer(self):
+            pass
+
+    class FakeInteraction:
+        def __init__(self, values):
+            self.data = {"values": values}
+            self.response = FakeResponse()
+            self.user = type("U", (), {"id": 123})()
+            self.edited = None
+
+        async def edit_original_response(self, **kwargs):
+            self.edited = kwargs
+
+    view = MapRefreshView(FakeCog(), 123, mode="flags",
+                          region=None, province_lines=False)
+    values = [o.value for o in view.region_select.options]
+    assert values == ["world", "europe", "africa", "north_america",
+                      "south_america", "asia", "middle_east",
+                      "oceania"]
+    assert [o.value for o in view.region_select.options
+            if o.default] == ["world"]
+    assert view.lines_button.label == "Lines: Off"
+
+    interaction = FakeInteraction(["europe"])
+    asyncio.run(view._on_region_select(interaction))
+    assert view.region == "europe"
+    assert view.mode == "flags" and view.province_lines is False
+    assert [o.value for o in view.region_select.options
+            if o.default] == ["europe"]
+    assert calls[-1]["region"] == "europe"
+    assert calls[-1]["mode"] == "flags"
+    assert calls[-1]["province_lines"] is False
+    assert "Europe" in interaction.edited["content"]
+    assert interaction.edited["attachments"][0].filename == \
+        "europe_map.png"
+
+    # Lines button flips state and keeps region/mode.
+    interaction = FakeInteraction([])
+    asyncio.run(view.lines_button.callback(interaction))
+    assert view.province_lines is True
+    assert view.lines_button.label == "Lines: On"
+    assert calls[-1]["region"] == "europe"
+    assert calls[-1]["province_lines"] is True

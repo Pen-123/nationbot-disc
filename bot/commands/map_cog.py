@@ -10,11 +10,63 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from bot.map_render import (map_data_available, normalize_map_mode,
-                            render_map_png)
+from bot.map_render import (MAP_REGIONS, is_map_region,
+                            map_data_available, normalize_map_mode,
+                            normalize_map_region, render_map_png)
 from bot.views import AuthorOnlyView
 
 logger = logging.getLogger(__name__)
+
+# (value, label) for the region dropdown / slash choices.
+REGION_OPTIONS = [("world", "World")] + [
+    (key, spec[0]) for key, spec in MAP_REGIONS.items()]
+
+MAP_USAGE = (
+    "🗺️ Usage: `.map`, `.map europe`, `.map north america`, "
+    "`.map flags africa`, `.map middle east` — regions: europe, "
+    "africa, north america, south america, asia, middle east, "
+    "oceania, world. Add `flags`/`pact` for the mode and "
+    "`nolines` to hide province borders, or use the dropdown "
+    "and buttons under the map.")
+
+
+def parse_map_args(*parts):
+    """Free-form .map arguments -> (mode, region, province_lines)
+    or None if unrecognised.
+
+    Accepts any order: "europe", "flags africa", "north america",
+    "middle east nolines", slash values ("north_america"), etc.
+    region is a MAP_REGIONS key or None for the world."""
+    text = " ".join(str(p) for p in parts if p).casefold() \
+        .replace("-", " ").replace("_", " ")
+    text = text.replace("no lines", "nolines")
+    mode, province_lines, rest = "colors", True, []
+    for token in text.split():
+        if normalize_map_mode(token):
+            mode = normalize_map_mode(token)
+        elif token in ("nolines", "clean", "off"):
+            province_lines = False
+        elif token in ("lines", "on"):
+            province_lines = True
+        else:
+            rest.append(token)
+    region_text = " ".join(rest)
+    if region_text and not is_map_region(region_text):
+        return None
+    return mode, normalize_map_region(region_text), province_lines
+
+
+def map_content(mode, region, province_lines=True, nations=None,
+                provinces=None):
+    where = MAP_REGIONS[region][0] if region else "world"
+    mode_tag = ("🏳️ flags" if mode == "flags"
+                else "🛡️ pacts" if mode == "pact" else "🎨 colors")
+    lines_tag = "" if province_lines else ", province lines off"
+    counts = (f" — {nations} nation(s) holding {provinces} "
+              f"province(s)" if nations is not None else "")
+    return (f"🗺️ Here's the current {where} map "
+            f"({mode_tag}{lines_tag}){counts}. "
+            f"Switch region, toggle mode/lines or Refresh below.")
 
 
 class MapCog(commands.Cog):
@@ -29,7 +81,7 @@ class MapCog(commands.Cog):
         self._ownership_cache = None
         self._ownership_cache_at = 0.0
         self._map_cache = {}
-        self._map_cache_limit = 6  # colors+flags x viewers
+        self._map_cache_limit = 24  # modes x regions x lines x viewers
         self._map_lock = asyncio.Lock()
         if not map_data_available():
             logger.error(
@@ -106,40 +158,58 @@ class MapCog(commands.Cog):
         ).hexdigest()
 
     async def render_current_map(self, force=True, highlight_id=None,
-                                 mode="colors"):
+                                 mode="colors", region=None,
+                                 province_lines=True):
         """Ownership -> PNG bytes, with signature cache + render dedup."""
         mode = normalize_map_mode(mode) or "colors"
+        region = normalize_map_region(region)
+        suffix = (f":{highlight_id}:{mode}:{region or 'world'}:"
+                  f"{'lines' if province_lines else 'nolines'}")
         ownership = await asyncio.to_thread(self.get_ownership_data, force)
-        key = self._signature(ownership) + f":{highlight_id}:{mode}"
+        key = self._signature(ownership) + suffix
         png_bytes = self._map_cache.get(key)
         if png_bytes is None:
             async with self._map_lock:
                 ownership = await asyncio.to_thread(self.get_ownership_data, force)
-                key = self._signature(ownership) + f":{highlight_id}:{mode}"
+                key = self._signature(ownership) + suffix
                 png_bytes = self._map_cache.get(key)
                 if png_bytes is None:
                     png_bytes = await asyncio.to_thread(
-                        render_map_png, ownership, highlight_id, mode)
+                        render_map_png, ownership, highlight_id, mode,
+                        region, province_lines)
                     self._map_cache[key] = png_bytes
-                    if len(self._map_cache) > self._map_cache_limit:
+                    while len(self._map_cache) > self._map_cache_limit:
                         self._map_cache.pop(next(iter(self._map_cache)), None)
         return png_bytes
 
     @commands.hybrid_command(name="map")
     @app_commands.describe(
-        mode="colors, flags (clipped into territory) or pact (faction colours)")
-    @app_commands.choices(mode=[
-        app_commands.Choice(name="colors", value="colors"),
-        app_commands.Choice(name="flags", value="flags"),
-        app_commands.Choice(name="pact", value="pact"),
-    ])
-    async def show_map(self, ctx, mode: str = None):
-        chosen = normalize_map_mode(mode) if mode else "colors"
-        if mode and chosen is None:
-            await ctx.send(
-                "🗺️ Usage: `.map`, `.map colors`, `.map flags` or "
-                "`.map pact` (or use the toggle button under the map).")
+        mode="colors, flags (clipped into territory) or pact (faction colours)",
+        region="zoom to a region (default: world)",
+        lines="province borders on or off")
+    @app_commands.choices(
+        mode=[
+            app_commands.Choice(name="colors", value="colors"),
+            app_commands.Choice(name="flags", value="flags"),
+            app_commands.Choice(name="pact", value="pact"),
+        ],
+        region=[app_commands.Choice(name=label, value=value)
+                for value, label in REGION_OPTIONS],
+        lines=[
+            app_commands.Choice(name="province lines on", value="on"),
+            app_commands.Choice(name="province lines off", value="off"),
+        ])
+    async def show_map(self, ctx, mode: str = None,
+                       region: str = None, lines: str = None):
+        # Prefix form is free-form (".map north america",
+        # ".map flags europe nolines"): the three slots are just
+        # recombined and parsed; slash choices land in the same
+        # parser as canonical values.
+        parsed = parse_map_args(mode, region, lines)
+        if parsed is None:
+            await ctx.send(MAP_USAGE)
             return
+        chosen, chosen_region, province_lines = parsed
         if not map_data_available():
             await ctx.send(
                 "❌ Map data is not available. "
@@ -150,7 +220,8 @@ class MapCog(commands.Cog):
 
         try:
             png_bytes = await self.render_current_map(
-                force=True, highlight_id=ctx.author.id, mode=chosen)
+                force=True, highlight_id=ctx.author.id, mode=chosen,
+                region=chosen_region, province_lines=province_lines)
             ownership = await asyncio.to_thread(
                 self.get_ownership_data, False)
         except Exception:
@@ -161,13 +232,15 @@ class MapCog(commands.Cog):
         nations = len(ownership)
         provinces = sum(len(v.get("provinces") or [])
                         for v in ownership.values())
-        view = MapRefreshView(self, ctx.author.id, mode=chosen)
+        view = MapRefreshView(self, ctx.author.id, mode=chosen,
+                              region=chosen_region,
+                              province_lines=province_lines)
         view.message = await ctx.send(
-            f"🗺️ Here's the current world map "
-            f"({'🏳️ flags' if chosen == 'flags' else '🛡️ pacts' if chosen == 'pact' else '🎨 colors'}) — "
-            f"{nations} nation(s) holding {provinces} province(s). "
-            f"Toggle mode or Refresh below.",
-            file=discord.File(BytesIO(png_bytes), filename="world_map.png"),
+            map_content(chosen, chosen_region, province_lines,
+                        nations, provinces),
+            file=discord.File(
+                BytesIO(png_bytes),
+                filename=f"{chosen_region or 'world'}_map.png"),
             view=view,
         )
 
@@ -189,16 +262,30 @@ def dashboard_map_url():
 
 
 class MapRefreshView(AuthorOnlyView):
-    """Buttons under .map: Refresh (keeps mode), 🏳️/🎨 mode toggle,
-    and a 🌐 Interactive Map link when the dashboard URL is known.
+    """Controls under .map: region dropdown, Refresh, 🏳️/🎨 mode
+    toggle, province-lines toggle, and a 🌐 Interactive Map link
+    when the dashboard URL is known. Every control edits the same
+    message and preserves the other state (mode/region/lines).
     Author-only, consistent with the previous Refresh-only view."""
 
-    def __init__(self, cog, author_id, mode="colors"):
+    def __init__(self, cog, author_id, mode="colors", region=None,
+                 province_lines=True):
         super().__init__(author_id, timeout=300)
         self.cog = cog
         self.mode = normalize_map_mode(mode) or "colors"
+        self.region = normalize_map_region(region)
+        self.province_lines = bool(province_lines)
         self._last_refresh = 0.0
         self._sync_toggle()
+        self._sync_lines()
+        self.region_select = discord.ui.Select(
+            placeholder="🌍 Switch region…",
+            options=[discord.SelectOption(label=label, value=value)
+                     for value, label in REGION_OPTIONS],
+            row=1)
+        self.region_select.callback = self._on_region_select
+        self._sync_region_select()
+        self.add_item(self.region_select)
         url = dashboard_map_url()
         if url:
             self.add_item(discord.ui.Button(
@@ -214,16 +301,41 @@ class MapRefreshView(AuthorOnlyView):
         self.toggle_button.label = label
         self.toggle_button.emoji = emoji
 
+    def _sync_lines(self):
+        self.lines_button.label = (
+            "Lines: On" if self.province_lines else "Lines: Off")
+
+    def _sync_region_select(self):
+        current = self.region or "world"
+        for option in self.region_select.options:
+            option.default = option.value == current
+
     async def _rerender(self, interaction):
         png_bytes = await self.cog.render_current_map(
-            force=True, highlight_id=interaction.user.id, mode=self.mode)
+            force=True, highlight_id=interaction.user.id,
+            mode=self.mode, region=self.region,
+            province_lines=self.province_lines)
         await interaction.edit_original_response(
-            content=("🗺️ Here's the current world map "
-                     f"({'🏳️ flags' if self.mode == 'flags' else '🛡️ pacts' if self.mode == 'pact' else '🎨 colors'}):"),
-            attachments=[discord.File(BytesIO(png_bytes),
-                                      filename="world_map.png")],
+            content=map_content(self.mode, self.region,
+                                self.province_lines),
+            attachments=[discord.File(
+                BytesIO(png_bytes),
+                filename=f"{self.region or 'world'}_map.png")],
             view=self,
         )
+
+    async def _on_region_select(self, interaction):
+        values = interaction.data.get("values") or []
+        self.region = normalize_map_region(values[0]) if values else None
+        self._sync_region_select()
+        await interaction.response.defer()
+        try:
+            await self._rerender(interaction)
+        except Exception:
+            logger.exception("map region switch failed")
+            await interaction.followup.send(
+                "❌ Region switch failed — try `.map europe`.",
+                ephemeral=True)
 
     @discord.ui.button(label="Refresh map", style=discord.ButtonStyle.primary,
                        emoji="🔄")
@@ -258,4 +370,19 @@ class MapRefreshView(AuthorOnlyView):
             logger.exception("map mode toggle failed")
             await interaction.followup.send(
                 "❌ Toggle failed — try `.map flags` / `.map pact`.",
+                ephemeral=True)
+
+    @discord.ui.button(label="Lines: On",
+                       style=discord.ButtonStyle.secondary, emoji="🧭")
+    async def lines_button(self, interaction: discord.Interaction,
+                           button: discord.ui.Button):
+        self.province_lines = not self.province_lines
+        self._sync_lines()
+        await interaction.response.defer()
+        try:
+            await self._rerender(interaction)
+        except Exception:
+            logger.exception("map lines toggle failed")
+            await interaction.followup.send(
+                "❌ Toggle failed — try `.map nolines`.",
                 ephemeral=True)

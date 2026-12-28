@@ -449,15 +449,17 @@ def test_season_claim_top3_once(db, fake_client):
     assert hof[0]["champions"][0]["reward"] == SEASON_REWARDS[1]
 
 
-def test_season_claim_not_top3_and_week_not_ended(db, fake_client):
+def test_season_claim_placement_and_week_not_ended(db, fake_client):
     for uid in (1, 2, 3, 4):
         make_civ(fake_client, uid, f"Civ{uid}", gold=1000)
     week, after = _finished_season(db, fake_client,
                                    {1: 300, 2: 200, 3: 100, 4: 50})
-    # 4th place gets nothing.
+    # 4th place now claims a placement reward (4-player field: base
+    # table, no field-size scaling). Depth: test_seasons_events_depth.
     result = claim_season_reward(db, "4", now=after)
-    assert result["status"] == "not_top_3" and result["rank"] == 4
-    assert gold_of(fake_client, 4) == 1000
+    assert result["status"] == "claimed" and result["rank"] == 4
+    assert result["reward"] == {"gold": 1750, "food": 700}
+    assert gold_of(fake_client, 4) == 1000 + 1750
     # Claiming the still-running current week is refused.
     running = claim_season_reward(db, "1", now=after,
                                   week_id=current_week_id(after))
@@ -504,9 +506,9 @@ def test_season_cog_standings_and_claim_button(db, fake_client):
     # No finished season yet -> friendly refusal, no gold change.
     interaction = FakeInteraction(FakeUser(111))
     run(button.callback(interaction))
-    assert "top 3" in interaction.original_edits[0]["content"]
+    assert "top 50" in interaction.original_edits[0]["content"]
     assert gold_of(fake_client, 111) == 1000
     # .seasonclaim command path agrees.
     ctx2 = FakeCtx(FakeUser(111))
     run(cog.seasonclaim.callback(cog, ctx2))
-    assert "top 3" in ctx2.sent[0]["content"]
+    assert "top 50" in ctx2.sent[0]["content"]

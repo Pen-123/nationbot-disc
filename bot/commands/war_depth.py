@@ -857,8 +857,11 @@ class WarDepthCog(commands.Cog):
             pass  # DMs closed: channel ping above still lands.
 
     async def _decide_text(self, offer_id, receiver_id, accept):
-        fn = (war_score.accept_peace_offer if accept
-              else war_score.decline_peace_offer)
+        if accept:
+            from bot.bot_diplomacy import accept_bot_peace_offer
+            fn = accept_bot_peace_offer  # tribute + truce stamp
+        else:
+            fn = war_score.decline_peace_offer
         result = await asyncio.to_thread(fn, self.db, offer_id, receiver_id)
         if result.get("status") == "accepted":
             if result.get("amount"):

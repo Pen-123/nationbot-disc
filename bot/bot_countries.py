@@ -1394,11 +1394,14 @@ def tick(db, rng=None, now=None, force=False):
             bot.get("grudge_target")) in neighbours
         if at_war_with or (not _grudge_ready and rng.random() >= 1 - (1 - tier["aggression"] - 0.04) ** due[str(bot["user_id"])]):
             continue
+        from bot import bot_diplomacy as _bd
         candidates = []
         for other in neighbours.values():
             if str(other["user_id"]) in ally_map.get(
                     str(bot["user_id"]), ()):
                 continue  # never declare on an ally
+            if _bd.truce_active(bot, other, now):
+                continue  # post-peace truce: no redeclaring into it
             if is_bot(other):
                 if _strength(bot) > _strength(other) * 0.8:
                     candidates.append(other)
@@ -1412,7 +1415,8 @@ def tick(db, rng=None, now=None, force=False):
         if _grudge_civ is not None and str(
                 _grudge_civ["user_id"]) in neighbours and str(
                 _grudge_civ["user_id"]) not in ally_map.get(
-                str(bot["user_id"]), ()):
+                str(bot["user_id"]), ()) and not _bd.truce_active(
+                bot, _grudge_civ, now):
             candidates = [_grudge_civ]
         if not candidates:
             continue
@@ -1522,6 +1526,19 @@ def tick(db, rng=None, now=None, force=False):
                     f"**{stolen}** soldiers from "
                     f"**{rival.get('name')}**.")
 
+    # --- diplomacy: peace negotiation, bot-bot peace, trade ------
+    # Offer/ceasefire docs ride the same batch as everything else.
+    extra_docs = []
+    try:
+        from bot import bot_diplomacy as _bd
+        _bd.diplomacy_pass(
+            db, bots=bots, by_id=by_id, ongoing=ongoing,
+            war_pairs=war_pairs, ally_map=ally_map, due=due,
+            by_province=by_province, rng=rng, now=now, touch=touch,
+            dirty_wars=dirty_wars, events=events, sink=extra_docs)
+    except Exception:
+        logger.exception("bot diplomacy pass failed")
+
     # --- respawn wiped bots ----------------------------------------
     for bot in bots:
         if bot.get("owned_territories"):
@@ -1562,7 +1579,8 @@ def tick(db, rng=None, now=None, force=False):
             f"🌱 A new bot country rises: {bot_label(fresh)} "
             f"in **{provinces[0]}**!")
 
-    if not dirty_civs and not dirty_territories and not dirty_wars:
+    if not dirty_civs and not dirty_territories and not dirty_wars \
+            and not extra_docs:
         return {"events": events, "writes": 0}
     batch = db.client.batch()
     writes = 0
@@ -1578,6 +1596,10 @@ def tick(db, rng=None, now=None, force=False):
     for war_id, war in dirty_wars.items():
         data = {k: v for k, v in war.items() if k != "id"}
         batch.set(db.client.collection("wars").document(war_id), data)
+        writes += 1
+    for collection, doc_id, data in extra_docs:
+        batch.set(db.client.collection(collection).document(doc_id),
+                  data)
         writes += 1
     batch.commit()
     db.invalidate_bulk_cache("civilizations", "territories")
@@ -1716,8 +1738,14 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
     if abs(_pa - _pd) >= 60:
         war["result"] = "peace"
         war["ended_at"] = iso_utc(now)
+        # Post-peace truce on both civ docs (the tick batch persists
+        # them; the hostile guard + bot declare check read them).
+        from bot import bot_diplomacy as _bd
+        _until, _hours = _bd.stamp_truce(bot, defender, now)
+        war["truce_until"] = _until
         return (f"🕊️ Peace in {war.get('war_name') or 'the war'} "
-                f"({points[a_id]}–{points[d_id]}).")
+                f"({points[a_id]}–{points[d_id]}). "
+                f"{_hours}h truce.")
     if captured:
         return (f"⚔️ {bot_label(bot)} ({_bt.TACTICS[tactic]['label']}) "
                 f"captured **{', '.join(captured_list)}** from "

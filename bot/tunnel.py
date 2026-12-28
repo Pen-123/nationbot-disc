@@ -1,4 +1,4 @@
-"""Public dashboard URL: configured env first, else Cloudflare tunnel.
+"""Public dashboard URL via env and/or a Cloudflare tunnel.
 
 X Systems (Pterodactyl) has no Render-style public link, so by
 default the bot runs a Cloudflare *quick tunnel* (cloudflared)
@@ -6,10 +6,28 @@ pointing at the local dashboard port and uses the resulting
 https://*.trycloudflare.com URL for the .map 🌐 button. The URL
 changes per restart; the button always reads the current one.
 
+For a *stable* link, set CLOUDFLARE_TUNNEL_TOKEN (fallback:
+TUNNEL_TOKEN) to the token of a named tunnel created in the
+Cloudflare Zero Trust dashboard, with a public hostname there
+pointing at http://localhost:<dashboard port>, and set
+DASHBOARD_URL to that hostname (https://map.example.com). The bot
+then runs `cloudflared tunnel run --token <token>` and the public
+URL is DASHBOARD_URL — it survives restarts. Setup steps are in
+README.md ("Stable dashboard link"). The token is a secret: it is
+passed to cloudflared as an argument (unavoidable) but is never
+logged; tunnel output and errors are redacted before logging.
+
 Priority:
-  1. DASHBOARD_URL env (explicit public base URL) — no tunnel.
-  2. WEBSITE_URL env (existing .overview var) — no tunnel.
-  3. Cloudflare quick tunnel, unless NATIONBOT_TUNNEL=0.
+  1. Tunnel token set — named tunnel; public URL is DASHBOARD_URL
+     (WEBSITE_URL accepted as a fallback). The tunnel runs even
+     though the URL is configured, because it is what serves it.
+     Token set but no DASHBOARD_URL: the tunnel still runs, a
+     warning is logged, and the button stays hidden (the bot
+     cannot know the hostname configured in Cloudflare).
+  2. DASHBOARD_URL / WEBSITE_URL env, no token — no tunnel; the
+     host is assumed to serve that URL itself.
+  3. Cloudflare quick tunnel (changing trycloudflare URL).
+  NATIONBOT_TUNNEL=0 disables both tunnel modes.
 
 Everything here is best-effort: any download/tunnel failure logs a
 warning, hides the button, and never affects the bot. The dashboard
@@ -75,8 +93,29 @@ def tunnel_disabled():
         "0", "false", "no", "off")
 
 
+def tunnel_token():
+    """Named-tunnel token from env, or None. Secret — never log it."""
+    for var in ("CLOUDFLARE_TUNNEL_TOKEN", "TUNNEL_TOKEN"):
+        token = (os.getenv(var) or "").strip()
+        if token:
+            return token
+    return None
+
+
+def tunnel_mode():
+    """Which dashboard-link mode the env selects:
+    "off" | "named" | "configured" | "quick"."""
+    if tunnel_disabled():
+        return "off"
+    if tunnel_token():
+        return "named"
+    if configured_dashboard_url():
+        return "configured"
+    return "quick"
+
+
 def should_start_tunnel():
-    return not configured_dashboard_url() and not tunnel_disabled()
+    return tunnel_mode() in ("named", "quick")
 
 
 def get_tunnel_url():
@@ -90,8 +129,29 @@ def _set_tunnel_url(url):
 
 
 def public_dashboard_url():
-    """Current public base URL: configured env, else live tunnel."""
+    """Current public base URL.
+
+    Named tunnel: DASHBOARD_URL (the stable hostname). Configured
+    env without a token: that URL. Quick tunnel: the live
+    trycloudflare URL, or None until it is up."""
     return configured_dashboard_url() or get_tunnel_url()
+
+
+def _redact(text, token):
+    """str(text) with the tunnel token scrubbed, safe to log."""
+    text = str(text)
+    if token:
+        text = text.replace(token, "***")
+    return text
+
+
+def _tunnel_command(binary, port, token=None):
+    """cloudflared argv. Named mode's token sits in argv (the only
+    way `tunnel run` accepts it) — never log this list."""
+    if token:
+        return [str(binary), "tunnel", "run", "--token", token]
+    return [str(binary), "tunnel", "--no-autoupdate",
+            "--url", f"http://127.0.0.1:{port}"]
 
 
 def parse_tunnel_url(text):
@@ -160,34 +220,63 @@ def ensure_cloudflared():
         return None
 
 
-def _run_tunnel(port):
+_UNSET = object()
+
+
+def _run_tunnel(port, token=_UNSET):
     """Blocking tunnel supervisor (daemon thread). Retries a few
     times; the stored URL is cleared whenever the tunnel dies so
-    the .map button never points at a dead link."""
+    the .map button never points at a dead link. `token` defaults
+    to the env token (named tunnel); pass None to force the quick
+    tunnel. The token is never logged."""
+    if token is _UNSET:
+        token = tunnel_token()
     binary = ensure_cloudflared()
     if binary is None:
         return
+    configured = configured_dashboard_url() if token else None
     for attempt in range(3):
         try:
             process = subprocess.Popen(
-                [str(binary), "tunnel", "--no-autoupdate",
-                 "--url", f"http://127.0.0.1:{port}"],
+                _tunnel_command(binary, port, token),
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, bufsize=1)
         except Exception as exc:
-            logger.warning("cloudflared failed to start (%s)", exc)
+            logger.warning("cloudflared failed to start (%s)",
+                           _redact(exc, token))
             return
         with _lock:
             _state["process"] = process
+        announced = False
         try:
+            if token and configured:
+                _set_tunnel_url(configured)
             for line in process.stdout:
-                url = parse_tunnel_url(line)
-                if url and url != get_tunnel_url():
-                    _set_tunnel_url(url)
-                    logger.info("🌐 Dashboard tunnel live: %s/map", url)
+                if token:
+                    # Named tunnel: the hostname lives in the
+                    # Cloudflare config, not in this output. Only
+                    # note the first registered connection; never
+                    # log output lines (they could echo secrets).
+                    if not announced and \
+                            "Registered tunnel connection" in line:
+                        announced = True
+                        if configured:
+                            logger.info(
+                                "🌐 Named dashboard tunnel live: %s/map",
+                                configured)
+                        else:
+                            logger.info(
+                                "🌐 Named dashboard tunnel connected "
+                                "(DASHBOARD_URL unset, .map link hidden)")
+                else:
+                    url = parse_tunnel_url(line)
+                    if url and url != get_tunnel_url():
+                        _set_tunnel_url(url)
+                        logger.info("🌐 Dashboard tunnel live: %s/map", url)
             process.wait()
         except Exception as exc:
-            logger.warning("cloudflared tunnel error (%s)", exc)
+            logger.warning("cloudflared tunnel error (%s)",
+                           _redact(exc, token))
         finally:
             _set_tunnel_url(None)
             with _lock:
@@ -195,26 +284,49 @@ def _run_tunnel(port):
         if attempt < 2:
             logger.warning("cloudflared tunnel exited; retrying in 15s")
             time.sleep(15)
-    logger.warning("cloudflared tunnel gave up; .map link hidden")
+    if token:
+        logger.warning("cloudflared named tunnel gave up; "
+                       "stable dashboard link is down")
+    else:
+        logger.warning("cloudflared tunnel gave up; .map link hidden")
 
 
 def start_tunnel_async(port=None):
-    """Start the quick tunnel in a daemon thread when appropriate.
+    """Start the named or quick tunnel in a daemon thread when the
+    env selects one (see tunnel_mode).
 
-    Returns True if a tunnel thread was started. Never raises."""
+    Returns True if a tunnel thread was started. Never raises,
+    and never logs the tunnel token."""
     try:
-        if not should_start_tunnel():
-            if configured_dashboard_url():
-                logger.info("Dashboard URL from env: %s",
-                            configured_dashboard_url())
-            else:
-                logger.info("Dashboard tunnel disabled (NATIONBOT_TUNNEL=0)")
+        mode = tunnel_mode()
+        if mode == "off":
+            logger.info("Dashboard tunnel disabled (NATIONBOT_TUNNEL=0)")
             return False
+        if mode == "configured":
+            logger.info("Dashboard URL from env: %s",
+                        configured_dashboard_url())
+            return False
+        token = tunnel_token() if mode == "named" else None
+        if mode == "named":
+            url = configured_dashboard_url()
+            if url:
+                logger.info(
+                    "Named Cloudflare tunnel: stable dashboard URL %s",
+                    url)
+            else:
+                logger.warning(
+                    "CLOUDFLARE_TUNNEL_TOKEN is set but DASHBOARD_URL "
+                    "is not — the named tunnel will still run, but "
+                    "the bot does not know its public hostname, so "
+                    "the .map link stays hidden. Set "
+                    "DASHBOARD_URL=https://<your-tunnel-hostname>.")
         thread = threading.Thread(
-            target=_run_tunnel, args=(port or dashboard_port(),),
+            target=_run_tunnel,
+            args=(port or dashboard_port(), token),
             name="cloudflare-tunnel", daemon=True)
         thread.start()
         return True
     except Exception as exc:
-        logger.warning("tunnel startup failed (%s); bot unaffected", exc)
+        logger.warning("tunnel startup failed (%s); bot unaffected",
+                       _redact(exc, tunnel_token()))
         return False

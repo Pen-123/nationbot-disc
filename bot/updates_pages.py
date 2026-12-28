@@ -13,6 +13,31 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🗺️ Roadmap conquered + regional maps",
+             "• **`.map europe`** / `africa` / `north america` "
+             "/ `asia` / `middle east` / `oceania` — zoomed "
+             "regional maps, or switch with the **region "
+             "dropdown** on the map message\n"
+             "• **Lines: On/Off button** — clean nation fills "
+             "with no province borders\n"
+             "• Map rendering ~**17x faster** (2.5s → 0.14s)"),
+            ("🎬 War ends = warpreview","When a war ends by annexation the bot now auto-posts the **warpreview** replay — no more war film. `.warfilm` still works manually."),
+            ("🤝 Bots negotiate now",
+             "Losing bots offer **peace + tribute**, winning "
+             "bots demand it, bot-vs-bot wars end in negotiated "
+             "peace. Peace = **truce** (48h with bots) — no "
+             "instant redeclare. Bots also send fair **trade "
+             "offers** (`.accepttrade`)."),
+            ("🏆 Seasons & chained events",
+             "Season rewards now pay **top 10 + participation** "
+             "(#11-50), podium scales with field size, titles "
+             "for finalists. Choice events can **chain**: your "
+             "choice today returns tomorrow with consequences."),
+            ("🔗 Stable dashboard link (optional)",
+             "Named Cloudflare tunnel support: set "
+             "`CLOUDFLARE_TUNNEL_TOKEN` + `DASHBOARD_URL` and "
+             "the interactive-map link survives restarts "
+             "(needs your own domain — steps in README)."),
             ("👋 NationBot says hello now",
              "Add the bot to a server and it posts a welcome "
              "message pointing new players at `.start`, "
@@ -103,15 +128,17 @@ PAGES = [
         "title": "🛣️ Roadmap — Next",
         "color": discord.Color.orange(),
         "fields": [
+            ("Conquered ✅",
+             "Faster `.map` + regional maps • bot diplomacy "
+             "(peace/tribute/truces/trade) • seasons & chained "
+             "events • named-tunnel stable link — all shipped, "
+             "see Latest."),
             ("Planned (no dates promised)",
-             "• **Faster `.map` rendering** — precomputed "
-             "labels/base layer so redraws stop crawling\n"
-             "• **Stable dashboard link** — named tunnel so "
-             "the interactive-map URL survives restarts\n"
-             "• **Bot diplomacy depth** — bots negotiating "
-             "peace terms, truces and trade, not just wars\n"
-             "• **Seasons & events depth** — bigger weekly "
-             "season rewards, chained choice events"),
+             "• **Trade routes** — gold for safe passage / "
+             "embargoes between nations\n"
+             "• **Flag editor in Discord** — colour/pattern "
+             "picker without leaving the server\n"
+             "• **More historic rosters per era**"),
         ],
     },
     {
@@ -122,15 +149,11 @@ PAGES = [
              "• **Rust engine deploy** — the `/rust` "
              "prototype actually running on the host\n"
              "• Naval/air campaigns with real fleets on "
-             "the interactive map\n"
-             "• Trade routes between nations (gold for "
-             "safe passage / embargoes)\n"
-             "• More historic bot rosters per era\n"
-             "• Player-designed flags editor in Discord"),
+             "the interactive map"),
             ("Done phases ✅",
              "Core stabilisation • Expansion & war rework "
              "• Victory conditions • Civil wars • Historic "
-             "empires • Region merge"),
+             "empires • Region merge • Roadmap Next (Dec 28)"),
         ],
     },
     {

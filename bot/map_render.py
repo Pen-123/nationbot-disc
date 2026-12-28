@@ -5,12 +5,16 @@ simplification) happens offline in tools/generate_geojson.py. The bot host
 only loads the committed data/map_polygons.json once and draws polygons
 with Pillow — no geopandas/matplotlib/numpy at runtime.
 """
+import bisect
 import colorsys
+import hashlib
 import json
 import logging
 import math
 import os
 import threading
+from collections import OrderedDict
+from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 
@@ -45,6 +49,124 @@ LAT_MIN, LAT_MAX = -60.0, 85.0
 _polygons = None
 _projected = None  # [(name, [(points, tiny_centroid_or_None), ...])]
 _polygons_lock = threading.Lock()
+# id(points) of every projected ring, plus its precomputed
+# (bbox, area). Projected rings live for the process lifetime, so
+# their ids are stable cache keys; rings built by other callers
+# (war_preview theatre coords) are NOT in this set and are never
+# cached by identity (a freed list's id could be reused).
+_projected_ring_ids = set()
+_ring_meta = {}  # id(points) -> (bbox, area)
+_base_images = {}  # region key (None=world) -> ocean+graticule image
+_region_projected_cache = {}  # region key -> [(name, [(points, centroid)])]
+
+
+class _BoundedCache:
+    """Thread-safe bounded LRU with hit/miss counters.
+
+    Ownership changes on every attack, so a whole-render signature
+    cache almost always misses; the expensive pieces (label
+    geometry, landmass clusters, flag paint) are instead cached
+    per nation, keyed by that nation's exact ring set — an attack
+    only invalidates the two nations whose land changed."""
+
+    def __init__(self, maxsize, max_weight=None, weight_fn=None):
+        self.maxsize = maxsize
+        self.max_weight = max_weight
+        self._weight_fn = weight_fn or (lambda _v: 1)
+        self._weights = {}
+        self._total_weight = 0
+        self._data = OrderedDict()
+        self._lock = threading.Lock()
+        self.hits = 0
+        self.misses = 0
+
+    def get(self, key):
+        with self._lock:
+            try:
+                value = self._data[key]
+            except KeyError:
+                self.misses += 1
+                return None
+            self._data.move_to_end(key)
+            self.hits += 1
+            return value
+
+    def put(self, key, value):
+        with self._lock:
+            if key in self._data:
+                self._total_weight -= self._weights.pop(key, 0)
+            self._data[key] = value
+            self._data.move_to_end(key)
+            weight = self._weight_fn(value)
+            self._weights[key] = weight
+            self._total_weight += weight
+            while len(self._data) > self.maxsize or (
+                    self.max_weight is not None
+                    and self._total_weight > self.max_weight
+                    and len(self._data) > 1):
+                old_key, _old = self._data.popitem(last=False)
+                self._total_weight -= self._weights.pop(old_key, 0)
+
+    def clear(self):
+        with self._lock:
+            self._data.clear()
+            self._weights.clear()
+            self._total_weight = 0
+            self.hits = self.misses = 0
+
+    def stats(self):
+        with self._lock:
+            return {"hits": self.hits, "misses": self.misses,
+                    "size": len(self._data)}
+
+
+_cluster_cache = _BoundedCache(256)
+_label_cache = _BoundedCache(256)
+_flag_cache = _BoundedCache(128)
+# Image caches also carry a pixel budget (~16-24MB of rasters).
+_flag_paint_cache = _BoundedCache(
+    96, max_weight=6_000_000,
+    weight_fn=lambda v: v[0].width * v[0].height)
+_expand_cache = _BoundedCache(512)
+_label_layer_cache = _BoundedCache(
+    128, max_weight=4_000_000,
+    weight_fn=lambda v: 1 if v is False else v.width * v.height)
+_auto_color_cache = _BoundedCache(512)
+
+_CACHES = {
+    "clusters": _cluster_cache,
+    "labels": _label_cache,
+    "flags": _flag_cache,
+    "flag_paint": _flag_paint_cache,
+    "expand": _expand_cache,
+    "label_layers": _label_layer_cache,
+    "auto_colors": _auto_color_cache,
+}
+
+
+def cache_stats():
+    """Per-cache {hits, misses, size} (tests / perf debugging)."""
+    return {name: cache.stats() for name, cache in _CACHES.items()}
+
+
+def _clear_caches():
+    for cache in _CACHES.values():
+        cache.clear()
+
+
+def _rings_key(rings):
+    """Cache key for a ring list, or None if not cacheable.
+
+    Only projected rings (process-lifetime, stable ids) qualify,
+    and every ring must be one; the key is the ordered tuple of
+    ids because cluster/label output can depend on ring order."""
+    rings = [r for r in (rings or []) if r and len(r) >= 3]
+    if not rings:
+        return None
+    key = tuple(id(r) for r in rings)
+    if any(k not in _projected_ring_ids for k in key):
+        return None
+    return key
 
 
 def _load_polygons():
@@ -97,11 +219,16 @@ def _load_projected():
                     if max(xs) - min(xs) < 3 and max(ys) - min(ys) < 3:
                         centroid = (sum(xs) / len(xs), sum(ys) / len(ys))
                     rings.append((points, centroid))
+                    _projected_ring_ids.add(id(points))
+                    _ring_meta[id(points)] = (
+                        (min(xs), min(ys), max(xs), max(ys)),
+                        _ring_area(points))
                 projected.append((country["name"], rings))
             _projected = projected
     return _projected
 
 
+@lru_cache(maxsize=64)
 def _font(size):
     try:
         return ImageFont.load_default(size=size)
@@ -109,6 +236,7 @@ def _font(size):
         return ImageFont.load_default()
 
 
+@lru_cache(maxsize=512)
 def _darker(color):
     r, g, b = (channel / 255 for channel in color)
     h, s, v = colorsys.rgb_to_hsv(r, g, b)
@@ -126,6 +254,44 @@ def _project(lon, lat):
     return (x, y)
 
 
+def _base_layer(region=None):
+    """Ocean + graticule, built once per region; draw on a copy.
+
+    Provinces are still drawn in file order on top (small on top),
+    so enclaves/unowned islands layer exactly as before — caching
+    unowned land in the base would let a big owned neighbour paint
+    over a small unowned enclave drawn after it."""
+    if region not in _base_images:
+        with _polygons_lock:
+            if region not in _base_images:
+                image = Image.new("RGB", (WIDTH, HEIGHT), OCEAN)
+                draw = ImageDraw.Draw(image, "RGBA")
+                if region is None:
+                    lons = range(-180, 181, 30)
+                    lats = range(-60, 86, 30)
+                    project = _project
+                else:
+                    _disp, lon0, lon1, lat0, lat1 = MAP_REGIONS[region]
+                    step = 10 if max(lon1 - lon0, lat1 - lat0) <= 90 else 20
+                    lons = range(int(math.ceil(lon0 / step)) * step,
+                                 int(lon1) + 1, step)
+                    lats = range(int(math.ceil(lat0 / step)) * step,
+                                 int(lat1) + 1, step)
+                    project = _region_transform(region)
+                for lon in lons:
+                    x, _ = project(lon, 0)
+                    if 0 <= x <= WIDTH:
+                        draw.line([(x, 0), (x, HEIGHT)],
+                                  fill=(255, 255, 255, 45), width=1)
+                for lat in lats:
+                    _, y = project(0, lat)
+                    if 0 <= y <= HEIGHT:
+                        draw.line([(0, y), (WIDTH, y)],
+                                  fill=(255, 255, 255, 45), width=1)
+                _base_images[region] = image
+    return _base_images[region].copy()
+
+
 def _ring_area(points):
     return abs(sum(
         points[i][0] * points[(i + 1) % len(points)][1]
@@ -134,6 +300,24 @@ def _ring_area(points):
 
 
 def landmass_clusters(rings, gap=1.8):
+    """Cached wrapper around _landmass_clusters (projected rings
+    only; see _rings_key). Returns fresh lists so callers cannot
+    mutate the cached entry."""
+    key = _rings_key(rings)
+    if key is not None:
+        cached = _cluster_cache.get((key, gap))
+        if cached is not None:
+            return [(bbox, list(group), area)
+                    for bbox, group, area in cached]
+    result = _landmass_clusters(rings, gap)
+    if key is not None:
+        _cluster_cache.put((key, gap), result)
+        return [(bbox, list(group), area)
+                for bbox, group, area in result]
+    return result
+
+
+def _landmass_clusters(rings, gap=1.8):
     """Group rings into CONTIGUOUS landmasses, largest first.
 
     Two rings join only when their actual polygons touch or come
@@ -181,10 +365,18 @@ def landmass_clusters(rings, gap=1.8):
         groups.setdefault(find(i), []).append(ring)
     out = []
     for group in groups.values():
-        xs = [p[0] for r in group for p in r]
-        ys = [p[1] for r in group for p in r]
-        out.append(((min(xs), min(ys), max(xs), max(ys)), group,
-                    sum(_ring_area(r) for r in group)))
+        metas = [_ring_meta.get(id(r)) for r in group]
+        if all(metas):  # projected rings: bbox/area precomputed
+            out.append(((min(m[0][0] for m in metas),
+                         min(m[0][1] for m in metas),
+                         max(m[0][2] for m in metas),
+                         max(m[0][3] for m in metas)),
+                        group, sum(m[1] for m in metas)))
+        else:
+            xs = [p[0] for r in group for p in r]
+            ys = [p[1] for r in group for p in r]
+            out.append(((min(xs), min(ys), max(xs), max(ys)), group,
+                        sum(_ring_area(r) for r in group)))
     out.sort(key=lambda t: -t[2])
     return out
 
@@ -209,17 +401,32 @@ def _paint_flags(image, owned_rings, flags, colors):
         flag = flags.get(map_id)
         if flag is None or not rings:
             continue
+        flag_digest = hashlib.sha1(
+            flag.convert("RGB").tobytes()).digest()
         for (x0, y0, x1, y1), cluster, _area in landmass_clusters(rings):
             w, h = int(round(x1 - x0)), int(round(y1 - y0))
             if w < FLAG_MIN_W or h < FLAG_MIN_H:
                 continue  # tiny chunk: solid colour fallback
             ix, iy = int(round(x0)), int(round(y0))
+            # Cache the stretched flag + landmass mask: both are a
+            # pure function of (cluster rings, flag pixels, size).
+            key = _rings_key(cluster)
+            cache_key = None
+            if key is not None:
+                cache_key = (key, w, h, flag.size, flag_digest)
+                hit = _flag_paint_cache.get(cache_key)
+                if hit is not None:
+                    stretched, mask = hit
+                    image.paste(stretched, (ix, iy), mask)
+                    continue
             mask = Image.new("L", (w, h), 0)
             mdraw = ImageDraw.Draw(mask)
             for points in cluster:
                 mdraw.polygon([(px - ix, py - iy) for px, py in points],
                               fill=255)
             stretched = flag.convert("RGB").resize((w, h), Image.LANCZOS)
+            if cache_key is not None:
+                _flag_paint_cache.put(cache_key, (stretched, mask))
             image.paste(stretched, (ix, iy), mask)
 
 
@@ -316,8 +523,11 @@ def _label_run(bbox, rings, name_len):
                 thick = [b]
                 for d in (1, -1):
                     bb = b + d
-                    while bb in bins and sum(
-                            1 for a in bins[bb] if lo <= a <= hi) >= need:
+                    # bins[bb] is sorted: bisect count, not a linear
+                    # scan (this was ~65% of the whole render).
+                    while bb in bins and (
+                            bisect.bisect_right(bins[bb], hi)
+                            - bisect.bisect_left(bins[bb], lo)) >= need:
                         thick.append(bb)
                         bb += d
                 width = (max(thick) - min(thick) + 1) * bin_w
@@ -390,8 +600,29 @@ def label_geometries(rings, name=None, max_labels=3):
     """Verified label geometry per contiguous landmass, largest
     landmass first. Extra landmasses only when substantial
     (>=22% of the largest) so empires get Canada/India/Australia
-    labels but not a label on every island scrap."""
+    labels but not a label on every island scrap.
+
+    Cached per (ring set, name length, max_labels) for projected
+    rings: geometry depends only on the rings and the name length
+    (font estimate), so a nation whose land did not change reuses
+    its verified label segments across renders. Copies are
+    returned so callers cannot mutate the cached dicts."""
     name_len = max(4, len(str(name or "").strip()) or 10)
+    key = _rings_key(rings)
+    cache_key = (key, name_len, max_labels) if key is not None else None
+    if cache_key is not None:
+        cached = _label_cache.get(cache_key)
+        if cached is not None:
+            return [dict(g) for g in cached]
+    result = _label_geometries(rings, name_len, max_labels)
+    if cache_key is not None:
+        _label_cache.put(cache_key, result)
+        return [dict(g) for g in result]
+    return result
+
+
+def _label_geometries(rings, name_len, max_labels):
+    landmasses = landmass_clusters(rings)
     landmasses = landmass_clusters(rings)
     if not landmasses:
         return []
@@ -428,6 +659,17 @@ def _draw_hoi4_label(image, name, geom):
     length, width = geom["length"], geom["width"]
     if length < 36 or width < 10:
         return False
+    # The fitted/rotated text layer is a pure function of
+    # (label, length, width, angle); cache it (False = doesn't fit).
+    layer_key = (label, length, width, geom["angle_deg"])
+    rotated = _label_layer_cache.get(layer_key)
+    if rotated is not None:
+        if rotated is False:
+            return False
+        image.paste(rotated,
+                    (int(geom["cx"] - rotated.width / 2),
+                     int(geom["cy"] - rotated.height / 2)), rotated)
+        return True
     probe = ImageDraw.Draw(image)
 
     def fit(lines, max_size):
@@ -463,6 +705,7 @@ def _draw_hoi4_label(image, name, geom):
             options.append((cand_size - (n_lines - 1) * 2.5,
                             cand, cand_size, cand_font))
     if not options:
+        _label_layer_cache.put(layer_key, False)
         return False
     _score, lines, size, font = max(options, key=lambda t: t[0])
     naturals = [probe.textlength(t, font=font) for t in lines]
@@ -490,6 +733,7 @@ def _draw_hoi4_label(image, name, geom):
             x += ldraw.textlength(ch, font=font) + tracking
     rotated = layer.rotate(-geom["angle_deg"], expand=True,
                            resample=Image.BICUBIC)
+    _label_layer_cache.put(layer_key, rotated)
     image.paste(rotated,
                 (int(geom["cx"] - rotated.width / 2),
                  int(geom["cy"] - rotated.height / 2)), rotated)
@@ -511,7 +755,222 @@ def normalize_map_mode(mode):
     return None
 
 
-def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
+# Zoomed regions for `.map europe` etc:
+# key -> (display name, lon_min, lon_max, lat_min, lat_max).
+# lon_max may exceed 180 (Oceania crosses the antimeridian; rings
+# west of it are shifted +360 so Fiji/NZ stay in frame).
+MAP_REGIONS = {
+    "europe": ("Europe", -25.0, 50.0, 34.0, 72.0),
+    "africa": ("Africa", -20.0, 52.0, -36.0, 38.0),
+    "north_america": ("North America", -170.0, -28.0, 5.0, 85.0),
+    "south_america": ("South America", -86.0, -30.0, -57.0, 14.0),
+    "asia": ("Asia", 42.0, 180.0, -11.0, 78.0),
+    "middle_east": ("Middle East", 24.0, 66.0, 11.0, 44.0),
+    "oceania": ("Oceania", 108.0, 205.0, -50.0, 6.0),
+}
+
+_REGION_ALIASES = {
+    "europe": "europe", "eu": "europe",
+    "africa": "africa",
+    "north america": "north_america", "n america": "north_america",
+    "namerica": "north_america", "na": "north_america",
+    "south america": "south_america", "s america": "south_america",
+    "samerica": "south_america", "sa": "south_america",
+    "asia": "asia",
+    "middle east": "middle_east", "mideast": "middle_east",
+    "me": "middle_east",
+    "oceania": "oceania", "pacific": "oceania",
+    "australia": "oceania",
+    "world": None, "global": None, "all": None,
+}
+
+
+def normalize_map_region(region):
+    """Canonical region key, or None for world/unknown/empty.
+
+    Accepts 'north america', 'north-america', 'north_america',
+    'NA', 'middle east', 'eu', ... Use is_map_region() to tell an
+    explicit 'world' apart from junk input."""
+    text = str(region or "").strip().casefold() \
+        .replace("-", " ").replace("_", " ")
+    text = " ".join(text.split())
+    if not text:
+        return None
+    return _REGION_ALIASES.get(text)
+
+
+def is_map_region(region):
+    """True if the text names a region (or explicitly the world)."""
+    text = str(region or "").strip().casefold() \
+        .replace("-", " ").replace("_", " ")
+    return " ".join(text.split()) in _REGION_ALIASES
+
+
+def _region_transform(region):
+    """lon/lat -> canvas px for a zoomed region.
+
+    Fits the bbox into the plot area preserving shape (longitude
+    degrees scaled by cos(mid-latitude), like a real map), centred
+    with ocean filling the slack on the short axis."""
+    _disp, lon0, lon1, lat0, lat1 = MAP_REGIONS[region]
+    cos_lat = max(0.2, math.cos(math.radians((lat0 + lat1) / 2)))
+    scale = min(WIDTH / ((lon1 - lon0) * cos_lat),
+                (HEIGHT - TITLE_H) / (lat1 - lat0))
+    cx, cy = (lon0 + lon1) / 2, (lat0 + lat1) / 2
+
+    def project(lon, lat):
+        return (WIDTH / 2 + (lon - cx) * cos_lat * scale,
+                TITLE_H + (HEIGHT - TITLE_H) / 2 - (lat - cy) * scale)
+    return project
+
+
+def _clip_ring(points, x0, y0, x1, y1):
+    """Sutherland-Hodgman clip of a polygon to the canvas plot rect,
+    so a nation extending past the viewport (Russia in Europe view)
+    gets its label/flag fitted to the VISIBLE part, not centred
+    off-screen."""
+    def clip(poly, inside, intersect):
+        if not poly:
+            return poly
+        out = []
+        prev = poly[-1]
+        prev_in = inside(prev)
+        for cur in poly:
+            cur_in = inside(cur)
+            if cur_in:
+                if not prev_in:
+                    out.append(intersect(prev, cur))
+                out.append(cur)
+            elif prev_in:
+                out.append(intersect(prev, cur))
+            prev, prev_in = cur, cur_in
+        return out
+
+    def ix(a, b, x):
+        t = (x - a[0]) / (b[0] - a[0]) if b[0] != a[0] else 0.0
+        return (x, a[1] + t * (b[1] - a[1]))
+
+    def iy(a, b, y):
+        t = (y - a[1]) / (b[1] - a[1]) if b[1] != a[1] else 0.0
+        return (a[0] + t * (b[0] - a[0]), y)
+
+    poly = clip(points, lambda p: p[0] >= x0, lambda a, b: ix(a, b, x0))
+    poly = clip(poly, lambda p: p[0] <= x1, lambda a, b: ix(a, b, x1))
+    poly = clip(poly, lambda p: p[1] >= y0, lambda a, b: iy(a, b, y0))
+    poly = clip(poly, lambda p: p[1] <= y1, lambda a, b: iy(a, b, y1))
+    return poly
+
+
+def _load_region_projected(region):
+    """Region-zoomed, viewport-clipped rings, built once per region
+    and registered as projected rings (stable ids -> all the
+    label/cluster/flag caches work for region renders too).
+    Countries with no visible land are dropped entirely."""
+    if region in _region_projected_cache:
+        return _region_projected_cache[region]
+    countries = _load_polygons()
+    _disp, lon0, lon1, lat0, lat1 = MAP_REGIONS[region]
+    project = _region_transform(region)
+    # Clip to the region bbox rect (not the whole canvas): the
+    # aspect-fit slack on the short axis stays ocean, so Africa
+    # view doesn't show Brazil/India in the margins.
+    clip_x0, clip_y0 = project(lon0, lat1)
+    clip_x1, clip_y1 = project(lon1, lat0)
+    clip_x0, clip_y0 = max(0, clip_x0), max(TITLE_H, clip_y0)
+    clip_x1, clip_y1 = min(WIDTH, clip_x1), min(HEIGHT, clip_y1)
+    with _polygons_lock:
+        if region not in _region_projected_cache:
+            projected = []
+            for country in countries:
+                rings = []
+                for ring in country["polygons"]:
+                    if len(ring) < 3:
+                        continue
+                    # Antimeridian: shift a whole ring +360 when
+                    # that puts its centre inside the region
+                    # (Oceania's Fiji/Samoa), never tear a ring.
+                    mean_lon = sum(p[0] for p in ring) / len(ring)
+                    shift = 0.0
+                    if not lon0 <= mean_lon <= lon1 \
+                            and lon0 <= mean_lon + 360 <= lon1:
+                        shift = 360.0
+                    points = [project(lon + shift, lat)
+                              for lon, lat in ring]
+                    points = _clip_ring(points, clip_x0, clip_y0,
+                                        clip_x1, clip_y1)
+                    if len(points) < 3:
+                        continue
+                    xs = [pt[0] for pt in points]
+                    ys = [pt[1] for pt in points]
+                    if max(xs) - min(xs) < 0.5 and max(ys) - min(ys) < 0.5:
+                        continue  # sub-pixel sliver at the edge
+                    centroid = None
+                    if max(xs) - min(xs) < 3 and max(ys) - min(ys) < 3:
+                        centroid = (sum(xs) / len(xs), sum(ys) / len(ys))
+                    rings.append((points, centroid))
+                    _projected_ring_ids.add(id(points))
+                    _ring_meta[id(points)] = (
+                        (min(xs), min(ys), max(xs), max(ys)),
+                        _ring_area(points))
+                if rings:
+                    projected.append((country["name"], rings))
+            _region_projected_cache[region] = projected
+    return _region_projected_cache[region]
+
+
+_outline_cache = _BoundedCache(
+    64, max_weight=24_000_000,
+    weight_fn=lambda v: v[1].width * v[1].height)
+_CACHES["outlines"] = _outline_cache
+
+
+def _draw_nation_outlines(image, outline_groups):
+    """Province-lines OFF: one outline per nation/pact/unowned
+    landmass group instead of every province border.
+
+    Raster edge of the group's filled mask (mask minus eroded
+    mask) in its bbox crop — internal province borders vanish,
+    coastlines and nation borders stay. Edge masks are cached by
+    ring set, so toggling lines on/off is a paste, not a redraw."""
+    from PIL import ImageChops, ImageFilter
+    for rings, color in outline_groups.values():
+        if not rings:
+            continue
+        key = _rings_key(rings)
+        hit = _outline_cache.get(key) if key is not None else None
+        if hit is not None:
+            (ix, iy), edge = hit
+        else:
+            metas = [_ring_meta.get(id(r)) for r in rings]
+            if all(metas):
+                x0 = min(m[0][0] for m in metas)
+                y0 = min(m[0][1] for m in metas)
+                x1 = max(m[0][2] for m in metas)
+                y1 = max(m[0][3] for m in metas)
+            else:
+                xs = [p[0] for r in rings for p in r]
+                ys = [p[1] for r in rings for p in r]
+                x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+            ix, iy = int(math.floor(x0)) - 2, int(math.floor(y0)) - 2
+            w = int(math.ceil(x1)) - ix + 3
+            h = int(math.ceil(y1)) - iy + 3
+            if w <= 0 or h <= 0:
+                continue
+            mask = Image.new("L", (w, h), 0)
+            mdraw = ImageDraw.Draw(mask)
+            for points in rings:
+                mdraw.polygon([(px - ix, py - iy) for px, py in points],
+                              fill=255)
+            edge = ImageChops.subtract(
+                mask, mask.filter(ImageFilter.MinFilter(3)))
+            if key is not None:
+                _outline_cache.put(key, ((ix, iy), edge))
+        image.paste(color, (ix, iy, ix + edge.width, iy + edge.height),
+                    edge)
+
+
+def render_map_png(ownership, highlight_id=None, mode="colors",
+                   region=None, province_lines=True) -> bytes:
     """Render the world map as PNG bytes.
 
     ownership: {map_id: {"name": str, "provinces": [str, ...],
@@ -525,32 +984,32 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
     no initials. Nations too small for a readable flag keep their
     solid colour (legend chip still shows the flag); rebel provinces
     keep the darkened solid fill in both modes. highlight_id (the
-    viewing player) gets a gold outline.
+    viewing player) gets a gold outline. region (see MAP_REGIONS,
+    e.g. "europe"/"north america") zooms to that bbox with labels
+    fitted to the visible land; None/"world" is the whole map.
+    province_lines=False drops internal province borders, keeping
+    only nation/pact/coast outlines.
     """
     mode = normalize_map_mode(mode) or "colors"
+    region = normalize_map_region(region)
     ownership = ownership or {}
-    countries = _load_projected()
-
-    image = Image.new("RGB", (WIDTH, HEIGHT), OCEAN)
-    draw = ImageDraw.Draw(image, "RGBA")
+    countries = (_load_region_projected(region) if region
+                 else _load_projected())
 
     if not countries:
+        image = Image.new("RGB", (WIDTH, HEIGHT), OCEAN)
+        draw = ImageDraw.Draw(image, "RGBA")
         draw.text(
             (WIDTH / 2, HEIGHT / 2),
             "Map data not available\nRun tools/generate_geojson.py locally and commit data/map_polygons.json",
             fill=(20, 40, 60), font=_font(30), anchor="mm", align="center",
         )
         buf = BytesIO()
-        image.save(buf, format="PNG")
+        image.save(buf, format="PNG", compress_level=3)
         return buf.getvalue()
 
-    # Graticule
-    for lon in range(-180, 181, 30):
-        x, _ = _project(lon, 0)
-        draw.line([(x, 0), (x, HEIGHT)], fill=(255, 255, 255, 45), width=1)
-    for lat in range(-60, 86, 30):
-        _, y = _project(0, lat)
-        draw.line([(0, y), (WIDTH, y)], fill=(255, 255, 255, 45), width=1)
+    image = _base_layer(region)
+    draw = ImageDraw.Draw(image, "RGBA")
 
     from bot.customize import (assign_distinct_color, color_distance,
                                hex_to_rgb)
@@ -558,13 +1017,20 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
     used_hex = []
     for map_id, info in ownership.items():
         custom = info.get("color") or info.get("map_color")
-        if hex_to_rgb(custom):
-            colors[map_id] = hex_to_rgb(custom)
+        rgb = hex_to_rgb(custom)
+        if rgb:
+            colors[map_id] = rgb
             used_hex.append(custom)
     for map_id, info in ownership.items():
         if map_id not in colors:
-            # Auto colour: distinct from every colour already in use.
-            chosen = assign_distinct_color(used_hex)
+            # Auto colour: distinct from every colour already in
+            # use. assign_distinct_color is a pure function of the
+            # used-colour SET and costs ~2.5ms/nation uncached.
+            cache_key = frozenset(used_hex)
+            chosen = _auto_color_cache.get(cache_key)
+            if chosen is None:
+                chosen = assign_distinct_color(used_hex)
+                _auto_color_cache.put(cache_key, chosen)
             colors[map_id] = hex_to_rgb(chosen)
             used_hex.append(chosen)
 
@@ -579,18 +1045,44 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
             if mode in ("flags", "pact") and pact.get("flag_image_b64"):
                 # Faction flag flies for every member in flags mode.
                 flag_src["flag_image_b64"] = pact["flag_image_b64"]
-            legend_flags[map_id] = flag_image(
-                flag_src, fallback=True).convert("RGBA")
+            # Decoding/normalising (or generating) the flag every
+            # render is wasteful: it depends only on the stored
+            # b64 (hashed) and the fallback colour.
+            b64 = flag_src.get("flag_image_b64") \
+                or flag_src.get("flag_b64")
+            flag_key = (hashlib.sha1(b64.encode()).digest()
+                        if isinstance(b64, str) and b64 else None,
+                        flag_src.get("map_color"))
+            cached_flag = _flag_cache.get(flag_key)
+            if cached_flag is None:
+                cached_flag = flag_image(
+                    flag_src, fallback=True).convert("RGBA")
+                _flag_cache.put(flag_key, cached_flag)
+            legend_flags[map_id] = cached_flag.copy()
         except Exception:
             logger.warning("Flag fallback failed for %s", map_id)
     # province name -> (map_id, is_rebel)
     from bot.regions import expand_owned
+
+    def expand_cached(provinces):
+        try:
+            key = tuple(provinces or ())
+            hash(key)
+        except TypeError:
+            return expand_owned(provinces)
+        cached = _expand_cache.get(key)
+        if cached is None:
+            cached = tuple(expand_owned(provinces))
+            _expand_cache.put(key, cached)
+        return cached
+
     province_owner = {}
     for map_id, info in ownership.items():
         rebels = {_normalize(p)
-                  for p in expand_owned(info.get("rebel_provinces"))}
-        for province in expand_owned(info.get("provinces")):
-            province_owner[_normalize(province)] = (map_id, _normalize(province) in rebels)
+                  for p in expand_cached(info.get("rebel_provinces"))}
+        for province in expand_cached(info.get("provinces")):
+            key = _normalize(province)
+            province_owner[key] = (map_id, key in rebels)
 
     # Game name -> map-data name variants (data is already canonicalised by
     # tools/generate_geojson.py; this covers older/alternate spellings).
@@ -610,9 +1102,17 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
         key = _normalize(country_name)
         return province_owner.get(key) or province_owner.get(aliases.get(key, ""))
 
+    # Owner per country, resolved once (the flags/pact/highlight
+    # passes below reuse it instead of re-normalising every name).
+    owners = [owner_for(name) for name, _rings in countries]
+    visible_ids = {owner[0] for owner in owners if owner is not None}
+
     owned_rings = {}  # map_id -> [points, ...] loyalist rings (flag mask)
-    for name, rings in countries:  # file is area-sorted: small on top
-        owner = owner_for(name)
+    # province_lines=False: rings grouped for one outline per
+    # nation (rebels separate), pact, or unowned land.
+    outline_groups = {}
+    for (name, rings), owner in zip(countries, owners):
+        # file is area-sorted: small on top
         if owner is None:
             fill = UNOWNED
         else:
@@ -631,32 +1131,51 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
                 owned_rings.setdefault(map_id, []).extend(
                     points for points, _c in rings)
         outline = BORDER if owner is None else _darker(fill)
+        if not province_lines:
+            if owner is None:
+                group_key, group_color = ("unowned",), BORDER
+            elif mode == "pact" and not is_rebel and \
+                    (ownership[map_id].get("pact") or {}).get("name"):
+                pact = ownership[map_id]["pact"]
+                group_key = ("pact", pact["name"])
+                group_color = _darker(
+                    hex_to_rgb(pact.get("color")) or colors[map_id])
+            else:
+                group_key = ("nation", map_id, is_rebel)
+                group_color = outline
+            group = outline_groups.setdefault(
+                group_key, ([], group_color))
+            group[0].extend(points for points, _c in rings)
         for points, centroid in rings:
-            draw.polygon(points, fill=fill, outline=outline, width=1)
+            if province_lines:
+                draw.polygon(points, fill=fill, outline=outline, width=1)
+            else:
+                draw.polygon(points, fill=fill)
             if centroid is not None:
                 cx, cy = centroid
                 draw.ellipse([cx - 2, cy - 2, cx + 2, cy + 2],
-                             fill=fill, outline=outline)
+                             fill=fill,
+                             outline=outline if province_lines else fill)
 
     if mode == "flags":
         _paint_flags(image, owned_rings, legend_flags, colors)
         draw = ImageDraw.Draw(image, "RGBA")
-        # Redraw province borders over the flags so state lines and
-        # nation edges stay readable.
-        for name, rings in countries:
-            owner = owner_for(name)
-            if owner is None:
-                continue
-            map_id, is_rebel = owner
-            base = _darker(colors[map_id]) if is_rebel else colors[map_id]
-            for points, _centroid in rings:
-                draw.polygon(points, outline=_darker(base), width=1)
+        if province_lines:
+            # Redraw province borders over the flags so state lines
+            # and nation edges stay readable.
+            for (name, rings), owner in zip(countries, owners):
+                if owner is None:
+                    continue
+                map_id, is_rebel = owner
+                base = _darker(colors[map_id]) if is_rebel \
+                    else colors[map_id]
+                for points, _centroid in rings:
+                    draw.polygon(points, outline=_darker(base), width=1)
 
-    if mode == "pact":
+    if mode == "pact" and province_lines:
         # Member borders stay visible inside the unified faction
         # colour (province outlines darker than the pact fill).
-        for name, rings in countries:
-            owner = owner_for(name)
+        for (name, rings), owner in zip(countries, owners):
             if owner is None:
                 continue
             map_id, is_rebel = owner
@@ -665,10 +1184,13 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
             for points, _centroid in rings:
                 draw.polygon(points, outline=_darker(base), width=1)
 
+    if not province_lines:
+        _draw_nation_outlines(image, outline_groups)
+        draw = ImageDraw.Draw(image, "RGBA")
+
     # Viewing player's territory: gold outline on top.
     if highlight_id is not None:
-        for name, rings in countries:
-            owner = owner_for(name)
+        for (name, rings), owner in zip(countries, owners):
             if owner is None or str(owner[0]) != str(highlight_id):
                 continue
             for points, centroid in rings:
@@ -742,6 +1264,8 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
                 else ownership[map_id].get("name") or map_id)
         try:
             for geom in label_geometries(rings, name=name):
+                if geom["cy"] < TITLE_H + geom.get("_font", 12):
+                    continue  # would slide under the title bar
                 if _collides(geom):
                     continue
                 if _draw_hoi4_label(image, name, geom):
@@ -757,7 +1281,8 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
     title_font = _font(34)
     draw.rectangle([0, 0, WIDTH, TITLE_H], fill=(24, 34, 46, 215))
     draw.text((22, TITLE_H / 2),
-              "NationBot World Map" + (
+              ("NationBot Map - " + MAP_REGIONS[region][0]
+               if region else "NationBot World Map") + (
                   " - Flags" if mode == "flags"
                   else " - Pacts" if mode == "pact" else ""),
               fill=(255, 255, 255), font=title_font, anchor="lm")
@@ -767,6 +1292,8 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
     if mode == "pact":
         seen_pacts = {}
         for map_id, info in ownership.items():
+            if region and map_id not in visible_ids:
+                continue  # region view: legend only for visible land
             pact = info.get("pact") or {}
             if pact.get("name"):
                 entry = seen_pacts.setdefault(pact["name"], {
@@ -782,6 +1309,8 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
     for map_id, info in sorted(
             ownership.items(),
             key=lambda kv: -len(kv[1].get("provinces") or [])):
+        if region and map_id not in visible_ids:
+            continue
         if mode == "pact" and (info.get("pact") or {}).get("name"):
             continue  # covered by the faction legend entry
         name = str(info.get("name") or map_id)[:30]
@@ -827,7 +1356,9 @@ def render_map_png(ownership, highlight_id=None, mode="colors") -> bytes:
                       f"+{extra} more", fill=(90, 100, 115), font=font, anchor="lm")
 
     buf = BytesIO()
-    # No optimize=True: it cost ~190ms of the ~290ms render (measured
-    # 2026-12-26) to save ~2% of file size. Pixels are identical.
-    image.save(buf, format="PNG")
+    # No optimize=True (cost ~190ms, measured 2026-12-26) and
+    # compress_level=3 instead of the default 6: ~27ms faster on a
+    # full 20-nation map for ~11% larger file (274KB -> 304KB,
+    # measured 2026-12-28). Still lossless, pixels identical.
+    image.save(buf, format="PNG", compress_level=3)
     return buf.getvalue()

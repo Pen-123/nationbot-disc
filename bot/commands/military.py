@@ -527,6 +527,21 @@ class MilitaryCommands(commands.Cog):
                 f"ally — you can't {verb} an ally. `.break` the "
                 f"alliance first if you really mean it.")
             return False
+        # Post-peace truce (bot/bot_diplomacy.py): recorded on both
+        # civ docs, blocks redeclaring/attacking until it expires.
+        try:
+            from bot import bot_diplomacy as _bd
+            truce_until = _bd.truce_active(
+                dict(civ or {}, user_id=user_id),
+                dict(target_civ or {}, user_id=target_id))
+        except Exception:
+            truce_until = None
+        if truce_until:
+            await ctx.send(
+                f"🕊️ A truce with **{target_civ.get('name')}** is "
+                f"in effect — you can't {verb} them until it "
+                f"expires <t:{int(truce_until.timestamp())}:R>.")
+            return False
         try:
             ceasefire = await self.bot.adb.get_active_ceasefire(
                 user_id, target_id)
@@ -1282,10 +1297,12 @@ class MilitaryCommands(commands.Cog):
                             logger.exception(
                                 "war score capture hook failed")
                     if not _left:
-                        await self._send_war_film(
-                            ctx, user_id, target_id,
-                            civ.get("name", "Attacker"),
-                            target_civ.get("name", "Defender"))
+                        # War over: auto warpreview (not war film —
+                        # .warfilm stays manual-only). Background
+                        # task: render takes ~60s, don't block.
+                        asyncio.create_task(
+                            self._send_war_end_preview(
+                                ctx, user_id, target_id))
                     if _left and _bt2.capitulation_due(
                             target_civ, _left):
                         await ctx.send(
@@ -1784,6 +1801,29 @@ class MilitaryCommands(commands.Cog):
             logger.exception("campaign render failed")
             await ctx.send(f"{result['story']}\nCapture meter "
                            f"**{province}**: {result['meter']}")
+
+
+    async def _send_war_end_preview(self, ctx, user_id, target_id):
+        """War ended by annexation: send warpreview GIF for the
+        finished war between the pair (manual .warfilm unchanged)."""
+        try:
+            from bot import war_preview
+            wars = await asyncio.to_thread(
+                war_preview.list_wars, self.db, 100)
+            pair = {str(user_id), str(target_id)}
+            war = next(
+                (w for w in wars
+                 if {str(w.get("attacker_id")),
+                     str(w.get("defender_id"))} == pair), None)
+            cog = self.bot.get_cog("WarDepthCog")
+            if war is None or cog is None:
+                await ctx.send(
+                    "🎬 War over! Replay it with `.warpreview`.")
+                return
+            await cog._send_warpreview(
+                ctx, war=war, user_id=str(user_id))
+        except Exception:
+            logger.exception("war-end warpreview failed")
 
     async def _send_war_film(self, ctx, user_id, target_id,
                              attacker_name, defender_name):

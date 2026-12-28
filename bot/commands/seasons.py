@@ -47,7 +47,8 @@ def standings_embed(data, viewer_id=None):
                      f"ends <t:{_week_end_ts(data)}:R>. "
                      "Score is power **gained this week**, so new "
                      "civilizations compete on growth, not age. "
-                     "Top 3 claim rewards with `.seasonclaim` after "
+                     "Top 10 + participation rewards — claim "
+                     "with `.seasonclaim` after "
                      "the week ends."),
         color=discord.Color.gold(),
     )
@@ -73,7 +74,7 @@ def standings_embed(data, viewer_id=None):
             name="Your rank",
             value=f"#{mine['rank']} — {sign}{mine['delta']:,} power gained",
             inline=False)
-    embed.set_footer(text="Rewards: " + " · ".join(
+    embed.set_footer(text="Podium (scales with field size): " + " · ".join(
         f"{MEDALS[r]} {_reward_text(SEASON_REWARDS[r])}"
         for r in sorted(SEASON_REWARDS)))
     return embed
@@ -100,10 +101,10 @@ def claim_result_text(result):
     if status == "no_civilization":
         return ("❌ You need a civilization first! Use "
                 "`.start <name>`, then grow it during a season week "
-                "to compete for top-3 rewards.")
+                "to compete for season rewards.")
     rank = result.get("rank")
     placed = f" You placed #{rank}." if rank else ""
-    return (f"🏁 Season {week} rewards went to the top 3 by power "
+    return (f"🏁 Season {week} rewards went to the top 50 by power "
             f"gained.{placed} No reward to claim — check `.season` "
             "for this week's race!")
 

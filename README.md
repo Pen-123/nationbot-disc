@@ -53,9 +53,10 @@ Environment variables (see `.env.example`):
 | `MAP_POLYGONS_PATH` | no | Override path for `data/map_polygons.json` |
 | `AUTO_SYNC_COMMANDS` / `TEST_GUILD_ID` | no | Sync slash commands at startup |
 | `WEBSITE_URL` | no | Public dashboard base URL for `.overview` + `.map` links (else tunnel URL) |
-| `DASHBOARD_URL` | no | Public dashboard base URL for the `.map` 🌐 button; wins over the tunnel. X Systems example: `DASHBOARD_URL=http://195.123.189.238:25638` with `PORT=25638` (or the injected `SERVER_PORT`) |
+| `DASHBOARD_URL` | no | Public dashboard base URL for the `.map` 🌐 button. With `CLOUDFLARE_TUNNEL_TOKEN` set, this is the named tunnel's stable hostname (e.g. `https://map.example.com`) and the bot runs the tunnel to serve it. Without a token it wins over the quick tunnel (host serves it itself); X Systems example: `DASHBOARD_URL=http://195.123.189.238:25638` with `PORT=25638` (or the injected `SERVER_PORT`) |
+| `CLOUDFLARE_TUNNEL_TOKEN` | no | Named Cloudflare tunnel token for a stable dashboard link (see "Stable dashboard link" below). **Secret** — host env only, never commit/paste it. `TUNNEL_TOKEN` accepted as a fallback name. Unset = default quick tunnel |
 | `NATIONBOT_CACHE_DIR` | no | Cache dir for the pinned cloudflared binary |
-| `NATIONBOT_TUNNEL` | no (on) | Cloudflare quick tunnel for the dashboard when no `DASHBOARD_URL`/`WEBSITE_URL` is set — pinned, SHA256-verified cloudflared, `https://*.trycloudflare.com` URL (changes per restart, button stays current). `0` disables; download/tunnel failure just hides the button |
+| `NATIONBOT_TUNNEL` | no (on) | Dashboard tunnel: named tunnel if a token is set, else Cloudflare quick tunnel when no `DASHBOARD_URL`/`WEBSITE_URL` is set — pinned, SHA256-verified cloudflared, `https://*.trycloudflare.com` URL (changes per restart, button stays current). `0` disables both; download/tunnel failure just hides the button / takes the stable link down, bot unaffected |
 | `ADMIN_ALLOWED_IDS` | recommended | Comma-separated Discord IDs allowed admin commands; if unset a hardcoded fallback list is used |
 | `GROQ_API_KEY`, `OPENROUTER`, `OPENAI_API_KEY` | no | Optional AI-flavoured commands |
 
@@ -86,6 +87,79 @@ intents enabled in the Discord Developer Portal.
    cache/write-behind/prewarm stats) and the startup log lines
    `DB prewarm: …` / `DB startup: backend=… first_trip=…ms`;
    per-command `cmd .x took Nms db_trips=N` is also logged.
+
+### Stable dashboard link (named Cloudflare tunnel, optional)
+
+By default the dashboard link is a Cloudflare *quick tunnel*
+(`https://*.trycloudflare.com`) that changes on every restart —
+the `.map` 🌐 button always uses the current one, so it works,
+but you can't bookmark or share the link. A *named* tunnel gives
+a fixed hostname like `https://map.example.com`. The tunnel
+itself is free, but it needs **your own domain** on a (free)
+Cloudflare account. No domain = keep the quick tunnel, nothing
+to do.
+
+1. **Cloudflare account + domain.** Sign up / log in at
+   [dash.cloudflare.com](https://dash.cloudflare.com), **Add a
+   site**, enter your domain, pick the **Free** plan, and point
+   the domain's nameservers at Cloudflare at your registrar
+   (Cloudflare shows the two nameserver hostnames to set). Wait
+   until the site shows **Active** (minutes to a few hours).
+2. **Create the tunnel.** In the Cloudflare dashboard open
+   **Zero Trust** (left sidebar; first time it asks you to pick
+   a team name and the free plan), then **Networks → Tunnels →
+   Create a tunnel → Cloudflared**, name it e.g. `nationbot`,
+   **Save tunnel**.
+3. **Copy the token.** The next screen shows install commands
+   containing a long token (starts with `eyJ`). Copy **only the
+   token**, not the whole command. The token is a **secret** —
+   anyone with it can run your tunnel. It goes in the host's
+   env vars only: never commit it, paste it in Discord/chat, or
+   put it in code. (The bot never logs it.)
+4. **Add the public hostname.** Continue to the **Public
+   Hostnames** tab (or open the tunnel later → **Public
+   Hostnames → Add a public hostname**):
+   - **Subdomain:** e.g. `map`  ·  **Domain:** your domain  ·
+     **Path:** leave empty
+   - **Service:** type `HTTP`, URL `localhost:<PORT>` — i.e. the
+     tunnel forwards `https://map.example.com` to
+     `http://localhost:<PORT>`, where `<PORT>` is the dashboard
+     port the bot actually binds: the `PORT` env if set, else
+     the `SERVER_PORT` X Systems injects (see the host panel /
+     startup log). If that port ever changes, update this URL.
+   - **Save hostname.**
+5. **Set env vars on the host** (X Systems: server → Startup /
+   environment variables), then **restart** the server (still
+   exactly one instance):
+   - `CLOUDFLARE_TUNNEL_TOKEN=<the token from step 3>`
+   - `DASHBOARD_URL=https://map.example.com` (your hostname from
+     step 4, no trailing slash, no `/map` path)
+   - Make sure `NATIONBOT_TUNNEL` is not `0`.
+6. **Verify.** The startup log should say `Named Cloudflare
+   tunnel: stable dashboard URL https://map.example.com` and
+   then `🌐 Named dashboard tunnel live: https://map.example.com/map`.
+   Open that URL and check `.map`'s 🌐 button points at it. The
+   link now survives restarts.
+
+Troubleshooting:
+
+- **502 / 1033 error page** — the tunnel is up but can't reach
+  the dashboard: the public hostname's `localhost:<PORT>`
+  doesn't match the port the bot binds, or the bot is still
+  starting. Check `PORT`/`SERVER_PORT` on the host.
+- **Link works but the 🌐 button is missing** — `DASHBOARD_URL`
+  is unset/invalid on the host (the bot logs a warning saying
+  so; the tunnel still runs, but the bot can't know the
+  hostname you configured in Cloudflare).
+- **Token leaked** — in Zero Trust → Networks → Tunnels, open
+  the tunnel and refresh/delete it to invalidate the old token,
+  then set the new token on the host and restart.
+- **Undo** — remove `CLOUDFLARE_TUNNEL_TOKEN` (and
+  `DASHBOARD_URL` if it pointed at the tunnel hostname) and
+  restart: you're back to the quick tunnel.
+
+The dashboard is GET-only read-only, which is what makes
+exposing it on a public hostname acceptable.
 
 ## Database backend: Firestore (default) or Turso
 
@@ -230,8 +304,11 @@ Achievements live in the `achievements` collection, same deal.
   army/navy/air, gold, tech, happiness, wars, alliances), 60s live
   refresh; `/api/ownership` JSON, `/map.png?mode=flags` static flag
   map. Discord `.map [flags|colors]` has the same toggle button plus
-  a 🌐 Interactive Map link — `DASHBOARD_URL`/`WEBSITE_URL` env if
-  set, else the auto Cloudflare quick tunnel (on by default,
+  a 🌐 Interactive Map link — a stable hostname via the named
+  Cloudflare tunnel when `CLOUDFLARE_TUNNEL_TOKEN` +
+  `DASHBOARD_URL` are set (see "Stable dashboard link"), else
+  `DASHBOARD_URL`/`WEBSITE_URL` env if set, else the auto
+  Cloudflare quick tunnel (on by default,
   `NATIONBOT_TUNNEL=0` disables; dashboard is GET-only read-only).
 - Friendlier command errors (usage lines, humanized cooldowns,
   suggestions); unexpected errors never leak exception text.

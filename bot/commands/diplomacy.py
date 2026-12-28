@@ -2225,6 +2225,63 @@ class DiplomacyCommands(commands.Cog):
                 await self.bot.adb.delete_peace_offer(offer_id)
                 return ("⌛ That offer expired (24h limit) — nothing "
                         "changed. Ask them to send a new one.")
+            if offer.get("bot_diplomacy"):
+                # Bot-negotiated peace (bot/bot_diplomacy.py): the
+                # tribute may flow offerer -> receiver (surrender),
+                # which the terms.gold path below cannot express, so
+                # decide it through the transactional war_score
+                # accept + truce recording.
+                from bot import bot_diplomacy as _bd
+                offerer_civ = await self.bot.aciv.get_civilization(
+                    offerer_id)
+                receiver_civ = await self.bot.aciv.get_civilization(
+                    str(user_id))
+                if offerer_civ and receiver_civ and self._same_union(
+                        offerer_civ, receiver_civ):
+                    await self.bot.adb.delete_peace_offer(offer_id)
+                    return ("❌ You're in the same union now — this "
+                            "offer is void.")
+                offerer_name = (offerer_civ or {}).get(
+                    "name", "The bot country")
+                if not accept:
+                    await asyncio.to_thread(
+                        _bd.decline_bot_peace_offer, self.db, offer_id,
+                        str(user_id))
+                    return (f"🕊️ **Peace offer declined.** "
+                            f"{offerer_name} will keep fighting — "
+                            "nothing changed.")
+                result = await asyncio.to_thread(
+                    _bd.accept_bot_peace_offer, self.db, offer_id,
+                    str(user_id))
+                if result.get("status") != "accepted":
+                    if result.get("reason") == "insufficient_gold":
+                        return (f"❌ You can't cover the "
+                                f"**{result.get('amount', 0):,} gold** "
+                                f"tribute right now (you have "
+                                f"{result.get('payer_gold', 0):,}). "
+                                "Nothing was paid; the offer stays "
+                                "open until it expires.")
+                    return ("❌ That offer couldn't be accepted "
+                            f"({result.get('reason', 'failed')}) — "
+                            "nothing changed.")
+                self._invalidate(offerer_id, user_id)
+                lines = [f"🕊️ **Peace Accepted!** {offerer_name} "
+                         "and you are no longer at war."]
+                amount = result.get("amount") or 0
+                if amount and str(result.get("payer_id")) == offerer_id:
+                    lines.append(
+                        f"🪙 {offerer_name} paid you **{amount:,} "
+                        "gold** tribute.")
+                elif amount:
+                    lines.append(
+                        f"🪙 You paid **{amount:,} gold** tribute to "
+                        f"{offerer_name}.")
+                if result.get("truce_hours"):
+                    lines.append(
+                        f"🕊️ Truce: neither side can redeclare for "
+                        f"**{result['truce_hours']}h**.")
+                lines.append("Both nations gain **+15 happiness**.")
+                return "\n".join(lines)
             if not accept:
                 await self.bot.adb.delete_peace_offer(offer_id)
                 return (f"<@{offerer_id}> 🕊️ **{offer_type.capitalize()} "
@@ -2366,6 +2423,18 @@ class DiplomacyCommands(commands.Cog):
             if war_ended:
                 lines.append(f"⚔️ **{war_name} ended** — permanent "
                              f"peace.")
+                # Post-peace truce: no instant redeclaration
+                # (48h if a bot country is involved, else 24h).
+                try:
+                    from bot import bot_diplomacy as _bd
+                    _until, _hours = await asyncio.to_thread(
+                        _bd.record_truce, self.db, offerer_id,
+                        str(user_id))
+                    lines.append(
+                        f"🕊️ Truce: neither side can redeclare for "
+                        f"**{_hours}h**.")
+                except Exception:
+                    logger.exception("truce record on peace failed")
             else:
                 lines.append(
                     f"⏳ Ceasefire for **{ceasefire_hours}h** — the "
@@ -2593,6 +2662,11 @@ class DiplomacyCommands(commands.Cog):
             amount = terms.get(resource, 0) or 0
             if amount:
                 lines.append(f"{ICONS[resource]} **{amount:,}** {resource}")
+        tribute_from_offerer = terms.get("tribute_from_offerer", 0) or 0
+        if tribute_from_offerer:
+            lines.append(
+                f"🪙 **{tribute_from_offerer:,}** gold tribute "
+                "paid to you by the offerer")
         annex = terms.get("annex_territories") or []
         if annex:
             lines.append(f"🏴 Annex: **{', '.join(annex)}**")
