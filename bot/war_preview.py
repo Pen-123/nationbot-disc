@@ -172,7 +172,7 @@ def assign_participant_colors(participants):
             return min((color_distance(_hex(rgb), _hex(other))
                         for other in assigned), default=999)
         color = base
-        if min_dist(base) < 50:
+        if min_dist(base) < 70:
             h, sat, v = colorsys.rgb_to_hsv(
                 *[c / 255 for c in base])
             cands = []
@@ -185,7 +185,7 @@ def assign_participant_colors(participants):
                         cand = (int(r * 255), int(g * 255),
                                 int(b * 255))
                         cands.append((step, min_dist(cand), cand))
-            clear = [c for c in cands if c[1] >= 50]
+            clear = [c for c in cands if c[1] >= 70]
             color = (min(clear)[2] if clear
                      else max(cands, key=lambda c: c[1])[2])
         participant["_render_color"] = color
@@ -621,13 +621,13 @@ def _scene(data, sides, participants):
         cy = (theatre[1] + theatre[3]) / 2
         width, height = _canvas_size(bw, bh)
         # ~10% padding around the theatre, then fit canvas aspect.
-        pad_w, pad_h = bw * 1.10, bh * 1.10
+        pad_w, pad_h = bw * 1.24, bh * 1.24
         view_w = max(pad_w, pad_h * width / height)
         view_h = view_w * height / width
         vx0 = cx - view_w / 2
         # Theatre centre a touch below frame centre so the header
         # band eats ocean/neutral land, not the war.
-        vy0 = cy - view_h * 0.52
+        vy0 = cy - view_h * 0.54
     else:
         width, height = 648, HEIGHT
         vx0, vy0, view_w = 0, 40, 1600
@@ -946,11 +946,11 @@ def _markers(scene, participants, soldiers_now, seed):
     chip_w = int(max(22, min(34, 18 + 5 * math.log2(
         max(1.0, zoom / 3.0)))))
     chip_h = round(chip_w * 2 / 3)
-    min_sep = chip_w * 0.85
+    min_sep = chip_w * 1.9
     markers = []
     for side_index in (0, 1):
         share = math.sqrt(soldiers_now[side_index] / total_soldiers)
-        count = int(round(max(14, min(30, 42 * share))))
+        count = int(round(max(3, min(6, 8 * share))))  # cap: frontline only, no flag spam
         own_mask = scene["side_masks"][side_index]
         candidates = []
         for y in range(small_h):
@@ -1692,6 +1692,13 @@ def render_war_preview_gif(data, progress=None):
                            (0, 0, 0, 120))
         static.alpha_composite(shadow, (x - 3, 11))
         static.alpha_composite(chip, (x, 14))
+        # Legend: side colour bar under the flag = territory tint.
+        _ld = ImageDraw.Draw(static, "RGBA")
+        _ld.rectangle([x, 14 + chip.height + 3,
+                       x + chip.width, 14 + chip.height + 9],
+                      fill=_participant_color(
+                          participants[side_index][0],
+                          side_index) + (255,))
         mx = x + chip.width + 6 if side_index == 0 else x - 30
         for member in participants[side_index][1:4]:
             mchip = _flag_chip(member, side_index, w=24, h=16)
@@ -1767,7 +1774,7 @@ def render_war_preview_gif(data, progress=None):
     vignette = vignette.filter(ImageFilter.GaussianBlur(90))
     vignette_img = Image.new("RGBA", (width, height), (4, 6, 12, 0))
     vignette_img.putalpha(vignette.point(lambda v: 255 - v)
-                          .point(lambda v: int(v * 0.42)))
+                          .point(lambda v: int(v * 0.58)))
 
     # ---- end card (precomputed overlay) ----
     side_labels = [" + ".join(str(p.get("name") or "Unknown")
@@ -2194,12 +2201,12 @@ def render_war_preview_gif(data, progress=None):
         # Camera: slow push toward the front, easing back for the
         # end card. Map layer only (text drawn after stays put).
         if front_centroid is not None and t < 0.90:
-            zoom = 1.02 + 0.085 * math.sin(
+            zoom = 1.0 + 0.04 * math.sin(
                 math.pi * min(1.0, t / 0.90)) ** 1.5
             if zoom > 1.004:
                 cw, ch = width / zoom, height / zoom
-                ccx = _lerp(width / 2, front_centroid[0], 0.45)
-                ccy = _lerp(height / 2, front_centroid[1], 0.45)
+                ccx = _lerp(width / 2, front_centroid[0], 0.30)
+                ccy = _lerp(height / 2, front_centroid[1], 0.30)
                 x0 = max(0.0, min(width - cw, ccx - cw / 2))
                 y0 = max(0.0, min(height - ch, ccy - ch / 2))
                 # Crop/resize push-in. (Affine sub-pixel resampling
@@ -2228,64 +2235,23 @@ def render_war_preview_gif(data, progress=None):
             _outlined_text(draw, (width / 2, 60), "projected",
                            _font(15), fill=GOLD, stroke=2)
 
-        # Troop numbers move/rotate with the front; loser retreats
-        # and shrinks, gone by the final map hold.
+        # Troop counts live in HUD corners under each flag/name,
+        # upright — never giant rotated numbers over territory.
         for side_index in (0, 1):
             if winner is not None and side_index == loser \
                     and t >= 0.845:
                 continue
             value = soldiers_value(side_index, battle_t, sweep_t)
-            burst = 1 + 0.003 * math.sin(frame_no * 0.35 +
-                                         side_index * 2.4) * \
-                (1 if 0.06 < t < 0.82 else 0)
-            text = f"{max(0, int(round(value * burst))):,}"
-            shrink = 1.0
-            if winner is not None and side_index == loser:
-                shrink = 1.0 - 0.38 * advance
-            font_size = int((48 if scene["zoom"] >= 6
-                             else 42) * shrink)
-            while font_size > 20 and \
-                    draw.textlength(text, font=_font(font_size)) > 235:
+            text = f"{max(0, int(round(value))):,} soldiers"
+            font_size = 26
+            while font_size > 16 and \
+                    draw.textlength(text, font=_font(font_size)) > 230:
                 font_size -= 2
-            layer = Image.new("RGBA", (280, 84), (0, 0, 0, 0))
-            ldraw = ImageDraw.Draw(layer)
-            _outlined_text(ldraw, (140, 32), text, _font(font_size),
-                           stroke=5)
-            label = _fit(ldraw, side_labels[side_index],
-                         _font(14), 238)
-            _outlined_text(ldraw, (140, 66), label, _font(15),
-                           fill=GOLD, stroke=3)
-            tilt = (6 + 10 * advance) * (1 if side_index == 0
-                                         else -1)
-            if winner is not None and side_index == loser:
-                tilt = -tilt
-            rotated = layer.rotate(tilt, resample=Image.BICUBIC,
-                                   center=(140, 42))
-            cx, cy = scene["anchors"][side_index]
-            if winner is not None:
-                ox, oy = scene["anchors"][1 - side_index]
-                if side_index == winner:
-                    tx = _lerp(cx, ox, 0.20 * advance)
-                    ty = _lerp(cy, oy, 0.20 * advance)
-                else:
-                    tx = _lerp(cx, cx + (cx - ox) * 0.35, advance)
-                    ty = _lerp(cy, cy + (cy - oy) * 0.35, advance)
-                # Drift only while the point stays on own land;
-                # otherwise hold the verified anchor.
-                own = scene["side_masks"][side_index]
-                steps = 8
-                for k in range(steps, -1, -1):
-                    px = _lerp(cx, tx, k / steps)
-                    py = _lerp(cy, ty, k / steps)
-                    if 0 <= px < width and 0 <= py < height and \
-                            own.getpixel((int(px), int(py))):
-                        cx, cy = px, py
-                        break
-            cx = max(84, min(width - 84, cx))
-            cy = max(HEADER_H - 20,
-                     min(height - FOOTER_H - 36, cy))
-            img.alpha_composite(rotated, (int(cx - 140),
-                                          int(cy - 42)))
+            cx = 16 if side_index == 0 else width - 16
+            _outlined_text(
+                draw, (cx, HEADER_H + 22), text, _font(font_size),
+                fill=TEXT,
+                anchor="lm" if side_index == 0 else "rm", stroke=4)
         draw = ImageDraw.Draw(img, "RGBA")
 
         # Phase label + footer score bar.
@@ -2316,13 +2282,28 @@ def render_war_preview_gif(data, progress=None):
         if phase_label and not scene.get("shared_border"):
             phase_label += " - naval expedition, no shared border"
         if phase_label:
+            _tb = int(data.get("battles") or 0)
+            if _tb:
+                _done = int(round(_tb * min(
+                    1.0, battle_t * 0.7 + sweep_t * 0.3)))
+                phase_label += f"  ·  battle {_done}/{_tb}"
             _outlined_text(draw, (width / 2, height - FOOTER_H - 24),
                            phase_label, _font(17), fill=GOLD,
                            stroke=3)
         strip_y = height - FOOTER_H
+        # Score ticks up with the animation instead of showing
+        # the final score from frame one.
+        score_t = _pacing(min(1.0, t / 0.82))
+        live_points = [int(round(points[i] * score_t))
+                       for i in (0, 1)]
+        total_battles = int(data.get("battles") or 0)
+        battles_done = int(round(total_battles * min(
+            1.0, battle_t * 0.7 + sweep_t * 0.3))) \
+            if total_battles else 0
         total_points = max(1, points[0] + points[1])
         share = 0.5 + ((points[0] / total_points if sum(points)
-                        else 0.5) - 0.5) * min(1.0, t / 0.82)
+                        else 0.5) - 0.5) * score_t
+        share = max(0.15, min(0.80, share))
         bar_w = int(width * share)
         draw.rectangle([0, strip_y, bar_w, strip_y + 6],
                        fill=_participant_color(
@@ -2332,17 +2313,19 @@ def render_war_preview_gif(data, progress=None):
                            participants[1][0], 1,
                            other=_participant_color(
                                participants[0][0], 0)) + (255,))
-        live_label = footer_label
+        live_label = footer_label.replace(
+                f"{points[0]} - {points[1]}",
+                f"{live_points[0]} - {live_points[1]}")
         if winner is not None and t < 0.86:
-            live_label = (f"{points[0]} - {points[1]}   ·   "
+            live_label = (f"{live_points[0]} - {live_points[1]}   ·   "
                           f"{names[winner]} advancing"
                           if sweep_t > 0 else
-                          f"{points[0]} - {points[1]}   ·   "
+                          f"{live_points[0]} - {live_points[1]}   ·   "
                           f"{'Projected: ' if outcome['projected'] else ''}"
                           f"{names[winner]} leads") + no_border_suffix
         if no_border_suffix and draw.textlength(
                 live_label, font=_font(19)) > width - 32:
-            live_label = (f"{points[0]} - {points[1]}   ·   "
+            live_label = (f"{live_points[0]} - {live_points[1]}   ·   "
                           f"{names[winner]} leads"
                           f"{no_border_suffix}"
                           if winner is not None else live_label)
@@ -2360,16 +2343,9 @@ def render_war_preview_gif(data, progress=None):
                 faded.putalpha(faded.getchannel("A").point(
                     lambda v, f=card_t: int(v * f)))
                 img.alpha_composite(faded)
-        fade = 1.0
-        if frame_no < 16:
-            fade = frame_no / 16
-        elif frame_no >= FRAMES - 14:
-            fade = (FRAMES - 1 - frame_no) / 14
+        # No fade to black: first/last frames hold the map/end
+        # card (black bookends read as a broken GIF).
         frame = img.convert("RGB")
-        if fade < 1.0:
-            frame = Image.blend(
-                Image.new("RGB", (width, height), (0, 0, 0)),
-                frame, max(0.0, fade))
         return frame.quantize(
             palette=palette_img, dither=Image.Dither.NONE)
 

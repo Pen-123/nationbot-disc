@@ -89,6 +89,11 @@ PAGES = [
              "`CLOUDFLARE_TUNNEL_TOKEN` + `DASHBOARD_URL` and "
              "the interactive-map link survives restarts "
              "(needs your own domain — steps in README)."),
+            ("🎬 Warpreview looks right now",
+             "No more black bookend frames, flag-chip spam cut "
+             "to a handful at the front, troop counts in the HUD "
+             "corners, score/battle counter tick up live, wider "
+             "theatre crop with side-colour legend bars."),
             ("👋 NationBot says hello now",
              "Add the bot to a server and it posts a welcome "
              "message pointing new players at `.start`, "
