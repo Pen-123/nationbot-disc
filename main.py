@@ -46,6 +46,7 @@ from bot.commands.bots import BotsCog
 from bot.engine import EngineRouter
 from bot.events import EventManager
 from bot.identity import UsernameRefresher, author_names
+from bot.welcome import send_guild_welcome
 from bot.utils import describe_app_command_error, describe_command_error
 from bot.slash_commands import (MAX_SLASH_COMMANDS, describe_sync_error,
                                 organize_app_commands,
@@ -362,6 +363,14 @@ class WarBot(commands.Bot):
 
     async def on_guild_join(self, guild):
         self._publish_dashboard_snapshot()
+        # One hello when added to a server (join event only —
+        # never on reconnect/ready).  Permission failures are
+        # handled inside; this must never crash the handler.
+        try:
+            await send_guild_welcome(guild)
+        except Exception:
+            logger.exception("Guild welcome failed for %s",
+                             getattr(guild, "name", "?"))
 
     async def on_guild_remove(self, guild):
         self._publish_dashboard_snapshot()

@@ -13,6 +13,11 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("👋 NationBot says hello now",
+             "Add the bot to a server and it posts a welcome "
+             "message pointing new players at `.start`, "
+             "`.tutorial` and `.warhelp` — once, in the best "
+             "channel it can post in."),
             ("⌨️ EVERY command has a slash version now",
              "Dot commands still rule, but all **217** of "
              "them also work as grouped slash — new groups "
