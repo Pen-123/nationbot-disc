@@ -329,7 +329,7 @@ Return ONLY valid JSON."""
     # EARLY-GAME COMMANDS
     # =================================================================
 
-    @commands.command(name='gather')
+    @commands.hybrid_command(name='gather')
     @check_cooldown_decorator("gather")
     @daily_limit_decorator("gather")
     async def gather_resources(self, ctx):
@@ -398,10 +398,11 @@ Return ONLY valid JSON."""
                             inline=False)
         await ctx.send(embed=embed)
 
-    @commands.command(name='work')
+    @commands.hybrid_command(name='work')
+    @app_commands.describe(amount="Citizens to employ")
     @check_cooldown_decorator("work")
     @daily_limit_decorator("work")
-    async def work(self, ctx, amount: int = None):
+    async def work(self, ctx, amount: Optional[int] = None):
         if amount is None or amount < 1:
             await ctx.send("💼 **Work** — employ unemployed citizens for gold.\nUsage: `.work <amount>` (e.g. `.work 50`)\nMax: your unemployed citizens (see `.census`). Undo with `.drive <amount>`.")
             return False
@@ -432,7 +433,7 @@ Return ONLY valid JSON."""
         embed.add_field(name="Stockpile", value=self._res_ba(civ, {"gold": gold_gain}), inline=False)
         await ctx.send(embed=embed)
 
-    @commands.command(name='farm')
+    @commands.hybrid_command(name='farm')
     @check_cooldown_decorator("farm")
     @daily_limit_decorator("farm")
     async def farm_food(self, ctx):
@@ -468,7 +469,7 @@ Return ONLY valid JSON."""
             embed.add_field(name="Special Event", value=event_text, inline=False)
         await ctx.send(embed=embed)
 
-    @commands.command(name='mine')
+    @commands.hybrid_command(name='mine')
     @check_cooldown_decorator("mine")
     @daily_limit_decorator("mine")
     async def mine_resources(self, ctx):
@@ -511,7 +512,7 @@ Return ONLY valid JSON."""
         embed.add_field(name="Stockpile", value=self._res_ba(civ, updates), inline=False)
         await ctx.send(embed=embed)
 
-    @commands.command(name='harvest')
+    @commands.hybrid_command(name='harvest')
     @check_cooldown_decorator("harvest")
     @daily_limit_decorator("harvest")
     async def harvest_food(self, ctx):
@@ -1289,7 +1290,7 @@ Return ONLY valid JSON."""
         for pk, level in active.items():
             self._apply_policy_effects(user_id, pk, level, active)
 
-    @commands.command(name='policieshelp')
+    @commands.hybrid_command(name='policieshelp')
     async def policies_help(self, ctx):
         await self.policy_list.callback(self, ctx)
 
@@ -1297,7 +1298,7 @@ Return ONLY valid JSON."""
     # TAX (fully rewritten)
     # =================================================================
 
-    @commands.command(name='tax')
+    @commands.hybrid_command(name='tax')
     @check_cooldown_decorator("tax")
     @daily_limit_decorator("tax")
     async def collect_taxes(self, ctx):
@@ -1404,10 +1405,11 @@ Return ONLY valid JSON."""
     # REMAINING ECONOMY COMMANDS
     # =================================================================
 
-    @commands.command(name='lottery')
+    @commands.hybrid_command(name='lottery')
+    @app_commands.describe(bet="Gold to bet (min 50)")
     @check_cooldown_decorator("lottery")
     @daily_limit_decorator("lottery")
-    async def play_lottery(self, ctx, bet: int = None):
+    async def play_lottery(self, ctx, bet: Optional[int] = None):
         if bet is None:
             await ctx.send("💸 **Lottery** — 1% mega jackpot (50x), 4% big win (10x), 15% win (2x), 20% break even.\nUsage: `.lottery <amount>` (e.g. `.lottery 500`)\nMinimum: 50 gold · Max: your gold balance.")
             return False
@@ -1460,10 +1462,11 @@ Return ONLY valid JSON."""
             civ, {"gold": winnings - bet}), inline=False)
         await ctx.send(embed=embed)
 
-    @commands.command(name='invest')
+    @commands.hybrid_command(name='invest')
+    @app_commands.describe(amount="Gold to invest (min 100)")
     @check_cooldown_decorator("invest")
     @daily_limit_decorator("invest")
-    async def invest_gold(self, ctx, amount: int = None):
+    async def invest_gold(self, ctx, amount: Optional[int] = None):
         if amount is None:
             await ctx.send("💼 **Investment** — returns in 2h: 80% chance of 1.2-1.8x, else 0.3-0.7x back.\nUsage: `.invest <gold>` (e.g. `.invest 1000`)\nMinimum: 100 gold · Max: your gold balance.")
             return False
@@ -1673,7 +1676,7 @@ Return ONLY valid JSON."""
         embed.add_field(name="Stockpile", value=self._res_ba(civ, {"gold": -ad_cost}), inline=False)
         await ctx.send(embed=embed)
 
-    @commands.command(name='census')
+    @commands.hybrid_command(name='census')
     async def show_census(self, ctx):
         user_id = str(ctx.author.id)
         civ = (await self.bot.aciv.get_civilization(user_id))
@@ -1704,9 +1707,10 @@ Return ONLY valid JSON."""
                         inline=True)
         await ctx.send(embed=embed)
 
-    @commands.command(name='recruit')
+    @commands.hybrid_command(name='recruit')
+    @app_commands.describe(number="Citizens to recruit as soldiers")
     @_locked
-    async def recruit_soldiers(self, ctx, number: int = None):
+    async def recruit_soldiers(self, ctx, number: Optional[int] = None):
         if number is None or number < 1:
             await ctx.send("🎖️ **Recruit** — convert citizens to soldiers (success depends on happiness; failure loses citizens).\nUsage: `.recruit <number>` (e.g. `.recruit 50`)\nMax: your citizens (see `.census`). Safer: `.buysoldiers <amount>`.")
             return False

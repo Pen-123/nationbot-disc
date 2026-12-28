@@ -506,7 +506,7 @@ class CountryballCog(commands.Cog):
             self.ball_manager.activate(user_id, ball_id)
         await self.reveal_countryball(ctx, ball_id, user_id)
 
-    @commands.command(name='openpacks')
+    @commands.hybrid_command(name='openpacks')
     @_locked
     async def open_packs(self, ctx):
         """Open packs for all completed subregions."""
@@ -610,7 +610,7 @@ class CountryballCog(commands.Cog):
                     + (cond if cond else "no evolution"))
             await ctx.send("\n".join(lines))
 
-    @commands.command(name='packs')
+    @commands.hybrid_command(name='packs')
     async def packs_list(self, ctx):
         user_id = str(ctx.author.id)
         if not await self._require_civ(ctx, user_id):
@@ -766,7 +766,7 @@ class CountryballCog(commands.Cog):
         else:
             await ctx.send(f"❌ Deactivation of **{COUNTRYBALLS[match]['name']}** failed. Try again, or check `.packs`.")
 
-    @commands.command(name='synergies')
+    @commands.hybrid_command(name='synergies')
     async def show_synergies(self, ctx):
         user_id = str(ctx.author.id)
         if not await self._require_civ(ctx, user_id):

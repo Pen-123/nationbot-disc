@@ -11,8 +11,11 @@ Same callbacks, params, choices and autocomplete — only the slash
 path changes (e.g. /move -> /economy move).  Prefix commands live
 on the bot, not the app-command tree, and are never touched.
 
-Commands with no hybrid registration stay prefix-only (the large
-majority: economy/industrial/hyperitem/countryball verbs etc.).
+Commands with no hybrid registration stay prefix-only (industrial
+verbs, hyperitems, gambling, admin/debug, union verbs — /diplomacy
+is at Discord's 25-subcommand cap).  2026-12-28: 34 more dot
+commands promoted to hybrid (declare/attack/peace/recruit/start/
+expand/...), 70 -> 104 hybrid subcommands under the same 7 groups.
 Any future hybrid not in COMMAND_GROUPS lands in /info so the
 top-level count can never creep back up.
 """
@@ -25,7 +28,11 @@ SLASH_GROUPS = {
     "war": ("War: battles, tactics, peace terms", [
         "wars", "forcepeace", "lastbattle", "warpreview",
         "warname", "warhelp", "formations", "campaign",
-        "warfilm", "tactics", "buildport"]),
+        "warfilm", "tactics", "buildport",
+        # promoted 2026-12-28 (dot forms unchanged)
+        "declare", "attack", "peace", "siege", "stealthbattle",
+        "navalattack", "airattack", "navalblockade", "stance",
+        "navy", "airforce"]),
     "diplomacy": ("Allies, pacts, trade, peace offers", [
         "ally", "acceptally", "rejectally", "allies", "break",
         "leavealliance", "pact", "send", "trade", "accepttrade",
@@ -35,16 +42,21 @@ SLASH_GROUPS = {
         "coalition", "acceptcall", "rejectcall"]),
     "economy": ("Gold, store, market, auctions, moving", [
         "store", "blackmarket", "inventory", "marketinfo",
-        "market", "auction", "daily", "move"]),
+        "market", "auction", "daily", "move",
+        "recruit", "tax", "work", "gather", "farm", "mine",
+        "harvest", "invest", "lottery", "jobs"]),
     "nation": ("Your nation, map and identity", [
         "status", "overview", "map", "color", "flag", "bots",
-        "scout"]),
+        "scout", "start", "rename", "territories", "expand",
+        "states", "regions", "victory", "census"]),
     "progress": ("Quests, tech, seasons, espionage", [
         "achievements", "quests", "questclaim", "prestige",
         "techtree", "wonders", "season", "seasonclaim", "event",
-        "tutorial", "spy", "spyname"]),
+        "tutorial", "spy", "spyname", "packs", "openpacks",
+        "synergies"]),
     "info": ("Help, updates, leaderboard, ping", [
-        "ping", "updates", "leaderboard"]),
+        "ping", "updates", "leaderboard", "policieshelp",
+        "indushelp"]),
     "admin": ("Bot-admin only", [
         "sync", "exportdb", "rust", "py"]),
 }

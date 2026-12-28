@@ -180,7 +180,7 @@ def test_port_declare_and_attack_far_bot(db, fake_client):
         # Without a port: declare is range-blocked, hints at port.
         ctx = FakeCtx(alice)
         await cog.declare_war.callback(
-            cog, ctx, "Kingdom of Egypt")
+            cog, ctx, target="Kingdom of Egypt")
         assert "buildport" in _texts(ctx)
         assert "declared war" not in _texts(ctx).lower()
 
@@ -190,7 +190,7 @@ def test_port_declare_and_attack_far_bot(db, fake_client):
         assert "Port built" in _texts(ctx)
         ctx = FakeCtx(alice)
         await cog.declare_war.callback(
-            cog, ctx, "Kingdom of Egypt")
+            cog, ctx, target="Kingdom of Egypt")
         assert "declared war" in _texts(ctx).lower(), _texts(ctx)
 
         # Attack with the naval tactic and ZERO ships: the port
@@ -199,7 +199,7 @@ def test_port_declare_and_attack_far_bot(db, fake_client):
             "111"]["military"]["soldiers"]
         ctx = FakeCtx(alice)
         await cog.attack_civilization.callback(
-            cog, ctx, "Kingdom of Egypt", "5", "naval")
+            cog, ctx, target="Kingdom of Egypt", level="5", tactic="naval")
         text = _texts(ctx)
         assert "needs ships" not in text, text
         assert "don't land-border" not in text, text
@@ -239,7 +239,7 @@ def test_port_does_not_bypass_union_or_ceasefire(db, fake_client):
     async def scenario():
         # Union partner: still blocked despite the port.
         ctx = FakeCtx(alice)
-        await cog.declare_war.callback(cog, ctx, FakeUser(222))
+        await cog.declare_war.callback(cog, ctx, target=FakeUser(222))
         assert "union" in _texts(ctx).lower()
         # Ceasefire with a far nation: still blocked.
         fake_client.seed("ceasefires", "cf1", {
@@ -247,7 +247,7 @@ def test_port_does_not_bypass_union_or_ceasefire(db, fake_client):
             "expires_at": (datetime.now(timezone.utc)
                            + timedelta(hours=5)).isoformat()})
         ctx = FakeCtx(alice)
-        await cog.declare_war.callback(cog, ctx, FakeUser(333))
+        await cog.declare_war.callback(cog, ctx, target=FakeUser(333))
         assert "ceasefire" in _texts(ctx).lower()
 
     run(scenario())

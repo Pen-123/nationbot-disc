@@ -962,7 +962,7 @@ class IndustrialCog(commands.Cog):
         (await asyncio.to_thread(self._save_revolution, user_id, data))
         await ctx.send("🏭 Nationalized! Power +50, Gov Support -30." + self._delta(before, stats))
 
-    @commands.command(name='indushelp')
+    @commands.hybrid_command(name='indushelp')
     @industrial_cooldown("indushelp")
     async def indus_help(self, ctx):
         embed = discord.Embed(

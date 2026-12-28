@@ -75,7 +75,7 @@ def _setup_war(db, fake_client):
     cog = _military(bot)
     alice = FakeUser(111, "alice")
     ctx = FakeCtx(alice)
-    run(cog.declare_war.callback(cog, ctx, "Kingdom of Egypt"))
+    run(cog.declare_war.callback(cog, ctx, target="Kingdom of Egypt"))
     assert "declared war" in _texts(ctx).lower(), _texts(ctx)
     return cog, alice
 
@@ -91,7 +91,7 @@ def test_second_attack_blocked_seconds_then_allowed(db, fake_client):
     async def scenario():
         ctx = FakeCtx(alice)
         await cog.attack_civilization.callback(
-            cog, ctx, "Kingdom of Egypt", "5", "naval")
+            cog, ctx, target="Kingdom of Egypt", level="5", tactic="naval")
         assert "Victory" in _texts(ctx) or "Defeat" in _texts(ctx), \
             _texts(ctx)
         # Fatigue history recorded the launched attack.
@@ -101,7 +101,7 @@ def test_second_attack_blocked_seconds_then_allowed(db, fake_client):
         # Immediate re-attack: blocked, seconds (not minutes) shown.
         ctx = FakeCtx(alice)
         await cog.attack_civilization.callback(
-            cog, ctx, "Kingdom of Egypt", "5", "naval")
+            cog, ctx, target="Kingdom of Egypt", level="5", tactic="naval")
         text = _texts(ctx)
         assert "Please wait" in text and "s before attacking" in text
         assert "m " not in text.split("Please wait")[1].split("before")[0]
@@ -110,7 +110,7 @@ def test_second_attack_blocked_seconds_then_allowed(db, fake_client):
         cog.cooldowns["111_attack"] = utcnow() - timedelta(seconds=1)
         ctx = FakeCtx(alice)
         await cog.attack_civilization.callback(
-            cog, ctx, "Kingdom of Egypt", "5", "naval")
+            cog, ctx, target="Kingdom of Egypt", level="5", tactic="naval")
         assert "Please wait" not in _texts(ctx), _texts(ctx)
         civ = fake_client.data["civilizations"]["111"]
         assert len(civ.get("attack_history") or []) == 2
@@ -124,7 +124,7 @@ def test_attack_again_button_repeats_battle(db, fake_client):
     async def scenario():
         ctx = FakeCtx(alice)
         await cog.attack_civilization.callback(
-            cog, ctx, "Kingdom of Egypt", "5", "naval")
+            cog, ctx, target="Kingdom of Egypt", level="5", tactic="naval")
         view = _again_view(ctx)
         assert view is not None, "no Attack-again button on result"
         assert view.target_name == "Kingdom of Egypt"
@@ -168,7 +168,7 @@ def test_attack_again_respects_cooldown_and_ceasefire(db, fake_client):
     async def scenario():
         ctx = FakeCtx(alice)
         await cog.attack_civilization.callback(
-            cog, ctx, "Kingdom of Egypt", "5", "naval")
+            cog, ctx, target="Kingdom of Egypt", level="5", tactic="naval")
         view = _again_view(ctx)
         assert view is not None
 
@@ -189,7 +189,7 @@ def test_attack_again_respects_cooldown_and_ceasefire(db, fake_client):
             "resources"]["gold"]
         ctx = FakeCtx(alice)
         await cog.attack_civilization.callback(
-            cog, ctx, "Kingdom of Egypt", "5", "naval")
+            cog, ctx, target="Kingdom of Egypt", level="5", tactic="naval")
         assert "ceasefire" in _texts(ctx).lower()
         assert fake_client.data["civilizations"]["111"][
             "resources"]["gold"] == gold_before

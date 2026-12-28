@@ -178,7 +178,7 @@ def test_coalition_flow_attack_score_counter_leave_peace(monkeypatch):
             lambda a, b: 1.2 if a == 0.8 else 1.0)
         ctx3 = FakeCtx(carol)
         await military.attack_civilization.callback(
-            military, ctx3, bob, 5)
+            military, ctx3, target=bob, level=5)
         texts = " ".join(m.get("content") or "" for m in ctx3.sent)
         assert "COALITION COORDINATION" in texts and "+5%" in texts
         war = client.data["wars"]["w1"]
@@ -191,7 +191,7 @@ def test_coalition_flow_attack_score_counter_leave_peace(monkeypatch):
         military.cooldowns.clear()
         ctx4 = FakeCtx(carol)
         await military.attack_civilization.callback(
-            military, ctx4, alice, 5)
+            military, ctx4, target=alice, level=5)
         assert "no friendly fire" in _last(ctx4)
 
         # Dave counter-joins Bob; then Dave can attack Carol.
@@ -207,13 +207,13 @@ def test_coalition_flow_attack_score_counter_leave_peace(monkeypatch):
         assert buff == 0.05
         ctx6 = FakeCtx(dave)
         await military.attack_civilization.callback(
-            military, ctx6, carol, 5)
+            military, ctx6, target=carol, level=5)
         texts = " ".join(m.get("content") or "" for m in ctx6.sent)
         assert "COALITION COORDINATION" in texts
 
         # Coalition member can't end the whole war with .peace.
         ctx7 = FakeCtx(carol)
-        await military.make_peace.callback(military, ctx7, bob)
+        await military.make_peace.callback(military, ctx7, target=bob)
         assert "separate peace is `.coalition leave`" in _last(ctx7)
         result = war_score.create_peace_offer(
             db, "333", "222", "white", 0)

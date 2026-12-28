@@ -865,7 +865,7 @@ class EconomyCog(commands.Cog):
             logger.exception("extragamble failed")
             await ctx.send("❌ Gambling failed. No cooldown applied.")
 
-    @commands.command()
+    @commands.hybrid_command(name='jobs')
     async def jobs(self, ctx):
         try:
             roles = config.EXTRACONOMY["job_application_roles"]

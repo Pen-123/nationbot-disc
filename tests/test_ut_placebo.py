@@ -29,7 +29,7 @@ def world(db, fake_client):
 
 
 def _declare(cog, ctx, target):
-    run(cog.declare_war.callback(cog, ctx, target))
+    run(cog.declare_war.callback(cog, ctx, target=target))
 
 
 def test_lucky_crit_consumed_and_announced(world, fake_client):
@@ -40,7 +40,7 @@ def test_lucky_crit_consumed_and_announced(world, fake_client):
     target = Member(222, "bob")
     _declare(cog, ctx, target)
     ctx2 = FakeCtx(Member(111, "alice"))
-    run(cog.attack_civilization.callback(cog, ctx2, target, 1))
+    run(cog.attack_civilization.callback(cog, ctx2, target=target, level=1))
     assert "LUCKY CHARM CRIT" in text_of(ctx2)
     assert fake_client.data["civilizations"]["111"]["bonuses"][
         "next_action_critical"] is False
@@ -64,7 +64,7 @@ def test_glitch_protocol_fails_attack_harmlessly(world, fake_client,
     def_soldiers = fake_client.data["civilizations"]["222"]["military"][
         "soldiers"]
     ctx2 = FakeCtx(Member(111, "alice"))
-    run(cog.attack_civilization.callback(cog, ctx2, target, 1))
+    run(cog.attack_civilization.callback(cog, ctx2, target=target, level=1))
     assert "GLITCH PROTOCOL" in text_of(ctx2)
     assert "failed harmlessly" in text_of(ctx2)
     assert fake_client.data["civilizations"]["222"]["military"][
@@ -82,7 +82,7 @@ def test_fakeflag_blames_decoy_and_is_consumed(world, fake_client):
     target = Member(222, "bob")
     _declare(cog, ctx, target)
     ctx2 = FakeCtx(Member(111, "alice"))
-    run(cog.attack_civilization.callback(cog, ctx2, target, 1))
+    run(cog.attack_civilization.callback(cog, ctx2, target=target, level=1))
     assert any("Decoyland" in (d or "") for d in target.dms)
     flags = fake_client.data["civilizations"]["111"]["hyperitem_flags"]
     assert not flags.get("decoy_banner_attacker")

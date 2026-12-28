@@ -525,7 +525,7 @@ class TerritoryCog(commands.Cog):
     # LIST TERRITORIES
     # =================================================================
 
-    @commands.command(name='territories')
+    @commands.hybrid_command(name='territories')
     async def list_territories(self, ctx):
         user_id = str(ctx.author.id)
         civ = (await self.bot.aciv.get_civilization(user_id))
@@ -567,7 +567,8 @@ class TerritoryCog(commands.Cog):
         embed.add_field(name="Owned States", value=value[:1024], inline=False)
         await ctx.send(embed=embed)
 
-    @commands.command(name='states')
+    @commands.hybrid_command(name='states')
+    @app_commands.describe(country="Country to list provinces for")
     async def list_all_states(self, ctx, *, country: str = None):
         territories = (await self.bot.adb.get_all_territories())
         if country:
@@ -630,7 +631,7 @@ class TerritoryCog(commands.Cog):
     # EXPAND
     # =================================================================
 
-    @commands.command(name='expand')
+    @commands.hybrid_command(name='expand')
     @app_commands.describe(country="Name of the country to expand into (e.g., 'India', 'Germany')")
     @_user_locked
     async def expand(self, ctx, *, country: str = None):

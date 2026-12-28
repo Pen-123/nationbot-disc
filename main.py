@@ -110,6 +110,15 @@ class WarBot(commands.Bot):
                                if client is not None
                                and hasattr(client, "stats") else 0)
 
+    async def add_cog(self, cog, **kwargs):
+        # Organize after EVERY cog: hybrid commands register
+        # top-level first, and there are now >100 hybrids total —
+        # loading all cogs before grouping would trip discord.py's
+        # 100-global-slash-command limit (CommandLimitReached)
+        # even though the grouped tree is only 7 top-level.
+        await super().add_cog(cog, **kwargs)
+        organize_app_commands(self.tree)
+
     async def _auto_sync_commands(self):
         # Budget guard runs even when auto-sync is off, so the tree
         # an admin later syncs with .sync is already within Discord's

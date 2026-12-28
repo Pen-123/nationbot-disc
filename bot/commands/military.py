@@ -109,8 +109,9 @@ class AttackAgainView(AuthorOnlyView):
         except Exception:
             pass
         await self.cog.attack_civilization.callback(
-            self.cog, _AttackAgainCtx(interaction), self.target_name,
-            self.level, tactic=self.tactic)
+            self.cog, _AttackAgainCtx(interaction),
+            target=self.target_name, level=self.level,
+            tactic=self.tactic)
 
 
 class MilitaryCommands(commands.Cog):
@@ -728,16 +729,16 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in train command: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
-    @commands.command(name='declare')
-    @app_commands.describe(target="Civilization leader to declare war on")
+    @commands.hybrid_command(name='declare')
+    @app_commands.describe(
+        target="Nation name or @user to declare war on")
     @_user_locked
-    async def declare_war(self, ctx, target=None, *rest, **_kw):
+    async def declare_war(self, ctx, *, target: Optional[str] = None):
+        """Declare war on a nation (dot: .declare <nation/@user>)."""
         try:
             if not target:
                 await ctx.send("⚔️ **Declaration of War**\nUsage: `.declare @user` or `.declare <nation name>` (bot countries: `.bots`)\nNote: War must be declared before attacking, and can't be declared on your union partner or during a ceasefire.")
                 return
-            if rest and isinstance(target, str):
-                target = " ".join([target] + [str(r) for r in rest])
             _raw_target = target
             target, _tid = await self._resolve_target(target)
             if target is None:
@@ -791,37 +792,42 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error declaring war: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
-    @commands.command(name='attack')
-    @app_commands.describe(target="Civilization leader to attack", level="Attack intensity (1-10)")
+    @commands.hybrid_command(name='attack')
+    @app_commands.describe(
+        target="Nation name or @user to attack",
+        level="Attack intensity (1-10, default 5)",
+        tactic="frontal/flank/siege/blitz/guerrilla/naval/air",
+        campaign_province="Campaign target province (optional)",
+        campaign_strategy="Campaign strategy (optional)")
     @_user_locked
-    async def attack_civilization(self, ctx, target=None, *rest, **_kw):
+    async def attack_civilization(
+            self, ctx, *, target: Optional[str] = None,
+            level: Optional[int] = None,
+            tactic: Optional[str] = None,
+            campaign_province: Optional[str] = None,
+            campaign_strategy: Optional[str] = None):
+        """Attack a nation (dot: .attack <nation> [level] [tactic])."""
         _perf_t0 = time.monotonic()
-        # Prefix forms: .attack @user 5 flank |
-        # .attack Napoleonic France 5 flank (multi-word nation names
-        # arrive as extra args; trailing level/tactic parsed off).
+        # Prefix form: .attack Napoleonic France 5 flank — the
+        # keyword-only target swallows the rest, trailing
+        # level/tactic are parsed off the string.  Slash form
+        # passes level/tactic as their own options.
         from bot import battle_tactics as _bt
-        level = _kw.get('level', 5) if isinstance(_kw.get('level'), int) else 5
-        tactic = _bt.normalize_tactic(_kw.get('tactic')) or "frontal"
-        if rest and len(rest) == 1 and isinstance(rest[0], int):
-            level = rest[0]
-            rest = ()
-        elif isinstance(target, str):
+        _kw = {"campaign_province": campaign_province,
+               "campaign_strategy": campaign_strategy}
+        tactic = _bt.normalize_tactic(tactic) or "frontal"
+        if isinstance(level, str) and level.isdigit():
+            level = int(level)
+        if not isinstance(level, int):
+            level = 5
+        if isinstance(target, str):
             _tokens, _lvl, _tac = _bt.parse_attack_args(
-                [target] + [str(a) for a in rest])
+                target.split())
             target = " ".join(_tokens)
-            if _lvl:
+            if _lvl and level == 5:
                 level = _lvl
-            if _tac:
+            if _tac and tactic == "frontal":
                 tactic = _tac
-            rest = ()
-        elif rest:
-            _tokens, _lvl, _tac = _bt.parse_attack_args(
-                [str(a) for a in rest])
-            if _lvl:
-                level = _lvl
-            if _tac:
-                tactic = _tac
-            rest = ()
         try:
             user_id = str(ctx.author.id)
             cooldown_seconds = config.cooldown_seconds("attack")
@@ -1600,8 +1606,13 @@ class MilitaryCommands(commands.Cog):
     # AI TACTICS — simulated offense preparation
     # =================================================================
 
-    @commands.command(name='stance')
-    async def set_stance(self, ctx, tactic: str = None):
+    @commands.hybrid_command(name='stance')
+    @app_commands.describe(tactic="Defensive stance")
+    @app_commands.choices(tactic=[
+        app_commands.Choice(name=t, value=t) for t in (
+            "frontal", "flank", "siege", "blitz", "guerrilla",
+            "naval", "air")])
+    async def set_stance(self, ctx, tactic: Optional[str] = None):
         """Your defensive stance vs attackers: .stance flank"""
         from bot import battle_tactics as _bt
         user_id = str(ctx.author.id)
@@ -2015,15 +2026,15 @@ class MilitaryCommands(commands.Cog):
             elif forces["ships"] >= 1:
                 await self.naval_attack.callback(self, ctx, target)
             await self.attack_civilization.callback(
-                self, ctx, target, plan["level"], tactic=tactic,
+                self, ctx, target=target, level=plan["level"], tactic=tactic,
                 **camp_kw)
         elif domain == "sea" or strategy == "naval_landing":
             await self.attack_civilization.callback(
-                self, ctx, target, plan["level"], tactic="naval",
+                self, ctx, target=target, level=plan["level"], tactic="naval",
                 **camp_kw)
         else:
             await self.attack_civilization.callback(
-                self, ctx, target, plan["level"], tactic=tactic,
+                self, ctx, target=target, level=plan["level"], tactic=tactic,
                 **camp_kw)
 
     async def _open_tactics_menu(self, ctx, target, parsed,
@@ -2337,7 +2348,7 @@ class MilitaryCommands(commands.Cog):
     # STEALTH / SIEGE / FIND / PEACE
     # =================================================================
 
-    @commands.command(name='stealthbattle')
+    @commands.hybrid_command(name='stealthbattle')
     @app_commands.describe(target="Civilization leader to target")
     @_user_locked
     async def stealth_battle(self, ctx, *, target: str = None):
@@ -2460,7 +2471,7 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in stealthbattle: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
-    @commands.command(name='siege')
+    @commands.hybrid_command(name='siege')
     @app_commands.describe(target="Civilization leader to siege")
     @_user_locked
     async def siege_city(self, ctx, *, target: str = None):
@@ -2711,7 +2722,7 @@ class MilitaryCommands(commands.Cog):
                 f"**{(offerer_civ or {}).get('name')}** are no longer at "
                 f"war. Both nations gain +15 happiness.")
 
-    @commands.command(name='peace')
+    @commands.hybrid_command(name='peace')
     @app_commands.describe(target="Civilization leader to offer peace to")
     @_user_locked
     async def make_peace(self, ctx, *, target: str = None):
@@ -3619,7 +3630,7 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in trainboost: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong with trainboost. Try again.")
 
-    @commands.command(name='navy')
+    @commands.hybrid_command(name='navy')
     async def show_navy(self, ctx):
         user_id = str(ctx.author.id)
         civ = (await self.bot.aciv.get_civilization(user_id))
@@ -3651,7 +3662,7 @@ class MilitaryCommands(commands.Cog):
             embed.add_field(name="Total Naval Strength", value=format_number(total_strength), inline=True)
         await ctx.send(embed=embed)
 
-    @commands.command(name='airforce')
+    @commands.hybrid_command(name='airforce')
     async def show_airforce(self, ctx):
         user_id = str(ctx.author.id)
         civ = (await self.bot.aciv.get_civilization(user_id))
@@ -3689,7 +3700,7 @@ class MilitaryCommands(commands.Cog):
     # NAVAL/AIR ATTACKS
     # =================================================================
 
-    @commands.command(name='navalattack')
+    @commands.hybrid_command(name='navalattack')
     @app_commands.describe(target="Civilization leader")
     @_user_locked
     async def naval_attack(self, ctx, *, target: str = None):
@@ -3815,7 +3826,7 @@ class MilitaryCommands(commands.Cog):
             self._update_airforce(user_id, deltas)
         return losses - remaining
 
-    @commands.command(name='airattack')
+    @commands.hybrid_command(name='airattack')
     @app_commands.describe(target="Civilization leader")
     @_user_locked
     async def air_attack(self, ctx, *, target: str = None):
@@ -3905,7 +3916,7 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in airattack: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
-    @commands.command(name='navalblockade')
+    @commands.hybrid_command(name='navalblockade')
     @app_commands.describe(target="Civilization leader")
     @_user_locked
     async def naval_blockade(self, ctx, *, target: str = None):

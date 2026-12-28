@@ -114,12 +114,12 @@ def test_declare_attack_peace_end_to_end(world, fake_client, monkeypatch):
 
     # Attack before declaring: clear not-at-war message, no charge.
     ctx = FakeCtx(alice)
-    run(cog.attack_civilization.callback(cog, ctx, bob, 5))
+    run(cog.attack_civilization.callback(cog, ctx, target=bob, level=5))
     assert "not at war" in text_of(ctx)
     assert civ_of(fake_client, 111)["resources"]["gold"] == 100_000
 
     ctx = FakeCtx(alice)
-    run(cog.declare_war.callback(cog, ctx, bob))
+    run(cog.declare_war.callback(cog, ctx, target=bob))
     assert "The Testland-Other War" in text_of(ctx)
     assert "Other Empire (@bob)" in text_of(ctx)
     wars = [w for w in fake_client.data["wars"].values()
@@ -128,7 +128,7 @@ def test_declare_attack_peace_end_to_end(world, fake_client, monkeypatch):
 
     # Re-declare: already-at-war, still exactly one war.
     ctx = FakeCtx(alice)
-    run(cog.declare_war.callback(cog, ctx, bob))
+    run(cog.declare_war.callback(cog, ctx, target=bob))
     assert "already at war" in text_of(ctx)
     assert len([w for w in fake_client.data["wars"].values()
                 if w["result"] == "ongoing"]) == 1
@@ -136,7 +136,7 @@ def test_declare_attack_peace_end_to_end(world, fake_client, monkeypatch):
     gold_before = civ_of(fake_client, 111)["resources"]["gold"]
     soldiers_before = civ_of(fake_client, 111)["military"]["soldiers"]
     ctx = FakeCtx(alice)
-    run(cog.attack_civilization.callback(cog, ctx, bob, 5))
+    run(cog.attack_civilization.callback(cog, ctx, target=bob, level=5))
     assert ("Victory" in text_of(ctx)) or ("Defeat" in text_of(ctx))
     # Gold moves (cost paid, spoils may exceed it on victory).
     assert civ_of(fake_client, 111)["resources"]["gold"] != gold_before
@@ -173,7 +173,7 @@ def test_declare_attack_peace_end_to_end(world, fake_client, monkeypatch):
 def test_accept_peace_no_arg_and_terms_bypass_blocked(world, fake_client):
     cog = mil(world)
     alice, bob = Member(111, "alice"), Member(222, "bob")
-    run(cog.declare_war.callback(cog, FakeCtx(alice), bob))
+    run(cog.declare_war.callback(cog, FakeCtx(alice), target=bob))
     run(cog.make_peace.callback(cog, FakeCtx(alice), target=bob))
     # No argument = latest incoming offer (no IDs to copy).
     ctx = FakeCtx(bob)
@@ -184,7 +184,7 @@ def test_accept_peace_no_arg_and_terms_bypass_blocked(world, fake_client):
 
     # A diplomacy offer carrying terms must not be accept-able for free
     # through the military path.
-    run(cog.declare_war.callback(cog, FakeCtx(alice), bob))
+    run(cog.declare_war.callback(cog, FakeCtx(alice), target=bob))
     fake_client.seed("peace_offers", "terms1", {
         "offerer_id": "111", "receiver_id": "222", "status": "pending",
         "type": "peace", "terms": {"gold": 5000},
@@ -202,7 +202,7 @@ def test_attack_guards_self_union_no_civ_ceasefire(world, fake_client):
     alice, bob = Member(111, "alice"), Member(222, "bob")
 
     ctx = FakeCtx(alice)
-    run(cog.attack_civilization.callback(cog, ctx, alice, 5))
+    run(cog.attack_civilization.callback(cog, ctx, target=alice, level=5))
     assert "attack yourself" in text_of(ctx)
     ctx = FakeCtx(alice)
     run(cog.stealth_battle.callback(cog, ctx, target=alice))
@@ -211,10 +211,10 @@ def test_attack_guards_self_union_no_civ_ceasefire(world, fake_client):
     run(cog.siege_city.callback(cog, ctx, target=alice))
     assert "besiege yourself" in text_of(ctx)
     ctx = FakeCtx(alice)
-    run(cog.attack_civilization.callback(cog, ctx, Member(999), 5))
+    run(cog.attack_civilization.callback(cog, ctx, target=Member(999), level=5))
     assert "doesn't have a civilization" in text_of(ctx)
     ctx = FakeCtx(Member(999))
-    run(cog.attack_civilization.callback(cog, ctx, bob, 5))
+    run(cog.attack_civilization.callback(cog, ctx, target=bob, level=5))
     assert ".start" in text_of(ctx)
 
     # Union partners: declare/attack/stealth/siege/blockade all blocked.
@@ -222,8 +222,8 @@ def test_attack_guards_self_union_no_civ_ceasefire(world, fake_client):
     civ_of(fake_client, 111)["union"] = dict(union)
     civ_of(fake_client, 222)["union"] = dict(union)
     for callback, args, kwargs in [
-            (cog.declare_war, (bob,), {}),
-            (cog.attack_civilization, (bob, 5), {}),
+            (cog.declare_war, (), {"target": bob}),
+            (cog.attack_civilization, (), {"target": bob, "level": 5}),
             (cog.stealth_battle, (), {"target": bob}),
             (cog.siege_city, (), {"target": bob}),
             (cog.naval_blockade, (), {"target": bob})]:
@@ -245,7 +245,7 @@ def test_attack_guards_self_union_no_civ_ceasefire(world, fake_client):
         "expires_at": (datetime.now(timezone.utc)
                        + timedelta(hours=5)).isoformat()})
     ctx = FakeCtx(alice)
-    run(cog.attack_civilization.callback(cog, ctx, bob, 5))
+    run(cog.attack_civilization.callback(cog, ctx, target=bob, level=5))
     assert "ceasefire" in text_of(ctx).lower()
     assert civ_of(fake_client, 111)["resources"]["gold"] == 100_000
 

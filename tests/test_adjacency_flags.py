@@ -464,13 +464,13 @@ def test_aahil_flow_bots_declare_attack(db, fake_client):
     async def scenario():
         ctx = FakeCtx(alice)
         await military.declare_war.callback(
-            military, ctx, "Kingdom of Prussia")
+            military, ctx, target="Kingdom of Prussia")
         texts = " ".join(m.get("content") or "" for m in ctx.sent)
         assert "No civilization by that name" not in texts, texts
         ctx2 = FakeCtx(alice)
         # Exactly what discord.py passes for `.attack Kingdom of Prussia 5`.
         await military.attack_civilization.callback(
-            military, ctx2, "Kingdom of Prussia", "5")
+            military, ctx2, target="Kingdom of Prussia", level="5")
         texts2 = " ".join(m.get("content") or "" for m in ctx2.sent)
         assert "No civilization by that name" not in texts2, texts2
         # Variants resolve too (blocked only by cooldown/war state,
@@ -478,7 +478,7 @@ def test_aahil_flow_bots_declare_attack(db, fake_client):
         military.cooldowns.clear()
         ctx3 = FakeCtx(alice)
         await military.attack_civilization.callback(
-            military, ctx3, "5", "brick", "flank")
+            military, ctx3, target="5 brick flank")
         texts3 = " ".join(m.get("content") or "" for m in ctx3.sent)
         assert "No civilization by that name" not in texts3, texts3
 

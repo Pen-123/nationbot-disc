@@ -13,6 +13,15 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("⌨️ 34 more commands got slash versions",
+             "Dot commands still rule, but now **104** of "
+             "them also work as grouped slash: `/war declare`, "
+             "`/war attack` (target/level/tactic options), "
+             "`/war peace`, `/economy recruit`, `/economy tax`, "
+             "`/nation start`, `/nation expand`, "
+             "`/progress packs` and more — same 7 groups, "
+             "still way under Discord's limits. Run `.sync` "
+             "once after redeploy to register them."),
             ("⌨️ Dot first, slash grouped",
              "`.` commands are the main way to play — "
              "everything works with the dot. Slash is now "

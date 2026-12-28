@@ -49,7 +49,8 @@ def help_overview_embed(categories):
         description="Dot commands are the main way to play "
                     "(`.attack`, `.move`, …). Slash is grouped: "
                     "`/war`, `/economy`, `/diplomacy`, `/nation`, "
-                    "`/progress`, `/info`, `/admin`.\n"
+                    "`/progress`, `/info`, `/admin` "
+                    "(e.g. `/war attack`, `/economy recruit`).\n"
                     "Pick a category from the menu below, or use "
                     "`.warhelp <category>`.",
         color=discord.Color.blue(),
@@ -920,7 +921,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
     # =================================================================
     # RENAME
     # =================================================================
-    @commands.command(name='rename')
+    @commands.hybrid_command(name='rename')
     @commands.cooldown(1, 10, commands.BucketType.user)
     @app_commands.describe(new_name="New name for your civilization")
     async def rename_civilization(self, ctx, *, new_name: str = None):
@@ -1412,7 +1413,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
     # =================================================================
     # VICTORY
     # =================================================================
-    @commands.command(name='victory')
+    @commands.hybrid_command(name='victory')
     async def show_victory_progress(self, ctx):
         user_id = str(ctx.author.id)
         civ = (await self.bot.aciv.get_civilization(user_id))
@@ -1486,7 +1487,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
     # =================================================================
     # REGIONS
     # =================================================================
-    @commands.command(name='regions')
+    @commands.hybrid_command(name='regions')
     @app_commands.describe(region_name="Subregion to select (e.g., 'western europe')")
     async def regions_command(self, ctx, *, region_name: str = None):
         user_id = str(ctx.author.id)
@@ -1646,7 +1647,7 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
     # =================================================================
     # START
     # =================================================================
-    @commands.command(name='start')
+    @commands.hybrid_command(name='start')
     @app_commands.describe(civ_name="Name of your civilization")
     async def start_civilization(self, ctx, *, civ_name: str = None):
         civ_name = (civ_name or "").strip()
