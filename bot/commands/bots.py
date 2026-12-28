@@ -526,10 +526,11 @@ class BotsCog(commands.Cog):
         app_commands.Choice(name="modern", value="modern"),
         app_commands.Choice(name="ancient", value="ancient"),
         app_commands.Choice(name="medieval", value="medieval"),
+        app_commands.Choice(name="colonial", value="colonial"),
     ])
     async def era(self, ctx, action: str = None):
         """Bot-country era: .era lists eras; .era
-        modern|ancient|medieval (admin) switches which roster
+        modern|ancient|medieval|colonial (admin) switches which roster
         seeds/respawns."""
         action = (action or "list").lower().strip()
         cfg = await asyncio.to_thread(bc.get_config, self.db)
@@ -548,7 +549,8 @@ class BotsCog(commands.Cog):
                 description="\n\n".join(lines),
                 color=discord.Color.blurple())
             embed.set_footer(
-                text="Admin: .era modern / ancient / medieval. "
+                text="Admin: .era modern / ancient / medieval / "
+                     "colonial. "
                      "Switching "
                      "doesn't replace live bots — it changes fresh "
                      "seeding (e.g. after .fullreset), extra bots "

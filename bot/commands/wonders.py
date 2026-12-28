@@ -7,6 +7,7 @@ already-owned guard — the same pattern as the store — so double
 clicks / racing .wonders <id> invocations cannot charge twice.
 Union members keep the shared-state spend path, like the store.
 """
+import asyncio
 import logging
 from typing import Literal, Optional
 
@@ -14,16 +15,22 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from bot.utils import create_embed, format_number
+from bot.utils import create_embed, format_number, iso_utc, utcnow
 from bot.views import AuthorOnlyView
 from bot.wonders import (
     BY_ID,
+    RACE_COLLECTION,
+    RACE_DOC,
     RESOURCE_ICONS,
     WONDERS,
     afford_progress,
     buff_text,
     cost_text,
+    first_builder_refund,
     owned_ids,
+    race_firsts,
+    race_line,
+    suggest_wonder,
     wonder_buffs,
 )
 
@@ -42,13 +49,16 @@ class WondersCog(commands.Cog):
         self.civ_manager = bot.civ_manager
 
     # ---------- display ----------
-    def _wonders_embed(self, civ):
+    def _wonders_embed(self, civ, race_doc=None,
+                       viewer_id=None):
         owned = set(owned_ids(civ))
         embed = create_embed(
             f"🏛️ Wonders — {civ.get('name', 'Unknown')}",
             f"**{len(owned)}/{len(WONDERS)} built.** Wonders are unique, "
             "permanent, and built instantly once you can pay. "
-            "Pick one below and hit Build, or use `.wonders <id>`.",
+            "Pick one below and hit Build, or use `.wonders <id>`. "
+            "🏁 First builder worldwide of each wonder gets 20% "
+            "of its gold cost back and the permanent credit.",
             discord.Color.gold())
         summary = buff_text(wonder_buffs(civ))
         if summary:
@@ -58,7 +68,9 @@ class WondersCog(commands.Cog):
             if wonder["id"] in owned:
                 embed.add_field(
                     name=f"✅ {wonder['emoji']} {wonder['name']} — built",
-                    value=wonder["description"], inline=False)
+                    value=(wonder["description"] + "\n"
+                           + race_line(wonder, race_doc, viewer_id)),
+                    inline=False)
                 continue
             progress = afford_progress(civ, wonder)
             if progress["affordable"]:
@@ -72,7 +84,8 @@ class WondersCog(commands.Cog):
             embed.add_field(
                 name=f"{wonder['emoji']} {wonder['name']} (`{wonder['id']}`)",
                 value=(f"{wonder['description']}\n"
-                       f"Cost: {cost_text(wonder)}\n{status}"),
+                       f"Cost: {cost_text(wonder)}\n{status}\n"
+                       f"{race_line(wonder, race_doc, viewer_id)}"),
                 inline=False)
         embed.set_footer(text="Buffs are permanent · owned wonders "
                               "show on .status")
@@ -82,10 +95,13 @@ class WondersCog(commands.Cog):
     async def build_wonder(self, user_id, wonder_id):
         """Returns (ok, embed_or_error_text). Idempotent: building an
         owned wonder or one you cannot afford changes nothing."""
-        wonder = BY_ID.get(wonder_id)
+        wonder = BY_ID.get(wonder_id) or suggest_wonder(wonder_id)
         if wonder is None:
+            ids = ", ".join(f"`{w['id']}`" for w in WONDERS)
             return False, (f"❌ Wonder '{wonder_id}' not found! "
-                           "Use `.wonders` to see the list.")
+                           f"Next: `.wonders <id>` with one of "
+                           f"{ids} — or plain `.wonders` to "
+                           "browse with buttons.")
         locks = getattr(self.bot, "user_locks", None)
         if locks is not None:
             async with locks.lock(user_id):
@@ -136,6 +152,9 @@ class WondersCog(commands.Cog):
                                    "first! Use `.start <name>`")
                 return False, self._cannot_afford(
                     wonder, (civ or {}).get("resources"))
+        race = await self._claim_first(
+            user_id, civ.get("name") or "Unknown", wonder,
+            members if len(members) >= 2 else [user_id])
         self.civ_manager._invalidate_civ(user_id)
         self.db.invalidate_bulk_cache("civilizations")
         await self.bot.adb.log_event(
@@ -154,7 +173,74 @@ class WondersCog(commands.Cog):
             inline=True)
         embed.add_field(name="Buff", value=buff_text(wonder["buff"]),
                         inline=True)
+        if race and race.get("claimed"):
+            embed.add_field(
+                name="🏁 First builder worldwide!",
+                value=(f"Your nation built the "
+                       f"{wonder['name']} before anyone else — "
+                       f"**{race['refund']:,} gold** refunded "
+                       "and the credit in `.wonders` is yours "
+                       "forever (this season)."),
+                inline=False)
+        if len(owned_ids(civ)) + 1 >= len(WONDERS):
+            embed.add_field(
+                name="👑 Wonder victory path complete",
+                value=(f"All **{len(WONDERS)}/{len(WONDERS)}** "
+                       "wonders built — show it off with "
+                       "`.card`."),
+                inline=False)
         return True, embed
+
+    async def _claim_first(self, user_id, civ_name, wonder,
+                           member_ids):
+        """Atomically claim the worldwide first-builder credit +
+        gold refund. Returns {claimed, refund} or {claimed:
+        False}; never raises into the build path (the wonder is
+        already paid for and owned either way)."""
+        refund = first_builder_refund(wonder)
+        members = list(dict.fromkeys(str(m) for m in member_ids))
+        specs = [(RACE_COLLECTION, RACE_DOC)] + [
+            ("civilizations", m) for m in members]
+
+        def _mutate(docs):
+            race_doc = docs.get((RACE_COLLECTION, RACE_DOC)) or {}
+            firsts = race_firsts(race_doc)
+            if wonder["id"] in firsts:
+                return ({"claimed": False}, [])
+            if docs.get(("civilizations", str(user_id))) is None:
+                return ({"claimed": False}, [])
+            firsts[wonder["id"]] = {
+                "user_id": str(user_id), "name": civ_name,
+                "at": iso_utc(utcnow())}
+            writes = [("set", RACE_COLLECTION, RACE_DOC,
+                       {"first": firsts})]
+            for member in members:
+                doc = docs.get(("civilizations", member))
+                if doc is None:
+                    continue
+                resources = dict(doc.get("resources") or {})
+                resources["gold"] = \
+                    int(resources.get("gold") or 0) + refund
+                writes.append(("update", "civilizations", member,
+                               {"resources": resources}))
+            return ({"claimed": True, "refund": refund}, writes)
+
+        try:
+            ok, result = await asyncio.to_thread(
+                self.db.transact_documents, specs, _mutate)
+        except Exception:
+            logger.exception("wonder race claim failed")
+            return {"claimed": False}
+        return result if ok and isinstance(result, dict) \
+            else {"claimed": False}
+
+    def _race_doc(self):
+        try:
+            snap = self.db.client.collection(
+                RACE_COLLECTION).document(RACE_DOC).get()
+            return snap.to_dict() or {} if snap.exists else {}
+        except Exception:
+            return {}
 
     @staticmethod
     def _cannot_afford(wonder, resources=None):
@@ -206,8 +292,11 @@ class WondersCog(commands.Cog):
         view = None
         if len(owned_ids(display_civ)) < len(WONDERS):
             view = WondersView(self, ctx.author.id, display_civ)
-        msg = await ctx.send(embed=self._wonders_embed(display_civ),
-                             view=view)
+        race_doc = await asyncio.to_thread(self._race_doc)
+        msg = await ctx.send(
+            embed=self._wonders_embed(display_civ, race_doc,
+                                      user_id),
+            view=view)
         if view is not None:
             view.message = msg
 

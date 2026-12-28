@@ -165,7 +165,8 @@ def historic_provinces(name):
     out = []
     entries = HISTORIC_LAND.get(name) \
         or ANCIENT_HISTORIC_LAND.get(name) \
-        or MEDIEVAL_HISTORIC_LAND.get(name) or []
+        or MEDIEVAL_HISTORIC_LAND.get(name) \
+        or COLONIAL_HISTORIC_LAND.get(name) or []
     for entry in entries:
         out.extend(states_of(entry)
                    or [translate_province(entry)])
@@ -230,7 +231,8 @@ def core_provinces(name):
     eras searched; names are unique across rosters)."""
     out = []
     entries = CORE_LAND.get(name) or ANCIENT_CORE_LAND.get(name) \
-        or MEDIEVAL_CORE_LAND.get(name) or []
+        or MEDIEVAL_CORE_LAND.get(name) \
+        or COLONIAL_CORE_LAND.get(name) or []
     for entry in entries:
         out.extend(states_of(entry)
                    or [translate_province(entry)])
@@ -879,6 +881,219 @@ FLAG_DESIGNS.update({
                                     "#2B2F36"]),
 })
 
+# Colonial era (2026-12-28): a c.1750 roster — Spanish/British/
+# Bourbon-French colonial empires beside Qing and Russia; Dutch
+# Republic, Portuguese Empire and the Maratha/Durrani powers keep
+# it global. Same shape as ancient/medieval: 20 bots (5 hard /
+# 7 medium / 8 easy), disjoint cores, historic expansion land,
+# flags, capitals, respawn names. Names are unique across eras
+# (Bourbon Kingdom of France, not medieval's Kingdom of France).
+# No colonial puppets/pacts are seeded — HISTORIC_PUPPETS /
+# historic pacts stay as-is, nothing invented for this roster.
+COLONIAL_ROSTER = [
+    ("Spanish Empire", "hard", "Castile (Spain)", "#B03030"),
+    ("Kingdom of Great Britain", "hard",
+     "Southern England (United Kingdom)", "#27436E"),
+    ("Bourbon Kingdom of France", "hard", "Paris (France)",
+     "#5B84B8"),
+    ("Qing Dynasty", "hard", "Central China (China)", "#E3B93C"),
+    ("Russian Empire", "hard", "Moscow Region (Russia)",
+     "#2E7A4A"),
+    ("Portuguese Empire", "medium", "Portugal", "#1B4332"),
+    ("Dutch Republic", "medium", "Netherlands", "#D97B29"),
+    ("Habsburg Monarchy", "medium", "Vienna (Austria)",
+     "#F2EDDC"),
+    # Maratha before Mughal: by 1750 the Marathas held central
+    # India and the Mughals had shrunk to the north/east, so
+    # Maratha claims Central India first in seeding order.
+    ("Maratha Confederacy", "medium", "West India (India)",
+     "#FF6B6B"),
+    ("Mughal Empire", "medium", "North India (India)", "#35908A"),
+    ("Tokugawa Shogunate", "medium", "Central Japan (Japan)",
+     "#8E2A3C"),
+    ("Durrani Empire", "medium", "Afghanistan", "#7A5230"),
+    ("Denmark-Norway", "easy", "Denmark", "#74C0FC"),
+    ("Kingdom of Sardinia", "easy", "Piedmont (Italy)", "#6B2A5E"),
+    ("Duchy of Württemberg", "easy",
+     "Baden-Württemberg (Germany)", "#2B2F36"),
+    ("Old Swiss Confederacy", "easy", "Switzerland", "#FF0000"),
+    ("Alaouite Sultanate", "easy", "Morocco", "#9AA3AD"),
+    ("Ashanti Empire", "easy", "Ghana", "#74B816"),
+    ("Kingdom of Ayutthaya", "easy", "Thailand", "#845EF7"),
+    ("Joseon Dynasty", "easy", "South Korea", "#12B886"),
+]
+COLONIAL_CORE_LAND = {
+    "Spanish Empire": ["Castile (Spain)", "Northern Spain (Spain)",
+                       "Catalonia (Spain)", "Valencia (Spain)",
+                       "Andalusia (Spain)"],
+    "Kingdom of Great Britain": [
+        "Southern England (United Kingdom)",
+        "Northern England (United Kingdom)",
+        "Scotland (United Kingdom)",
+        "Wales (United Kingdom)"],
+    "Bourbon Kingdom of France": ["Paris (France)",
+                                  "Northern France (France)",
+                                  "Western France (France)",
+                                  "Eastern France (France)",
+                                  "Southern France (France)"],
+    "Qing Dynasty": ["Central China (China)",
+                     "North China (China)", "East China (China)"],
+    "Russian Empire": ["Moscow Region (Russia)",
+                       "Northwest Russia (Russia)",
+                       "Volga (Russia)"],
+    "Portuguese Empire": ["Portugal"],
+    "Dutch Republic": ["Netherlands"],
+    "Habsburg Monarchy": ["Vienna (Austria)",
+                          "Upper Austria (Austria)",
+                          "Southern Austria (Austria)",
+                          "Tyrol (Austria)"],
+    "Mughal Empire": ["North India (India)"],
+    "Tokugawa Shogunate": ["Central Japan (Japan)",
+                           "Western Japan (Japan)"],
+    "Durrani Empire": ["Afghanistan"],
+    "Maratha Confederacy": ["West India (India)"],
+    "Denmark-Norway": ["Denmark", "Norway"],
+    "Kingdom of Sardinia": ["Piedmont (Italy)",
+                            "Sardinia (Italy)"],
+    "Duchy of Württemberg": ["Baden-Württemberg (Germany)"],
+    "Old Swiss Confederacy": ["Switzerland"],
+    "Alaouite Sultanate": ["Morocco"],
+    "Ashanti Empire": ["Ghana"],
+    "Kingdom of Ayutthaya": ["Thailand"],
+    "Joseon Dynasty": ["South Korea"],
+}
+COLONIAL_HISTORIC_LAND = {
+    # Viceroyalties c.1750: New Spain, Peru, New Granada and the
+    # Rio de la Plata (then still under Peru), plus Philippines.
+    "Spanish Empire": ["Spain", "Mexico", "Guatemala", "Honduras",
+                       "El Salvador", "Nicaragua", "Costa Rica",
+                       "Panama", "Colombia", "Venezuela",
+                       "Ecuador", "Peru", "Bolivia", "Chile",
+                       "Argentina", "Uruguay", "Paraguay",
+                       "Philippines", "Texas (United States)",
+                       "Southeast (United States)",
+                       "Pacific (United States)",
+                       "Canary Islands (Spain)"],
+    # Thirteen Colonies + Nova Scotia/Newfoundland; Quebec was
+    # still French until 1763, so it sits in France's list.
+    "Kingdom of Great Britain": [
+        "Southern England (United Kingdom)",
+        "Northern England (United Kingdom)",
+        "Scotland (United Kingdom)",
+        "Wales (United Kingdom)", "Ireland",
+        "Northeast (United States)", "Southeast (United States)",
+        "Atlantic Canada (Canada)"],
+    # New France (Quebec/Great Lakes) + Louisiana, Senegal forts.
+    "Bourbon Kingdom of France": ["France", "Quebec (Canada)",
+                                  "Ontario (Canada)",
+                                  "Midwest (United States)",
+                                  "Great Plains (United States)",
+                                  "Senegal"],
+    "Qing Dynasty": ["China", "Mongolia", "Taiwan"],
+    # Baltic provinces won 1721; Belarus/Finland not yet taken.
+    "Russian Empire": ["Russia", "Estonia", "Latvia",
+                       "Eastern Ukraine (Ukraine)",
+                       "Northern Kazakhstan (Kazakhstan)"],
+    "Portuguese Empire": ["Portugal", "Brazil", "Angola",
+                          "Mozambique", "Guinea-Bissau",
+                          "Cape Verde", "Timor-Leste"],
+    # VOC/WIC c.1750: Cape Colony, Java/Maluku, Malacca,
+    # Suriname, Ceylon coast.
+    "Dutch Republic": ["Netherlands", "South Africa",
+                       "Java (Indonesia)", "Maluku (Indonesia)",
+                       "Malaysia", "Suriname", "Sri Lanka"],
+    # Austrian Netherlands + Lombardy; Silesia lost to Prussia
+    # in 1742, so it is deliberately absent.
+    "Habsburg Monarchy": ["Austria", "Hungary", "Czechia",
+                          "Slovakia", "Croatia", "Slovenia",
+                          "Belgium", "Lombardy (Italy)"],
+    "Mughal Empire": ["North India (India)",
+                      "Central India (India)",
+                      "East India (India)", "Bangladesh",
+                      "Punjab (Pakistan)"],
+    "Tokugawa Shogunate": ["Japan"],
+    "Durrani Empire": ["Afghanistan",
+                       "Northern Pakistan (Pakistan)",
+                       "Balochistan (Pakistan)",
+                       "Eastern Iran (Iran)"],
+    "Maratha Confederacy": ["West India (India)",
+                            "Central India (India)"],
+    "Denmark-Norway": ["Denmark", "Norway", "Iceland",
+                       "Greenland"],
+    "Kingdom of Sardinia": ["Piedmont (Italy)",
+                            "Sardinia (Italy)"],
+    "Duchy of Württemberg": ["Baden-Württemberg (Germany)"],
+    "Old Swiss Confederacy": ["Switzerland"],
+    "Alaouite Sultanate": ["Morocco"],
+    "Ashanti Empire": ["Ghana", "Ivory Coast"],
+    "Kingdom of Ayutthaya": ["Thailand", "Cambodia", "Laos"],
+    "Joseon Dynasty": ["South Korea", "North Korea"],
+}
+COLONIAL_RESPAWN_NAMES = [
+    "Electorate of Hanover", "Kingdom of the Two Sicilies",
+    "Papal States", "Grand Duchy of Tuscany",
+    "Khanate of Crimea", "Sultanate of Mysore",
+    "Kingdom of Kandy", "Oyo Empire", "Kingdom of Dahomey",
+    "Sultanate of Oman", "Emirate of Diriyah",
+    "Kingdom of Vientiane",
+]
+COLONIAL_RESPAWN_HOMES = {
+    "Electorate of Hanover": "Hanover (Germany)",
+    "Kingdom of the Two Sicilies": "Southern Italy (Italy)",
+    "Papal States": "Central Italy (Italy)",
+    "Grand Duchy of Tuscany": "Central Italy (Italy)",
+    "Khanate of Crimea": "Southern Ukraine (Ukraine)",
+    "Sultanate of Mysore": "South India (India)",
+    "Kingdom of Kandy": "Sri Lanka",
+    "Oyo Empire": "Nigeria",
+    "Kingdom of Dahomey": "Benin",
+    "Sultanate of Oman": "Oman",
+    "Emirate of Diriyah": "Nejd (Saudi Arabia)",
+    "Kingdom of Vientiane": "Laos",
+}
+FLAG_DESIGNS.update({
+    "Spanish Empire": ("hbands2", ["#B03030", "#E3B93C",
+                                   "#B03030"]),
+    "Kingdom of Great Britain": ("union_jack",
+                                 ["#27436E", "#F2EDDC",
+                                  "#B03030"]),
+    "Bourbon Kingdom of France": ("disc", ["#F5F2EA", "#27436E",
+                                           "#E3B93C"]),
+    "Qing Dynasty": ("disc", ["#E3B93C", "#27436E", "#27436E"]),
+    "Russian Empire": ("htricolore", ["#232323", "#E3B93C",
+                                      "#F2EDDC"]),
+    "Portuguese Empire": ("vbands_disc", ["#1B4332", "#B03030",
+                                          "#E3B93C"]),
+    "Dutch Republic": ("htricolore", ["#D97B29", "#F2EDDC",
+                                      "#27436E"]),
+    "Habsburg Monarchy": ("hbands2", ["#F2EDDC", "#B03030",
+                                      "#F2EDDC"]),
+    "Mughal Empire": ("crescent", ["#1F6B4A", "#E3B93C",
+                                   "#E3B93C"]),
+    "Tokugawa Shogunate": ("disc", ["#2B2F36", "#F2EDDC",
+                                    "#F2EDDC"]),
+    "Durrani Empire": ("htricolore", ["#232323", "#F2EDDC",
+                                      "#1F6B4A"]),
+    "Maratha Confederacy": ("chevron", ["#D97B29", "#F2EDDC",
+                                        "#B03030"]),
+    "Denmark-Norway": ("cross", ["#D94F4F", "#F2EDDC",
+                                 "#F2EDDC"]),
+    "Kingdom of Sardinia": ("quarters", ["#F5F2EA", "#B03030",
+                                         "#27436E"]),
+    "Duchy of Württemberg": ("hbands2", ["#232323", "#E3B93C",
+                                         "#232323"]),
+    "Old Swiss Confederacy": ("canton_disc", ["#FF0000", "#8E2434",
+                                              "#F2EDDC"]),
+    "Alaouite Sultanate": ("disc", ["#B03030", "#1F6B4A",
+                                    "#1F6B4A"]),
+    "Ashanti Empire": ("htricolore", ["#E3B93C", "#1F6B4A",
+                                      "#232323"]),
+    "Kingdom of Ayutthaya": ("disc_band", ["#B03030", "#F2EDDC",
+                                           "#27436E"]),
+    "Joseon Dynasty": ("disc", ["#F5F2EA", "#B03030", "#27436E"]),
+})
+
+
 ERAS = {
     "modern": {
         "label": "Modern (historic empires, 1700s-1900s)",
@@ -901,6 +1116,15 @@ ERAS = {
         "core": MEDIEVAL_CORE_LAND,
         "respawn_names": MEDIEVAL_RESPAWN_NAMES,
         "respawn_homes": MEDIEVAL_RESPAWN_HOMES,
+    },
+    "colonial": {
+        "label": "Colonial c.1750 (Spanish, British, Bourbon "
+                 "French, Qing, Russian empires...)",
+        "roster": COLONIAL_ROSTER,
+        "historic": COLONIAL_HISTORIC_LAND,
+        "core": COLONIAL_CORE_LAND,
+        "respawn_names": COLONIAL_RESPAWN_NAMES,
+        "respawn_homes": COLONIAL_RESPAWN_HOMES,
     },
 }
 DEFAULT_ERA = "modern"
@@ -1177,22 +1401,25 @@ def _home_province(name):
     back to that roster bot's core/historic/roster home. None
     when the name has no known home."""
     for homes in (RESPAWN_HOMES, ANCIENT_RESPAWN_HOMES,
-                  MEDIEVAL_RESPAWN_HOMES):
+                  MEDIEVAL_RESPAWN_HOMES,
+                  COLONIAL_RESPAWN_HOMES):
         if name in homes:
             return homes[name]
     base = str(name or "")
     if base.endswith(" Reborn"):
         base = base[:-len(" Reborn")]
     for homes in (RESPAWN_HOMES, ANCIENT_RESPAWN_HOMES,
-                  MEDIEVAL_RESPAWN_HOMES):
+                  MEDIEVAL_RESPAWN_HOMES,
+                  COLONIAL_RESPAWN_HOMES):
         if base in homes:
             return homes[base]
     for provinces in (core_provinces(base),
                       historic_provinces(base)):
         if provinces:
             return provinces[0]
-    for roster_name, _tier, home, _color in \
-            ROSTER + ANCIENT_ROSTER + MEDIEVAL_ROSTER:
+    for roster_name, _tier, home, _color in (
+            ROSTER + ANCIENT_ROSTER + MEDIEVAL_ROSTER
+            + COLONIAL_ROSTER):
         if roster_name == base:
             expanded = states_of(home) or [translate_province(home)]
             for province in expanded:
@@ -1520,6 +1747,27 @@ CAPITAL_KEYWORDS = {
     "Teutonic Order": "East Prussia",
     "Kingdom of Denmark": "Denmark",
     "County of Flanders": "Belgium",
+    # Colonial era capitals.
+    "Spanish Empire": "Castile",
+    "Kingdom of Great Britain": "Southern England",
+    "Bourbon Kingdom of France": "Paris",
+    "Qing Dynasty": "North China",
+    "Russian Empire": "Moscow Region",
+    "Portuguese Empire": "Portugal",
+    "Dutch Republic": "Netherlands",
+    "Habsburg Monarchy": "Vienna",
+    "Mughal Empire": "North India",
+    "Tokugawa Shogunate": "Central Japan",
+    "Durrani Empire": "Afghanistan",
+    "Maratha Confederacy": "West India",
+    "Denmark-Norway": "Denmark",
+    "Kingdom of Sardinia": "Piedmont",
+    "Duchy of Württemberg": "Baden-Württemberg",
+    "Old Swiss Confederacy": "Switzerland",
+    "Alaouite Sultanate": "Morocco",
+    "Ashanti Empire": "Ghana",
+    "Kingdom of Ayutthaya": "Thailand",
+    "Joseon Dynasty": "South Korea",
     # Puppets + successor states (capital fall).
     "Canada": "Ontario", "India": "North India",
     "United Arab Emirates": "United Arab Emirates",

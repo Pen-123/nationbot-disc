@@ -307,6 +307,7 @@ class Database:
             "active_managers", "union_requests", "annex_requests",
             "coalitions", "coalition_calls", "province_campaigns",
             "pacts", "pact_invites", "pending_investments",
+            "wonder_race",
             # "config" deliberately kept: testing-mode flags, not game data.
             # "guild_settings" deliberately kept: per-server engine
             # preference (/rust vs /py) is server config, not game data.

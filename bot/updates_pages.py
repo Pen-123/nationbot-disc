@@ -13,6 +13,26 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🌍 Colonial era + 🏁 wonders race + QoL",
+             "• **`.era colonial`** (admin) — c.1750 roster: "
+             "**Spanish Empire, Kingdom of Great Britain, "
+             "Bourbon France, Qing Dynasty, Russian Empire** "
+             "(HARD) + Portuguese/Dutch/Habsburg/Maratha/"
+             "Mughal/Tokugawa/Durrani + 8 easy, real colonies "
+             "(Spanish Americas, British Thirteen Colonies, "
+             "French Quebec/Louisiana), cores/capitals/flags, "
+             "colonial respawns (Hanover, Two Sicilies, "
+             "Crimea, Mysore...). Fresh seeds/extras/respawns "
+             "only — live bots and player land never touched\n"
+             "• **🏁 Wonders race:** first nation worldwide to "
+             "build each wonder gets **20% of its gold cost "
+             "back** + permanent \"first built by\" credit in "
+             "`.wonders` (race resets each season). All 8 "
+             "built = wonder victory path complete\n"
+             "• **QoL:** slash **autocomplete** now on ally/"
+             "break/send/trade/spyname too; `.wonders pyramid` "
+             "just works (fuzzy ids), bad ids list the exact "
+             "next command"),
             ("⚔️ Medieval era + profile cards + QoL",
              "• **`.era medieval`** (admin) — c.1300 roster: "
              "**Mongol Empire, Holy Roman Empire, Kingdom of "
@@ -258,31 +278,31 @@ PAGES = [
         "color": discord.Color.orange(),
         "fields": [
             ("Conquered ✅",
-             "Medieval era • profile cards (`.card`) • slash "
-             "nation autocomplete + exact-next-command errors "
-             "• faster `.map` + regional maps • bot diplomacy "
-             "• seasons & chained events — see Latest."),
+             "Colonial era (`.era colonial`, c.1750) • "
+             "wonders race (first-builder refund + credit) • "
+             "medieval era • profile cards (`.card`) • slash "
+             "nation autocomplete everywhere + fuzzy "
+             "`.wonders <id>` — see Latest."),
             ("Planned (no dates promised)",
-             "• **Colonial era** — the last era roster "
-             "(1700s empires + colonies) beside modern / "
-             "ancient / medieval\n"
              "• **Alliance wars** — pact vs pact, shared war "
              "score, coalition peace terms\n"
              "• **Tournaments & duels** — brackets, 1v1 "
              "challenges, champion titles\n"
-             "• **Espionage depth** — sabotage, steal tech, "
-             "propaganda campaigns, counter-intel\n"
-             "• **Wonders race** — first-builder bonuses, "
-             "wonder victory path"),
-            ("Also on deck",
+             "• **Espionage depth** — steal tech, propaganda "
+             "campaigns, counter-intel\n"
              "• **World congress** — UN-style votes on "
              "sanctions, embargoes and world events\n"
+             "• **Rivalries & rematches** — grudge tracking, "
+             "revenge bonuses, head-to-head records"),
+            ("Also on deck",
              "• **Playable rebels** — join a civil war as "
              "the rebel side\n"
              "• **Map timelapse export** — your empire's "
              "growth as a shareable GIF\n"
-             "• **Rivalries & rematches** — grudge tracking, "
-             "revenge bonuses, head-to-head records"),
+             "• **Dynasties & heirs** — rulers age, succession "
+             "crises, marriage alliances\n"
+             "• **Trade companies** — charter companies in "
+             "far provinces for gold at a control cost"),
         ],
     },
     {
@@ -306,7 +326,9 @@ PAGES = [
              "• **Spectator mode** — watch wars live without "
              "a nation\n"
              "• **Mobile dashboard + i18n** — phone-friendly "
-             "map, more languages"),
+             "map, more languages\n"
+             "• **Era crises** — scripted Seven-Years-War / "
+             "Punic-War style flashpoints per era roster"),
             ("Parked 🅿️",
              "• **Rust engine — scrapped for now.** The "
              "`rust` branch is kept just in case, and "

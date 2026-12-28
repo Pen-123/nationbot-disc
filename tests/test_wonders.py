@@ -314,8 +314,11 @@ def test_select_and_build_button_charges_once(world, fake_client):
         embed = interaction.original_edits[0]["embed"]
         assert "Hanging Gardens built" in embed.title
         for resource, amount in cost.items():
+            # First builder worldwide: 20% of gold cost refunded
+            # (wonders race), other resources charged in full.
+            refund = 1_600 if resource == "gold" else 0
             assert resources_of(fake_client, 111)[resource] == \
-                100_000 - amount
+                100_000 - amount + refund
         assert fake_client.data["civilizations"]["111"]["wonders"] == \
             ["hanging_gardens"]
 
@@ -324,7 +327,7 @@ def test_select_and_build_button_charges_once(world, fake_client):
         await cog.wonders.callback(cog, ctx2, wonder="hanging_gardens")
         assert "already own" in ctx2.sent[0]["content"]
         assert resources_of(fake_client, 111)["gold"] == \
-            100_000 - cost["gold"]
+            100_000 - cost["gold"] + 1_600  # race refund kept
 
         # List now shows it built and drops it from the select.
         ctx3 = FakeCtx(FakeUser(111))

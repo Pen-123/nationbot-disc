@@ -349,7 +349,9 @@ class DiplomacyCommands(commands.Cog):
     @commands.cooldown(1, 10, commands.BucketType.user)
     @app_commands.describe(target="Civilization leader to ally with",
                            alliance_name="Name of the alliance")
-    async def propose_alliance(self, ctx, target=None,
+    @app_commands.autocomplete(target=_nation_autocomplete)
+    async def propose_alliance(self, ctx,
+                               target: Optional[str] = None,
                                *, alliance_name: Optional[str] = None):
         # ".ally Kingdom of Prussia Iron Pact": split nation name from
         # alliance name by longest matching civ name.
@@ -673,7 +675,9 @@ class DiplomacyCommands(commands.Cog):
     @commands.cooldown(1, 10, commands.BucketType.user)
     @app_commands.describe(
         target="Ally to break with (optional if you have one pact)")
-    async def break_alliance(self, ctx, *, target=None):
+    @app_commands.autocomplete(target=_nation_autocomplete)
+    async def break_alliance(self, ctx, *,
+                             target: Optional[str] = None):
         """Break ONE pact: `.break <nation>`. Bare `.break` works
         only when you hold a single alliance."""
         user_id = str(ctx.author.id)
@@ -1343,7 +1347,9 @@ class DiplomacyCommands(commands.Cog):
                            amount="Amount")
     @app_commands.choices(resource_type=[
         app_commands.Choice(name=r, value=r) for r in RESOURCES])
-    async def send_resources(self, ctx, target=None,
+    @app_commands.autocomplete(target=_nation_autocomplete)
+    async def send_resources(self, ctx,
+                             target: Optional[str] = None,
                              resource_type: Optional[str] = None,
                              amount=None, *, rest: Optional[str] = None):
         # Multi-word nation names: .send Kingdom of Prussia gold 500
@@ -1460,7 +1466,9 @@ class DiplomacyCommands(commands.Cog):
                         for r in RESOURCES],
         request_resource=[app_commands.Choice(name=r, value=r)
                           for r in RESOURCES])
-    async def propose_trade(self, ctx, target=None,
+    @app_commands.autocomplete(target=_nation_autocomplete)
+    async def propose_trade(self, ctx,
+                            target: Optional[str] = None,
                             offer_resource: Optional[str] = None,
                             offer_amount=None,
                             request_resource: Optional[str] = None,

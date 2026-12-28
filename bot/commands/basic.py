@@ -385,7 +385,7 @@ HELP_CATEGORIES = {
         "bots": "🤖 Bot countries by tier 🟢🟡🔴 + your conquer odds (admin: on/off/reseed/count)",
         "scout": "Intel card on any nation: army, land, gold, your conquer odds + advice",
         "fullreset": "New-season wipe of ALL game data (bot admin; button + typed confirm)",
-        "era": "Bot-country era roster: .era lists; .era modern|ancient|medieval switches seeding/respawns (bot admin)",
+        "era": "Bot-country era roster: .era lists; .era <era> switches seeding/respawns (bot admin)",
         "rust": "Toggle experimental Rust mode for this server (server admin; /rust status for anyone)",
         "py": "Switch this server back to Python engine (server admin only)",
     }},

@@ -280,6 +280,11 @@ Achievements live in the `achievements` collection, same deal.
   transactionally, permanent buffs: gather/tax/quest-reward %, effective
   happiness, power/defense %. Select + Build button, or `.wonders <id>`.
   Owned wonders/buffs show on `.status`; 3 extra achievements (1/4/8).
+  🏁 Wonders race: the first nation worldwide to build each wonder
+  gets 20% of its gold cost refunded plus permanent "first built by"
+  credit in `.wonders` (registry `wonder_race/first_builders`, wiped
+  by `.fullreset` so each season re-races). `.wonders pyramid` works
+  (fuzzy ids).
 - `.spy @user [scout|sabotage|steal]` (or `.spyname <civ name>`) —
   button menu or direct op. Costs 25/100/75 gold, success from
   spies/tech/power (clamped 15–92%), per-pair cooldowns (20m scout,

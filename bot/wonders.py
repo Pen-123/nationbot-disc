@@ -188,3 +188,60 @@ def status_lines(civ):
     if summary:
         lines.append(f"✨ Wonder buffs: {summary}")
     return lines
+
+
+# ---- wonders race (2026-12-28) ----------------------------------
+# First nation worldwide to build each wonder claims the race:
+# a gold refund (FIRST_BUILDER_REFUND_PCT of the gold cost) and
+# the permanent "first built by" credit shown in .wonders.
+# Registry doc: wonder_race/first_builders
+#   {"first": {wonder_id: {"user_id", "name", "at"}}}
+# Wiped by full_reset (own collection, not config) so each season
+# re-races. Claiming is one transact_documents call in the cog,
+# so two builders racing in the same second cannot both win.
+RACE_COLLECTION = "wonder_race"
+RACE_DOC = "first_builders"
+FIRST_BUILDER_REFUND_PCT = 20
+
+
+def first_builder_refund(wonder):
+    """Gold refunded to the worldwide first builder."""
+    return int((wonder or {}).get("cost", {}).get("gold", 0)
+               * FIRST_BUILDER_REFUND_PCT / 100)
+
+
+def race_firsts(race_doc):
+    """{wonder_id: {user_id, name, at}} from a registry doc,
+    {}-safe; unknown wonder ids dropped."""
+    first = (race_doc or {}).get("first") or {}
+    return {wid: entry for wid, entry in first.items()
+            if wid in BY_ID and isinstance(entry, dict)}
+
+
+def race_line(wonder, race_doc, viewer_id=None):
+    """One display line for .wonders: race open (with the prize)
+    or who claimed it. viewer_id marks 'that's you'."""
+    entry = race_firsts(race_doc).get(wonder["id"])
+    if not entry:
+        return (f"🏁 **Race open** — first builder worldwide "
+                f"gets {first_builder_refund(wonder):,} gold back!")
+    name = entry.get("name") or "Unknown"
+    you = (" (you!)" if viewer_id is not None
+           and str(entry.get("user_id")) == str(viewer_id) else "")
+    return f"👑 First built by **{name}**{you}"
+
+
+def suggest_wonder(query):
+    """Best wonder for a mistyped `.wonders <id>` (dot users type
+    'pyramid', 'gardens', 'zeus'...), or None. Matches id, name
+    and name words by prefix/substring, cheapest first."""
+    needle = str(query or "").strip().lower().replace(" ", "_")
+    if not needle:
+        return None
+    if needle in BY_ID:
+        return BY_ID[needle]
+    for wonder in WONDERS:
+        words = wonder["name"].lower().replace(" ", "_")
+        if needle in wonder["id"] or needle in words:
+            return wonder
+    return None

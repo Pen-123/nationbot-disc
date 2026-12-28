@@ -312,6 +312,11 @@ class EspionageCog(commands.Cog):
         msg = await ctx.send(embed=embed, view=view)
         view.message = msg
 
+    async def _nation_autocomplete(self, interaction, current: str):
+        from bot.autocomplete import nation_autocomplete
+        return await nation_autocomplete(self.bot, interaction,
+                                         current)
+
     # ---------- commands ----------
     @commands.hybrid_command(
         name="spy",
@@ -375,6 +380,7 @@ class EspionageCog(commands.Cog):
         description="Spy on a civilization by name: scout, sabotage or steal")
     @app_commands.describe(
         query="Civilization name, optionally ending with scout/sabotage/steal")
+    @app_commands.autocomplete(query=_nation_autocomplete)
     async def spyname(self, ctx, *, query: Optional[str] = None):
         if not query or not query.strip():
             await ctx.send(embed=self._usage_embed())
