@@ -23,7 +23,15 @@ Storage (additive, wiped by Database.full_reset):
   alliance_wars/{war_id}: {war_id, attacker_pact_id/name/leader_id,
     defender_pact_id/name/leader_id, attacker_members[],
     defender_members[], status: ongoing|ended, declared_at,
-    ended_at}
+    ended_at,
+    call_to_arms: {member_uid: {side, status: called|joined|rally|
+      aid|neutral|expired, called_at, decided_at, aid_gold}},
+    log: [{at, type, text, actor_id}, ...] capped at LOG_CAP}
+  War log schema (website reads this + wars.war_score.battles_log
+  + province_campaigns): type is one of declaration|join|rally|
+  aid|neutral|battle|capture|peace; text is the war_theatre
+  headline; at is ISO-8601 UTC. Plain (non-alliance) wars get the
+  same capped ``log`` list on the wars doc via append_war_log.
 The doc is keyed by the principal war id; if that war ends by any
 path (annex/puppet/forcepeace/plain peace) the alliance war is
 lazily marked ended on next read, like coalitions.
@@ -38,6 +46,36 @@ logger = logging.getLogger(__name__)
 COLLECTION = "alliance_wars"
 # Shared-score lead needed before peace terms carry tribute.
 PEACE_LEAD = 30
+LOG_CAP = 100
+
+
+def append_war_log(db, war_id, event_type, text, actor_id=None):
+    """Append one capped log event {at, type, text, actor_id}.
+
+    Lands on the alliance_wars doc when this war is an alliance
+    war, else on the wars doc (plain wars get the same schema).
+    Best-effort: a log failure never breaks the war action that
+    triggered it. Returns True when written."""
+    entry = {"at": _now_iso(), "type": str(event_type),
+             "text": str(text)[:500],
+             "actor_id": str(actor_id) if actor_id else None}
+    for collection in (COLLECTION, "wars"):
+        def mutator(docs, collection=collection):
+            doc = docs.get((collection, str(war_id)))
+            if not doc:
+                return {"status": "missing"}, []
+            log = (list(doc.get("log") or []) + [entry])[-LOG_CAP:]
+            return {"status": "ok"}, [
+                ("update", collection, str(war_id), {"log": log})]
+        try:
+            ok, result = db.transact_documents(
+                [(collection, str(war_id))], mutator)
+        except Exception:
+            logger.exception("war log append failed")
+            return False
+        if ok and result and result.get("status") == "ok":
+            return True
+    return False
 
 
 def _now_iso():
@@ -281,6 +319,8 @@ def declare_alliance_war(db, attacker_pact, defender_pact):
         "status": "ongoing",
         "declared_at": _now_iso(),
         "ended_at": None,
+        "call_to_arms": {},
+        "log": [],
     }
     db.client.collection(COLLECTION).document(
         str(war["id"])).set(aw)
@@ -290,6 +330,21 @@ def declare_alliance_war(db, attacker_pact, defender_pact):
         j, s = _auto_join(db, war["id"], pact, enemy)
         joined.extend(j)
         skipped.extend(s)
+    from bot import war_theatre as _theatre
+    append_war_log(
+        db, war["id"], "declaration",
+        _theatre.headline(
+            "declaration", atk=atk_pact.get("name"),
+            dfn=def_pact.get("name"), seed=f"declare:{war['id']}"),
+        actor_id=atk_leader)
+    for uid in joined:
+        civ = db.get_civilization(uid) or {}
+        append_war_log(
+            db, war["id"], "join",
+            _theatre.headline(
+                "join", nation=civ.get("name") or uid,
+                seed=f"join:{war['id']}:{uid}"),
+            actor_id=uid)
     # Stamp the war doc so .wars/warpreview can tag it.
     try:
         db.client.collection("wars").document(str(war["id"])).update(
@@ -405,5 +460,66 @@ def decide_alliance_peace(db, pact, accept):
                     {"status": "ended", "ended_at": _now_iso()})
         except Exception:
             logger.exception("alliance war end stamp failed")
+        from bot import war_theatre as _theatre
+        append_war_log(
+            db, aw["war_id"], "peace",
+            _theatre.headline(
+                "peace", atk=aw.get("attacker_pact_name"),
+                dfn=aw.get("defender_pact_name"),
+                seed=f"peace:{aw['war_id']}"),
+            actor_id=leader)
     result["alliance_war"] = aw
+    return result
+
+
+def bot_declare_alliance_war(db, attacker_pact, defender_pact,
+                             goal="conquest"):
+    """Declare path for a BOT pact leader (bot.ai_agents).
+
+    Players must run .justify themselves; a bot leader instead gets
+    its justification seeded ready here (its 10-minute deliberation
+    is the justify timer), then the exact same
+    declare_alliance_war machinery runs — truce/ally/puppet guards,
+    coalition auto-join, shared score, war log. A justification
+    already pending is respected (returns justification_pending so
+    the agent retries next tick); an already-ready one is used
+    as-is. Refuses non-bot leaders so this can never become a
+    player justify bypass.
+
+    Returns declare_alliance_war's result dict, plus
+    bot_declared=True on success. Reasons add: not_bot_leader,
+    bad_goal. After success, call the player members with
+    bot.ally_calls.build_call_to_arms / send_call_to_arms
+    (bot.commands.war_depth) using result["joined"]."""
+    from datetime import timedelta
+
+    from bot import war_goals as _wg
+    if goal not in _wg.GOALS:
+        return {"status": "error", "reason": "bad_goal"}
+    atk_leader = str(attacker_pact.get("leader_id"))
+    def_leader = str(defender_pact.get("leader_id"))
+    atk_civ = db.get_civilization(atk_leader) or {}
+    if not atk_civ.get("is_bot"):
+        return {"status": "error", "reason": "not_bot_leader"}
+    state, _entry, left = _wg.justification_status(
+        atk_civ, def_leader)
+    if state == "pending":
+        return {"status": "error",
+                "reason": "justification_pending", "seconds": left}
+    if state != "ready":
+        now = datetime.now(timezone.utc)
+        just = dict(atk_civ.get("war_justifications") or {})
+        just[def_leader] = {
+            "goal": goal,
+            "created_at": (now - timedelta(
+                seconds=_wg.JUSTIFY_SECONDS)).isoformat(),
+            "ready_at": now.isoformat(),
+            "expires_at": (now + timedelta(
+                minutes=_wg.JUSTIFY_EXPIRY_MINUTES)).isoformat(),
+        }
+        db.update_civilization(
+            atk_leader, {"war_justifications": just})
+    result = declare_alliance_war(db, attacker_pact, defender_pact)
+    if result.get("status") == "ok":
+        result["bot_declared"] = True
     return result

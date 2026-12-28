@@ -64,6 +64,8 @@ from datetime import date, datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
+from bot.power import POWER_SCALE as _POWER_SCALE
+
 SEASONS_COLLECTION = "seasons"
 RESULTS_COLLECTION = "season_results"
 PODIUM_N = 3
@@ -189,30 +191,40 @@ def is_week_ended(week_id, now=None):
 
 # ---------------------------------------------------------------- power
 def civilization_power(civ):
-    """Power of a civilization dict.
-
-    Same formula as CivilizationManager.get_civilization_power (the one
-    .leaderboard uses), but computed from an already-fetched dict so
+    """Power of a civilization dict: the central bot.power formula
+    (x35 rescale), computed from an already-fetched dict so
     standings don't re-read every civ through the manager's cache.
-    Missing sections count as zero instead of raising, so one malformed
-    civ can't zero the whole table.
+    Missing sections count as zero instead of raising, so one
+    malformed civ can't zero the whole table. Agrees with
+    CivilizationManager for un-prestiged civs."""
+    from bot.power import civilization_power as _power
+    return _power(civ)
+
+
+def _baseline_power(snap, current=None):
+    """Snapshot baseline in CURRENT (x35) power units.
+
+    Snapshots taken before the 2026-12-28 rescale stored legacy
+    power and carry no snapshot_power_scale; multiply those up by
+    POWER_SCALE instead of reading the rescale as a giant fake
+    weekly gain. New snapshots stamp the scale they were taken at.
     """
-    civ = civ or {}
-    resources = civ.get("resources") or {}
-    population = civ.get("population") or {}
-    military = civ.get("military") or {}
-    territory = civ.get("territory") or {}
-    bonuses = civ.get("bonuses") or {}
-    total = (
-        sum(v for v in resources.values() if isinstance(v, (int, float))) // 25
-        + population.get("citizens", 0)
-        + military.get("soldiers", 0) * 3
-        + military.get("spies", 0) * 5
-        + military.get("tech_level", 0) * 50
-        + territory.get("land_size", 0) // 500
-        + max(0, population.get("happiness", 0))
-    )
-    return int(total * (1 + bonuses.get("defense_strength", 0) / 100))
+    from bot.power import POWER_SCALE
+    raw = (snap or {}).get("snapshot_power", current)
+    try:
+        raw = int(raw or 0)
+    except (TypeError, ValueError):
+        raw = int(current or 0)
+    scale = (snap or {}).get("snapshot_power_scale") or 1
+    try:
+        scale = int(scale)
+    except (TypeError, ValueError):
+        scale = 1
+    if scale < POWER_SCALE:
+        return raw * (POWER_SCALE // max(1, scale)) \
+            if POWER_SCALE % max(1, scale) == 0 else \
+            int(raw * POWER_SCALE / max(1, scale))
+    return raw
 
 
 # ---------------------------------------------------------------- helpers
@@ -257,6 +269,7 @@ def ensure_snapshots(db, week_id, civs, now=None):
             "user_id": uid,
             "name": civ.get("name", "Unknown"),
             "snapshot_power": civilization_power(civ),
+            "snapshot_power_scale": _POWER_SCALE,
             "snapshot_at": now.isoformat(),
             "claimed": False,
         }
@@ -282,7 +295,7 @@ def _rank_rows(civs_by_id, snapshots):
         if civ is None:
             continue  # civilization deleted since snapshot
         current = civilization_power(civ)
-        baseline = int(snap.get("snapshot_power", current))
+        baseline = _baseline_power(snap, current)
         rows.append({
             "user_id": uid,
             "name": civ.get("name") or snap.get("name", "Unknown"),
@@ -320,7 +333,7 @@ def status_line(db, user_id, civ, now=None):
     if not doc.exists:
         return None
     snap = doc.to_dict() or {}
-    delta = civilization_power(civ) - int(snap.get("snapshot_power", 0))
+    delta = civilization_power(civ) - _baseline_power(snap, 0)
     sign = "+" if delta >= 0 else ""
     return (f"🏁 Season {week_id}: {sign}{delta:,} power gained "
             f"(standings: `.season`)")
@@ -513,9 +526,11 @@ def claim_season_reward(db, user_id, now=None, week_id=None):
                           - civilization_power(civ_data))
             if power_gain > 0:
                 current_data = current_doc.to_dict() or {}
+                from bot.power import POWER_SCALE as _PS
                 txn.set(current_ref, {
-                    "snapshot_power": int(
-                        current_data.get("snapshot_power", 0)) + power_gain,
+                    "snapshot_power": _baseline_power(
+                        current_data, 0) + power_gain,
+                    "snapshot_power_scale": _PS,
                 }, merge=True)
         txn.set(season_ref, {
             "week_id": week_id, "user_id": user_id,

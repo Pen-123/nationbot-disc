@@ -15,7 +15,7 @@ on the bot, not the app-command tree, and are never touched.
 (declare/attack/peace/recruit/start/expand/...), 70 -> 104 under
 7 groups; then the REST promoted too — union/industry/casino/
 hyper/military/commerce groups added, 104 -> 217 hybrid
-subcommands under 13 groups (+ /customize flageditor, since
+subcommands under 13 groups (+livewar in /settlement, /war full) (+ /customize flageditor, since
 /nation is at the 25 cap), every player-facing (and admin,
 with its in-callback guards) command now has a slash form.  The
 only prefix-only command left is BasicCommands' fallback .status,
@@ -81,7 +81,9 @@ SLASH_GROUPS = {
         "dynasty"]),
     "info": ("Help, updates, leaderboard, ping", [
         "ping", "updates", "leaderboard", "policieshelp",
-        "indushelp", "sv", "svc", "cities"]),
+        "indushelp", "sv", "svc", "cities",
+        # AI council: top-3 bot agents + thinking/plans
+        "aiagents"]),
     "admin": ("Bot-admin only", [
         "sync", "exportdb", "rust", "py",
         "alliancecheck", "revokefakevictory", "dbping",
@@ -110,7 +112,9 @@ SLASH_GROUPS = {
         # Round 4: duels/tournaments/world congress 2026-12-28
         "duel", "tournament", "congress",
         # Round 6: playable rebels 2026-12-28 (/war is full)
-        "rebels", "return"]),
+        "rebels", "return",
+        # live war viewing 2026-12-28 (/war still at its 25 cap)
+        "livewar"]),
     "casino": ("Gambling and street crime", [
         "slots", "blackjack", "extracards", "extragamble",
         "arrest", "rob"]),

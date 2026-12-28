@@ -18,6 +18,7 @@ PURPOSES = {
     "expand": "claim a bordering unowned province",
     "map": "world/region map (.map europe, dropdown, lines)",
     "bots": "bot empires near you + conquer odds",
+    "aiagents": "AI council: top-3 bot agents, thinking, optimal plans, goals (active 13:00-01:00 GST)",
     "justify": "justify war first (goal picker, 1 min) then declare",
     "declare": "declare war (needs ready justification)",
     "annexland": "victory settlement annex/puppet/liberate",

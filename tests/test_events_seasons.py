@@ -388,7 +388,7 @@ def test_season_snapshot_standings_and_new_player(db, fake_client):
     db.invalidate_bulk_cache("civilizations")
     data = season_standings(db, now=WED + timedelta(days=1))
     assert data["standings"][0]["user_id"] == "1"
-    assert data["standings"][0]["delta"] == 120
+    assert data["standings"][0]["delta"] == 120 * 35  # x35 power
     assert data["standings"][1]["delta"] == 0
     # Snapshot was not overwritten by the second viewing.
     snap = fake_client.data["seasons"][f"{data['week_id']}_1"]
@@ -405,7 +405,7 @@ def test_season_snapshot_standings_and_new_player(db, fake_client):
     db.invalidate_bulk_cache("civilizations")
     data = season_standings(db, now=WED + timedelta(days=2))
     gamma = next(r for r in data["standings"] if r["user_id"] == "3")
-    assert gamma["delta"] == 50
+    assert gamma["delta"] == 50 * 35  # x35 power
 
 
 def _finished_season(db, fake_client, growth):
@@ -427,7 +427,7 @@ def test_season_claim_top3_once(db, fake_client):
                                    {1: 300, 2: 200, 3: 100, 4: 50})
     result = claim_season_reward(db, "1", now=after)
     assert result["status"] == "claimed"
-    assert result["rank"] == 1 and result["delta"] == 300
+    assert result["rank"] == 1 and result["delta"] == 300 * 35  # x35 power
     assert result["reward"] == SEASON_REWARDS[1]
     assert gold_of(fake_client, 1) == 1000 + SEASON_REWARDS[1]["gold"]
     assert fake_client.data["civilizations"]["1"]["resources"]["food"] == \

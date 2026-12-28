@@ -212,8 +212,8 @@ def test_claim_does_not_inflate_current_season(db, fake_client):
     db.invalidate_bulk_cache("civilizations")
     standings = season_standings(db, now=after + timedelta(hours=1))
     assert standings["standings"][0]["delta"] == 0
-    # (5000 gold + 2000 food) // 25 = 280 power of baseline adjustment.
-    assert standings["standings"][0]["snapshot_power"] == baseline + 280
+    # (5000 gold + 2000 food) // 25 = 280 legacy power, x35 rescale.
+    assert standings["standings"][0]["snapshot_power"] == baseline + 280 * 35
 
 
 def test_no_positive_gain_at_participation_rank(db, fake_client):

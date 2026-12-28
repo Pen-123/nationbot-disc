@@ -92,7 +92,7 @@ class PrestigeCog(commands.Cog):
                     name="🔒 Not yet",
                     value="This civilization would earn 0 points. "
                           "Grow your power, territories or wonders "
-                          "first (points = ⌊√(power/1000)⌋ + "
+                          "first (points = ⌊√(power/35000)⌋ + "
                           "territories/10 + wonders).",
                     inline=False)
         embed.set_footer(text="Nothing changes until you confirm "

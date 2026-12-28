@@ -1,4 +1,7 @@
-"""War depth cog: .wars (score + peace buttons) and .lastbattle.
+"""War depth cog: .wars (score + peace buttons), .lastbattle,
+.livewar/.watchwar (live score/campaigns/ticker + Watch button)
+and the alliance-war call-to-arms buttons (logic in
+bot.ally_calls).
 
   .wars [amount]   Your active wars with war score, plus buttons:
                    Offer Peace (you pay goodwill), Demand Tribute
@@ -200,6 +203,357 @@ class WarsView(AuthorOnlyView):
     async def decline_incoming_button(self, interaction, button):
         await self.cog.decide_from_view(
             interaction, self, self.incoming_offer["id"], accept=False)
+
+
+# ---------------------------------------------------------- live war view
+LIVEWAR_REFRESH_COOLDOWN = 10      # seconds between manual refreshes
+LIVEWAR_AUTO_INTERVAL = 30         # seconds between auto edits
+LIVEWAR_AUTO_MAX_SECONDS = 300     # auto-watch stops after ~5 min
+
+
+def live_war_snapshot(db, war):
+    """Sync snapshot for .livewar: sides, shared score, battles,
+    campaign meters, ticker, log tail. Alliance wars use the pact
+    members + shared score; plain wars use coalition sides."""
+    from bot import alliance_wars as _aw
+    from bot import coalition as coal
+    from bot import province_campaign as _pc
+    from bot import war_theatre as _theatre
+    war_id = str(war.get("id"))
+    # Freshest copy of the war doc (refresh/auto-watch re-read).
+    try:
+        snap = db.client.collection("wars").document(war_id).get()
+        if snap.exists:
+            fresh = snap.to_dict() or {}
+            fresh["id"] = war_id
+            war = fresh
+    except Exception:
+        logger.exception("livewar war re-read failed")
+    aw = _aw._doc(db, war_id)
+    score = war_score.parse_war_score(war)
+    points = score.get("points") or {}
+
+    def names(uids):
+        out = []
+        for uid in uids:
+            civ = db.get_civilization(str(uid)) or {}
+            out.append(civ.get("name") or str(uid))
+        return out
+
+    if aw:
+        atk_ids = [str(m) for m in aw.get("attacker_members") or []]
+        dfn_ids = [str(m) for m in aw.get("defender_members") or []]
+        atk_label = aw.get("attacker_pact_name") or "Attackers"
+        dfn_label = aw.get("defender_pact_name") or "Defenders"
+        log = list(aw.get("log") or [])
+    else:
+        sides = coal.war_sides(war, coal._all_coalitions(db))
+        atk_ids = sides.get(str(war.get("attacker_id")), [])
+        dfn_ids = sides.get(str(war.get("defender_id")), [])
+        atk_label = (names(atk_ids[:1]) or ["Attackers"])[0]
+        dfn_label = (names(dfn_ids[:1]) or ["Defenders"])[0]
+        log = list(war.get("log") or [])
+    atk_points = sum(int(points.get(u, 0) or 0) for u in atk_ids)
+    dfn_points = sum(int(points.get(u, 0) or 0) for u in dfn_ids)
+    participants = set(atk_ids) | set(dfn_ids)
+    campaigns = []
+    try:
+        for doc in db.client.collection(
+                "province_campaigns").stream():
+            camp = doc.to_dict() or {}
+            if str(camp.get("attacker_id")) in participants and \
+                    str(camp.get("defender_id")) in participants and \
+                    float(camp.get("progress") or 0) > 0:
+                campaigns.append(camp)
+    except Exception:
+        logger.exception("livewar campaign scan failed")
+    campaigns.sort(key=lambda c: -(c.get("updated_at") or 0))
+    meters = []
+    for camp in campaigns[:5]:
+        atk_name = (names([camp.get("attacker_id")]) or ["?"])[0]
+        meters.append(
+            f"{_pc.meter_bar(float(camp.get('progress') or 0))} "
+            f"**{camp.get('province')}** — {atk_name} "
+            f"({camp.get('wins', 0)}W/{camp.get('losses', 0)}L)")
+    last = score.get("last_battle") or {}
+    return {
+        "war": war, "alliance_war": aw, "war_id": war_id,
+        "war_name": war.get("war_name") or "The War",
+        "ongoing": war.get("result") == "ongoing",
+        "atk_label": atk_label, "dfn_label": dfn_label,
+        "atk_names": names(atk_ids), "dfn_names": names(dfn_ids),
+        "atk_points": atk_points, "dfn_points": dfn_points,
+        "battles": int(score.get("battles") or 0),
+        "last_battle": last, "meters": meters, "log": log[-3:],
+        "ticker": _theatre.ticker_lines(
+            atk_name=atk_label, dfn_name=dfn_label,
+            atk_points=atk_points, dfn_points=dfn_points,
+            battles=int(score.get("battles") or 0),
+            members=len(participants), last_battle=last,
+            seed=war_id),
+    }
+
+
+def live_war_embed(snap):
+    """Discord embed for a live_war_snapshot (pure formatting)."""
+    from bot import hoi4 as _hoi4
+    ongoing = snap["ongoing"]
+    embed = discord.Embed(
+        title=f"{'📺 LIVE' if ongoing else '🏁 ENDED'} — "
+              f"{snap['war_name']}",
+        description=(snap["log"][-1]["text"] if snap["log"] else
+                     "The armies are gathering…"),
+        color=discord.Color.red() if ongoing
+        else discord.Color.dark_grey())
+    embed.add_field(
+        name=f"⚔️ {snap['atk_label']} ({snap['atk_points']})",
+        value=", ".join(snap["atk_names"]) or "—", inline=True)
+    embed.add_field(
+        name=f"🛡️ {snap['dfn_label']} ({snap['dfn_points']})",
+        value=", ".join(snap["dfn_names"]) or "—", inline=True)
+    embed.add_field(
+        name="Shared score",
+        value=f"{snap['atk_points']} "
+              f"{_hoi4.score_bar(snap['atk_points'], snap['dfn_points'])} "
+              f"{snap['dfn_points']} · {snap['battles']} battle(s)",
+        inline=False)
+    last = snap["last_battle"]
+    if last:
+        winner = {"attacker": last.get("attacker_name"),
+                  "defender": last.get("defender_name")}.get(
+                      last.get("outcome")) or "draw"
+        embed.add_field(
+            name="Last battle",
+            value=f"{last.get('attacker_name') or '?'} vs "
+                  f"{last.get('defender_name') or '?'} — "
+                  f"**{winner}**"
+                  + (f" at {last['territory']}"
+                     if last.get("territory") else "")
+                  + f" (losses {last.get('attacker_losses', 0)}–"
+                    f"{last.get('defender_losses', 0)})",
+            inline=False)
+    if snap["meters"]:
+        embed.add_field(name="🏛️ Province campaigns",
+                        value="\n".join(snap["meters"]), inline=False)
+    embed.add_field(name="📰 Economy ticker",
+                    value="\n".join(snap["ticker"]), inline=False)
+    if len(snap["log"]) > 1:
+        embed.add_field(
+            name="📜 War log",
+            value="\n".join(e.get("text", "")
+                             for e in snap["log"][:-1])[:1000],
+            inline=False)
+    if not ongoing:
+        lead = snap["atk_points"] - snap["dfn_points"]
+        verdict = (f"**{snap['atk_label']}** took it "
+                   f"{snap['atk_points']}–{snap['dfn_points']}."
+                   if lead > 0 else
+                   f"**{snap['dfn_label']}** took it "
+                   f"{snap['dfn_points']}–{snap['atk_points']}."
+                   if lead < 0 else
+                   f"Dead level at {snap['atk_points']}–"
+                   f"{snap['dfn_points']}.")
+        embed.add_field(name="🏁 Final summary", value=verdict,
+                        inline=False)
+    embed.set_footer(
+        text="Refresh (10s cooldown) · Watch auto-updates ~5 min · "
+             ".wars for peace terms · .warpreview for the GIF")
+    return embed
+
+
+class LiveWarView(AuthorOnlyView):
+    """Refresh / Watch (auto-refresh ~5 min) / Stop for .livewar."""
+
+    def __init__(self, cog, author_id, war):
+        super().__init__(author_id,
+                         timeout=LIVEWAR_AUTO_MAX_SECONDS + 60)
+        self.cog = cog
+        self.war = war
+        self._last_refresh = 0.0
+        self._watch_task = None
+
+    async def _refresh(self, interaction=None):
+        snap = await asyncio.to_thread(
+            live_war_snapshot, self.cog.db, self.war)
+        self.war = snap["war"]
+        embed = live_war_embed(snap)
+        if not snap["ongoing"]:
+            self._stop_watching()
+            self.disable_all()
+        if interaction is not None:
+            await interaction.response.edit_message(
+                embed=embed, view=self)
+        elif self.message is not None:
+            await self.message.edit(embed=embed, view=self)
+        return snap
+
+    def _stop_watching(self):
+        if self._watch_task and not self._watch_task.done():
+            self._watch_task.cancel()
+        self._watch_task = None
+
+    async def on_timeout(self):
+        self._stop_watching()
+        await super().on_timeout()
+
+    @discord.ui.button(label="Refresh", emoji="🔄",
+                       style=discord.ButtonStyle.primary)
+    async def refresh_button(self, interaction, button):
+        import time as _time
+        now = _time.monotonic()
+        wait = LIVEWAR_REFRESH_COOLDOWN - (now - self._last_refresh)
+        if wait > 0:
+            await interaction.response.send_message(
+                f"⌛ Refresh cooldown — {wait:.0f}s left. "
+                "Hit **Watch** for auto-updates.", ephemeral=True)
+            return
+        self._last_refresh = now
+        await self._refresh(interaction)
+
+    @discord.ui.button(label="Watch", emoji="📺",
+                       style=discord.ButtonStyle.success)
+    async def watch_button(self, interaction, button):
+        if self._watch_task and not self._watch_task.done():
+            await interaction.response.send_message(
+                "📺 Already watching — auto-refresh every "
+                f"{LIVEWAR_AUTO_INTERVAL}s for ~5 min.",
+                ephemeral=True)
+            return
+        await interaction.response.send_message(
+            "📺 Watching live — this message auto-updates every "
+            f"{LIVEWAR_AUTO_INTERVAL}s for ~5 min. **Stop** ends it.",
+            ephemeral=True)
+        self._watch_task = asyncio.ensure_future(self._watch_loop())
+
+    async def _watch_loop(self):
+        import time as _time
+        deadline = _time.monotonic() + LIVEWAR_AUTO_MAX_SECONDS
+        try:
+            while _time.monotonic() < deadline:
+                await asyncio.sleep(LIVEWAR_AUTO_INTERVAL)
+                snap = await self._refresh()
+                if not snap["ongoing"]:
+                    return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("livewar auto-watch failed")
+
+    @discord.ui.button(label="Stop", emoji="⏹️",
+                       style=discord.ButtonStyle.secondary)
+    async def stop_button(self, interaction, button):
+        self._stop_watching()
+        self.disable_all()
+        await interaction.response.edit_message(view=self)
+        self.stop()
+
+
+class CallToArmsView(AuthorOnlyView):
+    """Join war / Send aid / Stay neutral for one called member
+    (Rally replaces Join+Neutral when already auto-joined)."""
+
+    def __init__(self, db, author_id, war_id, already_joined=False):
+        from bot import ally_calls as _ac
+        super().__init__(
+            author_id,
+            timeout=_ac.CALL_TO_ARMS_EXPIRY_HOURS * 3600,
+            deny_message="⚔️ This call to arms isn't for you — "
+                         "your own call has your name on it.")
+        self.db = db
+        self.war_id = str(war_id)
+        if already_joined:
+            self.join_button.label = "Rally"
+            self.join_button.emoji = "📣"
+            self.remove_item(self.neutral_button)
+
+    async def _decide(self, interaction, choice):
+        from bot import ally_calls as _ac
+        result = await asyncio.to_thread(
+            _ac.resolve_call_to_arms, self.db, self.war_id,
+            str(interaction.user.id), choice)
+        if result.get("status") == "ok":
+            self.disable_all()
+            await interaction.response.edit_message(
+                content=result["text"] + "\n" + result["headline"],
+                view=self)
+            self.stop()
+            return
+        reasons = {
+            "already_decided": "✅ You already answered this call.",
+            "expired": "⌛ This call to arms has expired.",
+            "war_over": "🕊️ The war is over — stand down.",
+            "no_border": "❌ You can't reach the enemy (no "
+                         "border/port/navy) — build a port "
+                         "(`.buildport`), or Send aid instead.",
+            "allied_to_enemy": "❌ You're allied to the enemy "
+                               "leader — Send aid instead.",
+            "insufficient_gold": "❌ Aid needs at least "
+                                 f"{_ac.AID_MIN_GOLD} gold to "
+                                 "spare — Join or Stay neutral.",
+            "same_union": "❌ You share a treasury with your "
+                          "leader (union) — aid is already pooled. "
+                          "Join/Rally instead.",
+            "rejoin_cooldown": "⌛ You left a coalition <24h ago — "
+                               "Send aid or Stay neutral.",
+        }
+        await interaction.response.send_message(
+            reasons.get(result.get("reason"),
+                        "❌ That didn't work — try another button."),
+            ephemeral=True)
+
+    @discord.ui.button(label="Join war", emoji="⚔️",
+                       style=discord.ButtonStyle.danger)
+    async def join_button(self, interaction, button):
+        await self._decide(interaction, "join")
+
+    @discord.ui.button(label="Send aid", emoji="💰",
+                       style=discord.ButtonStyle.success)
+    async def aid_button(self, interaction, button):
+        await self._decide(interaction, "aid")
+
+    @discord.ui.button(label="Stay neutral", emoji="🕊️",
+                       style=discord.ButtonStyle.secondary)
+    async def neutral_button(self, interaction, button):
+        await self._decide(interaction, "neutral")
+
+
+async def send_call_to_arms(bot, db, channel, aw, joined_ids=(),
+                           declarer_id=None):
+    """Ping every called player member in `channel` with their own
+    author-only buttons + a guarded DM attempt. Returns how many
+    calls were sent (anti-spam claims in bot.ally_calls decide who
+    is actually pinged). Used by .pact war; bot-triggered alliance
+    wars (bot.ai_agents) can call this with their announcement
+    channel, or build single calls via
+    bot.ally_calls.build_call_to_arms(db, aw, member_id)."""
+    from bot import ally_calls as _ac
+    targets = await asyncio.to_thread(
+        _ac.call_to_arms_targets, db, aw, joined_ids, declarer_id)
+    sent = 0
+    for target in targets:
+        built = await asyncio.to_thread(
+            _ac.build_call_to_arms, db, aw, target["uid"])
+        if not built:
+            continue  # already called/decided: anti-spam
+        view = built["view_factory"]()
+        try:
+            msg = await channel.send(content=built["text"],
+                                     view=view)
+            view.message = msg
+            sent += 1
+        except Exception:
+            logger.exception("call-to-arms channel send failed")
+            continue
+        try:  # DM is best-effort; the channel ping is the record
+            user = await bot.fetch_user(int(target["uid"]))
+            await user.send(
+                f"⚔️ **THE GREAT {aw.get('attacker_pact_name')}–"
+                f"{aw.get('defender_pact_name')} WAR NEEDS YOU, "
+                f"{target['nation']}!** Answer with the buttons "
+                "in the channel where war was declared.")
+        except Exception:
+            pass
+    return sent
 
 
 class WarDepthCog(commands.Cog):
@@ -1477,6 +1831,45 @@ class WarDepthCog(commands.Cog):
         await self._respond(
             ctx, content=f"⚔️ **{war.get('war_name')}** is now "
                          f"**{name}**.")
+
+
+    @commands.hybrid_command(name="livewar", aliases=["watchwar"])
+    @app_commands.describe(
+        query="Empty = your war (or the busiest); or war ID, nation, "
+              "@player, war name")
+    async def livewar(self, ctx, *, query: Optional[str] = None):
+        """📺 Live war view: score, battles, campaigns, ticker."""
+        war = None
+        if query and query.strip():
+            war, error = await asyncio.to_thread(
+                self._resolve_war, query.strip())
+            if error:
+                await self._respond(ctx, content=error)
+                return
+        if war is None:
+            from bot import war_preview
+            wars = await asyncio.to_thread(
+                war_preview.list_wars, self.db, 100)
+            wars = await asyncio.to_thread(
+                self._sort_wars_for_user, wars, ctx.author.id)
+            ongoing = [w for w in wars
+                       if w.get("result") == "ongoing"]
+            war = ongoing[0] if ongoing else None
+        if war is None:
+            await self._respond(
+                ctx, content="🕊️ No live war to watch right now. "
+                             "Start one: `.justify <nation> "
+                             "conquest` then `.declare <nation>`, "
+                             "or pact leaders: `.pact war <pact>`.")
+            return
+        snap = await asyncio.to_thread(
+            live_war_snapshot, self.db, war)
+        view = LiveWarView(self, ctx.author.id, snap["war"])
+        if not snap["ongoing"]:
+            view.disable_all()
+        msg = await self._respond(
+            ctx, embed=live_war_embed(snap), view=view)
+        view.message = msg
 
 
 async def setup(bot):

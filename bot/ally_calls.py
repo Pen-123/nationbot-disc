@@ -283,3 +283,358 @@ def set_call_cooldown(db, caller_id, ally_id, war):
             str(caller_id)).update({"call_reject_cooldowns": cds})
     except Exception:
         logger.exception("call cooldown write failed")
+
+
+# ---- alliance-war call to arms -------------------------------------------
+# When an alliance war is declared (.pact war; also the entry point a
+# bot-led pact war would use), every PLAYER member of both pacts
+# except the two leaders gets one dramatic call with buttons:
+# Join war / Send aid / Stay neutral. Members the auto-join already
+# piled in get Rally / Send aid instead (never a duplicate join).
+# Anti-spam: one record per war+member on the alliance_wars doc
+# (call_to_arms[uid]); a second call inside the cooldown is refused
+# by claim_call_to_arms, and a decision is final (idempotent — a
+# double-click can never send aid twice). Aid is the member's own
+# gold to their pact leader, capped; rewards are happiness +
+# relationship standing only (no minted gold, no prestige points —
+# prestige is earned by resetting, not granted). Neutral costs a
+# little happiness/standing, never ruin.
+
+CALL_TO_ARMS_COOLDOWN_HOURS = 12
+CALL_TO_ARMS_EXPIRY_HOURS = 24
+CALL_TO_ARMS_MAX_PINGS = 25
+AID_CAP_GOLD = 1000
+AID_MIN_GOLD = 100
+AID_FRACTION = 0.10          # of the member's gold, capped above
+AID_HAPPINESS = 3
+JOIN_HAPPINESS = 2
+NEUTRAL_HAPPINESS = -3
+
+
+def call_to_arms_targets(db, aw, joined_ids=(), declarer_id=None):
+    """Player members to call: [{uid, side, leader_id, nation,
+    already_joined}]. Bots and both leaders are never called (the
+    leaders are already principals; bots auto-join or don't)."""
+    joined = {str(u) for u in joined_ids or []}
+    targets = []
+    for side in ("attacker", "defender"):
+        leader = str(aw.get(f"{side}_leader_id"))
+        for uid in aw.get(f"{side}_members") or []:
+            uid = str(uid)
+            if uid == leader or uid == str(declarer_id or ""):
+                continue
+            if not uid.isdigit():
+                continue  # bot-country id, not a Discord player
+            civ = db.get_civilization(uid) or {}
+            if not civ or civ.get("is_bot"):
+                continue
+            targets.append({
+                "uid": uid, "side": side, "leader_id": leader,
+                "nation": civ.get("name") or uid,
+                "already_joined": uid in joined,
+            })
+    return targets[:CALL_TO_ARMS_MAX_PINGS]
+
+
+def claim_call_to_arms(db, war_id, target):
+    """Record the call (anti-spam) before pinging. Returns the
+    record, or None when this member was already called/decided
+    inside the cooldown (or the alliance war doc is gone)."""
+    uid = str(target["uid"])
+    now = utcnow()
+
+    def mutator(docs):
+        doc = docs.get(("alliance_wars", str(war_id)))
+        if not doc or doc.get("status") != "ongoing":
+            return {"status": "missing"}, []
+        calls = dict(doc.get("call_to_arms") or {})
+        existing = calls.get(uid) or {}
+        called_at = parse_iso_utc(existing.get("called_at") or "")
+        if existing.get("status") in ("joined", "rally", "aid",
+                                      "neutral"):
+            return {"status": "decided"}, []
+        if called_at and now - called_at < timedelta(
+                hours=CALL_TO_ARMS_COOLDOWN_HOURS):
+            return {"status": "cooldown"}, []
+        record = {"side": target["side"],
+                  "leader_id": target["leader_id"],
+                  "status": "called",
+                  "already_joined": bool(target.get("already_joined")),
+                  "called_at": iso_utc(now), "decided_at": None,
+                  "aid_gold": 0}
+        calls[uid] = record
+        return {"status": "ok", "record": record}, [
+            ("update", "alliance_wars", str(war_id),
+             {"call_to_arms": calls})]
+
+    ok, result = db.transact_documents(
+        [("alliance_wars", str(war_id))], mutator)
+    if ok and result and result.get("status") == "ok":
+        return result["record"]
+    return None
+
+
+def _call_context(db, war_id, uid):
+    """(aw, side, leader_id, record) or (None, reason, None, None)."""
+    from bot import alliance_wars as _aw
+    aw = _aw._doc(db, war_id)
+    if not aw:
+        return None, "no_alliance_war", None, None
+    if aw.get("status") != "ongoing":
+        return None, "war_over", None, None
+    uid = str(uid)
+    for side in ("attacker", "defender"):
+        if uid in [str(m) for m in aw.get(f"{side}_members") or []]:
+            if uid == str(aw.get(f"{side}_leader_id")):
+                return None, "leader", None, None
+            record = (aw.get("call_to_arms") or {}).get(uid) or {}
+            return aw, side, str(aw.get(f"{side}_leader_id")), record
+    return None, "not_member", None, None
+
+
+def _mark_decision(db, war_id, uid, status, aid_gold=0):
+    def mutator(docs):
+        doc = docs.get(("alliance_wars", str(war_id)))
+        if not doc:
+            return {"status": "missing"}, []
+        calls = dict(doc.get("call_to_arms") or {})
+        record = dict(calls.get(str(uid)) or {})
+        if record.get("status") in ("joined", "rally", "aid",
+                                    "neutral"):
+            return {"status": "already_decided",
+                    "record": record}, []
+        record.update(status=status, decided_at=iso_utc(utcnow()),
+                      aid_gold=int(aid_gold or 0))
+        calls[str(uid)] = record
+        return {"status": "ok", "record": record}, [
+            ("update", "alliance_wars", str(war_id),
+             {"call_to_arms": calls})]
+    ok, result = db.transact_documents(
+        [("alliance_wars", str(war_id))], mutator)
+    return result if ok and result else {"status": "error"}
+
+
+def _bump_happiness(db, uid, delta):
+    try:
+        civ = db.get_civilization(str(uid)) or {}
+        pop = dict(civ.get("population") or {})
+        pop["happiness"] = max(0, min(100, int(
+            pop.get("happiness", 50) or 50) + delta))
+        db.client.collection("civilizations").document(
+            str(uid)).update({"population": pop})
+    except Exception:
+        logger.exception("call-to-arms happiness bump failed")
+
+
+def _same_union(civ_a, civ_b):
+    a = {str(m) for m in ((civ_a or {}).get("union") or {})
+         .get("members") or []}
+    b = {str(m) for m in ((civ_b or {}).get("union") or {})
+         .get("members") or []}
+    return len(a) >= 2 and bool(a & b)
+
+
+def resolve_call_to_arms(db, war_id, uid, choice):
+    """Apply a member's button choice: join|rally|aid|neutral.
+
+    Returns {status: ok|error, reason, text, headline, ...}. A
+    failed join/aid does NOT burn the decision — the member can
+    still pick another button. A successful decision is final.
+    """
+    from bot import alliance_wars as _aw
+    from bot import war_theatre as _theatre
+    uid, choice = str(uid), str(choice or "").lower()
+    aw, side, leader_id, record = _call_context(db, war_id, uid)
+    if aw is None:
+        return {"status": "error", "reason": side}
+    if record.get("status") in ("joined", "rally", "aid", "neutral"):
+        return {"status": "error", "reason": "already_decided",
+                "record": record}
+    called_at = parse_iso_utc(record.get("called_at") or "")
+    if called_at and utcnow() - called_at > timedelta(
+            hours=CALL_TO_ARMS_EXPIRY_HOURS):
+        _mark_decision(db, war_id, uid, "expired")
+        return {"status": "error", "reason": "expired"}
+    civ = db.get_civilization(uid) or {}
+    nation = civ.get("name") or uid
+    leader_civ = db.get_civilization(leader_id) or {}
+    atk_name = aw.get("attacker_pact_name")
+    dfn_name = aw.get("defender_pact_name")
+
+    def finish(status, event, amount=0, text=""):
+        marked = _mark_decision(db, war_id, uid, status,
+                                aid_gold=amount)
+        if marked.get("status") != "ok":
+            return {"status": "error",
+                    "reason": marked.get("status") or "failed",
+                    "record": marked.get("record")}
+        head = _theatre.headline(
+            event, atk=atk_name, dfn=dfn_name, nation=nation,
+            amount=amount, seed=f"{event}:{war_id}:{uid}")
+        _aw.append_war_log(db, war_id, event, head, actor_id=uid)
+        return {"status": "ok", "choice": status, "amount": amount,
+                "headline": head, "text": text}
+
+    if choice in ("join", "rally"):
+        from bot import coalition as _coal
+        coalitions = _coal.active_coalitions(db, war_id)
+        already = _coal.side_principal(
+            {"id": str(war_id),
+             "attacker_id": aw.get("attacker_leader_id"),
+             "defender_id": aw.get("defender_leader_id")},
+            coalitions, uid) == leader_id
+        if already:
+            _bump_happiness(db, uid, JOIN_HAPPINESS)
+            bump_relation(db, uid, leader_id, 1)
+            return finish(
+                "rally", "rally",
+                text=f"📣 **{nation}** rallies! You're already in "
+                     f"the fight — +{JOIN_HAPPINESS} happiness, "
+                     "alliance standing up. `.livewar` watches it "
+                     "live.")
+        result = _coal.join_coalition(db, uid, war_id, leader_id)
+        if result.get("status") != "ok":
+            return {"status": "error",
+                    "reason": result.get("reason") or "join_failed"}
+        _bump_happiness(db, uid, JOIN_HAPPINESS)
+        bump_relation(db, uid, leader_id, 2)
+        return finish(
+            "joined", "join",
+            text=f"⚔️ **{nation}** joins the war as a "
+                 f"co-belligerent! +{JOIN_HAPPINESS} happiness. "
+                 "Fight: `.attack <enemy nation> 5 flank` · "
+                 "`.livewar` for the live score.")
+
+    if choice == "aid":
+        if _same_union(civ, leader_civ):
+            return {"status": "error", "reason": "same_union"}
+        gold = int((civ.get("resources") or {}).get("gold") or 0)
+        amount = min(AID_CAP_GOLD, int(gold * AID_FRACTION))
+        if amount < AID_MIN_GOLD:
+            return {"status": "error", "reason": "insufficient_gold",
+                    "gold": gold, "needed": AID_MIN_GOLD}
+
+        def mutator(docs):
+            doc = docs.get(("alliance_wars", str(war_id)))
+            mine = docs.get(("civilizations", uid))
+            leader = docs.get(("civilizations", leader_id))
+            if not doc or not mine or not leader:
+                return {"status": "missing"}, []
+            calls = dict(doc.get("call_to_arms") or {})
+            rec = dict(calls.get(uid) or {})
+            if rec.get("status") in ("joined", "rally", "aid",
+                                     "neutral"):
+                return {"status": "already_decided"}, []
+            my_res = dict(mine.get("resources") or {})
+            if int(my_res.get("gold") or 0) < amount:
+                return {"status": "insufficient_gold"}, []
+            my_res["gold"] = int(my_res.get("gold") or 0) - amount
+            lead_res = dict(leader.get("resources") or {})
+            lead_res["gold"] = int(lead_res.get("gold") or 0) + amount
+            pop = dict(mine.get("population") or {})
+            pop["happiness"] = max(0, min(100, int(
+                pop.get("happiness", 50) or 50) + AID_HAPPINESS))
+            rec.update(status="aid", decided_at=iso_utc(utcnow()),
+                       aid_gold=amount)
+            calls[uid] = rec
+            return {"status": "ok", "amount": amount}, [
+                ("update", "civilizations", uid,
+                 {"resources": my_res, "population": pop}),
+                ("update", "civilizations", leader_id,
+                 {"resources": lead_res}),
+                ("update", "alliance_wars", str(war_id),
+                 {"call_to_arms": calls})]
+
+        ok, result = db.transact_documents(
+            [("alliance_wars", str(war_id)),
+             ("civilizations", uid), ("civilizations", leader_id)],
+            mutator)
+        if not ok or not result or result.get("status") != "ok":
+            return {"status": "error",
+                    "reason": (result or {}).get("status") or "failed"}
+        bump_relation(db, uid, leader_id, 2)
+        head = _theatre.headline(
+            "aid", atk=atk_name, dfn=dfn_name, nation=nation,
+            amount=amount, seed=f"aid:{war_id}:{uid}")
+        _aw.append_war_log(db, war_id, "aid", head, actor_id=uid)
+        return {"status": "ok", "choice": "aid", "amount": amount,
+                "headline": head,
+                "text": f"💰 **{nation}** sends **{amount:,} gold** "
+                        f"to **{leader_civ.get('name') or 'the leader'}**"
+                        f" — +{AID_HAPPINESS} happiness, alliance "
+                        "standing up. The war chest thanks you."}
+
+    if choice == "neutral":
+        _bump_happiness(db, uid, NEUTRAL_HAPPINESS)
+        bump_relation(db, uid, leader_id, -2)
+        return finish(
+            "neutral", "neutral",
+            text=f"🕊️ **{nation}** stays neutral "
+                 f"({NEUTRAL_HAPPINESS} happiness, alliance standing "
+                 "down a notch — no ruin, but they noticed). "
+                 "`.livewar` still lets you watch.")
+    return {"status": "error", "reason": "bad_choice"}
+
+
+def build_call_to_arms(db, aw, member_id, claim=True):
+    """Build one member's call-to-arms, reusable outside any ctx.
+
+    This is the entry point for bot-triggered alliance wars
+    (bot.ai_agents): after declare_alliance_war /
+    bot_declare_alliance_war, call this per player member and send
+    ``text`` with ``view_factory()`` to whatever channel the agent
+    announces in. Returns None when the member isn't a callable
+    player target (leader/bot/non-member) or — with claim=True,
+    the default — was already called/decided (anti-spam record on
+    the alliance_wars doc). claim=False is a pure preview.
+
+    Returns {uid, side, leader_id, nation, already_joined, text,
+    view_factory} where view_factory() -> CallToArmsView (fresh
+    author-only buttons; imported lazily so this module stays
+    Discord-free for pure-logic callers/tests)."""
+    from bot import war_theatre as _theatre
+    member_id = str(member_id)
+    targets = call_to_arms_targets(db, aw)
+    target = next((t for t in targets if t["uid"] == member_id),
+                  None)
+    if target is None:
+        return None
+    if not target["already_joined"]:
+        # No joined list passed (bot-agent path): ask the coalition
+        # machinery whether auto-join already piled them in, so
+        # they get Rally/aid, never a duplicate Join.
+        try:
+            from bot import coalition as _coal
+            target["already_joined"] = _coal.side_principal(
+                {"id": str(aw["war_id"]),
+                 "attacker_id": aw.get("attacker_leader_id"),
+                 "defender_id": aw.get("defender_leader_id")},
+                _coal.active_coalitions(db, aw["war_id"]),
+                member_id) == target["leader_id"]
+        except Exception:
+            logger.exception("call-to-arms joined check failed")
+    if claim and not claim_call_to_arms(db, aw["war_id"], target):
+        return None
+    atk, dfn = aw.get("attacker_pact_name"), \
+        aw.get("defender_pact_name")
+    if target["already_joined"]:
+        ask = ("You're already in the fight — **Rally** for "
+               "standing, or **Send aid** (10% of your gold, "
+               f"cap {AID_CAP_GOLD:,}) to your leader.")
+    else:
+        ask = ("**Join war** as a co-belligerent, **Send aid** "
+               f"(10% of your gold, cap {AID_CAP_GOLD:,}) to your "
+               "leader, or **Stay neutral** (small standing hit).")
+    text = (f"<@{target['uid']}> ⚔️ **THE GREAT {atk}–{dfn} WAR "
+            f"NEEDS YOU, {target['nation']}!**\n{ask}\n"
+            + _theatre.headline(
+                "declaration", atk=atk, dfn=dfn,
+                seed=f"cta:{aw['war_id']}:{target['uid']}")
+            + "\n📺 Watch it live: `.livewar`")
+
+    def view_factory():
+        from bot.commands.war_depth import CallToArmsView
+        return CallToArmsView(db, target["uid"], aw["war_id"],
+                              target["already_joined"])
+
+    return {**target, "text": text, "view_factory": view_factory}

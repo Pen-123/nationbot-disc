@@ -8,6 +8,7 @@
 # patch updates flow freely.
 discord.py>=2.3,<3
 Flask>=3,<4
+MarkupSafe>=2,<4
 aiohttp>=3.9,<4
 python-dotenv>=1,<2
 firebase-admin>=6,<8

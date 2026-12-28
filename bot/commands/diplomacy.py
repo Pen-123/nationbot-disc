@@ -1388,6 +1388,30 @@ class DiplomacyCommands(commands.Cog):
                 f"• {self._label(member) if member else uid} "
                 f"couldn't pile in: "
                 f"{skip_reasons.get(why, why)}.")
+        # War theatre ticker + call to arms: every player member
+        # of both pacts gets their own dramatic ping with
+        # Join/Send aid/Stay neutral buttons (Rally/aid when the
+        # auto-join already piled them in).
+        from bot import war_theatre as _theatre
+        lines.append(_theatre.headline(
+            "declaration", atk=aw.get("attacker_pact_name"),
+            dfn=aw.get("defender_pact_name"),
+            seed=f"declare:{aw.get('war_id')}"))
+        lines.extend(_theatre.ticker_lines(
+            atk_name=aw.get("attacker_pact_name"),
+            dfn_name=aw.get("defender_pact_name"),
+            members=len(aw.get("attacker_members") or [])
+            + len(aw.get("defender_members") or []),
+            seed=str(aw.get("war_id"))))
+        lines.append("📺 Watch it live: `.livewar`")
+        try:
+            from bot.commands.war_depth import send_call_to_arms
+            await send_call_to_arms(
+                self.bot, self.db, ctx.channel, aw,
+                joined_ids=result.get("joined") or [],
+                declarer_id=user_id)
+        except Exception:
+            logger.exception("call to arms send failed")
         return "\n".join(lines)
 
     async def _pact_peace(self, ctx, civ, arg):

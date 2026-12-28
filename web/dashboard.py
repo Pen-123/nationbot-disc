@@ -1,4 +1,5 @@
-from flask import Flask, render_template, jsonify, send_file, make_response
+from flask import (Flask, render_template, jsonify, send_file,
+                   make_response, request)
 import json
 import os
 import sys
@@ -534,7 +535,7 @@ def _render_country_overview(slug):
 @app.route('/<slug>')
 def country_overview(slug):
     """Public country page, e.g. /united-sqr-cosmo-republic."""
-    if slug.lower() in {"api", "map", "map.png", "static", "favicon.ico", "country", "health"}:
+    if slug.lower() in {"api", "map", "map.png", "static", "favicon.ico", "country", "health", "wars", "logs", "updates", "agents"}:
         return not_found(None)
     return _render_country_overview(slug)
 
@@ -1849,6 +1850,1666 @@ def get_empty_stats():
         "average_happiness": 0,
         "ideology_distribution": {}
     }
+
+
+# ---- wars / alliance wars / logs / updates -------------------------
+# Read-only views over wars + alliance_wars + province_campaigns +
+# events. Live war viewing is plain 10s JS polling of
+# /api/wars/<id> (no websockets: the dashboard is a sync Flask app
+# behind a tunnel, and a 10s bundle cache below means any number of
+# pollers costs at most one DB scan per 10s). Power is displayed
+# exactly as the game computes it (power_score as-is, commas only);
+# rank always comes from bot.utils.get_civilization_rank, so a
+# power rescale in bot core needs no website change.
+
+WARS_CACHE_TTL = 10  # seconds; matches the detail-page poll rate
+_WARS_CACHE = {"value": None, "ts": 0.0, "db_id": None}
+_WARS_LOCK = threading.Lock()
+_WARS_CAP = 200      # wars listed/returned at most
+_LOGS_CAP = 200      # log entries returned at most
+
+
+def _ts_str(value):
+    """Timestamp -> ISO string ('' when unknown). Accepts ISO
+    strings, datetimes and epoch seconds (campaign history)."""
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            return datetime.fromtimestamp(
+                value, tz=timezone.utc).isoformat()
+        except (OverflowError, OSError, ValueError):
+            return ""
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _ts_display(value):
+    text = _ts_str(value)
+    return text[:16].replace("T", " ") if text else "—"
+
+
+def _stream_docs(name, cap=1000):
+    """(docs, ok): collection docs as dicts with id, capped.
+    ( [], False ) on any DB error — callers render an honest
+    unavailable state instead of a 500."""
+    if db is None:
+        return [], False
+    try:
+        docs = []
+        for doc in db.client.collection(name).stream():
+            data = _as_dict(doc.to_dict())
+            data["id"] = str(doc.id)
+            docs.append(data)
+            if len(docs) >= cap:
+                break
+        return docs, True
+    except Exception as e:
+        _log_db_error(f"{name} lookup", e)
+        return [], False
+
+
+def _war_context():
+    """Civ snapshot + power scores shared by every war summary.
+    One bulk civ read + one bulk power assembly (prestige stream);
+    each part degrades to empty on error."""
+    civs, by_id, powers = [], {}, {}
+    try:
+        civs = _dict_rows(db.get_all_civilizations(max_stale_age=120))
+    except Exception as e:
+        _log_db_error("wars civ lookup", e)
+    for civ in civs:
+        uid = civ.get("user_id") or civ.get("id")
+        if uid:
+            by_id[str(uid)] = civ
+    if civ_manager is not None and civs:
+        try:
+            powers = _as_dict(civ_manager.get_powers_for_civs(civs))
+        except Exception:
+            powers = {}
+    return {"civs": civs, "by_id": by_id, "powers": powers}
+
+
+def _participant(uid, ctx, fallback_name=None):
+    """One belligerent for display: name resolved from the civ
+    snapshot, power_score as-is with commas, rank via
+    get_civilization_rank. Unknown/rebel ids degrade gracefully."""
+    uid = str(uid or "")
+    civ = _as_dict(ctx["by_id"].get(uid))
+    name = (_as_str(civ.get("name")) or _as_str(fallback_name)
+            or ("Rebels" if uid.startswith("rebels:") else "Unknown"))
+    power = ctx["powers"].get(uid)
+    if isinstance(power, (tuple, list)):
+        power = power[0] if power else 0
+    power_score = _as_num(power, None)
+    if power_score is None:  # no bulk power: stored field, as-is
+        power_score = _as_num(civ.get("power_score"))
+    try:
+        rank, rank_emoji = get_civilization_rank(power_score)
+    except Exception:
+        rank, rank_emoji = "Unknown", ""
+    username, _display = resolve_username(civ or {"user_id": uid})
+    return {
+        "id": uid,
+        "name": name,
+        "slug": _slugify_name(civ.get("name")) or None,
+        "username": username,
+        "power_score": power_score,
+        "power_display": f"{int(power_score):,}",
+        "rank": rank,
+        "rank_emoji": rank_emoji,
+        "gold": int(_nested(civ, "resources", "gold")),
+        "soldiers": int(_nested(civ, "military", "soldiers")),
+    }
+
+
+def _score_parts(war):
+    """Normalised war_score dict. Legacy numeric war_score (or a
+    missing one) yields empty points — never invent a score."""
+    raw = _as_dict(_as_dict(war).get("war_score"))
+
+    def _by_uid(field):
+        return {str(k): int(_as_num(v))
+                for k, v in _as_dict(raw.get(field)).items()}
+
+    return {
+        "points": _by_uid("points"),
+        "battles": int(_as_num(raw.get("battles"))),
+        "losses_inflicted": _by_uid("losses_inflicted"),
+        "territories_taken": _by_uid("territories_taken"),
+        "last_battle": _as_dict(raw.get("last_battle")) or None,
+        "battles_log": _dict_rows(raw.get("battles_log")),
+        "updated_at": _ts_str(raw.get("updated_at")),
+    }
+
+
+def _pact_field(aw, stamp, side, *keys):
+    """First usable pact name/members across the alliance_wars doc
+    shapes (attacker_pact_name / attacker_pact / attacker{name,
+    members}) and the war doc's alliance_war stamp."""
+    for source in (aw, stamp):
+        source = _as_dict(source)
+        for key in keys:
+            value = source.get(key)
+            if isinstance(value, str) and value:
+                return value
+            if isinstance(value, dict) and _as_str(value.get("name")):
+                return value["name"]
+    nested = _as_dict(_as_dict(aw).get(side))
+    return _as_str(nested.get("name"))
+
+
+def _member_ids(aw, side):
+    aw = _as_dict(aw)
+    for key in (f"{side}_members", f"{side}_member_ids"):
+        ids = [str(m) for m in _as_list(aw.get(key))
+               if isinstance(m, (str, int))]
+        if ids:
+            return ids
+    nested = _as_dict(aw.get(side))
+    return [str(m) for m in _as_list(nested.get("members"))
+            if isinstance(m, (str, int))]
+
+
+def _war_summary(war, ctx, aw=None):
+    """JSON-able war row: participants, shared score, alliance
+    sides, declared/ended. Alliance side points sum every member's
+    war_score points (the shared score bar); plain wars use the
+    two principals."""
+    war = _as_dict(war)
+    aw = _as_dict(aw)
+    stamp = _as_dict(war.get("alliance_war"))
+    score = _score_parts(war)
+    attacker = _participant(war.get("attacker_id"), ctx,
+                            war.get("attacker_name"))
+    defender = _participant(war.get("defender_id"), ctx,
+                            war.get("defender_name"))
+    atk_pact = _pact_field(aw, stamp, "attacker",
+                           "attacker_pact_name", "attacker_pact")
+    def_pact = _pact_field(aw, stamp, "defender",
+                           "defender_pact_name", "defender_pact")
+    atk_members = _member_ids(aw, "attacker")
+    def_members = _member_ids(aw, "defender")
+    is_alliance = bool(aw or stamp or atk_pact or def_pact)
+
+    def _side_points(member_ids, principal_id):
+        ids = member_ids or [str(principal_id or "")]
+        return sum(score["points"].get(uid, 0) for uid in ids)
+
+    def _side_total(field, member_ids, principal_id):
+        ids = member_ids or [str(principal_id or "")]
+        return sum(score[field].get(uid, 0) for uid in ids)
+
+    atk_points = _side_points(atk_members, war.get("attacker_id"))
+    def_points = _side_points(def_members, war.get("defender_id"))
+    total_points = atk_points + def_points
+    status = ("ongoing" if _as_str(war.get("result"), "ongoing")
+              == "ongoing" and _as_str(aw.get("status"), "ongoing")
+              == "ongoing" else "ended")
+    war_id = str(war.get("id") or aw.get("war_id") or aw.get("id")
+                 or "")
+    name = _as_str(war.get("war_name")) or (
+        f"{atk_pact} vs {def_pact}" if atk_pact and def_pact
+        else f"{attacker['name']} vs {defender['name']}")
+    declared = _ts_str(war.get("declared_at")
+                       or aw.get("declared_at"))
+    ended = _ts_str(war.get("ended_at") or aw.get("ended_at"))
+    last_battle = score["last_battle"] or {}
+    return {
+        "id": war_id,
+        "name": name,
+        "status": status,
+        "result": _as_str(war.get("result"), status),
+        "is_alliance_war": is_alliance,
+        "attacker": attacker,
+        "defender": defender,
+        "alliance": {
+            "attacker_pact": atk_pact,
+            "defender_pact": def_pact,
+            "attacker_members": [_participant(m, ctx)
+                                 for m in atk_members],
+            "defender_members": [_participant(m, ctx)
+                                 for m in def_members],
+        } if is_alliance else None,
+        "score": {
+            "attacker_points": atk_points,
+            "defender_points": def_points,
+            "attacker_pct": (round(100 * atk_points / total_points, 1)
+                             if total_points else 50.0),
+            "battles": score["battles"] or len(score["battles_log"]),
+            "attacker_losses_inflicted": _side_total(
+                "losses_inflicted", atk_members,
+                war.get("attacker_id")),
+            "defender_losses_inflicted": _side_total(
+                "losses_inflicted", def_members,
+                war.get("defender_id")),
+            "attacker_territories_taken": _side_total(
+                "territories_taken", atk_members,
+                war.get("attacker_id")),
+            "defender_territories_taken": _side_total(
+                "territories_taken", def_members,
+                war.get("defender_id")),
+            "last_battle_at": _ts_str(last_battle.get("at")),
+        },
+        "declared_at": declared,
+        "declared_display": _ts_display(declared),
+        "ended_at": ended,
+        "ended_display": _ts_display(ended) if ended else None,
+        "url": f"/wars/{war_id}",
+    }
+
+
+def _build_wars_bundle():
+    """Everything wars/logs pages need, one pass: war summaries
+    (alliance docs merged in; an alliance war whose principal war
+    doc is gone still gets a row), raw docs for detail/logs,
+    province campaigns and recent events."""
+    ctx = _war_context()
+    war_docs, wars_ok = _stream_docs("wars")
+    aw_docs, _aw_ok = _stream_docs("alliance_wars")
+    campaigns, _camp_ok = _stream_docs("province_campaigns")
+    ai_agents, _ai_ok = _stream_docs("ai_agents")
+    ai_agent_log, _ailog_ok = _stream_docs("ai_agent_log", cap=300)
+    try:
+        events = _dict_rows(db.get_recent_events(
+            100, resolve_names=False))
+    except Exception as e:
+        _log_db_error("wars events lookup", e)
+        events = []
+    aw_by_war = {}
+    for aw in aw_docs:
+        key = str(aw.get("war_id") or aw.get("id") or "")
+        if key:
+            aw_by_war[key] = aw
+    summaries, seen = [], set()
+    for war in war_docs:
+        war_id = str(war.get("id") or "")
+        seen.add(war_id)
+        summaries.append(_war_summary(war, ctx, aw_by_war.get(war_id)))
+    for war_id, aw in aw_by_war.items():
+        if war_id in seen:
+            continue
+        # Principal war doc missing (wiped/legacy): row from the
+        # alliance doc alone so the alliance war still shows.
+        pseudo = {
+            "id": war_id,
+            "attacker_id": aw.get("attacker_leader_id")
+            or _as_dict(aw.get("attacker")).get("leader_id"),
+            "defender_id": aw.get("defender_leader_id")
+            or _as_dict(aw.get("defender")).get("leader_id"),
+            "result": _as_str(aw.get("status"), "ongoing"),
+            "declared_at": aw.get("declared_at"),
+            "ended_at": aw.get("ended_at"),
+        }
+        summaries.append(_war_summary(pseudo, ctx, aw))
+    # Ongoing first, then newest declared.
+    summaries.sort(key=lambda w: (w["status"] != "ongoing",
+                                  _neg_ts(w["declared_at"])))
+    return {
+        "wars": summaries[:_WARS_CAP],
+        "raw_wars": {str(w.get("id")): w for w in war_docs},
+        "aw_by_war": aw_by_war,
+        "campaigns": campaigns,
+        "ai_agents": ai_agents,
+        "ai_agent_log": ai_agent_log,
+        "events": events,
+        "ctx": ctx,
+        "available": wars_ok,
+    }
+
+
+def _neg_ts(text):
+    """Sort key: newest ISO timestamp first (empty last)."""
+    return tuple(-ord(c) for c in (text or "")) or (0,)
+
+
+def _wars_bundle():
+    """(bundle, notice). 10s single-flight cache keyed by DB
+    identity; stale served on quota/error, honest empty bundle
+    (available=False) when the DB is down. Deep-copied so callers
+    can filter/mutate freely."""
+    initialize_services()
+    empty = {"wars": [], "raw_wars": {}, "aw_by_war": {},
+             "campaigns": [], "ai_agents": [], "ai_agent_log": [],
+             "events": [],
+             "ctx": {"civs": [], "by_id": {}, "powers": {}},
+             "available": False}
+    if db is None:
+        return empty, "Database unavailable — wars will appear " \
+                      "once the database reconnects."
+    now = time.monotonic()
+    cached = _WARS_CACHE["value"]
+    fresh = (cached is not None and _WARS_CACHE["db_id"] == id(db)
+             and now - _WARS_CACHE["ts"] < WARS_CACHE_TTL)
+    if fresh:
+        return copy.deepcopy(cached), (QUOTA_NOTICE
+                                        if _quota_open() else None)
+    if _quota_open():
+        if cached is not None and _WARS_CACHE["db_id"] == id(db):
+            return copy.deepcopy(cached), QUOTA_NOTICE
+        return empty, QUOTA_NOTICE
+    with _WARS_LOCK:
+        cached = _WARS_CACHE["value"]
+        if (cached is not None and _WARS_CACHE["db_id"] == id(db)
+                and time.monotonic() - _WARS_CACHE["ts"]
+                < WARS_CACHE_TTL):
+            return copy.deepcopy(cached), None
+        try:
+            bundle = _build_wars_bundle()
+        except Exception as e:
+            quota = _log_db_error("wars bundle", e)
+            if cached is not None and _WARS_CACHE["db_id"] == id(db):
+                return copy.deepcopy(cached), (QUOTA_NOTICE
+                                                if quota else None)
+            return empty, (QUOTA_NOTICE if quota else
+                           "Wars temporarily unavailable.")
+        _WARS_CACHE.update(value=copy.deepcopy(bundle),
+                           ts=time.monotonic(), db_id=id(db))
+        notice = None if bundle["available"] else \
+            "Database unavailable — wars will appear once the " \
+            "database reconnects."
+        return bundle, notice
+
+
+def _war_search_text(war):
+    parts = [war["name"], war["id"], war["result"],
+             war["attacker"]["name"], war["defender"]["name"]]
+    alliance = war.get("alliance") or {}
+    parts += [alliance.get("attacker_pact") or "",
+              alliance.get("defender_pact") or ""]
+    for side in ("attacker_members", "defender_members"):
+        parts += [m["name"] for m in alliance.get(side) or []]
+    return " ".join(parts).casefold()
+
+
+def _filter_wars(wars, status="all", alliance_only=False, q=""):
+    status = status if status in ("ongoing", "ended") else "all"
+    q = (q or "").strip().casefold()
+    out = []
+    for war in wars:
+        if status != "all" and war["status"] != status:
+            continue
+        if alliance_only and not war["is_alliance_war"]:
+            continue
+        if q and q not in _war_search_text(war):
+            continue
+        out.append(war)
+    return out
+
+
+def _battle_text(entry, ctx):
+    """Human one-liner for a battles_log / last_battle entry."""
+    atk = (_as_str(entry.get("attacker_name"))
+           or _participant(entry.get("attacker_id"), ctx)["name"])
+    dfn = (_as_str(entry.get("defender_name"))
+           or _participant(entry.get("defender_id"), ctx)["name"])
+    outcome = _as_str(entry.get("outcome"), "")
+    if outcome == "attacker":
+        verdict = f"{atk} won"
+    elif outcome == "defender":
+        verdict = f"{dfn} won"
+    elif outcome:
+        verdict = outcome
+    else:
+        verdict = "battle"
+    bits = [f"⚔️ {atk} vs {dfn} — {verdict}"]
+    place = _as_str(entry.get("province_captured")) \
+        or _as_str(entry.get("territory"))
+    if place:
+        bits.append(f"📍 {place}")
+    kind = _as_str(entry.get("battle_kind")) \
+        or _as_str(entry.get("tactic"))
+    if kind:
+        bits.append(kind)
+    a_loss = int(_as_num(entry.get("attacker_losses")))
+    d_loss = int(_as_num(entry.get("defender_losses")))
+    if a_loss or d_loss:
+        bits.append(f"losses {a_loss:,}–{d_loss:,}")
+    spoils = _as_dict(entry.get("spoils"))
+    gold = int(_as_num(spoils.get("gold")))
+    if gold:
+        bits.append(f"💰 {gold:,} gold spoils")
+    return " · ".join(bits)
+
+
+def _alliance_log_entries(aw):
+    """alliance_wars log[]/events[]/history[] (dicts or strings)
+    normalised to timeline entries; [] when the doc has none."""
+    aw = _as_dict(aw)
+    raw = []
+    for key in ("log", "events", "history"):
+        raw = _as_list(aw.get(key))
+        if raw:
+            break
+    entries = []
+    for item in raw:
+        if isinstance(item, str) and item.strip():
+            entries.append({"at": "", "type": "alliance",
+                            "text": item.strip()})
+        elif isinstance(item, dict):
+            text = (_as_str(item.get("text"))
+                    or _as_str(item.get("message"))
+                    or _as_str(item.get("description"))
+                    or _as_str(item.get("title")))
+            if not text:
+                continue
+            entries.append({
+                "at": _ts_str(item.get("at") or item.get("ts")
+                              or item.get("timestamp")
+                              or item.get("created_at")),
+                "type": _as_str(item.get("type"), "alliance"),
+                "text": text,
+            })
+    return entries
+
+
+def _war_timeline(war, summary, aw, ctx):
+    """Battle log + alliance log + declared/ended markers,
+    newest first. last_battle is included only when it is not
+    already the tail of battles_log."""
+    score = _score_parts(war)
+    entries = []
+    seen = set()
+    battles = list(score["battles_log"])
+    last = score["last_battle"]
+    if last:
+        key = (_ts_str(last.get("at")),
+               str(last.get("attacker_id") or ""))
+        logged = {(_ts_str(b.get("at")),
+                   str(b.get("attacker_id") or ""))
+                  for b in battles}
+        if key not in logged:
+            battles.append(last)
+    for battle in battles:
+        at = _ts_str(battle.get("at") or battle.get("ts")
+                     or battle.get("timestamp"))
+        text = _battle_text(battle, ctx)
+        if (at, text) in seen:
+            continue
+        seen.add((at, text))
+        entries.append({"at": at, "type": "battle", "text": text,
+                        "outcome": _as_str(battle.get("outcome"))})
+    for entry in _alliance_log_entries(aw):
+        if (entry["at"], entry["text"]) in seen:
+            continue
+        seen.add((entry["at"], entry["text"]))
+        entries.append({**entry, "outcome": None})
+    if summary["declared_at"]:
+        entries.append({
+            "at": summary["declared_at"], "type": "declared",
+            "text": f"📜 War declared: {summary['name']}",
+            "outcome": None})
+    if summary["status"] == "ended" and summary["ended_at"]:
+        entries.append({
+            "at": summary["ended_at"], "type": "ended",
+            "text": f"🏳️ War ended ({summary['result']}): "
+                    f"{summary['score']['attacker_points']}–"
+                    f"{summary['score']['defender_points']} after "
+                    f"{summary['score']['battles']} battles",
+            "outcome": None})
+    entries.sort(key=lambda e: _neg_ts(e["at"]))
+    for entry in entries:
+        entry["at_display"] = _ts_display(entry["at"]) \
+            if entry["at"] else "—"
+        entry["time_ago"] = get_time_ago(entry["at"]) \
+            if entry["at"] else ""
+    return entries
+
+
+def _war_campaigns(bundle, participant_ids):
+    """Province capture meters touching this war's participants."""
+    out = []
+    ctx = bundle["ctx"]
+    for camp in bundle["campaigns"]:
+        atk_id = str(camp.get("attacker_id") or "")
+        def_id = str(camp.get("defender_id") or "")
+        if not ({atk_id, def_id} & participant_ids):
+            continue
+        progress = _as_num(camp.get("progress"),
+                           _as_num(camp.get("meter")))
+        progress = max(0.0, min(100.0, float(progress)))
+        history = _dict_rows(camp.get("history"))
+        out.append({
+            "province": _as_str(camp.get("province"), "Unknown"),
+            "operation": _as_str(camp.get("operation")),
+            "attacker": _participant(atk_id, ctx)["name"],
+            "defender": _participant(def_id, ctx)["name"],
+            "progress": progress,
+            "progress_display": f"{progress:.0f}%",
+            "wins": int(_as_num(camp.get("wins"))),
+            "losses": int(_as_num(camp.get("losses"))),
+            "captured": bool(camp.get("captured"))
+            or progress >= 100,
+            "last_story": _as_str(history[-1].get("story"))
+            if history else None,
+        })
+    out.sort(key=lambda c: -c["progress"])
+    return out[:20]
+
+
+def _war_detail(bundle, war_id):
+    """Full live-view payload for one war, or None if unknown."""
+    summary = next((w for w in bundle["wars"]
+                    if w["id"] == str(war_id)), None)
+    if summary is None:
+        return None
+    raw = _as_dict(bundle["raw_wars"].get(str(war_id)))
+    aw = bundle["aw_by_war"].get(str(war_id))
+    ctx = bundle["ctx"]
+    alliance = summary.get("alliance") or {}
+    atk_side = alliance.get("attacker_members") \
+        or [summary["attacker"]]
+    def_side = alliance.get("defender_members") \
+        or [summary["defender"]]
+    participant_ids = {p["id"] for p in atk_side + def_side}
+    participant_ids |= {summary["attacker"]["id"],
+                        summary["defender"]["id"]}
+    timeline = _war_timeline(raw, summary, aw, ctx)
+    # Economy / headline ticker: only facts the data actually has.
+    ticker = []
+    for person in atk_side + def_side:
+        ticker.append(
+            f"{person['rank_emoji']} {person['name']} — power "
+            f"{person['power_display']} ({person['rank']}) · "
+            f"💰 {person['gold']:,} gold · "
+            f"🪖 {person['soldiers']:,} soldiers")
+    for event in bundle["events"]:
+        if str(event.get("user_id") or "") in participant_ids:
+            title = _as_str(event.get("title")) \
+                or _as_str(event.get("description"))
+            if title:
+                ticker.append(f"📰 {title}")
+        if len(ticker) >= 10:
+            break
+    ended_summary = None
+    if summary["status"] == "ended":
+        score = summary["score"]
+        if score["attacker_points"] > score["defender_points"]:
+            leader = (alliance.get("attacker_pact")
+                      or summary["attacker"]["name"])
+        elif score["defender_points"] > score["attacker_points"]:
+            leader = (alliance.get("defender_pact")
+                      or summary["defender"]["name"])
+        else:
+            leader = None
+        ended_summary = (
+            f"This war has ended ({summary['result']}). Final "
+            f"score {score['attacker_points']}–"
+            f"{score['defender_points']} over {score['battles']} "
+            f"battles"
+            + (f", {leader} ahead on points." if leader
+               else ", honours even on points."))
+    return {
+        **summary,
+        "live": summary["status"] == "ongoing",
+        "poll_seconds": 10,
+        "map_url": "/map",
+        "sides": {
+            "attacker": {
+                "label": alliance.get("attacker_pact")
+                or summary["attacker"]["name"],
+                "participants": atk_side,
+                "points": summary["score"]["attacker_points"],
+            },
+            "defender": {
+                "label": alliance.get("defender_pact")
+                or summary["defender"]["name"],
+                "participants": def_side,
+                "points": summary["score"]["defender_points"],
+            },
+        },
+        "timeline": timeline,
+        "campaigns": _war_campaigns(bundle, participant_ids),
+        "ticker": ticker[:10],
+        "ended_summary": ended_summary,
+    }
+
+
+def _log_entries(bundle):
+    """Combined war log: every war's battles, alliance-war log
+    entries and recent world events, newest first, capped.
+    Entry type is battle/alliance/<event_type>; category groups
+    event types under 'event' for filtering."""
+    ctx = bundle["ctx"]
+    entries = []
+    for summary in bundle["wars"]:
+        raw = _as_dict(bundle["raw_wars"].get(summary["id"]))
+        score = _score_parts(raw)
+        battles = list(score["battles_log"])
+        last = score["last_battle"]
+        if last:
+            key = (_ts_str(last.get("at")),
+                   str(last.get("attacker_id") or ""))
+            if key not in {(_ts_str(b.get("at")),
+                            str(b.get("attacker_id") or ""))
+                           for b in battles}:
+                battles.append(last)
+        for battle in battles:
+            entries.append({
+                "type": "battle", "category": "battle",
+                "at": _ts_str(battle.get("at")
+                              or battle.get("timestamp")),
+                "text": _battle_text(battle, ctx),
+                "war_id": summary["id"], "war_name": summary["name"],
+                "url": summary["url"],
+            })
+        for entry in _alliance_log_entries(
+                bundle["aw_by_war"].get(summary["id"])):
+            entries.append({
+                "type": entry["type"], "category": "alliance",
+                "at": entry["at"], "text": entry["text"],
+                "war_id": summary["id"], "war_name": summary["name"],
+                "url": summary["url"],
+            })
+    name_by_id = {uid: _as_str(c.get("name"))
+                  for uid, c in ctx["by_id"].items()}
+    for event in bundle["events"]:
+        event_type = _as_str(event.get("event_type"), "event")
+        title = _as_str(event.get("title"), "Event")
+        description = _as_str(event.get("description"), "")
+        uid = str(event.get("user_id") or "")
+        civ_name = name_by_id.get(uid) if uid else None
+        text = f"{get_event_icon(event_type)} {title}"
+        if civ_name:
+            text += f" — {civ_name}"
+        if description and description != title:
+            text += f": {description}"
+        war_id = _as_str(event.get("war_id"))
+        entries.append({
+            "type": event_type, "category": "event",
+            "at": _ts_str(event.get("timestamp")
+                          or event.get("created_at")),
+            "text": text,
+            "war_id": war_id,
+            "war_name": None,
+            "url": f"/wars/{war_id}" if war_id else None,
+        })
+    agent_names = {}
+    for raw_agent in bundle.get("ai_agents") or []:
+        nid = _first_str(raw_agent, "nation_id", "user_id",
+                         "civ_id", "bot_id") \
+            or str(raw_agent.get("id") or "")
+        aname = _first_str(raw_agent, "nation_name", "name")
+        if nid and aname:
+            agent_names[nid] = aname
+    for raw_entry in bundle.get("ai_agent_log") or []:
+        parsed = _agent_log_entry(raw_entry, agent_names)
+        entries.append({
+            "type": "ai_agent", "category": "ai_agent",
+            "at": parsed["at"],
+            "text": f"🤖 {parsed['agent_name']}: {parsed['text']}",
+            "war_id": _as_str(_as_dict(raw_entry).get("war_id")),
+            "war_name": None,
+            "url": "/agents",
+        })
+    entries.sort(key=lambda e: _neg_ts(e["at"]))
+    for entry in entries:
+        entry["at_display"] = _ts_display(entry["at"]) \
+            if entry["at"] else "—"
+        entry["time_ago"] = get_time_ago(entry["at"]) \
+            if entry["at"] else ""
+    return entries
+
+
+def _filter_logs(entries, type_filter="", war_id="", q="",
+                 limit=100):
+    type_filter = (type_filter or "").strip().casefold()
+    war_id = (war_id or "").strip()
+    q = (q or "").strip().casefold()
+    out = []
+    for entry in entries:
+        if type_filter and type_filter not in (
+                entry["type"].casefold(), entry["category"]):
+            continue
+        if war_id and entry.get("war_id") != war_id:
+            continue
+        if q and q not in (entry["text"] + " "
+                           + (entry.get("war_name") or "")
+                           ).casefold():
+            continue
+        out.append(entry)
+    try:
+        limit = int(limit)
+    except (TypeError, ValueError):
+        limit = 100
+    return out[:max(1, min(_LOGS_CAP, limit))]
+
+
+# ---- contributor update log (docs/UPDATE_LOG.md) ------------------
+# Rendered safely: every line is HTML-escaped first, then a tiny
+# markdown subset (**bold**, `code`, [text](url) with http/https or
+# site-relative URLs only) is applied to the escaped text. Raw HTML
+# in the file can never reach the page.
+
+_UPDATE_LOG_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "docs", "UPDATE_LOG.md")
+_UPDATE_LOG_CACHE = {"mtime": None, "value": None}
+
+
+def _md_inline(text):
+    import html as _html
+    from markupsafe import Markup
+    out = _html.escape(text or "")
+
+    def _link(match):
+        label, url = match.group(1), match.group(2)
+        if url.startswith(("https://", "http://", "/")) \
+                and '"' not in url and "&lt;" not in url:
+            return f'<a href="{url}">{label}</a>'
+        return label
+
+    out = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", _link, out)
+    out = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", out)
+    out = re.sub(r"`([^`]+)`", r"<code>\1</code>", out)
+    return Markup(out)
+
+
+def _update_log():
+    """{intro, entries:[{title, blocks:[{kind, html}]}]} parsed
+    from docs/UPDATE_LOG.md (## = entry, ### = subheading,
+    - = bullet). Missing/unreadable file -> empty entries with an
+    honest notice; cached by mtime."""
+    try:
+        mtime = os.path.getmtime(_UPDATE_LOG_PATH)
+    except OSError:
+        return {"intro": None, "entries": [],
+                "notice": "Update log file not found "
+                          "(docs/UPDATE_LOG.md)."}
+    if _UPDATE_LOG_CACHE["mtime"] == mtime \
+            and _UPDATE_LOG_CACHE["value"] is not None:
+        return copy.deepcopy(_UPDATE_LOG_CACHE["value"])
+    try:
+        with open(_UPDATE_LOG_PATH, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return {"intro": None, "entries": [],
+                "notice": "Update log could not be read."}
+    intro_lines, entries, current = [], [], None
+    pending = None  # (kind, text) block being accumulated
+
+    def _flush():
+        nonlocal pending
+        if pending is None:
+            return
+        kind, text = pending
+        block = {"kind": kind, "html": _md_inline(text.strip())}
+        if current is None:
+            if kind == "para":
+                intro_lines.append(block["html"])
+        else:
+            current["blocks"].append(block)
+        pending = None
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("## "):
+            _flush()
+            current = {"title": stripped[3:].strip(), "blocks": []}
+            entries.append(current)
+        elif stripped.startswith("# "):
+            _flush()  # page title; template provides its own
+        elif stripped.startswith("### "):
+            _flush()
+            pending = ("heading", stripped[4:].strip())
+            _flush()
+        elif stripped.startswith(("- ", "* ")):
+            _flush()
+            pending = ("bullet", stripped[2:].strip())
+        elif not stripped:
+            _flush()
+        elif pending is not None:
+            pending = (pending[0], pending[1] + " " + stripped)
+        else:
+            pending = ("para", stripped)
+    _flush()
+    from markupsafe import Markup
+    value = {
+        "intro": Markup(" ").join(intro_lines) if intro_lines
+        else None,
+        "entries": entries,
+        "notice": None if entries else
+        "No update entries yet — contributors: add one to "
+        "docs/UPDATE_LOG.md.",
+    }
+    _UPDATE_LOG_CACHE.update(mtime=mtime, value=copy.deepcopy(value))
+    return value
+
+
+# ---- wars / logs / updates routes ---------------------------------
+
+def _war_filter_args():
+    status = (request.args.get("status") or "all").strip().lower()
+    if status not in ("ongoing", "ended", "all"):
+        status = "all"
+    alliance_only = (request.args.get("alliance") or "").strip() \
+        in ("1", "true", "yes", "on")
+    return status, alliance_only, (request.args.get("q") or "")[:100]
+
+
+@app.route('/wars')
+def wars_page():
+    """Active + past wars, alliance wars section, server-side
+    filters (?status=ongoing|ended|all, ?alliance=1, ?q=)."""
+    bundle, notice = _wars_bundle()
+    status, alliance_only, q = _war_filter_args()
+    wars = _filter_wars(bundle["wars"], status, alliance_only, q)
+    return render_template(
+        'wars.html', wars=wars,
+        alliance_wars=[w for w in wars if w["is_alliance_war"]],
+        ongoing=[w for w in wars if w["status"] == "ongoing"],
+        ended=[w for w in wars if w["status"] == "ended"],
+        status=status, alliance_only=alliance_only, q=q,
+        database_available=bundle["available"], notice=notice)
+
+
+@app.route('/api/wars')
+def api_wars():
+    bundle, notice = _wars_bundle()
+    status, alliance_only, q = _war_filter_args()
+    wars = _filter_wars(bundle["wars"], status, alliance_only, q)
+    return jsonify({
+        "wars": wars,
+        "alliance_wars": [w for w in wars if w["is_alliance_war"]],
+        "counts": {
+            "total": len(wars),
+            "ongoing": sum(1 for w in wars
+                           if w["status"] == "ongoing"),
+            "ended": sum(1 for w in wars
+                         if w["status"] == "ended"),
+            "alliance": sum(1 for w in wars
+                            if w["is_alliance_war"]),
+        },
+        "filters": {"status": status,
+                    "alliance": alliance_only, "q": q},
+        "database_available": bundle["available"],
+        "notice": notice,
+    })
+
+
+@app.route('/wars/<war_id>')
+def war_detail_page(war_id):
+    """Live action view: sides, shared score bar, battle timeline,
+    province meters, ticker; JS polls /api/wars/<id> every 10s."""
+    bundle, notice = _wars_bundle()
+    war = _war_detail(bundle, war_id)
+    if war is None:
+        if not bundle["available"]:
+            return render_template(
+                'war_detail.html', war=None, war_id=war_id,
+                database_available=False, notice=notice), 503
+        return not_found(None)
+    return render_template(
+        'war_detail.html', war=war, war_id=war_id,
+        database_available=bundle["available"], notice=notice)
+
+
+@app.route('/api/wars/<war_id>')
+def api_war_detail(war_id):
+    bundle, notice = _wars_bundle()
+    war = _war_detail(bundle, war_id)
+    if war is None:
+        if not bundle["available"]:
+            return jsonify({"error": "database unavailable",
+                            "database_available": False,
+                            "notice": notice}), 503
+        return jsonify({"error": "war not found",
+                        "database_available": True}), 404
+    return jsonify({**war,
+                    "database_available": bundle["available"],
+                    "notice": notice})
+
+
+def _log_filter_args():
+    return ((request.args.get("type") or "")[:50],
+            (request.args.get("war") or "")[:100],
+            (request.args.get("q") or "")[:100],
+            request.args.get("limit") or 100)
+
+
+@app.route('/logs')
+def logs_page():
+    """War logs timeline: battles + alliance log + world events,
+    filterable by ?type= ?war= ?q=, newest first, capped."""
+    bundle, notice = _wars_bundle()
+    type_filter, war_id, q, limit = _log_filter_args()
+    entries = _log_entries(bundle)
+    types = sorted({e["type"] for e in entries})
+    logs = _filter_logs(entries, type_filter, war_id, q, limit)
+    return render_template(
+        'logs.html', logs=logs, types=types,
+        type_filter=type_filter, war_id=war_id, q=q,
+        wars=bundle["wars"],
+        database_available=bundle["available"], notice=notice)
+
+
+@app.route('/api/logs')
+def api_logs():
+    bundle, notice = _wars_bundle()
+    type_filter, war_id, q, limit = _log_filter_args()
+    entries = _log_entries(bundle)
+    logs = _filter_logs(entries, type_filter, war_id, q, limit)
+    return jsonify({
+        "logs": logs,
+        "count": len(logs),
+        "types": sorted({e["type"] for e in entries}),
+        "filters": {"type": type_filter, "war": war_id, "q": q},
+        "database_available": bundle["available"],
+        "notice": notice,
+    })
+
+
+@app.route('/updates')
+def updates_page():
+    """Contributor update log from docs/UPDATE_LOG.md."""
+    log = _update_log()
+    return render_template('updates.html', intro=log["intro"],
+                           entries=log["entries"],
+                           notice=log["notice"])
+
+
+# ---- AI agents -----------------------------------------------------
+# bot/ai_agents.py persists ai_agents (nation id/name, persona,
+# since, actions, last action, status active/retired, plus the
+# agent's goal/goal_progress, thinking/rationale,
+# plan/optimal_plan, threats/threat_assessment, chosen_action/why,
+# next_moves, power and wars) and ai_agent_log (timestamp, agent,
+# action, text). Field-name variants are tolerated defensively so
+# the page works whatever exact keys the bot writes. Agents act
+# every 10 minutes while awake, 13:00-01:00 GST (Asia/Dubai), and
+# sleep 01:00-13:00 GST (token saving).
+
+_AI_TICK_MINUTES = 10
+
+
+def _first_str(doc, *keys):
+    for key in keys:
+        value = _as_str(_as_dict(doc).get(key))
+        if value:
+            return value
+    return None
+
+
+def _clip(text, limit=2000):
+    text = str(text).strip()
+    return text if len(text) <= limit else text[:limit].rstrip() + "…"
+
+
+def _agent_text(value, *keys, limit=2000):
+    """Free text from a str, a dict (first usable of keys), or a
+    list of strs/dicts joined with spaces. None when unusable.
+    Callers render it escaped (Jinja autoescape / JSON)."""
+    if isinstance(value, str) and value.strip():
+        return _clip(value, limit)
+    if isinstance(value, dict):
+        for key in keys or ("text", "summary", "description",
+                            "detail", "name", "title"):
+            text = _agent_text(value.get(key), limit=limit)
+            if text:
+                return text
+        return None
+    if isinstance(value, list):
+        parts = [t for t in (_agent_text(v, *keys, limit=limit)
+                             for v in value[:10]) if t]
+        return _clip(" ".join(parts), limit) if parts else None
+    return None
+
+
+def _agent_value_text(value):
+    """Payoff/risk/level cell: strings as-is, numbers formatted,
+    anything else None."""
+    if isinstance(value, str) and value.strip():
+        return _clip(value, 200)
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return f"{value:,.0f}" if float(value).is_integer() \
+            else f"{value:,.2f}"
+    return _agent_text(value, limit=200)
+
+
+def _agent_window(now=None):
+    """Awake/sleeping state + GST clock + next tick estimate.
+    Active 13:00-01:00 GST (Asia/Dubai), sleeping 01:00-13:00 GST,
+    i.e. 09:00-21:00 UTC. Next tick: next 10-minute boundary while
+    awake (rolling to the next 13:00 GST wake-up once the shift
+    ends at 01:00 GST), else today's 13:00 GST wake-up."""
+    from zoneinfo import ZoneInfo
+    gst = ZoneInfo("Asia/Dubai")
+    now_utc = now or datetime.now(timezone.utc)
+    if now_utc.tzinfo is None:
+        now_utc = now_utc.replace(tzinfo=timezone.utc)
+    now_gst = now_utc.astimezone(gst)
+    windows = []
+    for day_offset in (-1, 0, 1):
+        start_date = (now_gst + timedelta(days=day_offset)).date()
+        start = datetime(start_date.year, start_date.month,
+                         start_date.day, 13, 0, tzinfo=gst)
+        windows.append((start, start + timedelta(hours=12)))
+    active_window = next(
+        ((s, e) for s, e in windows if s <= now_utc < e), None)
+    is_active = active_window is not None
+    if is_active:
+        start, end = active_window
+        # Next 10-minute boundary (estimate; bot tick phase unknown).
+        epoch = now_utc.timestamp()
+        step = _AI_TICK_MINUTES * 60
+        next_tick = datetime.fromtimestamp(
+            (int(epoch // step) + 1) * step, tz=timezone.utc)
+        if next_tick >= end:
+            next_tick = next(s for s, _e in windows if s > now_utc)
+    else:
+        start, end = next((s, e) for s, e in windows
+                          if s > now_utc)
+        next_tick = start
+    # zoneinfo tzname for Asia/Dubai is "+04", not "GST" — label
+    # the clock explicitly so players read GST.
+    def _fmt(value):
+        return value.astimezone(gst).strftime("%Y-%m-%d %H:%M GST")
+
+    return {
+        "is_active": is_active,
+        "state": "active" if is_active else "sleeping",
+        "timezone": "Asia/Dubai",
+        "active_hours": "13:00–01:00 GST",
+        "sleep_hours": "01:00–13:00 GST",
+        "now_gst": _fmt(now_gst),
+        "active_from_gst": _fmt(start),
+        "active_until_gst": _fmt(end),
+        "next_tick_estimate": next_tick.astimezone(
+            timezone.utc).isoformat(),
+        "next_tick_gst": _fmt(next_tick),
+        "tick_minutes": _AI_TICK_MINUTES,
+    }
+
+
+def _goal_parts(raw):
+    """Current goal (survive/attack/expand/economy/alliance/
+    revenge/become superpower/…) + progress. Goal may be a string
+    or a dict; progress may sit beside it (goal_progress) or
+    inside it, as a 0-1 fraction, a 0-100 percent, a numeric
+    string, or free text."""
+    goal_raw = raw.get("goal") or raw.get("current_goal") \
+        or raw.get("objective")
+    goal = _agent_text(goal_raw, "name", "type", "title",
+                       "goal", "description", limit=200)
+    if goal:
+        goal = goal.replace("_", " ").strip()
+    progress = None
+    for source in (raw, _as_dict(goal_raw)):
+        for key in ("goal_progress", "progress",
+                    "goal_progress_pct", "progress_pct",
+                    "completion"):
+            if source.get(key) is not None:
+                progress = source[key]
+                break
+        if progress is not None:
+            break
+    pct, progress_text = None, None
+    if isinstance(progress, str):
+        progress_text = _clip(progress, 200) or None
+        try:
+            progress = float(progress.strip().rstrip("%"))
+        except ValueError:
+            progress = None
+    if isinstance(progress, (int, float)) \
+            and not isinstance(progress, bool):
+        value = float(progress)
+        pct = round(value * 100 if 0 <= value <= 1 else value, 1)
+        pct = max(0.0, min(100.0, pct))
+        if pct == int(pct):
+            pct = int(pct)
+        progress_text = f"{pct}%"
+    detail = _agent_text(goal_raw, "description", "detail",
+                         "target", limit=500)
+    if detail == goal:
+        detail = None
+    return {"goal": goal, "goal_detail": detail,
+            "goal_progress_pct": pct,
+            "goal_progress_text": progress_text}
+
+
+def _plan_parts(raw):
+    """Optimal plan as ranked steps with payoff/risk. Accepts
+    plan/optimal_plan as a list of {step/action, payoff, risk,
+    score} dicts (or plain strings), or a dict wrapping the list
+    under steps/items/actions. Ranked by score when scores are
+    present, else by an explicit rank, else in written order."""
+    plan_raw = None
+    for key in ("optimal_plan", "plan", "steps", "strategy_plan"):
+        if raw.get(key) is not None:
+            plan_raw = raw[key]
+            break
+    summary = _agent_text(plan_raw, "summary", "rationale",
+                          "description", limit=1000) \
+        if isinstance(plan_raw, dict) else None
+    if isinstance(plan_raw, dict):
+        rows = []
+        for key in ("steps", "items", "actions", "plan",
+                    "optimal_plan"):
+            if isinstance(plan_raw.get(key), list):
+                rows = plan_raw[key]
+                break
+    else:
+        rows = _as_list(plan_raw)
+    steps = []
+    for row in rows[:25]:
+        if isinstance(row, dict):
+            text = _agent_text(
+                row, "step", "action", "title", "name", "text",
+                "description", "detail", limit=500)
+            if not text:
+                continue
+            score = None
+            for key in ("score", "expected_value", "ev", "value",
+                        "priority"):
+                if isinstance(row.get(key), (int, float)) \
+                        and not isinstance(row.get(key), bool):
+                    score = row[key]
+                    break
+            rank = row.get("rank")
+            steps.append({
+                "step": text,
+                "payoff": _agent_value_text(
+                    row.get("payoff", row.get(
+                        "expected_payoff", row.get(
+                            "gain", row.get("reward",
+                                            row.get("benefit")))))),
+                "risk": _agent_value_text(
+                    row.get("risk", row.get(
+                        "downside", row.get("cost")))),
+                "score": score,
+                "_rank": rank if isinstance(rank, (int, float))
+                and not isinstance(rank, bool) else None,
+            })
+        else:
+            text = _agent_text(row, limit=500)
+            if text:
+                steps.append({"step": text, "payoff": None,
+                              "risk": None, "score": None,
+                              "_rank": None})
+    if any(s["score"] is not None for s in steps):
+        steps.sort(key=lambda s: (s["score"] is None,
+                                  -(s["score"] or 0)))
+    elif any(s["_rank"] is not None for s in steps):
+        steps.sort(key=lambda s: (s["_rank"] is None,
+                                  s["_rank"] or 0))
+    ranked = []
+    for index, step in enumerate(steps[:10], start=1):
+        ranked.append({"rank": index, "step": step["step"],
+                       "payoff": step["payoff"],
+                       "risk": step["risk"],
+                       "score": step["score"]})
+    return {"plan_summary": summary, "plan": ranked}
+
+
+def _threat_parts(raw):
+    """Threat assessment: summary + items. Accepts
+    threats/threat_assessment as free text, a list of strings or
+    {name/nation, level/severity, detail} dicts, a dict with
+    summary + items, or a name -> level/detail mapping."""
+    summary, items = None, []
+
+    def _add_item(name, level, detail):
+        if name or detail:
+            items.append({
+                "name": _clip(name, 200) if name else "Threat",
+                "level": _agent_value_text(level),
+                "detail": _clip(detail, 500) if detail else None,
+            })
+
+    for key in ("threat_assessment", "threats", "threat"):
+        value = raw.get(key)
+        if value is None:
+            continue
+        if isinstance(value, str):
+            summary = summary or _agent_text(value, limit=1000)
+        elif isinstance(value, list):
+            for row in value[:25]:
+                if isinstance(row, dict):
+                    _add_item(
+                        _agent_text(row, "name", "nation",
+                                    "threat", "target", "title",
+                                    limit=200),
+                        next((row[k] for k in
+                              ("level", "severity", "risk",
+                               "threat_level")
+                              if row.get(k) is not None), None),
+                        _agent_text(row, "detail", "description",
+                                    "reason", "why", "note",
+                                    limit=500))
+                else:
+                    _add_item(_agent_text(row, limit=200), None,
+                              None)
+        elif isinstance(value, dict):
+            summary = summary or _agent_text(
+                value, "summary", "assessment", "description",
+                limit=1000)
+            rows = []
+            for sub in ("items", "threats", "list", "entries"):
+                if isinstance(value.get(sub), list):
+                    rows = value[sub]
+                    break
+            if rows:
+                for row in rows[:25]:
+                    if isinstance(row, dict):
+                        _add_item(
+                            _agent_text(row, "name", "nation",
+                                        "threat", "target",
+                                        "title", limit=200),
+                            next((row[k] for k in
+                                  ("level", "severity", "risk",
+                                   "threat_level")
+                                  if row.get(k) is not None), None),
+                            _agent_text(row, "detail",
+                                        "description", "reason",
+                                        "why", "note", limit=500))
+                    else:
+                        _add_item(_agent_text(row, limit=200),
+                                  None, None)
+            elif _agent_text(value, "name", "nation", "threat",
+                             limit=200):
+                _add_item(
+                    _agent_text(value, "name", "nation", "threat",
+                                "target", "title", limit=200),
+                    next((value[k] for k in
+                          ("level", "severity", "risk",
+                           "threat_level")
+                          if value.get(k) is not None), None),
+                    _agent_text(value, "detail", "description",
+                                "reason", "why", "note",
+                                limit=500))
+            else:  # name -> level/detail mapping
+                for name, detail in list(value.items())[:25]:
+                    if name in ("summary", "assessment",
+                                "description"):
+                        continue
+                    if isinstance(detail, dict):
+                        _add_item(
+                            str(name),
+                            next((detail[k] for k in
+                                  ("level", "severity", "risk",
+                                   "threat_level")
+                                  if detail.get(k) is not None),
+                                 None),
+                            _agent_text(detail, "detail",
+                                        "description", "reason",
+                                        "why", "note", limit=500))
+                    else:
+                        _add_item(str(name), detail, None)
+    return {"threat_summary": summary, "threats": items[:10]}
+
+
+def _chosen_parts(raw):
+    """Chosen action + why. chosen_action/decision may be a
+    string or {action, why/reason}; why may also sit beside it."""
+    chosen_raw = None
+    for key in ("chosen_action", "decision", "chosen"):
+        if raw.get(key) is not None:
+            chosen_raw = raw[key]
+            break
+    action = _agent_text(chosen_raw, "action", "name", "title",
+                         "text", "step", limit=500)
+    why = _agent_text(chosen_raw, "why", "reason", "rationale",
+                      "because", limit=1000) \
+        if isinstance(chosen_raw, dict) else None
+    if not why:
+        why = _agent_text(
+            next((raw[k] for k in
+                  ("chosen_action_why", "why", "action_why",
+                   "action_reason", "decision_reason")
+                  if raw.get(k) is not None), None), limit=1000)
+    return {"chosen_action": action, "chosen_why": why}
+
+
+def _next_moves_parts(raw):
+    """Next intended moves: list of strings or
+    {move/action/text, when/timing, why/detail} dicts, or one
+    string. Normalised to [{text, detail}]."""
+    moves_raw = None
+    for key in ("next_moves", "next_intended_moves", "next_move",
+                "upcoming_moves", "intended_moves"):
+        if raw.get(key) is not None:
+            moves_raw = raw[key]
+            break
+    if isinstance(moves_raw, dict):
+        for key in ("moves", "items", "steps", "list"):
+            if isinstance(moves_raw.get(key), list):
+                moves_raw = moves_raw[key]
+                break
+        else:
+            moves_raw = [moves_raw]
+    elif isinstance(moves_raw, str):
+        moves_raw = [moves_raw]
+    moves = []
+    for row in _as_list(moves_raw)[:25]:
+        if isinstance(row, dict):
+            text = _agent_text(row, "move", "action", "text",
+                               "step", "title", "name", limit=500)
+            if not text:
+                continue
+            detail_bits = [
+                _agent_text(row, "when", "timing", "eta",
+                            limit=200),
+                _agent_text(row, "why", "detail", "description",
+                            "reason", limit=500),
+            ]
+            detail = " — ".join(b for b in detail_bits if b) \
+                or None
+            moves.append({"text": text, "detail": detail})
+        else:
+            text = _agent_text(row, limit=500)
+            if text:
+                moves.append({"text": text, "detail": None})
+    return moves[:10]
+
+
+def _agent_wars(raw, nation_id, bundle):
+    """Wars involving this agent: derived from the bundle's war
+    summaries (principal or alliance member) merged with any
+    wars list the agent doc itself carries (ids or dicts),
+    de-duplicated by war id."""
+    wars, seen = [], set()
+    for war in bundle.get("wars") or []:
+        alliance = _as_dict(war.get("alliance"))
+        atk_ids = {war["attacker"]["id"]} | {
+            m["id"] for m in alliance.get("attacker_members")
+            or []}
+        def_ids = {war["defender"]["id"]} | {
+            m["id"] for m in alliance.get("defender_members")
+            or []}
+        if nation_id in atk_ids:
+            side, opponent = "attacker", war["defender"]["name"]
+        elif nation_id in def_ids:
+            side, opponent = "defender", war["attacker"]["name"]
+        else:
+            continue
+        seen.add(war["id"])
+        wars.append({
+            "id": war["id"], "name": war["name"],
+            "status": war["status"], "url": war["url"],
+            "side": side, "opponent": opponent,
+            "is_alliance_war": war["is_alliance_war"],
+        })
+    raw_wars = raw.get("wars") or raw.get("active_wars") \
+        or raw.get("war_ids")
+    if isinstance(raw_wars, dict):
+        raw_wars = [dict(_as_dict(v), id=k)
+                    for k, v in raw_wars.items()]
+    for row in _as_list(raw_wars)[:25]:
+        if isinstance(row, dict):
+            war_id = _first_str(row, "id", "war_id") or ""
+            name = _agent_text(row, "name", "war_name", "title",
+                               limit=200)
+            status = _first_str(row, "status", "result") \
+                or "ongoing"
+            opponent = _agent_text(row, "opponent",
+                                   "opponent_name", "enemy",
+                                   limit=200)
+            side = _first_str(row, "side", "role")
+            is_alliance = bool(row.get("is_alliance_war")
+                               or row.get("alliance"))
+        elif isinstance(row, (str, int)):
+            war_id, name, status = str(row), None, "ongoing"
+            opponent, side, is_alliance = None, None, False
+        else:
+            continue
+        if not war_id or war_id in seen:
+            continue
+        seen.add(war_id)
+        wars.append({
+            "id": war_id, "name": name or f"War {war_id}",
+            "status": status, "url": f"/wars/{war_id}",
+            "side": side, "opponent": opponent,
+            "is_alliance_war": is_alliance,
+        })
+    wars.sort(key=lambda w: w["status"] != "ongoing")
+    return wars[:10]
+
+
+def _agent_log_entry(raw, agent_names):
+    raw = _as_dict(raw)
+    agent_id = _first_str(raw, "agent_id", "nation_id", "user_id",
+                          "civ_id", "bot_id") or ""
+    raw_agent = _first_str(raw, "agent")
+    if not agent_id and raw_agent in agent_names:
+        agent_id = raw_agent
+    agent_name = (_first_str(raw, "agent_name", "nation_name",
+                             "name")
+                  or agent_names.get(agent_id)
+                  or raw_agent
+                  or "AI agent")
+    action = _first_str(raw, "action", "kind", "type") or "action"
+    text = (_first_str(raw, "text", "message", "detail",
+                       "description") or action)
+    at = _ts_str(raw.get("timestamp") or raw.get("at")
+                 or raw.get("ts") or raw.get("created_at"))
+    return {
+        "at": at,
+        "at_display": _ts_display(at) if at else "—",
+        "time_ago": get_time_ago(at) if at else "",
+        "agent_id": agent_id,
+        "agent_name": agent_name,
+        "action": action,
+        "text": text,
+    }
+
+
+def _agents_payload(bundle, agent_filter=None):
+    """Current (active) agents with persona/power/thinking/plan/
+    goal/threats/chosen action/next moves/wars/last actions,
+    retired agents, recent agent log, awake window + GST clock.
+    With agent_filter (doc id, nation id, name or slug,
+    case-insensitive) only that agent is returned and the log is
+    filtered to them; an unknown filter returns no agents plus
+    the available list so callers can 404 with choices."""
+    ctx = bundle["ctx"]
+    window = _agent_window()
+    raw_agents = bundle.get("ai_agents") or []
+    agent_names = {}
+    for raw in raw_agents:
+        nation_id = _first_str(raw, "nation_id", "user_id",
+                               "civ_id", "bot_id") \
+            or str(raw.get("id") or "")
+        # Agent docs may carry no name at all: resolve it from
+        # the civ snapshot so log entries name their agent.
+        civ = _as_dict(ctx["by_id"].get(nation_id))
+        name = _first_str(raw, "nation_name", "name",
+                          "agent_name") \
+            or _as_str(civ.get("name"))
+        if name:
+            if nation_id:
+                agent_names[nation_id] = name
+            if raw.get("id"):
+                agent_names[str(raw["id"])] = name
+    log = [_agent_log_entry(entry, agent_names)
+           for entry in bundle.get("ai_agent_log") or []]
+    log.sort(key=lambda e: _neg_ts(e["at"]))
+    agents, retired = [], []
+    for raw in raw_agents:
+        doc_id = str(raw.get("id") or "")
+        nation_id = _first_str(raw, "nation_id", "user_id",
+                               "civ_id", "bot_id") or doc_id
+        persona_raw = raw.get("persona")
+        if isinstance(persona_raw, dict):
+            persona = (_first_str(persona_raw, "name", "title")
+                       or "AI agent")
+            persona_detail = _first_str(
+                persona_raw, "description", "detail", "traits",
+                "style")
+        else:
+            persona = _as_str(persona_raw, "AI agent")
+            persona_detail = _first_str(raw, "persona_detail",
+                                        "description")
+        status = (_first_str(raw, "status", "state")
+                  or "active").casefold()
+        person = _participant(nation_id, ctx,
+                              _first_str(raw, "nation_name", "name"))
+        # The agent doc's own power wins when the bot writes one;
+        # otherwise the nation's computed power, as before.
+        power_score, rank, rank_emoji = (
+            person["power_score"], person["rank"],
+            person["rank_emoji"])
+        raw_power = raw.get("power", raw.get("power_score"))
+        if isinstance(raw_power, (int, float)) \
+                and not isinstance(raw_power, bool):
+            power_score = raw_power
+            try:
+                rank, rank_emoji = get_civilization_rank(
+                    power_score)
+            except Exception:
+                pass
+        actions_raw = raw.get("actions")
+        if isinstance(actions_raw, list):
+            action_count = len(actions_raw)
+        else:
+            action_count = int(_as_num(
+                actions_raw, _as_num(raw.get("action_count"),
+                                     _as_num(raw.get(
+                                         "total_actions")))))
+        last_raw = raw.get("last_action")
+        if isinstance(last_raw, dict):
+            last_action = (_first_str(last_raw, "text", "action",
+                                      "message"))
+            last_at = _ts_str(last_raw.get("at")
+                              or last_raw.get("timestamp"))
+        else:
+            last_action = _as_str(last_raw)
+            last_at = _ts_str(raw.get("last_action_at"))
+        own_log = [e for e in log
+                   if e["agent_id"] in (nation_id, doc_id)
+                   or e["agent_name"] == person["name"]][:10]
+        if not last_action and own_log:
+            last_action = own_log[0]["text"]
+            last_at = own_log[0]["at"]
+        since = _ts_str(raw.get("since") or raw.get("created_at")
+                        or raw.get("started_at")
+                        or raw.get("assigned_at"))
+        thinking = None
+        for key in ("thinking", "rationale", "thoughts",
+                    "reasoning", "strategy", "mindset"):
+            thinking = _agent_text(raw.get(key), limit=2000)
+            if thinking:
+                break
+        aliases = []
+        for alias in (doc_id, nation_id, person["name"],
+                      person["slug"],
+                      _first_str(raw, "name", "agent_name",
+                                 "nation_name")):
+            if alias and alias not in aliases:
+                aliases.append(alias)
+        agent = {
+            "id": doc_id or nation_id,
+            "nation_id": nation_id,
+            "name": person["name"],
+            "slug": person["slug"],
+            "aliases": aliases,
+            "persona": persona,
+            "persona_detail": persona_detail,
+            "since": since,
+            "since_display": _ts_display(since) if since else "—",
+            "status": status,
+            "state": ("retired" if status == "retired"
+                      else window["state"]),
+            "power_score": power_score,
+            "power_display": f"{int(power_score):,}",
+            "rank": rank,
+            "rank_emoji": rank_emoji,
+            "gold": person["gold"],
+            "soldiers": person["soldiers"],
+            "actions": action_count,
+            "last_action": last_action,
+            "last_action_at": last_at,
+            "last_action_display": _ts_display(last_at)
+            if last_at else None,
+            "recent_actions": own_log,
+            "thinking": thinking,
+            "next_moves": _next_moves_parts(raw),
+            "wars": _agent_wars(raw, nation_id, bundle),
+            **_goal_parts(raw),
+            **_plan_parts(raw),
+            **_threat_parts(raw),
+            **_chosen_parts(raw),
+        }
+        (retired if status == "retired" else agents).append(agent)
+    agents.sort(key=lambda a: -_as_num(a["power_score"]))
+    from urllib.parse import quote
+    available = [{
+        "id": a["id"], "nation_id": a["nation_id"],
+        "name": a["name"], "persona": a["persona"],
+        "status": a["status"], "state": a["state"],
+        "url": "/agents?agent=" + quote(str(a["id"]), safe=""),
+    } for a in agents + retired]
+    query = (agent_filter or "").strip()
+    selected = None
+    if query:
+        folded = query.casefold()
+        selected = next(
+            (a for a in agents + retired
+             if folded in {str(alias).casefold()
+                           for alias in a["aliases"]}), None)
+    total_count = len(agents)
+    if query and selected is not None:
+        agents = [selected] if selected in agents else []
+        retired = [selected] if selected in retired else []
+        log = [e for e in log
+               if e["agent_id"] in (selected["id"],
+                                    selected["nation_id"])
+               or e["agent_name"] == selected["name"]][:30]
+    elif query:
+        agents, retired, log = [], [], []
+    else:
+        log = log[:30]
+    return {
+        "agents": agents,
+        "retired": retired,
+        "count": len(agents),
+        "total_count": total_count,
+        "selected": selected,
+        "available": available,
+        "filter": {"agent": query or None,
+                   "matched": (selected is not None)
+                   if query else None},
+        "log": log,
+        "window": window,
+        "database_available": bundle["available"],
+    }
+
+
+def _agent_filter_arg():
+    return (request.args.get("agent") or "").strip() or None
+
+
+@app.route('/agents')
+def agents_page():
+    """The AI agents running the top bot nations: persona, power,
+    thinking, optimal plan, goal, threats, chosen action, next
+    moves, wars and action log, awake/sleeping window with the
+    GST clock. ?agent=<id|name> filters to one agent (404 with
+    the available agents listed when the filter matches none)."""
+    bundle, notice = _wars_bundle()
+    payload = _agents_payload(bundle, _agent_filter_arg())
+    status = 200
+    if payload["filter"]["agent"] \
+            and not payload["filter"]["matched"]:
+        status = 404
+        notice = (f"No AI agent matches "
+                  f"“{payload['filter']['agent']}”. "
+                  f"Pick one of the agents below.")
+    return render_template('agents.html', notice=notice,
+                           **payload), status
+
+
+@app.route('/api/agents')
+def api_agents():
+    """JSON agents; ?agent=<id|name> filters to one agent, or
+    404 {error, available, …} for an unknown agent."""
+    bundle, notice = _wars_bundle()
+    payload = _agents_payload(bundle, _agent_filter_arg())
+    if payload["filter"]["agent"] \
+            and not payload["filter"]["matched"]:
+        return jsonify({**payload, "error": "agent not found",
+                        "notice": notice}), 404
+    return jsonify({**payload, "notice": notice})
 
 
 # Error handlers

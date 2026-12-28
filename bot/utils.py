@@ -319,25 +319,10 @@ def calculate_percentage_change(old_value: int, new_value: int) -> str:
 
 
 def get_civilization_rank(power_score: int) -> tuple[str, str]:
-    """Get civilization rank and title based on power score"""
-    if power_score < 500:
-        return "Hamlet", "🏘️"
-    elif power_score < 1500:
-        return "Village", "🏡"
-    elif power_score < 3000:
-        return "Town", "🏘️"
-    elif power_score < 6000:
-        return "City", "🏙️"
-    elif power_score < 12000:
-        return "City-State", "🏛️"
-    elif power_score < 25000:
-        return "Kingdom", "👑"
-    elif power_score < 50000:
-        return "Empire", "⚜️"
-    elif power_score < 100000:
-        return "Superpower", "🌟"
-    else:
-        return "Galactic Empire", "🌌"
+    """Rank/title for a (x35-rescaled) power score; ladder lives in
+    bot.power so thresholds can never drift from the formula."""
+    from bot.power import rank_for_power
+    return rank_for_power(power_score)
 
 
 def get_happiness_status(happiness: int) -> tuple[str, str]:
@@ -447,12 +432,10 @@ def format_civilization_summary(civ_data: dict) -> str:
     soldiers = military.get('soldiers', 0)
     tech_level = military.get('tech_level', 0)
 
-    power_score = (
-        sum(resources.values()) + 
-        citizens * 2 + 
-        soldiers * 5 + 
-        tech_level * 100
-    )
+    # Same central formula as everywhere else (bot.power, x35);
+    # this summary used to run its own divergent formula.
+    from bot.power import civilization_power
+    power_score = civilization_power(civ_data)
     
     rank, rank_emoji = get_civilization_rank(power_score)
     happiness_status, happiness_emoji = get_happiness_status(happiness)

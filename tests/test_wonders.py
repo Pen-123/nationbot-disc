@@ -146,9 +146,9 @@ def test_power_and_happiness_hooks(db, fake_client):
     plain = manager.get_civilization_power("plain")
     wondered = manager.get_civilization_power("wondered")
     # base total 100+100+30+50+2+10=292; wondered happiness term 20,
-    # total 302 * 1.15 = 347.
-    assert plain == 292
-    assert wondered == 347
+    # total 302 * 1.15 = 347. Displayed power is x35 (bot.power).
+    assert plain == 292 * 35
+    assert wondered == 347 * 35
 
 
 # ------------------------------------------------------- fake Discord

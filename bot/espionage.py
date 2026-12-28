@@ -106,25 +106,12 @@ def _num(value, default=0):
 
 
 def civ_power(civ):
-    """Same formula as CivilizationManager.get_civilization_power,
-    but pure (no DB round-trip) so it can run inside the transaction
-    on the snapshots already read."""
-    civ = civ or {}
-    resources = civ.get("resources") or {}
-    population = civ.get("population") or {}
-    military = civ.get("military") or {}
-    territory = civ.get("territory") or {}
-    bonuses = civ.get("bonuses") or {}
-    total = (
-        sum(_num(v) for v in resources.values()) // 25
-        + _num(population.get("citizens"))
-        + _num(military.get("soldiers")) * 3
-        + _num(military.get("spies")) * 5
-        + _num(military.get("tech_level"), 1) * 50
-        + _num(territory.get("land_size")) // 500
-        + max(0.0, _num(population.get("happiness")))
-    )
-    return int(total * (1 + _num(bonuses.get("defense_strength")) / 100))
+    """Central bot.power formula (x35 rescale), pure from the dict
+    so it can run inside the transaction on snapshots already read.
+    Agrees with CivilizationManager/seasons for un-prestiged civs
+    (prestige points need a DB read this path deliberately avoids)."""
+    from bot.power import civilization_power
+    return civilization_power(civ)
 
 
 def counterintel_active(civ, now=None):
@@ -160,8 +147,12 @@ def success_chance(op, attacker, target, attacker_ground_tech=1,
     t_tech = _num(t_mil.get("tech_level"), 1) + _num(target_ground_tech, 1)
     tech_term = max(-0.10, min(0.10, 0.02 * (a_tech - t_tech)))
 
-    power_term = 0.05 * math.log10((civ_power(attacker) + 100)
-                                   / (civ_power(target) + 100))
+    # Smoothing constant rescaled with power (100 legacy x35) so the
+    # term is numerically identical to the pre-rescale formula.
+    from bot.power import POWER_SCALE
+    smooth = 100 * POWER_SCALE
+    power_term = 0.05 * math.log10((civ_power(attacker) + smooth)
+                                   / (civ_power(target) + smooth))
     power_term = max(-0.08, min(0.08, power_term))
 
     bonuses = (attacker or {}).get("bonuses") or {}

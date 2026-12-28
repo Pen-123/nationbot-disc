@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wars | NationBot</title>
+<style>
+body{margin:0;background:#07111f;color:#eaf2ff;font-family:Inter,system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:32px 22px}
+h1{font-size:36px;margin:0 0 6px}h2{margin:28px 0 10px}.muted{color:#91a4bd}
+.notice{padding:12px 16px;border:1px solid #5b4a1f;border-radius:12px;background:#241d0b;color:#ffd98a;margin:14px 0}
+.card{border:1px solid #20334d;border-radius:14px;padding:16px 18px;margin:12px 0;background:#0a1830}
+.card a{color:#9ed0ff;text-decoration:none}.card a:hover{text-decoration:underline}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700}
+.live{background:#3a0d12;color:#ff8f9d;border:1px solid #7a2230}
+.ended{background:#16263f;color:#91a4bd;border:1px solid #2b4365}
+.alliance{background:#241a3d;color:#c4a8ff;border:1px solid #4a3673}
+.scorebar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:#7a2230;margin:10px 0 4px}
+.scorebar .atk{background:#2e7dd6;height:100%}
+.scorelabels{display:flex;justify-content:space-between;color:#91a4bd;font-size:13px}
+form.filters{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:16px 0}
+select,input[type=search]{background:#0a1830;color:#eaf2ff;border:1px solid #2b4365;border-radius:8px;padding:8px 10px}
+button{background:#1d4e89;color:#eaf2ff;border:0;border-radius:8px;padding:9px 16px;cursor:pointer;font-weight:600}
+code{color:#9ed0ff}
+</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏛️%3C/text%3E%3C/svg%3E">
+</head>
+<body><main>
+{% include "_nav.html" %}
+<h1>⚔️ Wars</h1>
+<p class="muted">Every war in the world, live and past. Click a war to watch it live — or use <code>.livewar</code> in Discord. See the <a href="/map" style="color:#9ed0ff">world map</a> for the theatre.</p>
+{% if notice %}<div class="notice">{{ notice }}</div>{% endif %}
+<form class="filters" method="get" action="/wars">
+<label>Status
+<select name="status">
+<option value="all" {% if status == 'all' %}selected{% endif %}>All</option>
+<option value="ongoing" {% if status == 'ongoing' %}selected{% endif %}>Ongoing</option>
+<option value="ended" {% if status == 'ended' %}selected{% endif %}>Ended</option>
+</select></label>
+<label><input type="checkbox" name="alliance" value="1" {% if alliance_only %}checked{% endif %}> Alliance wars only</label>
+<input type="search" name="q" value="{{ q }}" placeholder="Search nation, pact or war…">
+<button type="submit">Filter</button>
+</form>
+
+{% macro war_card(w) %}
+<div class="card">
+<div>
+{% if w.status == 'ongoing' %}<span class="badge live">🔴 LIVE</span>{% else %}<span class="badge ended">Ended · {{ w.result }}</span>{% endif %}
+{% if w.is_alliance_war %}<span class="badge alliance">🤝 Alliance war</span>{% endif %}
+<strong><a href="{{ w.url }}">{{ w.name }}</a></strong>
+</div>
+<div style="margin-top:8px">
+{% if w.alliance and w.alliance.attacker_pact %}{{ w.alliance.attacker_pact }} ({{ w.attacker.name }}){% else %}{{ w.attacker.name }}{% endif %}
+<span class="muted">{{ w.attacker.rank_emoji }} {{ w.attacker.rank }} · power {{ w.attacker.power_display }}</span>
+⚔️
+{% if w.alliance and w.alliance.defender_pact %}{{ w.alliance.defender_pact }} ({{ w.defender.name }}){% else %}{{ w.defender.name }}{% endif %}
+<span class="muted">{{ w.defender.rank_emoji }} {{ w.defender.rank }} · power {{ w.defender.power_display }}</span>
+</div>
+<div class="scorebar"><div class="atk" style="width:{{ w.score.attacker_pct }}%"></div></div>
+<div class="scorelabels">
+<span>{{ w.score.attacker_points }} pts</span>
+<span>{{ w.score.battles }} battles · declared {{ w.declared_display }}{% if w.ended_display %} · ended {{ w.ended_display }}{% endif %}</span>
+<span>{{ w.score.defender_points }} pts</span>
+</div>
+{% if w.alliance %}
+<div class="muted" style="margin-top:6px">
+{{ w.alliance.attacker_pact or 'Attackers' }}: {{ w.alliance.attacker_members | map(attribute='name') | join(', ') or w.attacker.name }}
+vs
+{{ w.alliance.defender_pact or 'Defenders' }}: {{ w.alliance.defender_members | map(attribute='name') | join(', ') or w.defender.name }}
+</div>
+{% endif %}
+<div style="margin-top:8px"><a href="{{ w.url }}">{% if w.status == 'ongoing' %}▶ Watch live{% else %}View war record{% endif %}</a></div>
+</div>
+{% endmacro %}
+
+{% if not database_available and not wars %}
+<div class="notice">Database unavailable — wars will appear once the database reconnects.</div>
+{% elif not wars %}
+<div class="notice">No wars match. Peace reigns (for now) — declare one with <code>.justify</code> then <code>.declare</code> in Discord, or clear the filters.</div>
+{% else %}
+{% if alliance_wars %}
+<h2>🤝 Alliance Wars</h2>
+{% for w in alliance_wars %}{{ war_card(w) }}{% endfor %}
+{% endif %}
+{% if ongoing %}
+<h2>🔴 Active Wars</h2>
+{% for w in ongoing %}{{ war_card(w) }}{% endfor %}
+{% endif %}
+{% if ended %}
+<h2>🏳️ Past Wars</h2>
+{% for w in ended %}{{ war_card(w) }}{% endfor %}
+{% endif %}
+{% endif %}
+</main></body>
+</html>

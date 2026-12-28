@@ -47,6 +47,7 @@ from bot.commands.war_goals import WarGoalsCog
 from bot.commands.round4 import Round4Cog
 from bot.commands.round5 import Round5Cog
 from bot.commands.round6 import Round6Cog
+from bot.commands.ai_agents_cog import AIAgentsCog
 from bot.engine import EngineRouter
 from bot.events import EventManager
 from bot.identity import UsernameRefresher, author_names
@@ -232,7 +233,7 @@ class WarBot(commands.Bot):
 
         # --- Load all cogs (one failing cog must not kill
         # every later cog + auto-sync) ---
-        _cog_classes = [BasicCommands, MilitaryCommands, DiplomacyCommands, StoreCommands, HyperItemCommands, AdminCommands, IndustrialCog, TerritoryCog, MapCog, CountryballCog, UnionCommands, QuestsCog, AchievementsCog, WondersCog, EspionageCog, EventsCog, SeasonsCog, TutorialCog, DailyCog, MarketCog, AuctionCog, WarDepthCog, TechCog, PrestigeCog, EngineCog, BotsCog, WarGoalsCog, Round4Cog, Round5Cog, Round6Cog]
+        _cog_classes = [BasicCommands, MilitaryCommands, DiplomacyCommands, StoreCommands, HyperItemCommands, AdminCommands, IndustrialCog, TerritoryCog, MapCog, CountryballCog, UnionCommands, QuestsCog, AchievementsCog, WondersCog, EspionageCog, EventsCog, SeasonsCog, TutorialCog, DailyCog, MarketCog, AuctionCog, WarDepthCog, TechCog, PrestigeCog, EngineCog, BotsCog, WarGoalsCog, Round4Cog, Round5Cog, Round6Cog, AIAgentsCog]
         _failed_cogs = []
         for _cls in _cog_classes:
             try:

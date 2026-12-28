@@ -8,7 +8,7 @@ from typing import Dict, Optional, Any
 from bot.database import Database
 from bot.utils import get_territory_modifier, iso_utc, parse_iso_utc, utcnow
 from bot.wonders import wonder_buffs
-from bot.prestige import get_all_prestige_points, get_prestige, prestige_pct
+from bot.prestige import get_all_prestige_points, get_prestige
 
 logger = logging.getLogger(__name__)
 
@@ -990,31 +990,20 @@ class CivilizationManager:
     def power_from_civ(civ, prestige_points=0) -> int:
         """Civilization power from an already-fetched civ dict.
 
-        Pure (no DB reads): the exact formula get_civilization_power
-        has always used, including KeyError-on-malformed-civ -> the
-        caller treats that as 0. prestige_points is the raw points
-        total; the +1%/point buff (capped) is applied here.
+        Pure (no DB reads): bot.power.civilization_power (legacy
+        formula x35 since 2026-12-28), including
+        KeyError-on-malformed-civ -> the caller treats that as 0.
+        prestige_points is the raw points total; the +1%/point buff
+        (capped) is applied in bot.power.
         """
-        resources = civ['resources']
-        population = civ['population']
-        military = civ['military']
-        territory = civ['territory']
-        bonuses = civ['bonuses']
-
-        buffs = wonder_buffs(civ)
-        resource_power = sum(resources.values()) // 25
-        population_power = population['citizens'] * 1
-        military_power = military['soldiers'] * 3 + military['spies'] * 5
-        tech_power = military['tech_level'] * 50
-        territory_power = territory['land_size'] // 500
-        happiness_power = max(0, population['happiness']
-                              + buffs["happiness_points"])
-
-        defense_bonus = bonuses.get('defense_strength', 0)
-        total = (resource_power + population_power + military_power +
-                 tech_power + territory_power + happiness_power)
-        return int(total * (1 + (defense_bonus + buffs["power_pct"]
-                                 + prestige_pct(prestige_points)) / 100))
+        # Strictness preserved: KeyError on a malformed civ, exactly
+        # as before; the math itself lives in bot.power (x35 rescale,
+        # one formula for manager/espionage/seasons/summary).
+        for section in ('resources', 'population', 'military',
+                        'territory', 'bonuses'):
+            civ[section]
+        from bot.power import civilization_power
+        return civilization_power(civ, prestige_points)
 
     def get_civilization_power(self, user_id: str) -> int:
         try:

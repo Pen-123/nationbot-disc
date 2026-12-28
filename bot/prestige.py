@@ -17,9 +17,11 @@ long-run compounding choice, not a stack-on-top: +25% cap sits
 below the wonder totals it replaces.
 
 Points per prestige (gain capped at 15):
-    floor(sqrt(power / 1000)) + territories // 10 + wonders_owned
-  fresh civ (~282 power) = 0 (ineligible); 12k power/5 terr/2 wonders
-  = 5; 100k power/20 terr/8 wonders = 20 -> capped 15. Two endgame
+    floor(sqrt(power / 35000)) + territories // 10 + wonders_owned
+  (divisor is 1000 x the x35 power rescale, bot.power.POWER_SCALE,
+  so points are unchanged) fresh civ (~9,870 power) = 0
+  (ineligible); 420k power/5 terr/2 wonders = 5; 3.5M power/20
+  terr/8 wonders = 20 -> capped 15. Two endgame
   prestiges reach the +25% buff cap; midgame prestiges give ~+5%.
 
 Safety / idempotency (claim-then-delete):
@@ -68,7 +70,9 @@ def points_for(power, territories, wonders):
         wonders = max(0, int(wonders or 0))
     except (TypeError, ValueError):
         return 0
-    raw = int(math.sqrt(power / 1000)) + territories // 10 + wonders
+    from bot.power import POWER_SCALE
+    raw = int(math.sqrt(power / (1000 * POWER_SCALE))) \
+        + territories // 10 + wonders
     return min(MAX_GAIN_PER_PRESTIGE, raw)
 
 

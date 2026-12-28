@@ -54,10 +54,11 @@ def test_track_costs_are_the_existing_prices():
 
 
 def test_points_formula_and_gain_cap():
-    assert points_for(282, 0, 0) == 0          # fresh civ: ineligible
-    assert points_for(999, 9, 0) == 0
-    assert points_for(12_000, 5, 2) == 5       # 3 + 0 + 2
-    assert points_for(100_000, 20, 8) == 15    # 10+2+8=20, capped
+    # Power inputs are x35-rescaled (bot.power); points unchanged.
+    assert points_for(282 * 35, 0, 0) == 0     # fresh civ: ineligible
+    assert points_for(999 * 35, 9, 0) == 0
+    assert points_for(12_000 * 35, 5, 2) == 5  # 3 + 0 + 2
+    assert points_for(100_000 * 35, 20, 8) == 15  # 10+2+8=20, capped
     assert points_for(10**9, 500, 8) == 15
     assert points_for(None, None, None) == 0
     assert points_for(-5, -1, -1) == 0
@@ -287,8 +288,8 @@ def seed_full_player(fake_client, uid=111):
 
 def test_prestige_grants_once_and_wipes_keeps(db, fake_client):
     seed_full_player(fake_client)
-    # power 12,000 -> 3 + 10//10 + 2 wonders = 6 points
-    result = perform_prestige(db, "111", power=12_000,
+    # power 12,000x35 -> 3 + 10//10 + 2 wonders = 6 points
+    result = perform_prestige(db, "111", power=12_000 * 35,
                               expected_token="2026-01-01T00:00:0111")
     assert result["ok"] and result["points"] == 6
     assert result["total_points"] == 6 and result["prestiges"] == 1
@@ -304,7 +305,7 @@ def test_prestige_grants_once_and_wipes_keeps(db, fake_client):
     assert data["prestige"]["111"]["pending_token"] is None
 
     # Double-confirm: no civ, grants nothing more.
-    again = perform_prestige(db, "111", power=12_000)
+    again = perform_prestige(db, "111", power=12_000 * 35)
     assert not again["ok"] and again["reason"] == "no_civilization"
     assert fake_client.data["prestige"]["111"]["points"] == 6
 
@@ -314,7 +315,7 @@ def test_prestige_pending_completes_without_regrant(db, fake_client,
     seed_full_player(fake_client)
     # Simulate delete failing after the grant: claim is durable.
     monkeypatch.setattr(db, "delete_civilization", lambda uid: False)
-    result = perform_prestige(db, "111", power=12_000)
+    result = perform_prestige(db, "111", power=12_000 * 35)
     assert not result["ok"] and result["reason"] == "delete_failed"
     assert fake_client.data["prestige"]["111"]["points"] == 6
     assert "111" in fake_client.data["civilizations"]
@@ -329,18 +330,18 @@ def test_prestige_pending_completes_without_regrant(db, fake_client,
 
 def test_prestige_ineligible_union_and_changed(db, fake_client):
     make_civ(fake_client, 111)
-    result = perform_prestige(db, "111", power=282)
+    result = perform_prestige(db, "111", power=282 * 35)
     assert not result["ok"] and result["reason"] == "ineligible"
     assert "111" in fake_client.data["civilizations"]
     assert not fake_client.data.get("prestige")
 
     make_civ(fake_client, 222,
              union={"id": "u1", "name": "U", "members": ["222", "333"]})
-    result = perform_prestige(db, "222", power=100_000)
+    result = perform_prestige(db, "222", power=100_000 * 35)
     assert not result["ok"] and result["reason"] == "union"
     assert "222" in fake_client.data["civilizations"]
 
-    result = perform_prestige(db, "111", power=100_000,
+    result = perform_prestige(db, "111", power=100_000 * 35,
                               expected_token="some-other-civ")
     assert not result["ok"] and result["reason"] == "changed"
 

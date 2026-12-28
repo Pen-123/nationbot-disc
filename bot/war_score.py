@@ -322,11 +322,44 @@ def record_battle(db, attacker_id, defender_id, winner_id=None,
                 "last_battle": last_battle}
 
     try:
-        return db._run_transaction(_txn)
+        result = db._run_transaction(_txn)
     except Exception:
         logger.exception("record_battle failed for %s vs %s",
                          attacker_id, defender_id)
         return None
+    if result:
+        # War log (alliance_wars doc, else wars doc): headline for
+        # .livewar + the website. Best-effort, never blocks battle.
+        try:
+            from bot import alliance_wars as _aw
+            from bot import war_theatre as _theatre
+            winner_name = (attacker_name
+                           if outcome == "attacker"
+                           else defender_name if outcome == "defender"
+                           else None)
+            points = result.get("points") or {}
+            score = f"{points.get(attacker_id, 0)}–" \
+                    f"{points.get(defender_id, 0)}"
+            if province_captured or territories_taken:
+                _aw.append_war_log(
+                    db, war_id, "capture",
+                    _theatre.headline(
+                        "capture", nation=winner_name or "The victor",
+                        province=province_captured or territory
+                        or "a province",
+                        seed=f"capture:{war_id}:{last_battle['at']}"),
+                    actor_id=winner_id)
+            _aw.append_war_log(
+                db, war_id, "battle",
+                _theatre.headline(
+                    "battle",
+                    nation=winner_name or "Neither side",
+                    score=score,
+                    seed=f"battle:{war_id}:{last_battle['at']}"),
+                actor_id=winner_id)
+        except Exception:
+            logger.exception("battle war-log hook failed")
+    return result
 
 
 def record_territory_capture(db, victor_id, loser_id, territory):

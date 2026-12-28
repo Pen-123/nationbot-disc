@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>War Logs | NationBot</title>
+<style>
+body{margin:0;background:#07111f;color:#eaf2ff;font-family:Inter,system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:32px 22px}
+h1{font-size:36px;margin:0 0 6px}.muted{color:#91a4bd}
+.notice{padding:12px 16px;border:1px solid #5b4a1f;border-radius:12px;background:#241d0b;color:#ffd98a;margin:14px 0}
+a{color:#9ed0ff;text-decoration:none}a:hover{text-decoration:underline}
+form.filters{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:16px 0}
+select,input[type=search]{background:#0a1830;color:#eaf2ff;border:1px solid #2b4365;border-radius:8px;padding:8px 10px;max-width:280px}
+button{background:#1d4e89;color:#eaf2ff;border:0;border-radius:8px;padding:9px 16px;cursor:pointer;font-weight:600}
+ul.timeline{list-style:none;padding:0;margin:0}
+ul.timeline li{border-left:3px solid #2b4365;padding:8px 0 8px 14px;margin-left:6px}
+ul.timeline .when{color:#91a4bd;font-size:13px}
+.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:700;background:#16263f;color:#9ed0ff;border:1px solid #2b4365}
+code{color:#9ed0ff}
+</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏛️%3C/text%3E%3C/svg%3E">
+</head>
+<body><main>
+{% include "_nav.html" %}
+<h1>📜 War Logs</h1>
+<p class="muted">Battles, alliance-war entries and world events in one timeline, newest first. Filter by type, war or search text.</p>
+{% if notice %}<div class="notice">{{ notice }}</div>{% endif %}
+<form class="filters" method="get" action="/logs">
+<label>Type
+<select name="type">
+<option value="" {% if not type_filter %}selected{% endif %}>All types</option>
+<option value="battle" {% if type_filter == 'battle' %}selected{% endif %}>⚔️ Battles</option>
+<option value="alliance" {% if type_filter == 'alliance' %}selected{% endif %}>🤝 Alliance wars</option>
+<option value="event" {% if type_filter == 'event' %}selected{% endif %}>📰 World events</option>
+<option value="ai_agent" {% if type_filter == 'ai_agent' %}selected{% endif %}>🤖 AI agents</option>
+{% for t in types %}
+{% if t not in ('battle', 'alliance', 'event') %}
+<option value="{{ t }}" {% if type_filter == t %}selected{% endif %}>{{ t }}</option>
+{% endif %}
+{% endfor %}
+</select></label>
+<label>War
+<select name="war">
+<option value="" {% if not war_id %}selected{% endif %}>All wars</option>
+{% for w in wars %}
+<option value="{{ w.id }}" {% if war_id == w.id %}selected{% endif %}>{{ w.name }}{% if w.status == 'ongoing' %} (live){% endif %}</option>
+{% endfor %}
+</select></label>
+<input type="search" name="q" value="{{ q }}" placeholder="Search logs…">
+<button type="submit">Filter</button>
+</form>
+
+{% if not database_available and not logs %}
+<div class="notice">Database unavailable — logs will appear once the database reconnects.</div>
+{% elif not logs %}
+<div class="notice">No log entries match. Fight a battle (<code>.attack</code> in Discord) or clear the filters.</div>
+{% else %}
+<ul class="timeline">
+{% for e in logs %}
+<li>
+<div><span class="badge">{{ e.type }}</span> {{ e.text }}
+{% if e.url and e.war_name %} <a href="{{ e.url }}">{{ e.war_name }}</a>{% endif %}</div>
+<div class="when">{{ e.at_display }}{% if e.time_ago %} · {{ e.time_ago }}{% endif %}</div>
+</li>
+{% endfor %}
+</ul>
+{% endif %}
+</main></body>
+</html>

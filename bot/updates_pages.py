@@ -13,6 +13,30 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🔴 Live war viewing + ⚔️ wars on the website",
+             "• **`.livewar`** — watch a war live in Discord: "
+             "sides, shared score bar, latest battles, province "
+             "meters, refreshing as battles land\n"
+             "• **Website `/wars`** — active + past wars and an "
+             "alliance-wars section (filter/search); click any "
+             "war for its **live view page** (score bar, battle "
+             "log, capture meters, economy ticker, updates "
+             "every 10s, no refresh)\n"
+             "• **`/logs`** — battles + alliance entries + world "
+             "events in one timeline; **`/updates`** — the "
+             "contributor update log (`docs/UPDATE_LOG.md`)\n"
+             "• **Alliance call-to-arms:** `.pact war` calls "
+             "every member in (or tells them the exact fix) — "
+             "bot leaders can trigger alliance wars too; "
+             "**power rescaled ×35** — a town is ~**70k power**, "
+             "ranks re-thresholded, relative strength unchanged\n"
+             "• **🤖 3 AI agents** run the top bot nations "
+             "(persona each, action every **10 min**, replaced "
+             "on death, awake **13:00–01:00 GST**, asleep "
+             "**01:00–13:00 GST**) — watch them at website "
+             "**`/agents`** (filter by agent: thinking/plan/"
+             "goal/threats)\n"
+             "• Redeploy/restart + **`.sync` once** for slash"),
             ("🌐 Tunnel auto-respawns + faster `.map`",
              "• Quick tunnel expires/dies? Supervisor now "
              "**respawns it forever** (backoff, fresh link in "
@@ -294,11 +318,6 @@ PAGES = [
              "(#11-50), podium scales with field size, titles "
              "for finalists. Choice events can **chain**: your "
              "choice today returns tomorrow with consequences."),
-            ("🔗 Stable dashboard link (optional)",
-             "Named Cloudflare tunnel support: set "
-             "`CLOUDFLARE_TUNNEL_TOKEN` + `DASHBOARD_URL` and "
-             "the interactive-map link survives restarts "
-             "(needs your own domain — steps in README)."),
         ],
     },
     {
@@ -414,6 +433,11 @@ PAGES = [
         "title": "📜 Older Log",
         "color": discord.Color.dark_grey(),
         "fields": [
+            ("🔗 Stable dashboard link (optional)",
+             "Named Cloudflare tunnel support: set "
+             "`CLOUDFLARE_TUNNEL_TOKEN` + `DASHBOARD_URL` and "
+             "the interactive-map link survives restarts "
+             "(needs your own domain — steps in README)."),
             ("🎬 Warpreview looks right now",
              "No more black bookend frames, flag-chip spam cut "
              "to a handful at the front, troop counts in the HUD "

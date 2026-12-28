@@ -59,6 +59,10 @@ Environment variables (see `.env.example`):
 | `NATIONBOT_TUNNEL` | no (on) | Dashboard tunnel: named tunnel if a token is set, else Cloudflare quick tunnel when no `DASHBOARD_URL`/`WEBSITE_URL` is set — pinned, SHA256-verified cloudflared, `https://*.trycloudflare.com` URL (changes per restart, button stays current). `0` disables both; download/tunnel failure just hides the button / takes the stable link down, bot unaffected |
 | `ADMIN_ALLOWED_IDS` | recommended | Comma-separated Discord IDs allowed admin commands; if unset a hardcoded fallback list is used |
 | `GROQ_API_KEY`, `OPENROUTER`, `OPENAI_API_KEY` | no | Optional AI-flavoured commands |
+| `AI_AGENTS_ENABLED` | no (on) | Top-3 bot-country AI agents (`.aiagents`): one action each per tick, published thinking/plans/goals. Active **13:00–01:00 GST (Asia/Dubai)**, sleep 01:00–13:00 GST |
+| `AI_AGENTS_INTERVAL_MINUTES` | no (10) | AI-agent tick interval (aligned, first tick not immediate) |
+| `AI_AGENTS_LLM` | no (off) | `1` lets an LLM only rephrase each agent's concise strategic rationale (hard timeout/token cap); default deterministic, zero tokens |
+| `AI_AGENTS_CHANNEL_ID` | no | Announcement channel for agent actions/call-to-arms; unset = last command channel, else pending in `.aiagents` |
 
 Note: the bot needs the **message content** and **server members** privileged
 intents enabled in the Discord Developer Portal.
@@ -245,7 +249,7 @@ particles, camera push-in; <25MB for Discord).
 - `.questclaim` — claim completed quest rewards (same as the button);
   first claim each day pays a streak bonus (50 gold × streak, cap 350)
 - `.warhelp` — category select menu covering **every** command
-  (205 top-level + 20 group subcommands in 13 categories,
+  (206 top-level + 20 group subcommands in 13 categories,
   coverage-tested against the real bot assembly); `.map` — Refresh button;
   `.reset` — confirm/cancel buttons instead of typing
 - `.store` — item select + Buy button (or `.store <item>`)
@@ -378,7 +382,7 @@ Achievements live in the `achievements` collection, same deal.
   transactional for solo civs. (First-ever `.tech` upgrade no longer
   eats 500g without levelling.)
 - `.prestige` — reset your civ for permanent prestige points
-  (`min(15, √(power/1000) + territories/10 + wonders)` per prestige),
+  (`min(15, √(power/35000) + territories/10 + wonders)` per prestige),
   +1% gather & power per point capped at +25%. Two-step confirm
   listing exactly what's lost (civ/resources/land/military/wonders)
   vs kept (prestige, achievements+title, quest profile). Blocked in
@@ -641,7 +645,21 @@ one **shared war score** (`.pact war` / `.pact info`). `.pact peace`
 (leader) offers coalition peace priced from that score — white
 peace when even, tribute from the losing leader at a ±30 lead —
 through the normal peace-offer transaction; bot leaders roll
-instantly, players answer `.pact peace accept|decline`.
+instantly, players answer `.pact peace accept|decline`. Bot pact
+leaders can also trigger alliance wars themselves (AI agents);
+their justification is seeded by the declare path, players still
+justify manually. On declaration every player member gets a
+**call to arms** ping — Join war / Send aid (10% of gold, cap
+1,000, to their leader) / Stay neutral buttons, or Rally/aid when
+auto-join already piled them in — plus a war-theatre headline and
+economy ticker (market shock + `.bonds` financing). `.livewar`
+(alias `.watchwar`, `/settlement livewar` — `/war` is at its
+25-subcommand cap) shows any war live: sides, shared score,
+battles, province campaign meters, ticker and war log, with
+Refresh (10s cooldown) and Watch (auto-refresh ~5 min) buttons.
+Civilization power was rescaled ×35 (Town ≈52.5k–105k, Superpower
+1.75M–3.5M, Galactic 3.5M+; `bot/power.py` is the one formula) —
+relative standings and ranks are unchanged.
 
 `.rivalry [nation]` shows the head-to-head record derived from all
 past wars (W-L-D, provinces, points). Lost your last war to them?

@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% if selected %}{{ selected.name }} — AI Agent{% else %}AI Agents{% endif %} | NationBot</title>
+<style>
+body{margin:0;background:#07111f;color:#eaf2ff;font-family:Inter,system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:32px 22px}
+h1{font-size:36px;margin:0 0 6px}h2{margin:28px 0 10px}h4{margin:18px 0 6px;font-size:15px}
+.muted{color:#91a4bd}
+.notice{padding:12px 16px;border:1px solid #5b4a1f;border-radius:12px;background:#241d0b;color:#ffd98a;margin:14px 0}
+a{color:#9ed0ff;text-decoration:none}a:hover{text-decoration:underline}
+.clock{border:1px solid #20334d;border-radius:14px;padding:16px 18px;margin:14px 0;background:#0a1830}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700}
+.active{background:#0d2b16;color:#7fe6a3;border:1px solid #1f6b3a}
+.sleeping{background:#16263f;color:#91a4bd;border:1px solid #2b4365}
+.retired{background:#2b2b2b;color:#9a9a9a;border:1px solid #444}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 6px}
+.tab{border:1px solid #2b4365;border-radius:999px;padding:6px 14px;background:#0a1830;color:#cfe2ff;font-size:14px}
+.tab:hover{text-decoration:none;border-color:#9ed0ff}
+.tab.current{background:#17406e;border-color:#9ed0ff;color:#fff;font-weight:700}
+.filter-form{display:flex;gap:8px;align-items:center;margin:8px 0 4px;flex-wrap:wrap}
+.filter-form select{background:#0a1830;color:#eaf2ff;border:1px solid #2b4365;border-radius:8px;padding:6px 10px}
+.filter-form button{background:#17406e;color:#fff;border:1px solid #9ed0ff;border-radius:8px;padding:6px 14px;cursor:pointer}
+.card{border:1px solid #20334d;border-radius:14px;padding:18px;background:#0a1830;margin:14px 0}
+.card h3{margin:0 0 4px;font-size:23px}
+.persona{color:#c4a8ff;font-weight:600}
+.thinking{border-left:3px solid #c4a8ff;padding:6px 0 6px 14px;margin:8px 0;color:#e6dcff;font-style:italic}
+.progress{height:10px;border-radius:999px;background:#16263f;border:1px solid #2b4365;overflow:hidden;max-width:420px;margin:6px 0}
+.progress>div{height:100%;background:#7fe6a3}
+ol.plan{margin:6px 0;padding-left:22px}
+ol.plan li{margin:6px 0}
+.payoff{color:#7fe6a3}.risk{color:#ffb3b3}.score{color:#ffd98a}
+ul.plain{list-style:none;padding:0;margin:6px 0}
+ul.plain li{margin:5px 0}
+ul.actions{list-style:none;padding:0;margin:10px 0 0}
+ul.actions li{border-left:3px solid #2b4365;padding:5px 0 5px 12px;margin-left:4px;font-size:14px}
+ul.actions .when{color:#91a4bd;font-size:12px}
+code{color:#9ed0ff}
+</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏛️%3C/text%3E%3C/svg%3E">
+</head>
+<body><main>
+{% include "_nav.html" %}
+<h1>🤖 AI Agents</h1>
+<p class="muted">Three AI agents run the top bot nations, each with its own persona, acting every {{ window.tick_minutes }} minutes while awake. When an agent's nation dies, a replacement agent takes over another top bot. Filter by individual agent to see its thinking, optimal plan, goal, threats and next moves. Their actions also appear in the <a href="/logs?type=ai_agent">war logs</a>.</p>
+{% if notice %}<div class="notice">{{ notice }}</div>{% endif %}
+
+<div class="clock">
+{% if window.is_active %}
+<span class="badge active">🟢 Agents awake</span>
+{% else %}
+<span class="badge sleeping">😴 Agents sleeping</span>
+{% endif %}
+<span>Awake <strong>13:00–01:00 GST</strong> (Asia/Dubai), asleep <strong>01:00–13:00 GST</strong> (token saving)</span>
+<div class="muted" style="margin-top:8px">
+Now: {{ window.now_gst }}<br>
+{% if window.is_active %}
+This shift ends {{ window.active_until_gst }}.
+{% else %}
+Next shift starts {{ window.active_from_gst }}.
+{% endif %}
+Next tick estimate: <strong>{{ window.next_tick_gst }}</strong>
+</div>
+</div>
+
+{% if available %}
+<nav class="tabs" aria-label="Filter by agent">
+<a class="tab{% if not filter.agent %} current{% endif %}" href="/agents">All agents</a>
+{% for a in available %}
+<a class="tab{% if selected and selected.id == a.id %} current{% endif %}" href="{{ a.url }}">{{ a.name }}{% if a.status == 'retired' %} (retired){% endif %}</a>
+{% endfor %}
+</nav>
+<form class="filter-form" method="get" action="/agents">
+<label for="agent-select">Agent:</label>
+<select id="agent-select" name="agent" onchange="this.form.submit()">
+<option value=""{% if not filter.agent %} selected{% endif %}>All agents</option>
+{% for a in available %}
+<option value="{{ a.id }}"{% if selected and selected.id == a.id %} selected{% endif %}>{{ a.name }} — {{ a.persona }}{% if a.status == 'retired' %} (retired){% endif %}</option>
+{% endfor %}
+</select>
+<button type="submit">View</button>
+</form>
+{% endif %}
+
+{% macro agent_panel(a) %}
+<div class="card">
+<div>
+{% if a.state == 'active' %}<span class="badge active">🟢 active</span>{% elif a.state == 'retired' %}<span class="badge retired">retired</span>{% else %}<span class="badge sleeping">😴 sleeping</span>{% endif %}
+{% if not selected %}<a href="/agents?agent={{ a.id|urlencode }}">view this agent →</a>{% endif %}
+</div>
+<h3>{% if a.slug %}<a href="/{{ a.slug }}">{{ a.name }}</a>{% else %}{{ a.name }}{% endif %}</h3>
+<div class="persona">{{ a.persona }}</div>
+{% if a.persona_detail %}<div class="muted">{{ a.persona_detail }}</div>{% endif %}
+<div style="margin-top:10px">{{ a.rank_emoji }} {{ a.rank }} · power <strong>{{ a.power_display }}</strong></div>
+<div class="muted">💰 {{ "{:,}".format(a.gold) }} gold · 🪖 {{ "{:,}".format(a.soldiers) }} soldiers</div>
+<div class="muted">On duty since {{ a.since_display }} · {{ a.actions }} actions</div>
+{% if a.last_action %}
+<div style="margin-top:8px">Last action: {{ a.last_action }}{% if a.last_action_display %} <span class="muted">({{ a.last_action_display }})</span>{% endif %}</div>
+{% endif %}
+
+<h4>🧠 Thinking</h4>
+{% if a.thinking %}<div class="thinking">{{ a.thinking }}</div>{% else %}<div class="muted">No thinking recorded yet — it appears after the agent's next tick.</div>{% endif %}
+
+<h4>🎯 Current goal</h4>
+{% if a.goal %}
+<div><strong>{{ a.goal }}</strong>{% if a.goal_progress_text %} · progress {{ a.goal_progress_text }}{% endif %}</div>
+{% if a.goal_progress_pct is not none %}<div class="progress"><div style="width:{{ a.goal_progress_pct }}%"></div></div>{% endif %}
+{% if a.goal_detail %}<div class="muted">{{ a.goal_detail }}</div>{% endif %}
+{% else %}<div class="muted">No goal recorded yet.</div>{% endif %}
+
+<h4>🗺️ Optimal plan</h4>
+{% if a.plan_summary %}<div class="muted">{{ a.plan_summary }}</div>{% endif %}
+{% if a.plan %}
+<ol class="plan">
+{% for s in a.plan %}
+<li>{{ s.step }}
+{% if s.payoff %} <span class="payoff">payoff: {{ s.payoff }}</span>{% endif %}
+{% if s.risk %} <span class="risk">risk: {{ s.risk }}</span>{% endif %}
+{% if s.score is not none %} <span class="score">score: {{ s.score }}</span>{% endif %}
+</li>
+{% endfor %}
+</ol>
+{% else %}<div class="muted">No plan recorded yet.</div>{% endif %}
+
+<h4>⚠️ Threat assessment</h4>
+{% if a.threat_summary %}<div>{{ a.threat_summary }}</div>{% endif %}
+{% if a.threats %}
+<ul class="plain">
+{% for t in a.threats %}
+<li><strong>{{ t.name }}</strong>{% if t.level %} <span class="risk">({{ t.level }})</span>{% endif %}{% if t.detail %} — {{ t.detail }}{% endif %}</li>
+{% endfor %}
+</ul>
+{% elif not a.threat_summary %}<div class="muted">No threats recorded yet.</div>{% endif %}
+
+<h4>✅ Chosen action</h4>
+{% if a.chosen_action %}
+<div>{{ a.chosen_action }}</div>
+{% if a.chosen_why %}<div class="muted">Why: {{ a.chosen_why }}</div>{% endif %}
+{% else %}<div class="muted">No chosen action recorded yet.</div>{% endif %}
+
+<h4>⏭️ Next intended moves</h4>
+{% if a.next_moves %}
+<ul class="plain">
+{% for m in a.next_moves %}
+<li>→ {{ m.text }}{% if m.detail %} <span class="muted">({{ m.detail }})</span>{% endif %}</li>
+{% endfor %}
+</ul>
+{% else %}<div class="muted">No next moves recorded yet.</div>{% endif %}
+
+<h4>⚔️ Wars involving {{ a.name }}</h4>
+{% if a.wars %}
+<ul class="plain">
+{% for w in a.wars %}
+<li><a href="{{ w.url }}">{{ w.name }}</a> <span class="muted">({{ w.status }}{% if w.is_alliance_war %}, alliance war{% endif %}{% if w.side %}, {{ w.side }}{% endif %}{% if w.opponent %} vs {{ w.opponent }}{% endif %})</span></li>
+{% endfor %}
+</ul>
+{% else %}<div class="muted">Not at war right now.</div>{% endif %}
+
+<h4>📜 Action log</h4>
+{% if a.recent_actions %}
+<ul class="actions">
+{% for e in a.recent_actions %}
+<li>{{ e.text }}<div class="when">{{ e.at_display }}{% if e.time_ago %} · {{ e.time_ago }}{% endif %}</div></li>
+{% endfor %}
+</ul>
+{% else %}<div class="muted">No actions logged yet.</div>{% endif %}
+</div>
+{% endmacro %}
+
+{% if filter.agent and not filter.matched %}
+<h2>Agent not found</h2>
+<p class="muted">No agent matches “{{ filter.agent }}”. Available agents:</p>
+<ul class="plain">
+{% for a in available %}
+<li><a href="{{ a.url }}">{{ a.name }}</a> <span class="persona">{{ a.persona }}</span>{% if a.status == 'retired' %} <span class="badge retired">retired</span>{% endif %}</li>
+{% endfor %}
+</ul>
+<p><a href="/agents">← All agents</a></p>
+{% elif not database_available and not agents and not retired %}
+<div class="notice">Database unavailable — agents will appear once the database reconnects.</div>
+{% elif not agents and not retired %}
+<div class="notice">No AI agents on duty yet. Once the bot assigns agents to the top bot nations, they will appear here with their personas, thinking and action logs.</div>
+{% else %}
+{% if selected %}
+<h2>{{ selected.name }} — {{ selected.persona }}</h2>
+{% else %}
+<h2>Current agents ({{ count }})</h2>
+{% endif %}
+{% for a in agents %}{{ agent_panel(a) }}{% endfor %}
+{% endif %}
+
+{% if log %}
+<h2>📜 {% if selected %}Recent actions by {{ selected.name }}{% else %}Recent agent actions{% endif %}</h2>
+<ul class="actions">
+{% for e in log %}
+<li><strong>{{ e.agent_name }}</strong>: {{ e.text }}<div class="when">{{ e.at_display }}{% if e.time_ago %} · {{ e.time_ago }}{% endif %}</div></li>
+{% endfor %}
+</ul>
+{% endif %}
+
+{% if retired and not selected %}
+<h2>Retired agents</h2>
+{% for a in retired %}
+<div class="card" style="margin:10px 0">
+<span class="badge retired">retired</span>
+<strong><a href="/agents?agent={{ a.id|urlencode }}">{{ a.name }}</a></strong> <span class="persona">{{ a.persona }}</span>
+<span class="muted">since {{ a.since_display }} · {{ a.actions }} actions · power {{ a.power_display }}</span>
+</div>
+{% endfor %}
+{% elif retired and selected %}
+<h2>Retired agent</h2>
+{% for a in retired %}{{ agent_panel(a) }}{% endfor %}
+{% endif %}
+</main></body>
+</html>

@@ -306,7 +306,7 @@ class Database:
             "training", "borders", "player_countryballs",
             "active_managers", "union_requests", "annex_requests",
             "coalitions", "coalition_calls", "province_campaigns",
-            "alliance_wars",
+            "alliance_wars", "ai_agents", "ai_agent_log",
             "pacts", "pact_invites", "pending_investments",
             "wonder_race",
             "congress", "duels", "duel_records", "tournaments",

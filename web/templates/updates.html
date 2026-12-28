@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Updates | NationBot</title>
+<style>
+body{margin:0;background:#07111f;color:#eaf2ff;font-family:Inter,system-ui,sans-serif}
+main{max-width:900px;margin:0 auto;padding:32px 22px}
+h1{font-size:36px;margin:0 0 6px}h2{margin:0 0 10px;font-size:24px}h3{margin:18px 0 6px;color:#9ed0ff}
+.muted{color:#91a4bd}
+.notice{padding:12px 16px;border:1px solid #5b4a1f;border-radius:12px;background:#241d0b;color:#ffd98a;margin:14px 0}
+.entry{border:1px solid #20334d;border-radius:14px;padding:20px 22px;margin:18px 0;background:#0a1830}
+.entry ul{margin:8px 0;padding-left:22px}.entry li{margin:5px 0;line-height:1.5}
+.entry p{line-height:1.6}
+a{color:#9ed0ff}code{color:#9ed0ff;background:#16263f;padding:1px 6px;border-radius:6px}
+</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏛️%3C/text%3E%3C/svg%3E">
+</head>
+<body><main>
+{% include "_nav.html" %}
+<h1>🆕 Updates</h1>
+{% if intro %}<p class="muted">{{ intro }}</p>{% endif %}
+{% if notice %}<div class="notice">{{ notice }}</div>{% endif %}
+{% for entry in entries %}
+<section class="entry">
+<h2>{{ entry.title }}</h2>
+{% set ns = namespace(in_list=false) %}
+{% for block in entry.blocks %}
+{% if block.kind == 'bullet' %}
+{% if not ns.in_list %}<ul>{% set ns.in_list = true %}{% endif %}
+<li>{{ block.html }}</li>
+{% else %}
+{% if ns.in_list %}</ul>{% set ns.in_list = false %}{% endif %}
+{% if block.kind == 'heading' %}<h3>{{ block.html }}</h3>{% else %}<p>{{ block.html }}</p>{% endif %}
+{% endif %}
+{% endfor %}
+{% if ns.in_list %}</ul>{% endif %}
+</section>
+{% endfor %}
+<p class="muted">Contributors: add new entries at the top of <code>docs/UPDATE_LOG.md</code> in the repo — this page renders that file.</p>
+</main></body>
+</html>

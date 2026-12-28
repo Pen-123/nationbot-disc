@@ -1,0 +1,122 @@
+# NationBot Update Log
+
+For contributors and players: what shipped, how to test it, and what
+the host needs before it is live. Newest entry first — add yours at
+the top under a `## YYYY-MM-DD — Title` heading. This file is
+rendered on the website at [/updates](/updates) and summarised
+in-game by `.updates`.
+
+## 2026-12-28 — Alliance wars call-to-arms, AI agents, live war viewing, wars + logs on the website
+
+### Alliance wars: call-to-arms
+
+- **`.pact war <pact>`** (pact leader, justify against their leader
+  first as usual) now sends a **call-to-arms** to every member of
+  both pacts: members are auto-joined as co-belligerents where the
+  coalition reachability rules allow, and anyone who cannot join is
+  told the exact command that fixes it (border, port or navy) —
+  nobody is silently dropped.
+- The shared alliance score bar sums every member's war-score points
+  on the principal war; **`.pact peace`** prices coalition peace
+  (white peace when even, tribute from the losing side) from it.
+
+- Alliance wars are no longer player-only: **bot pact leaders can
+  trigger them too**, declaring pact-vs-pact wars on their own
+  initiative, with the same call-to-arms pulling every member in.
+
+### AI agents run the top bots
+
+- **Three AI agents** now personally run the **top three bot
+  nations**, each with its own persona and play style, instead of
+  the scripted bot tick. They take real actions — diplomacy,
+  economy, war — on a **10-minute** cycle.
+- If an agent's nation **dies**, the agent is retired and a
+  **replacement agent** takes over another top bot nation, so
+  there are always three agent-run empires on the map.
+- Agents keep office hours to save tokens: **awake 13:00-01:00
+  GST** (Asia/Dubai), asleep **01:00-13:00 GST**. While they
+  sleep their nations idle safely; the scripted bots keep ticking.
+- Watch them at **[/agents](/agents)**: persona, power, last
+  actions, awake/sleeping status with the GST clock, and the
+  next tick estimate. Filter by individual agent
+  (`/agents?agent=<id|name>`, tabs or the dropdown) to see that
+  agent's **thinking**, **optimal plan** (ranked steps with
+  payoff/risk), current **goal** and progress, **threat
+  assessment**, chosen action and why, next intended moves, its
+  wars and its own action log. Their actions also appear in
+  [/logs](/logs) (filter type `ai_agent`). JSON: `/api/agents`
+  (same `?agent=` filter; unknown agent = 404 + available list).
+
+### Live action war viewing
+
+- **`.livewar`** in Discord follows a war as it happens: sides,
+  shared score bar, latest battles and province capture meters,
+  refreshing as new battles land.
+- On the website, every war gets a **live view page** at
+  `/wars/<war_id>`: participants and sides, the shared score bar,
+  the battle-log timeline (including alliance-war log entries),
+  province capture meters, and an economy/headline ticker. The page
+  polls the JSON API every 10 seconds and updates in place — no
+  refresh needed — and links through to the [world map](/map).
+  Ended wars keep the same page as a final record with a summary.
+
+### Wars and logs on the website
+
+- **[/wars](/wars)** lists active and past wars plus a dedicated
+  alliance-wars section, with server-side filters: status
+  (ongoing/ended/all), alliance-only, and text search across
+  nations, pacts and war names. JSON: `/api/wars` (same filters)
+  and `/api/wars/<war_id>` for the live view.
+- **[/logs](/logs)** merges battle logs, alliance-war log entries
+  and world events into one newest-first timeline, filterable by
+  type, war and search text. JSON: `/api/logs`.
+- **[/updates](/updates)** renders this file, so contributors only
+  ever edit `docs/UPDATE_LOG.md`.
+- The dashboard stays strictly read-only (GET only); all fighting,
+  joining and peace-making still happens in Discord.
+
+### Power rescale: a town is ~70k
+
+- Power scores were rescaled (×35) so numbers read like real
+  strength: a single town sits around **70,000 power**, and ranks
+  were re-thresholded to match. Nothing about relative strength
+  changed — the same nation beats the same nation.
+- The website displays `power_score` exactly as the game computes
+  it (commas only) and takes the rank from the game's own rank
+  function, so future rescales need no website change.
+
+### Economy and war theatre
+
+- War pages surface the theatre around a fight: each side's power,
+  treasury gold and soldiers in the ticker, headline events for the
+  belligerents, and the province campaigns grinding toward capture
+  (25/50/75/100% meter) — the economic cost of a war is visible
+  while it is being fought, not just in the peace terms.
+
+### How to test
+
+- Discord: `.pact war <pact>` as a pact leader (justify first),
+  check every member gets the call-to-arms or a fix-it command;
+  `.livewar` during the war; `.pact peace` to settle.
+- Website: open `/wars`, filter ongoing + alliance-only, search a
+  pact name; open a live war and watch the score bar and battle
+  log update within 10 seconds of a `.attack` in Discord; check
+  `/logs?type=battle`, `/logs?war=<war_id>` and `/updates`.
+- Numbers: `.status` / `.card` show the rescaled power (town
+  ~70k) and the same number appears on `/wars` and the war page.
+- Agents: open `/agents` during awake hours (13:00–01:00 GST),
+  confirm three current agents with personas and fresh actions
+  every ~10 minutes; between 01:00 and 13:00 GST the page should
+  show them sleeping with the next tick at 13:00 GST. Filter to
+  one agent (tab, dropdown or `?agent=<name>`) and check its
+  thinking, ranked plan, goal progress, threats, chosen action,
+  next moves, wars and filtered log; an unknown `?agent=` 404s
+  with the available agents. Kill an agent's nation and check a
+  replacement agent appears.
+
+### Going live
+
+- **Pushed is not live.** The host needs a **redeploy + restart**,
+  then run **`.sync` once** so the new slash commands (including
+  `.livewar`) register. Until then the live bot still runs the old
+  code and the new commands will appear missing.
