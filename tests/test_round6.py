@@ -439,3 +439,41 @@ def test_incite_sparks_rebellion(db, fake_client):
     assert rebels.active_civil_wars(db)[0]["name"] == "Puppetland"
     again = rebels.incite_rebels(db, "111", "bot:puppet", now=NOW)
     assert again["reason"] == "already"
+
+
+def test_rebels_return_home_preserves_original(db, fake_client):
+    civil_war_civ(fake_client)
+    make_civ(fake_client, 111, "Volunteerland", gold=5000,
+             soldiers=500, territories=["Egypt", "Sudan"])
+    joined = rebels.join_rebels(db, "111", "222", now=NOW)
+    assert joined["home_name"] == "Volunteerland"
+    assert joined["home_provinces"] == ["Egypt", "Sudan"]
+    rebels.fund_rebels(db, "111", 1000, now=NOW)
+    back = rebels.leave_rebels(db, "111")
+    assert back["status"] == "ok" and back["crumbled"] is False
+    assert back["home_name"] == "Volunteerland"
+    assert back["home_provinces"] == ["Egypt", "Sudan"]
+    assert back["home_gold"] == 4000  # funded gold stays spent
+    assert back["rebels_continue"] is True
+    mine = civ(fake_client, 111)
+    assert mine["owned_territories"] == ["Egypt", "Sudan"]
+    assert mine["rebel_volunteer"] is None
+    # Rebels continue as bot faction; rejoin works, no dup farm.
+    assert civ(fake_client, 222)["civil_war"]["active"] is True
+    assert rebels.join_rebels(db, "111", "222",
+                              now=NOW)["status"] == "ok"
+
+
+def test_rebels_return_after_home_crumbles(db, fake_client):
+    civil_war_civ(fake_client)
+    make_civ(fake_client, 111, "Volunteerland", gold=5000,
+             soldiers=500, territories=["Egypt"])
+    rebels.join_rebels(db, "111", "222", now=NOW)
+    # Capital fall wipes home land while away.
+    fake_client.seed("civilizations", "111",
+                     {**civ(fake_client, 111),
+                      "owned_territories": []})
+    back = rebels.leave_rebels(db, "111")
+    assert back["status"] == "ok" and back["crumbled"] is True
+    assert back["home_provinces"] == []
+    assert civ(fake_client, 111)["rebel_volunteer"] is None

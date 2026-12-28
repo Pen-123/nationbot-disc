@@ -53,7 +53,7 @@ def _real_bot(tmp_path):
 def test_slash_grouped_dot_primary(tmp_path):
     bot = _real_bot(tmp_path)
     # Already grouped by the per-cog organize in _real_bot.
-    assert len(COMMAND_GROUPS) == 242  # +rebels/dynasty/company R6
+    assert len(COMMAND_GROUPS) == 243  # +return from rebels
     groups, moved = organize_app_commands(bot.tree)
     assert moved == []  # idempotent on the grouped tree
     top = bot.tree.get_commands()

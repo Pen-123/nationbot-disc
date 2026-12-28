@@ -110,7 +110,7 @@ SLASH_GROUPS = {
         # Round 4: duels/tournaments/world congress 2026-12-28
         "duel", "tournament", "congress",
         # Round 6: playable rebels 2026-12-28 (/war is full)
-        "rebels"]),
+        "rebels", "return"]),
     "casino": ("Gambling and street crime", [
         "slots", "blackjack", "extracards", "extragamble",
         "arrest", "rob"]),

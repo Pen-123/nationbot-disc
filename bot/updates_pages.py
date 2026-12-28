@@ -13,6 +13,12 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🏠 `.return` — go home from the rebels",
+             "• Joining rebels never replaces your country: "
+             "**`.return`** (or `.rebels leave`) takes you back "
+             "to your original nation anytime, preserved by a "
+             "regent. Rebels fight on as a bot faction; no "
+             "second economy to farm. `.sync` once for slash"),
             ("🏴 Rebels actually rise now + `.rebels incite`",
              "• Rebellions spawn in **puppets & big empires** "
              "as unrest grows each tick (certain at **70%**), "

@@ -349,6 +349,7 @@ HELP_CATEGORIES = {
         "reclaim": "Fight rebel-held territory in a civil war (+30%)",
         "civilwar": "Your civil war status",
         "rebels": "🏴 .rebels join <nation> — play the rebel side; attack/fund/leave/amnesty",
+        "return": "🏠 .return — leave the rebels, back to your original country (preserved)",
         "territories": "Your owned provinces",
         "states": "Global state ownership",
         "map": "World map (.map flags/colors, toggle + interactive-map buttons)",

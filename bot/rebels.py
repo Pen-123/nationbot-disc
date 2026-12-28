@@ -10,7 +10,11 @@ commander:
 - ``.rebels attack [province]`` — lead the rebels against a
   loyalist province (never the capital, never their last province)
 - ``.rebels fund <gold>`` — bankroll the rebellion (+strength)
-- ``.rebels leave`` — walk away
+- ``.rebels leave`` / ``.rebels return`` / ``.return`` — go back
+  to your original country anytime. Joining never replaces or
+  deletes it: you volunteer from home (a regent/steward holds it),
+  your gold/soldiers stay your nation's, rebels continue as a
+  bot faction after you leave. No second economy to farm.
 - ``.rebels amnesty`` — government only: pay 300 gold per rebel
   province to end your own civil war and keep all your land
 
@@ -200,11 +204,19 @@ def join_rebels(db, uid, gov_id, now=None):
                            "joined_at": _iso(now), "wins": 0,
                            "losses": 0, "funded": 0}
         cw["volunteers"] = volunteers
+        home_land = list(mine.get("owned_territories") or [])
         record = {"gov_id": gov_id,
                   "gov_name": gov.get("name") or "Unknown",
                   "joined_at": _iso(now), "wins": 0, "losses": 0,
-                  "funded": 0, "last_attack_at": None}
+                  "funded": 0, "last_attack_at": None,
+                  # Original country is preserved, never replaced:
+                  # snapshot proves what you return to.
+                  "home_name": mine.get("name") or "Unknown",
+                  "home_provinces": home_land,
+                  "home_gold": _gold(mine)}
         return ({"status": "ok", "gov_name": record["gov_name"],
+                 "home_name": record["home_name"],
+                 "home_provinces": home_land,
                  "rebel": list(cw.get("rebel_territories") or []),
                  "strength": int(_num(cw.get("rebel_strength")))},
                 [("update", "civilizations", gov_id,
@@ -248,7 +260,20 @@ def leave_rebels(db, uid, now=None):
             cw["volunteers"] = volunteers
             writes.append(("update", "civilizations", gov_id,
                            {"civil_war": cw}))
-        return {"status": "ok"}, writes
+        record = mine.get("rebel_volunteer") or {}
+        land = list(mine.get("owned_territories") or [])
+        return {"status": "ok",
+                "home_name": mine.get("name")
+                or record.get("home_name") or "Unknown",
+                "home_provinces": land,
+                "home_gold": _gold(mine),
+                "gov_name": record.get("gov_name"),
+                "wins": int(_num(record.get("wins"))),
+                "funded": int(_num(record.get("funded"))),
+                # Original crumbled while away: return still
+                # clears volunteer record; starter rescue applies.
+                "crumbled": not land,
+                "rebels_continue": bool(cw)}, writes
 
     return _transact(db, [("civilizations", uid),
                           ("civilizations", gov_id)], mutator)
@@ -795,5 +820,6 @@ def rebels_line(civ):
         return (f"🏴 Rebel volunteer vs **{record.get('gov_name')}** "
                 f"({int(_num(record.get('wins')))} wins) — "
                 "`.rebels attack` / `.rebels fund 500` / "
-                "`.rebels leave`")
+                "`.return` home to "
+                f"**{record.get('home_name') or 'your nation'}**")
     return None

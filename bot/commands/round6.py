@@ -36,6 +36,28 @@ def _resolve_nation(db, query, exclude_id=None):
     return None
 
 
+def _return_message(result):
+    if result.get("status") != "ok":
+        return ("🏴 You're not with any rebels — you're already "
+                "home. `.rebels` lists civil wars to join.")
+    if result.get("crumbled"):
+        return (f"🏠 You return from the rebellion vs "
+                f"**{result.get('gov_name')}**, but "
+                f"**{result['home_name']}** crumbled while you "
+                "were away (0 provinces). No land was duplicated "
+                "or lost by leaving — run `.start` / `.expand` "
+                "for the starter rescue and rebuild.")
+    return (f"🏠 **Welcome home to {result['home_name']}!** "
+            f"{len(result['home_provinces'])} provinces, "
+            f"{result['home_gold']:,} gold — exactly your nation, "
+            f"preserved by your regent. The rebels"
+            + (" fight on without you" if result.get(
+                "rebels_continue") else " are done")
+            + f" ({result.get('wins', 0)} wins, "
+              f"{result.get('funded', 0):,} gold funded). "
+              "`.status` to rule again.")
+
+
 class Round6Cog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -48,7 +70,7 @@ class Round6Cog(commands.Cog):
                     "rebel side, attack, fund, or settle")
     @app_commands.describe(
         query="join <nation> · incite <nation> · attack · fund "
-              "<gold> · leave · amnesty (blank = list)")
+              "<gold> · leave/return · amnesty (blank = list)")
     async def rebels(self, ctx, *, query: Optional[str] = None):
         """🏴 .rebels — list. .rebels join <nation> · attack ·
         fund <gold> · leave · amnesty (government)"""
@@ -81,8 +103,12 @@ class Round6Cog(commands.Cog):
                     "`.rebels fund 500`. Rebel victory at "
                     f"{_rebels.VICTORY_SHARE:.0%} of the split pays "
                     f"{_rebels.REWARD_BASE} + "
-                    f"{_rebels.REWARD_PER_WIN}/win. Your own land "
-                    "is never at risk.")
+                    f"{_rebels.REWARD_PER_WIN}/win. 🏠 Your "
+                    f"original country **{result.get('home_name')}** "
+                    f"({len(result.get('home_provinces') or [])} "
+                    "provinces) is preserved under a regent — go "
+                    "back anytime with `.return` or "
+                    "`.rebels leave`. Rebels carry on without you.")
                 return
             msgs = {
                 "no_civ": "❌ You need a civilization first! "
@@ -249,15 +275,10 @@ class Round6Cog(commands.Cog):
                 "🏴 Funding failed — `.rebels` for status."))
             return
 
-        if action == "leave":
+        if action in ("leave", "return", "home"):
             result = await asyncio.to_thread(
                 _rebels.leave_rebels, self.db, uid)
-            await ctx.send(
-                "🏴 You slip away from the rebellion. No hard "
-                "feelings — `.rebels` if another war calls."
-                if result.get("status") == "ok" else
-                "🏴 You're not a rebel volunteer — `.rebels` "
-                "lists civil wars to join.")
+            await ctx.send(_return_message(result))
             return
 
         if action == "amnesty":
@@ -332,11 +353,23 @@ class Round6Cog(commands.Cog):
             discord.Color.dark_red())
         await ctx.send(embed=embed)
 
+    @commands.hybrid_command(
+        name="return",
+        description="Leave the rebels and return to your "
+                    "original country")
+    async def return_home(self, ctx):
+        """🏠 .return — back to your original country (rebels
+        continue without you). Same as .rebels leave."""
+        result = await asyncio.to_thread(
+            _rebels.leave_rebels, self.db, str(ctx.author.id))
+        await ctx.send(_return_message(result))
+
     @rebels.autocomplete("query")
     async def rebels_autocomplete(self, interaction, current):
         try:
             needle = (current or "").lower()
-            options = ["attack", "fund 500", "leave", "amnesty",
+            options = ["attack", "fund 500", "leave", "return",
+                       "amnesty",
                        "incite "]
             wars = await asyncio.to_thread(
                 _rebels.active_civil_wars, self.db)
