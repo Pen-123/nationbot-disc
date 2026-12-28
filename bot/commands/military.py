@@ -134,11 +134,14 @@ class MilitaryCommands(commands.Cog):
         await self.bot.wait_until_ready()
         while not self.bot.is_closed():
             await asyncio.sleep(60)
-            now = utcnow()
-            expired = [uid for uid, data in self.blockades.items() if data["expires"] <= now]
-            for uid in expired:
-                del self.blockades[uid]
-                logger.info(f"Blockade against {uid} expired.")
+            try:
+                now = utcnow()
+                expired = [uid for uid, data in self.blockades.items() if data["expires"] <= now]
+                for uid in expired:
+                    del self.blockades[uid]
+                    logger.info(f"Blockade against {uid} expired.")
+            except Exception:
+                logger.exception("blockade cleanup error")
 
     # ---- Firestore helpers ----
     def _get_navy(self, user_id: str) -> Dict[str, int]:
@@ -2812,6 +2815,16 @@ class MilitaryCommands(commands.Cog):
                 return
             from bot import bot_countries as _bc_peace
             _target_is_bot = _bc_peace.is_bot(target_civ)
+            if _target_is_bot:
+                from bot import ally_calls as _ac_cd
+                _left = _ac_cd.peace_cooldown_left(civ, target_id)
+                if _left:
+                    await ctx.send(
+                        f"🤖 {_bc_peace.bot_label(target_civ)} "
+                        "recently rejected peace — they'll "
+                        f"reconsider in {_left}. (`.forcepeace` "
+                        "still works if you're winning big.)")
+                    return
             offers = (await self.bot.adb.get_peace_offers(user_id))
             _pending_bot_offer = None
             for offer in offers:
@@ -2850,6 +2863,10 @@ class MilitaryCommands(commands.Cog):
                 chance, factors = _br.peace_accept_chance(
                     target_civ, civ, {}, "peace", _points)
                 accept = random.random() < chance
+                if not accept:
+                    await asyncio.to_thread(
+                        _ac.set_peace_cooldown, self.db,
+                        user_id, target_id)
                 text = await self._decide_peace(
                     offer_id, target_id, accept)
                 await ctx.send(

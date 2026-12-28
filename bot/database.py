@@ -306,7 +306,7 @@ class Database:
             "training", "borders", "player_countryballs",
             "active_managers", "union_requests", "annex_requests",
             "coalitions", "coalition_calls", "province_campaigns",
-            "pacts", "pact_invites",
+            "pacts", "pact_invites", "pending_investments",
             # "config" deliberately kept: testing-mode flags, not game data.
             # "guild_settings" deliberately kept: per-server engine
             # preference (/rust vs /py) is server config, not game data.
@@ -442,13 +442,39 @@ class Database:
             batch = self.client.batch()
             civ_ref = self.client.collection("civilizations").document(user_id)
 
-            # Release owned territories
             civ_doc = civ_ref.get()
-            if civ_doc.exists:
-                civ_data = civ_doc.to_dict()
-                if civ_data.get("owned_territories"):
-                    for tname in civ_data["owned_territories"]:
-                        self.client.collection("territories").document(tname).delete()
+            civ_data = civ_doc.to_dict() if civ_doc.exists else {}
+            # Release owned territories — only docs still owned
+            # by this civ (lists/docs can diverge; never delete
+            # another nation's territory doc), plus orphans
+            # pointing at this civ but missing from its list.
+            _release = set(civ_data.get("owned_territories") or [])
+            for _doc in self.client.collection("territories") \
+                    .where("owner_id", "==", user_id).stream():
+                _release.add(_doc.id)
+            for tname in _release:
+                _tref = self.client.collection("territories") \
+                    .document(tname)
+                _tdoc = _tref.get()
+                if _tdoc.exists and str(
+                        (_tdoc.to_dict() or {}).get("owner_id")
+                ) == str(user_id):
+                    batch.delete(_tref)
+            if civ_data.get("is_bot"):
+                # Bot "deletion" = wiped state, so the normal
+                # 6h respawn + name rotation applies instead of
+                # the roster bot vanishing until restart.
+                batch.update(civ_ref, {
+                    "owned_territories": [],
+                    "bot_wiped_at": _utc_now_iso(),
+                    "military": {**(civ_data.get("military") or {}),
+                                 "soldiers": 0, "spies": 0},
+                })
+                batch.commit()
+                self.invalidate_bulk_cache()
+                self._notify_civ_write(user_id)
+                logger.info("Bot %s wiped (respawn in 6h)", user_id)
+                return True
 
             # Delete subcollections
             for sub in ["cooldowns", "cards"]:
@@ -472,11 +498,33 @@ class Database:
                 ("alliance_invitations", "sender_id", "recipient_id"),
                 ("wars", "attacker_id", "defender_id"),
                 ("peace_offers", "offerer_id", "receiver_id"),
+                ("trade_proposals", "sender_id", "receiver_id"),
+                ("alliance_proposals", "sender_id", "receiver_id"),
+                ("ceasefires", "attacker_id", "defender_id"),
+                ("annex_requests", "requester_id", "target_id"),
+                ("union_requests", "requester_id", "target_id"),
+                ("province_campaigns", "attacker_id", "defender_id"),
+                ("pending_investments", "user_id", "user_id"),
             ]:
                 for doc in self.client.collection(col_name).where(sender_field, "==", user_id).stream():
                     batch.delete(doc.reference)
                 for doc in self.client.collection(col_name).where(recipient_field, "==", user_id).stream():
                     batch.delete(doc.reference)
+
+            # Remove from pacts/coalitions (members arrays)
+            for _coll in ("pacts", "coalitions"):
+                for _doc in self.client.collection(_coll).where(
+                        "members", "array_contains", user_id).stream():
+                    batch.update(_doc.reference, {
+                        "members": firestore.ArrayRemove([user_id])})
+            # Per-user docs keyed by user_id
+            for _coll in ("navy", "airforce", "military_tech",
+                          "training", "extra_economy",
+                          "player_countryballs", "borders"):
+                # achievements + daily_quest_profiles persist
+                # across delete/prestige by design
+                batch.delete(self.client.collection(_coll)
+                             .document(user_id))
 
             # Anonymise events
             for e in self.client.collection("events").where("user_id", "==", user_id).stream():
@@ -704,7 +752,7 @@ class Database:
             return None
 
     # -------------------- TERRITORY --------------------
-    def conquer_territory(self, victor_id: str, loser_id: str, territory_name: str) -> bool:
+    def conquer_territory(self, victor_id: str, loser_id: str, territory_name: str, expected_owner_id="__loser__") -> bool:
         """Transfer a territory atomically (Firestore transaction).
 
         Previously this read both civs + the territory, then batch-wrote:
@@ -736,6 +784,17 @@ class Database:
                 territory_ref = self.client.collection("territories").document(territory_name)
                 terr_doc = territory_ref.get(transaction=txn)
                 prev_owner = (terr_doc.to_dict() or {}).get("owner_id") if terr_doc.exists else None
+                # Expected-owner precondition inside the txn:
+                # two expanders racing one province, or a target
+                # changing hands mid-attack, must fail cleanly
+                # instead of stealing from a third party.
+                _expected = loser_id if expected_owner_id == "__loser__" else expected_owner_id
+                if _expected != "__any__":
+                    _allowed = {None, victor_id}
+                    if _expected:
+                        _allowed.add(str(_expected))
+                    if (str(prev_owner) if prev_owner else None) not in _allowed:
+                        return False
 
                 # If the territory changed hands since the caller decided
                 # loser_id, trust the territory doc: strip it from whoever

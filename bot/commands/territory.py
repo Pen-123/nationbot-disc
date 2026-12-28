@@ -493,7 +493,11 @@ class TerritoryCog(commands.Cog):
     def _get_countries_available(self, user_id: str) -> Set[str]:
         owned = self._get_owned_provinces(user_id)
         if not owned:
-            return set(ALL_PROVINCES)
+            # Unowned only — listing bot/player land as
+            # "available" sent new players into owner-guard
+            # dead ends (2026-12-28 full-map bug).
+            return {p for p in ALL_PROVINCES
+                    if not self.db.get_territory_owner(p)}
         # Unowned frontier only.
         options = set(self._get_expansion_options(user_id))
         return {p for p in options
@@ -640,6 +644,17 @@ class TerritoryCog(commands.Cog):
         if not civ:
             await ctx.send("❌ You need a civilization first! Use `.start`.")
             return
+        if not civ.get("owned_territories"):
+            # Landless rescue (full map / wiped): free starter
+            # land instead of "no available countries".
+            from bot import starter_land
+            result = await asyncio.to_thread(
+                starter_land.grant_starter_land, self.db, user_id)
+            if result and not result.get("already"):
+                self._invalidate(user_id)
+                await ctx.send(starter_land.starter_text(
+                    result, f"**{civ.get('name')}**"))
+                return
 
         if not country:
             available = (await asyncio.to_thread(self._get_countries_available, user_id))
@@ -1086,6 +1101,18 @@ class TerritoryCog(commands.Cog):
             await ctx.send("❌ You need a civilization first! "
                            "Use `.start`.")
             return
+        if not civ.get("owned_territories"):
+            # Landless: rescue is FREE, no 15k/25k move fee.
+            from bot import starter_land
+            result = await asyncio.to_thread(
+                starter_land.grant_starter_land, self.db, user_id)
+            if result and not result.get("already"):
+                self._invalidate(user_id)
+                await ctx.send(
+                    "🆓 Landless rescue — no move fee!\n"
+                    + starter_land.starter_text(
+                        result, f"**{civ.get('name')}**"))
+                return
         if not destination:
             class _RegionView(AuthorOnlyView):
                 def __init__(self, author_id):
@@ -1181,6 +1208,8 @@ class TerritoryCog(commands.Cog):
                       "or peace your wars first. Nothing charged.",
             "civil_war": "❌ You can't move during a civil war. "
                          "Nothing charged.",
+            "in_union": "❌ You can't move while in a union — "
+                        "`.leave` first. Nothing charged.",
             "cooldown": "❌ Move cooldown — you can relocate "
                         f"again after {result.get('ready_at', 'the cooldown')}. "
                         "Nothing charged.",

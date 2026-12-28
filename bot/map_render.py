@@ -397,7 +397,14 @@ def _paint_flags(image, owned_rings, flags, colors):
     landmass's bbox and masked by its polygons — never one flag
     spanning sea or another nation (Ottoman crescent over Libya
     AND Anatolia separately, not smeared across Egypt)."""
-    for map_id, rings in owned_rings.items():
+    painted = set()
+    def _ring_area(rings):
+        return sum(abs((max(x for x, _ in r) - min(x for x, _ in r))
+                       * (max(y for _, y in r) - min(y for _, y in r)))
+                   for r in rings if r)
+    for map_id, rings in sorted(
+            owned_rings.items(),
+            key=lambda kv: -_ring_area(kv[1])):
         flag = flags.get(map_id)
         if flag is None or not rings:
             continue
@@ -418,6 +425,7 @@ def _paint_flags(image, owned_rings, flags, colors):
                 if hit is not None:
                     stretched, mask = hit
                     image.paste(stretched, (ix, iy), mask)
+                    painted.add(map_id)
                     continue
             mask = Image.new("L", (w, h), 0)
             mdraw = ImageDraw.Draw(mask)
@@ -428,6 +436,8 @@ def _paint_flags(image, owned_rings, flags, colors):
             if cache_key is not None:
                 _flag_paint_cache.put(cache_key, (stretched, mask))
             image.paste(stretched, (ix, iy), mask)
+            painted.add(map_id)
+    return painted
 
 
 def _landmass_mask(bbox, rings):
@@ -992,7 +1002,16 @@ def render_map_png(ownership, highlight_id=None, mode="colors",
     """
     mode = normalize_map_mode(mode) or "colors"
     region = normalize_map_region(region)
-    ownership = ownership or {}
+    # Normalize at the boundary: int keys / None info / string
+    # provinces used to crash or silently vanish.
+    _raw_ownership = ownership if isinstance(ownership, dict) else {}
+    ownership = {}
+    for _mid, _info in _raw_ownership.items():
+        _info = dict(_info) if isinstance(_info, dict) else {}
+        for _k in ("provinces", "rebel_provinces"):
+            if isinstance(_info.get(_k), str) or _info.get(_k) is None:
+                _info[_k] = [_info[_k]] if _info.get(_k) else []
+        ownership[str(_mid)] = _info
     countries = (_load_region_projected(region) if region
                  else _load_projected())
 
@@ -1158,8 +1177,21 @@ def render_map_png(ownership, highlight_id=None, mode="colors",
                              outline=outline if province_lines else fill)
 
     if mode == "flags":
-        _paint_flags(image, owned_rings, legend_flags, colors)
+        _painted = _paint_flags(image, owned_rings, legend_flags,
+                                colors)
         draw = ImageDraw.Draw(image, "RGBA")
+        # Enclaves (Lesotho in South Africa): big flag masks have
+        # no holes, so repaint small/unpainted nations on top.
+        for (name, rings), owner in zip(countries, owners):
+            if owner is None:
+                continue
+            map_id, is_rebel = owner
+            if map_id in _painted and not is_rebel:
+                continue
+            fill = _darker(colors[map_id]) if is_rebel \
+                else colors[map_id]
+            for points, _c in rings:
+                draw.polygon(points, fill=fill)
         if province_lines:
             # Redraw province borders over the flags so state lines
             # and nation edges stay readable.
@@ -1191,7 +1223,12 @@ def render_map_png(ownership, highlight_id=None, mode="colors",
     # Viewing player's territory: gold outline on top.
     if highlight_id is not None:
         for (name, rings), owner in zip(countries, owners):
-            if owner is None or str(owner[0]) != str(highlight_id):
+            if owner is None:
+                continue
+            _oid = str(owner[0])
+            if _oid != str(highlight_id) and not (
+                    _oid.startswith("union:")
+                    and str(highlight_id) in _oid.split(":")[1:]):
                 continue
             for points, centroid in rings:
                 draw.polygon(points, outline=(232, 197, 90), width=2)

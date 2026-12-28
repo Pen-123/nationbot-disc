@@ -954,6 +954,16 @@ class DiplomacyCommands(commands.Cog):
             from bot import bot_countries as _bc
             if _bc.is_bot(target_civ):
                 from bot import ally_calls as _ac
+                # Same 6h rejection cooldown as .ally — pact
+                # invite used to reroll every few seconds.
+                left = _ac.ally_cooldown_left(civ, target_id)
+                if left:
+                    await self._respond(
+                        ctx, content=(
+                            f"🤖 {_bc.bot_label(target_civ)} "
+                            "recently declined you — they'll "
+                            f"reconsider in {left}."))
+                    return
                 chance, factors = await asyncio.to_thread(
                     _ac.ally_accept_chance, self.db, user_id, civ,
                     target_id, target_civ)
@@ -966,6 +976,9 @@ class DiplomacyCommands(commands.Cog):
                             f"**{pact.get('name')}** "
                             f"(**{chance:.0%}** chance).")
                 else:
+                    await asyncio.to_thread(
+                        _ac.set_ally_cooldown, self.db,
+                        user_id, target_id)
                     text = (f"🤖 {_bc.bot_label(target_civ)} declined "
                             f"**{pact.get('name')}** "
                             f"(**{chance:.0%}** chance).")
@@ -1188,21 +1201,14 @@ class DiplomacyCommands(commands.Cog):
                 return (f"❌ {self._label(member_civ)} is already "
                         "in a union — they must `.leave` it first.")
             if _bc.is_bot(member_civ):
-                from bot import ally_calls as _ac
-                leader_civ = await self.bot.aciv.get_civilization(user_id)
-                chance, _factors = await asyncio.to_thread(
-                    _ac.ally_accept_chance, self.db, user_id,
-                    leader_civ, member, member_civ)
-                if random.random() < chance:
-                    accepts.append(member)
-                    lines.append(
-                        f"🤖 {_bc.bot_label(member_civ)} accepts "
-                        f"({chance:.0%}).")
-                else:
-                    return (f"🤖 {_bc.bot_label(member_civ)} refuses "
-                            f"the union ({chance:.0%}) — unanimous "
-                            f"or nothing, so **{pact.get('name')}** "
-                            "stays a pact.")
+                # Bots can't enter a real union (pooled docs +
+                # tick whole-doc writes desync/corrupt; .unite
+                # already blocks this). Pact stays a pact.
+                return (f"🤖 {_bc.bot_label(member_civ)} is a bot "
+                        "country — bots can't unite (no second "
+                        f"leader), so **{pact.get('name')}** stays "
+                        "a pact. Kick the bot from the pact first "
+                        "if the players want to union.")
         vote = {"proposer_id": user_id, "accepts": accepts,
                 "expires": iso_utc(utcnow() + timedelta(
                     hours=_pacts.UNION_VOTE_TTL_HOURS))}
@@ -1869,6 +1875,17 @@ class DiplomacyCommands(commands.Cog):
         user_id = str(ctx.author.id)
         target_id = str(getattr(_resolved, "id", None)
                         or getattr(target, "id", target))
+        from bot import bot_countries as _bc_cd
+        if _bc_cd.is_bot(target_civ):
+            from bot import ally_calls as _ac_cd
+            _left = _ac_cd.peace_cooldown_left(civ, target_id)
+            if _left:
+                await self._respond(
+                    ctx, content=(
+                        f"🤖 {_bc_cd.bot_label(target_civ)} "
+                        "recently rejected peace — they'll "
+                        f"reconsider in {_left}."))
+                return None
         if await self._pending_peace_between(user_id, target_id):
             await self._respond(
                 ctx, content="⏳ There's already a pending peace/"
@@ -1896,23 +1913,23 @@ class DiplomacyCommands(commands.Cog):
             from bot import bot_reactions as _br2
             # War score for the pair, if recorded.
             _points = None
-            try:
-                for _doc in self.db.client.collection("wars").where(
-                        "result", "==", "ongoing").stream():
-                    _w = _doc.to_dict() or {}
-                    if {str(_w.get("attacker_id")),
-                            str(_w.get("defender_id"))} == \
-                            {user_id, target_id}:
-                        _pts = ((_w.get("war_score") or {})
-                                .get("points") or {})
-                        _points = (_pts.get(target_id, 0),
-                                   _pts.get(user_id, 0))
-                        break
-            except Exception:
-                pass
+            for _w in await self.bot.adb.get_wars(
+                    status="ongoing", resolve_names=False):
+                if {str(_w.get("attacker_id")),
+                        str(_w.get("defender_id"))} == \
+                        {user_id, target_id}:
+                    _pts = ((_w.get("war_score") or {})
+                            .get("points") or {})
+                    _points = (_pts.get(target_id, 0),
+                               _pts.get(user_id, 0))
+                    break
             chance, factors = _br2.peace_accept_chance(
                 target_civ, civ, terms, offer_type, _points)
             accept = random.random() < chance
+            if not accept:
+                await asyncio.to_thread(
+                    _ac.set_peace_cooldown, self.db,
+                    user_id, target_id)
             text = await self._peace_decision_text(
                 target_id, offer_id, accept)
             await self._respond(

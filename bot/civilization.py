@@ -348,7 +348,7 @@ class CivilizationManager:
                     logger.exception("civil war mirror hook failed")
 
                 # Restore territory ownership in Firestore
-                self.db.conquer_territory(user_id, None, target)
+                self.db.conquer_territory(user_id, None, target, expected_owner_id="__any__")
 
                 # Small soldier losses
                 losses = max(1, int(soldiers * random.uniform(0.05, 0.12)))
@@ -385,7 +385,7 @@ class CivilizationManager:
                     loyalist.remove(captured)
                     cw.setdefault('rebel_territories', []).append(captured)
                     cw['loyalist_territories'] = loyalist
-                    self.db.conquer_territory(user_id, None, captured)  # still owned by player doc-wise
+                    self.db.conquer_territory(user_id, None, captured, expected_owner_id="__any__")  # still owned by player doc-wise
 
                 self.db.update_civilization(user_id, {"civil_war": cw})
                 self._invalidate_civ(user_id)
@@ -428,7 +428,7 @@ class CivilizationManager:
 
             if victory:
                 for t in cw.get('rebel_territories', []):
-                    self.db.conquer_territory(user_id, None, t)
+                    self.db.conquer_territory(user_id, None, t, expected_owner_id="__any__")
                 self.update_population(user_id, {"happiness": 20})
                 msg = "The rebellion is crushed! All territories reclaimed."
             else:

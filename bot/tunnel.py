@@ -81,10 +81,19 @@ def dashboard_port():
 
 def configured_dashboard_url():
     """Explicit public base URL from env, or None."""
+    from urllib.parse import urlparse
     for var in ("DASHBOARD_URL", "WEBSITE_URL"):
         base = (os.getenv(var) or "").strip().rstrip("/")
-        if base.startswith(("http://", "https://")):
-            return base
+        if not base or " " in base:
+            continue
+        parsed = urlparse(base)
+        if parsed.scheme.lower() in ("http", "https") \
+                and parsed.netloc and not parsed.query \
+                and not parsed.fragment and not parsed.username:
+            # Normalise scheme case; drop any path (base only,
+            # callers append /map).
+            return f"{parsed.scheme.lower()}://{parsed.netloc}"
+        logger.warning("%s is not a valid base URL, ignoring", var)
     return None
 
 

@@ -276,6 +276,7 @@ class MapRefreshView(AuthorOnlyView):
         self.region = normalize_map_region(region)
         self.province_lines = bool(province_lines)
         self._last_refresh = 0.0
+        self._render_lock = asyncio.Lock()
         self._sync_toggle()
         self._sync_lines()
         self.region_select = discord.ui.Select(
@@ -311,6 +312,10 @@ class MapRefreshView(AuthorOnlyView):
             option.default = option.value == current
 
     async def _rerender(self, interaction):
+        async with self._render_lock:
+            await self._rerender_locked(interaction)
+
+    async def _rerender_locked(self, interaction):
         png_bytes = await self.cog.render_current_map(
             force=True, highlight_id=interaction.user.id,
             mode=self.mode, region=self.region,
@@ -326,12 +331,15 @@ class MapRefreshView(AuthorOnlyView):
 
     async def _on_region_select(self, interaction):
         values = interaction.data.get("values") or []
+        _prev = self.region
         self.region = normalize_map_region(values[0]) if values else None
         self._sync_region_select()
         await interaction.response.defer()
         try:
             await self._rerender(interaction)
         except Exception:
+            self.region = _prev
+            self._sync_region_select()
             logger.exception("map region switch failed")
             await interaction.followup.send(
                 "❌ Region switch failed — try `.map europe`.",
@@ -361,12 +369,15 @@ class MapRefreshView(AuthorOnlyView):
                        emoji="🏳️")
     async def toggle_button(self, interaction: discord.Interaction,
                             button: discord.ui.Button):
+        _prev = self.mode
         self.mode = self._NEXT[self.mode][0]
         self._sync_toggle()
         await interaction.response.defer()
         try:
             await self._rerender(interaction)
         except Exception:
+            self.mode = _prev
+            self._sync_toggle()
             logger.exception("map mode toggle failed")
             await interaction.followup.send(
                 "❌ Toggle failed — try `.map flags` / `.map pact`.",
@@ -382,6 +393,8 @@ class MapRefreshView(AuthorOnlyView):
         try:
             await self._rerender(interaction)
         except Exception:
+            self.province_lines = not self.province_lines
+            self._sync_lines()
             logger.exception("map lines toggle failed")
             await interaction.followup.send(
                 "❌ Toggle failed — try `.map nolines`.",

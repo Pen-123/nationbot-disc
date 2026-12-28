@@ -196,14 +196,27 @@ def initialize_services():
 
 # In-memory cache for the rendered map PNG (bytes, keyed by ownership hash)
 _MAP_CACHE = {"key": None, "png": None, "ts": 0.0}
-CACHE_TTL = int(os.getenv("MAP_CACHE_TTL", "300"))  # seconds (quota: was 15)
+_MAP_LOCK = threading.Lock()
+
+
+def _env_ttl(name, default):
+    """Safe TTL parse: a typo'd env var must not crash the bot
+    (dashboard is imported by main.py)."""
+    try:
+        return max(0, int(os.getenv(name, str(default))))
+    except (TypeError, ValueError):
+        logger.warning("Bad %s env value, using %ss", name, default)
+        return default
+
+
+CACHE_TTL = _env_ttl("MAP_CACHE_TTL", 300)
 
 # Dashboard stats are expensive (full civ scan + wars + alliances +
 # events). Cache the computed dict 5 min (was 30s — quota survival;
 # stats being minutes stale is fine) and serve stale on quota/error
 # instead of re-querying or showing empty-as-if-no-civs.
 _STATS_CACHE = {"value": None, "ts": 0.0}
-STATS_CACHE_TTL = int(os.getenv("STATS_CACHE_TTL", "300"))  # seconds
+STATS_CACHE_TTL = _env_ttl("STATS_CACHE_TTL", 300)
 _STATS_LOCK = threading.Lock()
 
 # Whole homepage bundle (stats+top+events+alliances) cached 2 min,
@@ -212,7 +225,7 @@ _STATS_LOCK = threading.Lock()
 # events, wars and alliances — a few hits/minute alone could burn
 # the 50k/day free-tier read quota.
 _HOME_CACHE = {"value": None, "ts": 0.0, "db_id": None}
-HOME_CACHE_TTL = int(os.getenv("HOME_CACHE_TTL", "120"))  # seconds
+HOME_CACHE_TTL = _env_ttl("HOME_CACHE_TTL", 120)
 _HOME_LOCK = threading.Lock()
 
 # Market/auctions pages: 60s cache, stale on quota.
@@ -371,8 +384,8 @@ def _civilization_stats(civ):
         "discord_display_name": display,
         "ideology": civ.get("ideology") or "None",
         "region": civ.get("region") or "Unknown",
-        "population": civ.get("population", {}).get("citizens", 0),
-        "happiness": civ.get("population", {}).get("happiness", 0),
+        "population": (civ.get("population") or {}).get("citizens", 0),
+        "happiness": (civ.get("population") or {}).get("happiness", 0),
         "land": civ.get("territory", {}).get("land_size", 0),
         "gold": civ.get("resources", {}).get("gold", 0),
         "food": civ.get("resources", {}).get("food", 0),
@@ -807,7 +820,7 @@ def _ownership_payload():
         if db is not None:
             from bot import war_names as _wn
             _war_names = {str(w.get("id")): w.get("war_name")
-                          for w in _wn.ensure_war_names(db)}
+                          for w in _wn.ensure_war_names(db, read_only=True)}
             for coal in _coal.active_coalitions(db):
                 coalitions.append({
                     "war_id": coal.get("war_id"),
@@ -1100,18 +1113,23 @@ def map_png():
             (json.dumps(ownership, sort_keys=True) + mode).encode()
         ).hexdigest()
         now = time.monotonic()
-        if _MAP_CACHE["key"] != key or _MAP_CACHE["png"] is None or now - _MAP_CACHE["ts"] >= CACHE_TTL:
-            _MAP_CACHE.update(
-                key=key, png=render_map_png(ownership, mode=mode), ts=now)
-
+        with _MAP_LOCK:
+            if _MAP_CACHE["key"] != key or _MAP_CACHE["png"] is None or now - _MAP_CACHE["ts"] >= CACHE_TTL:
+                _MAP_CACHE.update(
+                    key=key, png=render_map_png(ownership, mode=mode), ts=now)
+            png = _MAP_CACHE["png"]
         response = make_response(
-            send_file(BytesIO(_MAP_CACHE["png"]), mimetype='image/png')
+            send_file(BytesIO(png), mimetype='image/png')
         )
         response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
         return response
     except Exception:
         logger.exception("Failed to generate map.png")
-        return send_file(BytesIO(render_map_png({})), mimetype='image/png')
+        try:
+            return send_file(BytesIO(render_map_png({})),
+                             mimetype='image/png')
+        except Exception:
+            return ("map unavailable", 503)
 
 
 @app.route('/api/leaderboard/<category>')
@@ -1204,7 +1222,7 @@ def _compute_dashboard_stats(civilizations=None, wars=None,
         civilizations = db.get_all_civilizations(max_stale_age=300)
     if not civilizations:
         return get_empty_stats()
-    total_population = sum(civ['population']['citizens'] for civ in civilizations if 'population' in civ)
+    total_population = sum((civ.get('population') or {}).get('citizens', 0) for civ in civilizations if 'population' in civ)
     total_resources = sum(
         sum(civ['resources'].values()) for civ in civilizations if 'resources' in civ
     )
@@ -1284,7 +1302,7 @@ def get_top_civilizations(limit=10, civilizations=None):
                 "rank": rank,
                 "rank_emoji": rank_emoji,
                 "ideology": ideology,
-                "population": civ['population']['citizens'],
+                "population": (civ.get('population') or {}).get('citizens', 0),
                 "happiness": civ['population']['happiness'],
                 "happiness_status": happiness_status,
                 "happiness_emoji": happiness_emoji,
@@ -1423,7 +1441,7 @@ def get_leaderboard_by_category(category, limit=20):
                 entry['value'] = powers.get(str(civ['user_id']), (0, 0))[0]
                 entry['display'] = format_number(entry['value'])
             elif category == 'population':
-                entry['value'] = civ['population']['citizens']
+                entry['value'] = (civ.get('population') or {}).get('citizens', 0)
                 entry['display'] = format_number(entry['value'])
             elif category == 'military':
                 entry['value'] = civ['military']['soldiers'] + civ['military']['spies']

@@ -13,6 +13,28 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🌱 Starter land guaranteed + full bug sweep",
+             "**New players can always start:** `.start` grants "
+             "**3 starter provinces** (carved from the weakest "
+             "bot if bots ate the whole map — never player "
+             "land) + **2,000 gold / 75 soldiers** floor. Bots "
+             "now stop expanding into the last **15%** of "
+             "unclaimed land. Stuck with 0 provinces? "
+             "`.start`, `.expand` or `.move` rescues you free.\n"
+             "Bug sweep: `.invest` survives restarts, bot "
+             "peace/ally reroll spam blocked, pact-union can't "
+             "eat bots, tick no longer overwrites your "
+             "mid-tick actions, territory races fixed, map "
+             "enclaves (Lesotho!) paint right, one broken cog "
+             "can't kill the bot, dashboard is truly read-only."),
+            ("🧑‍🏫 Advisor AI actually teaches now",
+             "Mention the bot and ask anything: the advisor "
+             "knows **all 217 commands** (catalogue generated "
+             "from the real registry — no hallucinated "
+             "commands), reads your provinces/gold/soldiers/"
+             "wars, and teaches step-by-step with the exact "
+             "next command to type. New here? Ask it "
+             "\"what do I do first?\""),
             ("🎬 Find YOUR war instantly",
              "Plain **`.warpreview`** now jumps straight to **your** active war — no hunting through everyone else's. Several wars? Picker lists **⭐ your wars first** (with score). `.warpreview all` = full picker (**⭐ your wars → 🤖 bot wars → ⚔️ other wars**), and `.wars` has a **🎬 Preview** button per war."),
             ("🗺️ Roadmap conquered + regional maps",

@@ -228,6 +228,33 @@ def set_ally_cooldown(db, caller_id, bot_id):
         logger.exception("ally cooldown write failed")
 
 
+PEACE_REJECT_COOLDOWN_HOURS = 1
+
+
+def peace_cooldown_left(caller_civ, bot_id):
+    """Shared bot-peace rejection cooldown across .peace /
+    .simplepeace / .ceasefire / .peacedraft / .wars buttons —
+    instant rolls used to be rerollable by spamming."""
+    until = parse_iso_utc(
+        ((caller_civ or {}).get("peace_reject_cooldowns") or {})
+        .get(str(bot_id)) or "")
+    if until and until > utcnow():
+        return until - utcnow()
+    return None
+
+
+def set_peace_cooldown(db, caller_id, bot_id):
+    try:
+        civ = db.get_civilization(str(caller_id)) or {}
+        cds = dict(civ.get("peace_reject_cooldowns") or {})
+        cds[str(bot_id)] = iso_utc(
+            utcnow() + timedelta(hours=PEACE_REJECT_COOLDOWN_HOURS))
+        db.client.collection("civilizations").document(
+            str(caller_id)).update({"peace_reject_cooldowns": cds})
+    except Exception:
+        logger.exception("peace cooldown write failed")
+
+
 def call_cooldown_left(caller_civ, ally_id, war):
     entry = ((caller_civ or {}).get("call_reject_cooldowns") or {}) \
         .get(f"{ally_id}:{war.get('id')}") or {}

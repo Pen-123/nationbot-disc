@@ -107,7 +107,13 @@ def test_pact_union_unanimous(monkeypatch):
         ctx_b = FakeCtx(FakeUser(222, "bob"))
         await cog.pact_cmd.callback(cog, ctx_b, "join")
         await cog.pact_cmd.callback(cog, ctx, "color", arg="#123456")
-        # Leader proposes; bot accepts, player pending.
+        # 2026-12-28 sweep: bots can't unite (union would pool
+        # the bot doc and desync the tick). Kick it first.
+        await cog.pact_cmd.callback(cog, ctx, "union")
+        assert "bots can't unite" in _last(ctx)
+        await cog.pact_cmd.callback(
+            cog, ctx, "kick", arg="Republic of Venice")
+        # Leader proposes; player pending.
         await cog.pact_cmd.callback(cog, ctx, "union")
         assert "union vote open" in _last(ctx)
         # Player declines -> stays a pact.
@@ -119,16 +125,18 @@ def test_pact_union_unanimous(monkeypatch):
         await cog.pact_cmd.callback(cog, ctx_b, "unionaccept")
         assert "now a UNION" in _last(ctx_b)
         assert pacts.pact_for(db, "111") is None
-        for uid in ("111", "222", VENICE):
+        for uid in ("111", "222"):
             civ = client.data["civilizations"][uid]
             assert civ["name"] == "Iron Bloc"
             assert civ["map_color"] == "#123456"
-            assert set(civ["union"]["members"]) == {"111", "222", VENICE}
+            assert set(civ["union"]["members"]) == {"111", "222"}
+        # Bot doc untouched by the union.
+        assert client.data["civilizations"][VENICE]["name"] != "Iron Bloc"
         # Provinces stay with owners.
         assert client.data["territories"]["Spain"]["owner_id"] == "222"
-        # Pooled gold: 5000+3000+bot gold on every member doc.
+        # Pooled gold: 5000+3000 on every member doc.
         golds = {client.data["civilizations"][u]["resources"]["gold"]
-                 for u in ("111", "222", VENICE)}
+                 for u in ("111", "222")}
         assert len(golds) == 1 and golds.pop() >= 8000
 
     asyncio.run(run())

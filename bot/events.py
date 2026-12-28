@@ -1242,7 +1242,11 @@ class EventManager:
             logger.error(f"Error processing random events: {e}")
 
     async def _check_global_events(self, bot, civilizations):
-        """Check and process global events"""
+        """Check and process global events (players only)."""
+        civilizations = [c for c in civilizations
+                         if not c.get("is_bot")]
+        if not civilizations:
+            return
         for event in self.global_events:
             if random.random() < event["probability"]:
                 if event.get("global", False):

@@ -1088,6 +1088,15 @@ def tick(db, rng=None, now=None, force=False):
     dirty_civs = {}
     dirty_territories = {}
     dirty_wars = {}
+    # Snapshot for diff-writes: tick must never whole-doc
+    # overwrite a civ/war from its stale start-of-tick copy —
+    # player commands landing mid-tick would be reverted.
+    # Only fields the tick actually changed are written.
+    import copy as _copy
+    _orig_civs = {str(c["user_id"]): _copy.deepcopy(c)
+                  for c in civs if c.get("user_id")}
+    _orig_wars = {str(w.get("id")): _copy.deepcopy(w)
+                  for w in wars if w.get("id")}
 
     def touch(civ):
         dirty_civs[str(civ["user_id"])] = civ
@@ -1266,7 +1275,13 @@ def tick(db, rng=None, now=None, force=False):
                 f"({bot['navy_ships']} in its navy).")
         touch(bot)
         # Expand into adjacent unclaimed land (sea only with navy).
-        if rng.random() < 1 - (1 - tier["expand_chance"]
+        # Reserve: bots stop eating unclaimed land once only the
+        # last 15% is free, so new players can always .start
+        # (2026-12-28: bots took the whole map, friend stuck).
+        from bot.starter_land import reserve_provinces
+        _reserve_hit = (len(ALL_PROVINCES) - len(claimed)
+                        <= reserve_provinces())
+        if not _reserve_hit and rng.random() < 1 - (1 - tier["expand_chance"]
                                * expand_factor(len(provinces))) ** factor:
             frontier = []
             for province in provinces:
@@ -1440,7 +1455,13 @@ def tick(db, rng=None, now=None, force=False):
         from bot import war_names
         try:
             fields = war_names.name_new_war(
-                db, str(bot["user_id"]), str(target["user_id"]))
+                db, str(bot["user_id"]), str(target["user_id"]),
+                prior_wars=wars,
+                provinces_by_owner={
+                    uid: list(c.get("owned_territories") or [])
+                    for uid, c in by_id.items()},
+                name_cache={uid: c.get("name") or "Unknown"
+                            for uid, c in by_id.items()})
         except Exception:
             fields = {}
         from bot import force_peace as _fp
@@ -1555,9 +1576,15 @@ def tick(db, rng=None, now=None, force=False):
             continue
         new_tier = rng.choice(["easy", "easy", "medium", "medium",
                                "hard"])
-        used = {c.get("name") for c in civs}
-        name = next((n for n in _RESPAWN_NAMES if n not in used),
-                    f"{bot.get('name')} Reborn")
+        used = {str(c.get("name") or "").lower() for c in civs}
+        name = next((n for n in _RESPAWN_NAMES
+                     if n.lower() not in used), None)
+        if name is None:
+            base = f"{bot.get('name')} Reborn"
+            name, suffix = base, 2
+            while name.lower() in used:
+                name = f"{base} {suffix}"
+                suffix += 1
         # Rise near the name's historic home (nearest free land
         # when home is taken), never a random continent.
         provinces = _spawn_cluster(
@@ -1585,18 +1612,35 @@ def tick(db, rng=None, now=None, force=False):
     batch = db.client.batch()
     writes = 0
     for uid, civ in dirty_civs.items():
-        data = {k: v for k, v in civ.items() if k != "user_id"}
-        batch.set(db.client.collection("civilizations").document(uid),
-                  data)
-        writes += 1
+        orig = _orig_civs.get(uid)
+        ref = db.client.collection("civilizations").document(uid)
+        if orig is None:  # respawned fresh doc
+            batch.set(ref, {k: v for k, v in civ.items()
+                            if k != "user_id"})
+            writes += 1
+            continue
+        changed = {k: v for k, v in civ.items()
+                   if k != "user_id" and orig.get(k) != v}
+        if changed:
+            batch.update(ref, changed)
+            writes += 1
     for province, data in dirty_territories.items():
         batch.set(db.client.collection("territories").document(province),
                   data)
         writes += 1
     for war_id, war in dirty_wars.items():
-        data = {k: v for k, v in war.items() if k != "id"}
-        batch.set(db.client.collection("wars").document(war_id), data)
-        writes += 1
+        orig = _orig_wars.get(str(war_id))
+        ref = db.client.collection("wars").document(war_id)
+        if orig is None:
+            batch.set(ref, {k: v for k, v in war.items()
+                            if k != "id"})
+            writes += 1
+            continue
+        changed = {k: v for k, v in war.items()
+                   if k != "id" and orig.get(k) != v}
+        if changed:
+            batch.update(ref, changed)
+            writes += 1
     for collection, doc_id, data in extra_docs:
         batch.set(db.client.collection(collection).document(doc_id),
                   data)
@@ -1950,6 +1994,10 @@ def resolve_target(db, raw):
     match = re.fullmatch(r"<@!?(\d+)>", text)
     if match:
         return match.group(1), None
+    bot_match = re.fullmatch(r"<?@?(bot:[a-z0-9-]+)>?", text.lower())
+    if bot_match:
+        civ = db.get_civilization(bot_match.group(1))
+        return (bot_match.group(1), civ) if civ else (None, None)
     if text.isdigit() and len(text) >= 15:
         return text, None
     civ = find_bot_by_name(db, text)

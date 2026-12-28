@@ -224,56 +224,34 @@ class WarBot(commands.Bot):
                     geo_file,
                 )
 
-        # --- Load all cogs ---
+        # --- Load all cogs (one failing cog must not kill
+        # every later cog + auto-sync) ---
+        _cog_classes = [BasicCommands, MilitaryCommands, DiplomacyCommands, StoreCommands, HyperItemCommands, AdminCommands, IndustrialCog, TerritoryCog, MapCog, CountryballCog, UnionCommands, QuestsCog, AchievementsCog, WondersCog, EspionageCog, EventsCog, SeasonsCog, TutorialCog, DailyCog, MarketCog, AuctionCog, WarDepthCog, TechCog, PrestigeCog, EngineCog, BotsCog]
+        _failed_cogs = []
+        for _cls in _cog_classes:
+            try:
+                await self.add_cog(_cls(self))
+            except Exception as e:
+                _failed_cogs.append(_cls.__name__)
+                logger.error("Failed to load %s cog: %s",
+                             _cls.__name__, e, exc_info=True)
+            if _cls.__name__ == "BasicCommands":
+                try:
+                    await self.add_cog(EconomyCommands(self))
+                    logger.info("Legacy EconomyCommands cog loaded successfully")
+                except Exception as e:
+                    _failed_cogs.append("EconomyCommands")
+                    logger.error(f"Failed to load legacy EconomyCommands cog: {e}", exc_info=True)
+                try:
+                    await setup_extra_economy(self, db=self.db, storage_dir="./data")
+                    logger.info("ExtraEconomy cog loaded successfully")
+                except Exception as e:
+                    _failed_cogs.append("ExtraEconomy")
+                    logger.error(f"Failed to load ExtraEconomy cog: {e}", exc_info=True)
+        if _failed_cogs:
+            logger.error("Cogs FAILED to load: %s",
+                         ", ".join(_failed_cogs))
         try:
-            await self.add_cog(BasicCommands(self))
-
-            try:
-                await self.add_cog(EconomyCommands(self))
-                logger.info("Legacy EconomyCommands cog loaded successfully")
-            except Exception as e:
-                logger.error(f"Failed to load legacy EconomyCommands cog: {e}", exc_info=True)
-
-            try:
-                await setup_extra_economy(self, db=self.db, storage_dir="./data")
-                logger.info("ExtraEconomy cog loaded successfully")
-            except Exception as e:
-                logger.error(f"Failed to load ExtraEconomy cog: {e}", exc_info=True)
-
-            await self.add_cog(MilitaryCommands(self))
-            await self.add_cog(DiplomacyCommands(self))
-            await self.add_cog(StoreCommands(self))
-            await self.add_cog(HyperItemCommands(self))
-            await self.add_cog(AdminCommands(self))
-            await self.add_cog(IndustrialCog(self))
-            logger.info("IndustrialCog loaded successfully")
-            await self.add_cog(TerritoryCog(self))
-            logger.info("TerritoryCog loaded successfully")
-            await self.add_cog(MapCog(self))
-            logger.info("MapCog loaded successfully")
-            await self.add_cog(CountryballCog(self))
-            logger.info("CountryballCog loaded successfully")
-            await self.add_cog(UnionCommands(self))
-            logger.info("UnionCommands loaded successfully")
-            await self.add_cog(QuestsCog(self))
-            logger.info("QuestsCog loaded successfully")
-            await self.add_cog(AchievementsCog(self))
-            logger.info("AchievementsCog loaded successfully")
-            await self.add_cog(WondersCog(self))
-            await self.add_cog(EspionageCog(self))
-            await self.add_cog(EventsCog(self))
-            await self.add_cog(SeasonsCog(self))
-            await self.add_cog(TutorialCog(self))
-            await self.add_cog(DailyCog(self))
-            await self.add_cog(MarketCog(self))
-            await self.add_cog(AuctionCog(self))
-            await self.add_cog(WarDepthCog(self))
-            await self.add_cog(TechCog(self))
-            await self.add_cog(PrestigeCog(self))
-            await self.add_cog(EngineCog(self))
-            await self.add_cog(BotsCog(self))
-            logger.info("Round 3 cogs loaded (wonders/espionage/events/seasons)")
-
             logger.info("All command cogs loaded successfully")
             _prefix = [c for c in self.commands]
             _aliases = sum(len(c.aliases) for c in _prefix)
@@ -681,8 +659,9 @@ async def run_discord_bot():
 
     reconnect_delay = 10
     while True:
-        bot = WarBot()
+        bot = None
         try:
+            bot = WarBot()
             await bot.start(token)
             logger.warning("Discord bot stopped unexpectedly; restarting shortly.")
         except discord.LoginFailure:
@@ -696,21 +675,23 @@ async def run_discord_bot():
         finally:
             clear_bot_snapshot()
             # --- Cancel events task ---
-            if bot.events_task and not bot.events_task.done():
+            if bot is not None and bot.events_task and not bot.events_task.done():
                 bot.events_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await bot.events_task
             # --- Cancel happiness effects task ---
-            if bot.happiness_task and not bot.happiness_task.done():
+            if bot is not None and bot.happiness_task and not bot.happiness_task.done():
                 bot.happiness_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await bot.happiness_task
             with contextlib.suppress(Exception):
                 # Flush write-behind dirty docs before shutdown so a
                 # graceful stop loses nothing.
-                await asyncio.to_thread(bot.db.flush_db)
+                if bot is not None:
+                    await asyncio.to_thread(bot.db.flush_db)
             with contextlib.suppress(Exception):
-                await bot.close()
+                if bot is not None:
+                    await bot.close()
         await asyncio.sleep(reconnect_delay)
 
 

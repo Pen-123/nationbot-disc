@@ -140,6 +140,26 @@ class EconomyCommands(commands.Cog):
         # One merged hourly loop (was two, each streaming all civs:
         # 48N reads/day; merged + shared fetch = 24N, same payouts).
         self._tasks.append(asyncio.create_task(self._passive_economy_loop()))
+        self._tasks.append(asyncio.create_task(self._investment_settle_loop()))
+
+    async def _investment_settle_loop(self):
+        await self.bot.wait_until_ready()
+        while not self.bot.is_closed():
+            try:
+                from bot import investments
+                paid = await asyncio.to_thread(
+                    investments.settle_due, self.db, self.civ_manager)
+                for user_id, returns in paid:
+                    try:
+                        u = await self.bot.fetch_user(int(user_id))
+                        await u.send(
+                            f"💰 **Investment settled**: "
+                            f"{format_number(returns)} gold!")
+                    except Exception:
+                        pass
+            except Exception:
+                logger.exception("investment settle loop error")
+            await asyncio.sleep(60)
 
     async def cog_unload(self):
         for t in self._tasks:
@@ -1488,32 +1508,19 @@ Return ONLY valid JSON."""
 
         if not await self._spend(ctx, user_id, {"gold": amount}):
             return False
+        # Persisted payout: a restart inside 2h used to eat the
+        # principal (in-memory sleep task). Settle loop pays it.
+        from bot import investments
+        doc_id = await asyncio.to_thread(
+            investments.create_investment, self.db, user_id, amount)
+        if not doc_id:
+            await self.bot.aciv.update_resources(
+                user_id, {"gold": amount})
+            await ctx.send("❌ Investment failed — refunded in full.")
+            return False
         embed = create_embed("💼 Investment Made", f"Invested {amount:,} gold. Returns in 2h (80% chance of profit).", guilded.Color.blue())
         embed.add_field(name="Stockpile", value=self._res_ba(civ, {"gold": -amount}), inline=False)
         await ctx.send(embed=embed)
-
-        async def investment_return():
-            await asyncio.sleep(7200)
-            if random.random() < 0.8:
-                mult = random.uniform(1.2, 1.8)
-                returns = min(int(amount * mult), 10000000)
-                (await self.bot.aciv.update_resources(user_id, {"gold": returns}))
-                try:
-                    u = await self.bot.fetch_user(int(user_id))
-                    await u.send(f"💰 **Investment Return**: {format_number(returns)} gold!")
-                except Exception:
-                    pass
-            else:
-                mult = random.uniform(0.3, 0.7)
-                returns = int(amount * mult)
-                (await self.bot.aciv.update_resources(user_id, {"gold": returns}))
-                try:
-                    u = await self.bot.fetch_user(int(user_id))
-                    await u.send(f"📉 **Investment Loss**: only {format_number(returns)} gold returned.")
-                except Exception:
-                    pass
-
-        asyncio.create_task(investment_return())
 
     @commands.hybrid_command(name='drive')
     @_locked

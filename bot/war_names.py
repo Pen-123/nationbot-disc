@@ -262,15 +262,22 @@ def _name_fields(db, war, prior_wars, name_cache, provinces_by_owner,
             "war_region": region, "war_name_auto": True}
 
 
-def name_new_war(db, attacker_id, defender_id):
-    """Name fields for a war about to be declared."""
+def name_new_war(db, attacker_id, defender_id, prior_wars=None,
+                 provinces_by_owner=None, name_cache=None):
+    """Name fields for a war about to be declared. Callers that
+    already hold wars/ownership in memory (bot tick) pass them
+    to avoid re-reading territories/wars from the DB."""
     war = {"id": None, "attacker_id": str(attacker_id),
            "defender_id": str(defender_id)}
-    return _name_fields(db, war, _all_wars(db), {},
-                        _provinces_by_owner(db), coalitions=[])
+    return _name_fields(
+        db, war,
+        _all_wars(db) if prior_wars is None else prior_wars,
+        {} if name_cache is None else name_cache,
+        _provinces_by_owner(db) if provinces_by_owner is None
+        else provinces_by_owner, coalitions=[])
 
 
-def ensure_war_names(db, wars=None):
+def ensure_war_names(db, wars=None, read_only=False):
     """Backfill war_name on docs missing it (oldest first, so
     ordinals are deterministic), persist, return wars with names."""
     if wars is not None and all(w.get("war_name") for w in wars):
@@ -293,11 +300,12 @@ def ensure_war_names(db, wars=None):
             fields = _name_fields(db, war, prior, name_cache,
                                   provinces_by_owner, coalitions)
             war.update(fields)
-            try:
-                db.client.collection("wars").document(
-                    str(war.get("id"))).update(fields)
-            except Exception:
-                logger.exception("war name backfill persist failed")
+            if not read_only:
+                try:
+                    db.client.collection("wars").document(
+                        str(war.get("id"))).update(fields)
+                except Exception:
+                    logger.exception("war name backfill persist failed")
         prior.append(war)
     if wars is None:
         return all_wars

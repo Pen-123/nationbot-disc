@@ -776,10 +776,21 @@ class WarDepthCog(commands.Cog):
             amount = amount_override or row["suggested_goodwill"]
         else:
             amount = 0
+        _opponent_is_bot = not str(row["opponent_id"]).isdigit()
+        if _opponent_is_bot:
+            from bot import ally_calls as _ac_cd
+            _my = await asyncio.to_thread(
+                self.db.get_civilization, user_id)
+            _left = _ac_cd.peace_cooldown_left(
+                _my, row["opponent_id"])
+            if _left:
+                await interaction.response.send_message(
+                    "🤖 They recently rejected peace — they'll "
+                    f"reconsider in {_left}.", ephemeral=True)
+                return
         result = await asyncio.to_thread(
             war_score.create_peace_offer, self.db, user_id,
             row["opponent_id"], kind, amount)
-        _opponent_is_bot = not str(row["opponent_id"]).isdigit()
         if result.get("status") != "ok" and not (
                 _opponent_is_bot
                 and result.get("reason") == "duplicate"
@@ -813,6 +824,10 @@ class WarDepthCog(commands.Cog):
                 opp_civ or {}, my_civ or {}, _terms, "peace",
                 _points)
             accept = random.random() < chance
+            if not accept:
+                await asyncio.to_thread(
+                    _ac.set_peace_cooldown, self.db,
+                    user_id, row["opponent_id"])
             text = await self._decide_text(
                 offer_id, row["opponent_id"], accept=accept)
             terms = offer_terms_text(kind, amount, row["my_name"],

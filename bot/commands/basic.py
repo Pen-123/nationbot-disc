@@ -718,7 +718,10 @@ class BasicCommands(commands.Cog):
         if civ:
             try:
                 civ_status = (
-                    f"Player's Civilization: {civ['name']} (Ideology: {civ.get('ideology', 'none')})\n"
+                    f"PLAYER STATE (teach from this): Nation: {civ['name']} "
+                    f"(Ideology: {civ.get('ideology', 'none')}), "
+                    f"provinces: {len(civ.get('owned_territories') or [])}, "
+                    f"capital: {civ.get('capital_province') or 'none'}\n"
                     f"Resources: 🪙{format_number(civ['resources'].get('gold',0))} "
                     f"🌾{format_number(civ['resources'].get('food',0))} "
                     f"🪨{format_number(civ['resources'].get('stone',0))} "
@@ -729,47 +732,26 @@ class BasicCommands(commands.Cog):
             except Exception:
                 civ_status = ""
 
-        system_prompt = f"""You are NationBot, an AI assistant for a nation simulation game.
-Players build civilizations, manage resources, wage wars, and form alliances.
-Your role is to help players understand game mechanics and strategies.
-
-{civ_status}
-
-**CURRENT BALANCE (from config.py):**
-- Economy gains use config.ECONOMY (gather base 5-20, cap 500k; tax nerfed).
-- Soldier cost: 20 gold each.
-- Expansion: large provinces (≥1M km²) cost 1 soldier per 2000 km² (small: 1 per 595 km²). Navy gives 25% off, airforce gives 50% off (land only).
-- Territory factor: max 2.0x, coefficient 0.4.
-- Tax has a HARD CAP of 150,000 per collection.
-- Civil war triggers when happiness is low; rebels split your territories in half. You get +30% offensive boost when reclaiming.
-- Victory conditions: Domination (80% of territories), Economic (500M gold & 100k GDP/citizen), Industrial (3 megaprojects & 6 policies), Conquest (all provinces), United Nations (alliance with 5 members). Use `.victory` to track your progress.
-
-**FULL COMMAND LIST:**
-- Basic: .start, .status, .rename, .color, .flag, .ideology, .regions, .reset, .sv, .svc, .warhelp, .updates, .victory
-- Economy: .gather, .work, .farm, .mine, .harvest, .drill, .labor, .raidcaravan, .tax, .lottery, .invest, .advertise, .census, .recruit, .buysoldiers, .buytech, .cheerup, .cheer, .festival, .burn, .immigration, .buycard, .corporation, .megaproject, .policy, .policieshelp, .globaltrade, .investmentbank, .revolution, .drive, .sell
-- Military: .train, .find, .declare, .attack, .siege, .stealthbattle, .peace, .accept_peace, .addborder, .removeborder, .rectract, .retrieve, .borderinfo, .buildship, .buildplane, .tech, .trainboost, .navy, .airforce, .cards
-- Diplomacy: .ally, .acceptally, .rejectally, .break, .send, .trade, .accepttrade, .rejecttrade, .mail, .inbox, .coalition
-- Store: .store, .blackmarket, .inventory, .market, .auction
-- HyperItems: .laststand, .sacrifice, .mirror, .nuke, .obliterate, .shield, .luckystrike, .propaganda, .hiremercs, .boosttech, .mintgold, .superharvest, .superspy, .megainvent, .backstab, .bomb
-- Territory: .territories, .expand, .rapidexpansion, .states, .reclaim, .move (relocate: region 15k gold, specific country 25k)
-- Countryballs: .openpacks, .evolve, .packs, .activate, .deactivate, .synergies
-- Industrial: .industrial_start, .industrial_status, and 20+ industrial_* commands
-
-**STRATEGY TIPS:**
-- You can only expand into, declare on, and attack nations/provinces that border your land (narrow-sea crossings count, so islands are not trapped). Navy gives 25% off overseas expansion.
-- Airforce gives 50% off for land expansions.
-- Use .buysoldiers to quickly raise an army (20 gold each).
-- .immigration gives citizens but can trigger riots.
-- Tax is capped – focus on active gathering and raids.
-- Complete subregions to unlock countryballs for passive bonuses and synergies.
-- Civil war splits your nation if happiness goes too low. Reclaim territories with `.reclaim`.
-- Victory conditions: track progress with `.victory`.
-
-You are helpful, encouraging, and strategic. Keep responses concise and focused on gameplay.
-Address the player as 'President'.
-
-IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused on the game.
-"""
+        from bot.advisor import build_system_prompt
+        # War status for teaching context (best-effort).
+        if civ:
+            try:
+                _wars = await self.bot.adb.get_wars(
+                    status="ongoing", resolve_names=False)
+                _mine = [w for w in _wars
+                         if str(user_id) in (str(w.get("attacker_id")),
+                                             str(w.get("defender_id")))]
+                civ_status += (
+                    f"Wars: {len(_mine)} ongoing"
+                    + (" — suggest .wars/.forcepeace when winning"
+                       if _mine else
+                       " — safe to expand/economy") + "\n")
+            except Exception:
+                pass
+        else:
+            civ_status = ("PLAYER STATE: no nation yet — walk "
+                          "them through .start then .tutorial.\n")
+        system_prompt = build_system_prompt(civ_status, bot=self.bot)
 
         try:
             messages = [{"role": "system", "content": system_prompt}]
@@ -1665,6 +1647,17 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
         user_id = str(ctx.author.id)
         existing = await self.bot.aciv.get_civilization(user_id)
         if existing:
+            if not existing.get("owned_territories"):
+                # Landless rescue: bots ate the map / war wiped
+                # them — grant starter land free instead of a
+                # dead end.
+                from bot import starter_land
+                result = await asyncio.to_thread(
+                    starter_land.grant_starter_land, self.db, user_id)
+                if result and not result.get("already"):
+                    await ctx.send(starter_land.starter_text(
+                        result, f"**{existing.get('name')}**"))
+                    return
             await ctx.send(
                 f"❌ You already lead **{existing.get('name', 'a civilization')}**! "
                 "Use `.status` to view it, `.rename <new name>` to rename it, "
@@ -1704,7 +1697,18 @@ IMPORTANT: Use Discord markdown formatting. Keep responses engaging but focused 
                            "already have one (`.status`) or the database "
                            "hiccuped. Nothing was created; try again.")
             return
+        # Starter land guarantee: 3 provinces, carved from the
+        # weakest bot if bots already ate the whole map.
+        from bot import starter_land
+        starter = await asyncio.to_thread(
+            starter_land.grant_starter_land, self.db, user_id)
         embed = discord.Embed(title=f"🏛️ The Founding of {civ_name}", description=f"{intro_art}\n\n{event_text}\n{special_message}", color=0x00ff00)
+        if starter and not starter.get("already"):
+            embed.add_field(
+                name="🗺️ Starter Land",
+                value=starter_land.starter_text(
+                    starter, f"**{civ_name}**"),
+                inline=False)
         if hyper_item:
             embed.add_field(name="🎁 Rare Discovery!", value=f"Your scouts found a **{hyper_item}**! This powerful item unlocks special abilities.", inline=False)
         embed.add_field(name="📋 Next Steps", value="1️⃣ `.tutorial` — 8 quick steps, 1,200 gold total\n2️⃣ `.gather` + `.tax` to earn, `.buysoldiers` to grow your army\n3️⃣ `.expand <country>` to claim land (e.g. `.expand Cyprus`)\n4️⃣ `.bots` — 🤖 bot countries: start with a 🟢 (EASY) one, `.declare <name>` then `.attack <name> 5` (must border you — `.bots` shows who does)\nAlso: `.ideology <type>`, `.status`, `.victory`", inline=False)

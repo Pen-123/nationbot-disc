@@ -513,6 +513,15 @@ class EconomyCog(commands.Cog):
         try:
             while True:
                 await asyncio.sleep(30)
+                try:
+                    await self._coding_tick()
+                except Exception:
+                    logger.exception("coding loop error")
+        except asyncio.CancelledError:
+            return
+
+    async def _coding_tick(self):
+        if True:
                 now = time.time()
                 finished = []
                 for suid, task in list(self.coding_tasks.items()):
@@ -540,8 +549,6 @@ class EconomyCog(commands.Cog):
                             prods["messenger"] = "flop"
                         await asyncio.to_thread(self.manager.update_products, suid, prods)
                     self.coding_tasks.pop(suid, None)
-        except asyncio.CancelledError:
-            return
 
     # UI helpers
     def build_store_display(self) -> str:

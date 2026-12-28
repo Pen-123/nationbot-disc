@@ -184,6 +184,9 @@ def execute_move(db, user_id, destination, rng=None, now=None):
         return {"ok": False, "error": "no_civilization"}
     if (civ.get("civil_war") or {}).get("active"):
         return {"ok": False, "error": "civil_war"}
+    if len(((civ.get("union") or {}).get("members")) or []) >= 2:
+        # Fee would bypass the union shared pool / desync copies.
+        return {"ok": False, "error": "in_union"}
     wars = db.get_wars(user_id, status="ongoing",
                        resolve_names=False) or []
     if wars:

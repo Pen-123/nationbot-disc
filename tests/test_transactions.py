@@ -22,15 +22,20 @@ def test_conquer_territory_transfers_atomically(db, fake_client):
     assert db.get_all_territories()["France"]["owner_id"] == "1"
 
 
-def test_conquer_uses_actual_owner_when_caller_is_stale(db, fake_client):
+def test_conquer_refuses_third_party_steal_when_caller_is_stale(db, fake_client):
     seed_civ(fake_client, "1")
     seed_civ(fake_client, "2", territories=[])
     seed_civ(fake_client, "3", territories=["Spain"])
     fake_client.seed("territories", "Spain", {"owner_id": "3"})
 
     # Caller thinks loser is 2, but 3 actually owns Spain now.
-    assert db.conquer_territory("1", "2", "Spain") is True
-    assert fake_client.data["civilizations"]["3"]["owned_territories"] == []
+    # 2026-12-28 sweep: refuse the third-party steal (race guard)
+    # instead of stripping whoever happens to own it.
+    assert db.conquer_territory("1", "2", "Spain") is False
+    assert fake_client.data["civilizations"]["3"]["owned_territories"] == ["Spain"]
+    assert fake_client.data["territories"]["Spain"]["owner_id"] == "3"
+    # Correct loser still works.
+    assert db.conquer_territory("1", "3", "Spain") is True
     assert fake_client.data["territories"]["Spain"]["owner_id"] == "1"
 
 
