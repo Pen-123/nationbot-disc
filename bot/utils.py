@@ -1,7 +1,9 @@
+import difflib
 import functools
 import logging
 import asyncio
 import math
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Any, Optional
 import discord
@@ -708,6 +710,46 @@ def _describe_discord_error(error):
                 "Try again — if it keeps happening, the game "
                 "database may be slow right now."), False
     return None
+
+
+def conversational_non_command(content, bot_id, command_names):
+    """True when a message is chat for the advisor, not a command.
+
+    The command prefix is when_mentioned_or('.'), so without this
+    "@NationBot check out my nation" parses "check" as a command
+    and posts CommandNotFound suggestions ON TOP of the advisor's
+    conversational reply. Rules:
+    - Mention + first word is a real command/alias -> command.
+    - Mention + anything else (or nothing) -> conversation.
+    - ".word ..." where word is unknown and followed by 2+ more
+      words -> a sentence, not a typo, unless word is a very close
+      match to a real command (".atack british empire" still gets
+      suggestions). Single ".typo" always gets suggestions.
+    """
+    text = (content or "").strip()
+    if not text:
+        return False
+    names = {str(n).lower() for n in (command_names or ())}
+    if bot_id:
+        match = re.match(rf"^<@!?{re.escape(str(bot_id))}>\s*(.*)$",
+                         text, re.DOTALL)
+        if match:
+            rest = match.group(1).strip()
+            if not rest:
+                return True
+            first = rest.split()[0].strip(".,!?").lstrip(".").lower()
+            return first not in names
+    if text.startswith(".") and not text.startswith(".."):
+        parts = text[1:].split()
+        if len(parts) >= 3:
+            attempted = parts[0].strip(".,!?").lower()
+            if attempted in names:
+                return False
+            best = max(
+                (difflib.SequenceMatcher(None, attempted, name).ratio()
+                 for name in names), default=0.0)
+            return best < 0.85
+    return False
 
 
 def describe_command_error(error, *, usage=None, suggestions=(),

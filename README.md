@@ -504,7 +504,12 @@ backfilled for existing civs on their next completed command
 open; `bot/identity.py`). Until a civ is backfilled, the live
 snapshot covers anyone sharing a server with the bot.
 
-## Rust mode (experimental, per-server)
+## Rust mode (experimental, per-server) — PARKED
+
+> **Scrapped/parked (2026-12-28):** Rust deploy is off the roadmap.
+> The `rust` branch is kept just in case something in the future
+> wants it, and the `/rust` / `/py` toggle + Python fallback below
+> stay as-is. Python is the engine; no Docker/binary deploy planned.
 
 Server admins can flip their server between engines:
 

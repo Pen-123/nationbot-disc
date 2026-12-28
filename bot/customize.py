@@ -433,15 +433,42 @@ def render_flag_design(design, size=(FLAG_W, FLAG_H)):
         rect(105, 0, 135, 160, acc)
         rect(0, 65, 240, 95, acc)
     elif pattern == "soviet":
-        cx, cy = 84, 76
-        draw.arc([X(cx - 42), Y(cy - 42), X(cx + 42), Y(cy + 42)],
-                 start=115, end=385, fill=sec,
-                 width=max(1, round(11 * sx)))
-        draw.line([(X(cx - 34), Y(cy + 38)), (X(cx + 30), Y(cy - 30))],
-                  fill=sec, width=max(1, round(11 * sx)))
-        poly([(cx + 12, cy - 48), (cx + 48, cy - 34),
-              (cx + 36, cy - 8), (cx + 2, cy - 24)], sec)
-        star(34, 32, 17, sec)
+        # Hammer & sickle, canton-positioned like the real flag:
+        # tapered sickle crescent opening upper-right, hammer
+        # handle diagonal SW->NE crossing it, head at the NE end,
+        # star above. (Old arc+blob read as an axe — 2026-12-28.)
+        cx, cy = 82, 84
+        # Sickle: outer arc from upper-right tip, around the left,
+        # to the bottom tip; inner arc back (offset centre) so the
+        # blade tapers to points at both ends.
+        outer, inner = [], []
+        for i in range(41):
+            ang = math.radians(-58 - i * (212 / 40))
+            outer.append((cx + 44 * math.cos(ang),
+                          cy + 44 * math.sin(ang)))
+        for i in range(41):
+            ang = math.radians(-270 + i * (212 / 40))
+            inner.append((cx + 9 + 35 * math.cos(ang),
+                          cy - 5 + 35 * math.sin(ang)))
+        poly(outer + inner, sec)
+        # Hammer handle: thick diagonal SW -> NE.
+        hx0, hy0, hx1, hy1 = cx - 28, cy + 34, cx + 26, cy - 20
+        hw = 5  # half-width, perpendicular offset (0.707, 0.707)
+        poly([(hx0 - hw, hy0 - hw), (hx0 + hw, hy0 + hw),
+              (hx1 + hw, hy1 + hw), (hx1 - hw, hy1 - hw)], sec)
+        # Hammer head: bar perpendicular to the handle at its NE
+        # end (axis (0.707, 0.707), half-length 19, half-thick 7
+        # along the handle direction (0.707, -0.707)).
+        hcx, hcy = cx + 30, cy - 24
+        poly([(hcx - 19 * 0.707 - 7 * 0.707,
+               hcy - 19 * 0.707 + 7 * 0.707),
+              (hcx + 19 * 0.707 - 7 * 0.707,
+               hcy + 19 * 0.707 + 7 * 0.707),
+              (hcx + 19 * 0.707 + 7 * 0.707,
+               hcy + 19 * 0.707 - 7 * 0.707),
+              (hcx - 19 * 0.707 + 7 * 0.707,
+               hcy - 19 * 0.707 - 7 * 0.707)], sec)
+        star(cx, 24, 12, sec)
     elif pattern == "crescent":
         disc(96, 80, 46, sec)
         disc(112, 80, 38, field)

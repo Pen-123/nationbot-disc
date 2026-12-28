@@ -21,13 +21,17 @@ PAGES = [
              "breaks routes and blocks trade\n"
              "• **`.era ancient`** (admin) — Roman/Han/"
              "Macedonian/Persian/Maurya + 15 more ancient "
-             "bots for fresh seeds & respawns"),
+             "bots for fresh seeds & respawns\n"
+             "• 🅿️ **Rust scrapped/parked** — branch kept "
+             "just in case, Python is the engine"),
             ("🎨 Interactive flag editor + fleet markers",
              "**`.flag editor`** — pattern dropdown, colour "
              "pickers + custom hex modal, swap/random/reset, "
              "live preview on every change, Save/Cancel. "
              "Interactive map now shows ⚓ fleet / ✈️ air "
-             "markers with a toggle."),
+             "markers with a toggle. Soviet hammer & sickle "
+             "redrawn properly (tapered sickle, diagonal "
+             "hammer, canton star)."),
             ("🎬 Warpreview starts at the START",
              "Opening frame is war-start ownership now — "
              "Norway-only stays Norway-only, then Finland/"
@@ -55,7 +59,9 @@ PAGES = [
              "commands), reads your provinces/gold/soldiers/"
              "wars, and teaches step-by-step with the exact "
              "next command to type. New here? Ask it "
-             "\"what do I do first?\""),
+             "\"what do I do first?\" Mention chat no longer "
+             "also posts \"command not found\" — "
+             "`@NationBot check out my nation` just talks."),
             ("🎬 Find YOUR war instantly",
              "Plain **`.warpreview`** now jumps straight to **your** active war — no hunting through everyone else's. Several wars? Picker lists **⭐ your wars first** (with score). `.warpreview all` = full picker (**⭐ your wars → 🤖 bot wars → ⚔️ other wars**), and `.wars` has a **🎬 Preview** button per war."),
             ("🗺️ Roadmap conquered + regional maps",
@@ -181,8 +187,21 @@ PAGES = [
             ("Planned (no dates promised)",
              "• **More eras** — medieval / colonial rosters "
              "next to modern + ancient\n"
+             "• **Alliance wars** — pact vs pact, shared war "
+             "score, coalition peace terms\n"
+             "• **Tournaments & duels** — brackets, 1v1 "
+             "challenges, champion titles\n"
+             "• **Profile cards** — achievements showcase "
+             "card for your nation, shareable in chat\n"
              "• **Named-tunnel setup** — stable dashboard "
              "link once a domain is connected"),
+            ("Also on deck",
+             "• **Espionage depth** — sabotage, steal tech, "
+             "propaganda campaigns, counter-intel\n"
+             "• **World congress** — UN-style votes on "
+             "sanctions, embargoes and world events\n"
+             "• **Wonders race** — first-builder bonuses, "
+             "wonder victory path"),
         ],
     },
     {
@@ -190,10 +209,28 @@ PAGES = [
         "color": discord.Color.purple(),
         "fields": [
             ("On the board",
-             "• **Rust engine deploy** — the `/rust` "
-             "prototype actually running on the host\n"
-             "• Naval/air campaigns — fleets/air markers "
-             "shipped; real moving campaigns later"),
+             "• **Moving naval/air campaigns** — fleets that "
+             "actually sail the interactive map\n"
+             "• **Playable rebels** — join a civil war as "
+             "the rebel side\n"
+             "• **Map timelapse export** — your empire's "
+             "growth as a shareable GIF\n"
+             "• **Living world** — resource price shocks, "
+             "climate disasters, scarcity events"),
+            ("Big ideas",
+             "• **Tech branches + capital buildings** — "
+             "specialise your nation, build up your capital\n"
+             "• **Seasonal resets** — fresh map each season, "
+             "legacy rewards carry over\n"
+             "• **Spectator mode** — watch wars live without "
+             "a nation\n"
+             "• **Mobile dashboard + i18n** — phone-friendly "
+             "map, more languages"),
+            ("Parked 🅿️",
+             "• **Rust engine — scrapped for now.** The "
+             "`rust` branch is kept just in case, and "
+             "`/rust` / `/py` still fall back to Python "
+             "safely. Python is the engine."),
             ("Done phases ✅",
              "Core stabilisation • Expansion & war rework "
              "• Victory conditions • Civil wars • Historic "

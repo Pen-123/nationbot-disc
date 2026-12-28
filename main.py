@@ -47,7 +47,9 @@ from bot.engine import EngineRouter
 from bot.events import EventManager
 from bot.identity import UsernameRefresher, author_names
 from bot.welcome import send_guild_welcome
-from bot.utils import describe_app_command_error, describe_command_error
+from bot.utils import (conversational_non_command,
+                       describe_app_command_error,
+                       describe_command_error)
 from bot.slash_commands import (MAX_SLASH_COMMANDS, describe_sync_error,
                                 organize_app_commands,
                                 prune_app_commands)
@@ -454,6 +456,19 @@ class WarBot(commands.Bot):
                 except Exception:
                     pass
                 return
+        # Mention chat ("@NationBot check out my nation") is for the
+        # advisor listener, not the command parser — when_mentioned
+        # would otherwise parse "check" as a command and post
+        # CommandNotFound suggestions next to the advisor's reply.
+        # Mention + a real command still runs as a command.
+        names = []
+        for cmd in self.commands:
+            names.append(cmd.name)
+            names.extend(getattr(cmd, "aliases", []) or [])
+        if conversational_non_command(
+                message.content,
+                getattr(self.user, "id", None), names):
+            return
         await self.process_commands(message)
 
         # ---- VICTORY CHECK AFTER COMMANDS, THROTTLED ----
@@ -526,6 +541,11 @@ class WarBot(commands.Bot):
                 logger.exception("Unexpected error sending error message")
 
         attempted = (ctx.invoked_with or "").strip()
+        # Defense in depth: never answer conversational mention
+        # chat with command-not-found (advisor already replied).
+        if isinstance(error, commands.CommandNotFound) and (
+                "<@" in (getattr(ctx, "prefix", None) or "")):
+            return
         suggestions = []
         if isinstance(error, commands.CommandNotFound):
             suggestions = self._get_command_suggestions(attempted)
