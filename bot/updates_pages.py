@@ -13,6 +13,24 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🌳 NEW Tech Branches + 🏠 Refugees + 🦠 Era Crises",
+             "• **`.research`** — real branching tree: ⚔️military "
+             "💰economy 🚢naval ✈️air 🏭industry, tiers 1-4, "
+             "research points (+/h from population+tech), gold + "
+             "real time, cross-branch prereqs, **exclusive tier-4 "
+             "doctrines** (Blitz vs Fortress…). Effects are live: "
+             "attack/defence/naval/air in battles, tax + work "
+             "income. Bots research too\n"
+             "• **`.refugees`** — war/unrest/crises push citizens "
+             "to neighbours; host **Accept** (happiness strain → "
+             "settled workforce bonus up to +15% tax/work) or "
+             "**Reject** (−10 relations, flow moves on); return "
+             "them home when peace comes\n"
+             "• **`.crisis`** — era events: ancient plague, "
+             "medieval famine, colonial revolt, modern crash… "
+             "3 choices each, real costs, income effects + "
+             "commodity market shocks. Unanswered = resolves "
+             "itself badly in 24h"),
             ("🤖 NEW Advisor Agent — it DOES stuff",
              "• **@NationBot make me rich** / `.advisor rich|expand|defend|happy` "
              "— tax, cheer/festival, advertise, deposit, recruit, justify "
@@ -327,6 +345,12 @@ PAGES = [
              "Sweden/Denmark/Germany flip in battle order. "
              "Race fixes too: union pool double-spend, peace "
              "escrow, tunnel bad-token fallback."),
+        ],
+    },
+    {
+        "title": "📝 Recent Rounds",
+        "color": discord.Color.blue(),
+        "fields": [
             ("🌱 Starter land guaranteed + full bug sweep",
              "**New players can always start:** `.start` grants "
              "**3 starter provinces** (carved from the weakest "
@@ -341,12 +365,6 @@ PAGES = [
              "mid-tick actions, territory races fixed, map "
              "enclaves (Lesotho!) paint right, one broken cog "
              "can't kill the bot, dashboard is truly read-only."),
-        ],
-    },
-    {
-        "title": "📝 Recent Rounds",
-        "color": discord.Color.blue(),
-        "fields": [
             ("🧑‍🏫 Advisor AI actually teaches now",
              "Mention the bot and ask anything: the advisor "
              "knows **all 224 commands** (catalogue generated "

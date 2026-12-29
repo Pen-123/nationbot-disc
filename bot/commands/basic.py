@@ -145,6 +145,9 @@ HELP_CATEGORIES = {
         "season": "Weekly season standings (power gained this week)",
         "seasonclaim": "Claim last week's top-3 season reward (after Mon 00:00 UTC)",
         "techtree": "Tech tiers: select track + Research (.techtree ground preselects)",
+        "research": "Tech BRANCHES: military/economy/naval/air/industry, RP + exclusive doctrines",
+        "refugees": "Refugee flows: accept/reject arrivals, workforce bonus, return home",
+        "crisis": "Era crisis (plague/famine/revolt/crash): pick a response",
         "prestige": "Reset civ for permanent prestige points (+1%/pt, cap +25%)",
     }},
     "economy": {"name": "💰 Economy", "description": "Gather, tax, trade goods, grow", "commands": {

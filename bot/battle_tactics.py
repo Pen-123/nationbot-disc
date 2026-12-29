@@ -240,6 +240,31 @@ def battle_modifiers(attacker_civ, defender_civ, tactic, stance,
                      "if it falls, the nation crumbles!")
     # Overextension: mega-empires (>15 regions) defend worse,
     # especially far from their capital — supply lines stretch.
+    # Tech branches (.research): attack/defence always, navy/air
+    # on their tactics. Read straight off the civ docs.
+    try:
+        from bot import tech_branches as _tb
+        _atk_fx, _def_fx = _tb.effects(attacker_civ), _tb.effects(defender_civ)
+        if _atk_fx["attack"]:
+            atk *= 1 + _atk_fx["attack"] / 100.0
+            lines.append(f"🌳 Tech branches (+{_atk_fx['attack']}% attack)")
+        if tactic == "naval" and _atk_fx["navy"]:
+            atk *= 1 + _atk_fx["navy"] / 100.0
+            lines.append(f"🚢 Naval tech (+{_atk_fx['navy']}% naval power)")
+        if tactic == "air" and _atk_fx["air"]:
+            atk *= 1 + _atk_fx["air"] / 100.0
+            lines.append(f"✈️ Air tech (+{_atk_fx['air']}% air power)")
+        if _def_fx["defence"]:
+            dfn *= 1 + _def_fx["defence"] / 100.0
+            lines.append(f"🌳 Tech branches (+{_def_fx['defence']}% defence)")
+        if stance == "naval" and _def_fx["navy"]:
+            dfn *= 1 + _def_fx["navy"] / 100.0
+            lines.append(f"🚢 Naval tech (+{_def_fx['navy']}% naval defence)")
+        if stance == "air" and _def_fx["air"]:
+            dfn *= 1 + _def_fx["air"] / 100.0
+            lines.append(f"✈️ Air tech (+{_def_fx['air']}% air defence)")
+    except Exception:
+        pass
     penalty = overextension_penalty(defender_civ, province)
     if penalty > 0:
         dfn *= 1 - penalty

@@ -2165,8 +2165,13 @@ def tick(db, rng=None, now=None, force=False):
         # print infinite gold.
         n_prov = len(provinces)
         eff_prov = effective_provinces(n_prov)
+        try:
+            from bot.era_crises import combined_income_mult as _cim
+            _income_mult = _cim(bot, now)
+        except Exception:
+            _income_mult = 1.0
         resources["gold"] = (resources.get("gold", 0) or 0) + round(
-            tier["income"] * eff_prov * factor)
+            tier["income"] * eff_prov * factor * _income_mult)
         resources["food"] = (resources.get("food", 0) or 0) + round(
             tier["income"] // 2 * eff_prov * factor)
         military = bot.setdefault("military", {})
@@ -2182,6 +2187,73 @@ def tick(db, rng=None, now=None, force=False):
             military["soldiers"] = min(cap, soldiers + gained)
         population = bot.setdefault("population", {})
         population["happiness"] = 75  # bots never civil-war
+        # --- roadmap loop round 1: tech branches / refugees /
+        # era crises. Pure dict mutation (diff-write safe); only
+        # the market-shock queue writes through db.
+        try:
+            from bot import era_crises as _ec
+            from bot import refugees as _rf
+            from bot import tech_branches as _tb
+            _ev = _tb.bot_research_tick(bot, tier_key, rng=rng,
+                                        now=now)
+            if _ev:
+                events.append(_ev)
+            _ev = _rf.bot_decide_tick(bot, rng, now=now)
+            if _ev:
+                events.append(_ev)
+            _ev = _ec.bot_crisis_tick(db, bot, cfg["era"], rng,
+                                      now=now)
+            if _ev:
+                events.append(_ev)
+            # War drives refugees to a neighbour (pure mutation;
+            # host may be a player -- touch() diff-writes it).
+            _at_war = any(str(bot["user_id"]) in pair
+                          for pair in war_pairs)
+            import hashlib as _hashlib
+            _gate = int(_hashlib.md5(
+                f"ref:{bot['user_id']}:{now:%Y%m%d%H}".encode()
+            ).hexdigest(), 16) % 100 < 25
+            if _at_war and _gate:
+                _st = _rf.state_of(bot)
+                _last = _rf._parse(_st.get("last_spawn_at"))
+                from datetime import timedelta as _td
+                if not _last or now - _last >= _td(
+                        hours=_rf.SPAWN_COOLDOWN_HOURS):
+                    _citizens = population.get("citizens") or 0
+                    _count = max(10, min(int(_citizens * 0.05),
+                                         _citizens - 50)) \
+                        if _citizens >= 100 else 0
+                    _hosts = [h for h in _rf.neighbours_of(bot, civs)
+                              if len(_rf.state_of(h)["pending"])
+                              < _rf.MAX_PENDING]
+                    if _count > 0 and _hosts:
+                        _host = _hosts[int(_hashlib.md5(
+                            f"host:{bot['user_id']}:{now:%Y%m%d%H}"
+                            .encode()).hexdigest(), 16)
+                            % len(_hosts)]
+                        population["citizens"] = max(
+                            50, (population.get("citizens") or 0)
+                            - _count)
+                        _st["last_spawn_at"] = _rf._iso(now)
+                        bot["refugees"] = _st
+                        _h_st = _rf.state_of(_host)
+                        import uuid as _uuid
+                        _h_st["pending"].append({
+                            "id": _uuid.uuid4().hex[:10],
+                            "origin_id": str(bot["user_id"]),
+                            "origin_name": bot.get("name"),
+                            "count": _count, "reason": "war",
+                            "created_at": _rf._iso(now),
+                            "expires_at": _rf._iso(now + _td(
+                                hours=_rf.PENDING_EXPIRY_HOURS))})
+                        _host["refugees"] = _h_st
+                        touch(_host)
+                        events.append(
+                            f"🚶 {_count:,} refugees fled "
+                            f"{bot.get('name')} for "
+                            f"{_host.get('name')}")
+        except Exception:
+            logger.exception("loop round1 bot tick failed")
         bot["last_active"] = iso_utc(now)
         if bot.get("balance_version") != 2:
             # Rebalance v2: live EASY bots seeded at 45 soldiers were

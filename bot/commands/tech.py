@@ -61,7 +61,7 @@ class TechCog(commands.Cog):
         embed.set_footer(text="Select a track + Research below "
                               "(`.techtree ground` just preselects it) · "
                               "general tech: .buytech · branch tech: "
-                              ".tech <branch> · same prices here")
+                              ".tech <branch> · same prices here · branching tree: .research")
         return embed
 
     async def research(self, user_id, track_id, target_level):

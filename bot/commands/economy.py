@@ -425,6 +425,9 @@ Return ONLY valid JSON."""
         gold_gain = amount * random.randint(config.ECONOMY["work_gold_per_citizen_min"], config.ECONOMY["work_gold_per_citizen_max"])
         gold_gain = int(gold_gain * tech_multiplier)
         gold_gain = min(gold_gain, config.CAPS["work"] * tech_multiplier)
+        # Tech branches + refugee workforce + crisis effect.
+        from bot.era_crises import combined_income_mult
+        gold_gain = int(gold_gain * combined_income_mult(civ, work=True))
         (await self.bot.aciv.update_resources(user_id, {"gold": gold_gain}))
         new_rate = (await self.bot.aciv.get_employment_rate(user_id))
         embed = create_embed("💼 Citizens Employed", f"Employed {format_number(amount)} citizens for {format_number(gold_gain)} gold!", guilded.Color.green())
@@ -1341,6 +1344,9 @@ Return ONLY valid JSON."""
         total_tax = min(total_tax, TAX_CAP)
 
         ideology = civ.get('ideology', '')
+        # Tech branches + refugee workforce + crisis effect.
+        from bot.era_crises import combined_income_mult
+        total_tax = int(total_tax * combined_income_mult(civ))
         if ideology == 'democracy':
             total_tax = int(total_tax * 1.05)
         elif ideology == 'fascism':

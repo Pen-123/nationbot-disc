@@ -63,6 +63,7 @@ COG_IMPORTS = [
     ("bot.commands.loans", "LoansCog"),
     ("bot.commands.bank", "BankCog"),
     ("bot.commands.advisor_agent", "AdvisorAgentCog"),
+    ("bot.commands.loop_round1", "LoopRound1Cog"),
 ]
 COG_CLASSES = [getattr(importlib.import_module(m), n) for m, n in COG_IMPORTS]
 
