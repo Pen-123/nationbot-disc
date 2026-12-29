@@ -36,8 +36,8 @@ from bot.commands.espionage import EspionageCog
 from bot.commands.events_cog import EventsCog
 from bot.commands.seasons import SeasonsCog
 from bot.commands.tutorial import TutorialCog, DailyCog
-from bot.commands.market import MarketCog
-from bot.commands.auction import AuctionCog
+from bot.commands.living_economy import LivingEconomyCog
+from bot.commands.roadmap_round import RoadmapRoundCog
 from bot.commands.war_depth import WarDepthCog
 from bot.commands.tech import TechCog
 from bot.commands.prestige import PrestigeCog
@@ -47,7 +47,6 @@ from bot.commands.war_goals import WarGoalsCog
 from bot.commands.round4 import Round4Cog
 from bot.commands.round5 import Round5Cog
 from bot.commands.round6 import Round6Cog
-from bot.commands.ai_agents_cog import AIAgentsCog
 from bot.engine import EngineRouter
 from bot.events import EventManager
 from bot.identity import UsernameRefresher, author_names
@@ -192,6 +191,19 @@ class WarBot(commands.Bot):
                 # probabilities per 5-min tick are unchanged; inputs
                 # may be up to 15 min old.
                 civs = await self.adb.get_all_civilizations(max_stale_age=900)
+                # Living economy / roadmap ticks (bounded, lazy-due
+                # checks inside; failures never kill the loop).
+                try:
+                    from bot import living_economy as _le
+                    from bot import living_world as _lw
+                    from bot import timelapse as _tl
+                    await asyncio.to_thread(_tl.take_snapshot_if_due, self.db)
+                    _ev = await asyncio.to_thread(_lw.maybe_world_event, self.db)
+                    if _ev and _ev.get("announcement"):
+                        logger.info("World event: %s", _ev["announcement"])
+                    await asyncio.to_thread(_le.bot_market_tick, self.db)
+                except Exception:
+                    logger.exception("living economy tick error")
                 for civ in civs:
                     if civ.get("is_bot"):
                         continue  # bots: no happiness/civil wars
@@ -233,7 +245,7 @@ class WarBot(commands.Bot):
 
         # --- Load all cogs (one failing cog must not kill
         # every later cog + auto-sync) ---
-        _cog_classes = [BasicCommands, MilitaryCommands, DiplomacyCommands, StoreCommands, HyperItemCommands, AdminCommands, IndustrialCog, TerritoryCog, MapCog, CountryballCog, UnionCommands, QuestsCog, AchievementsCog, WondersCog, EspionageCog, EventsCog, SeasonsCog, TutorialCog, DailyCog, MarketCog, AuctionCog, WarDepthCog, TechCog, PrestigeCog, EngineCog, BotsCog, WarGoalsCog, Round4Cog, Round5Cog, Round6Cog, AIAgentsCog]
+        _cog_classes = [BasicCommands, MilitaryCommands, DiplomacyCommands, StoreCommands, HyperItemCommands, AdminCommands, IndustrialCog, TerritoryCog, MapCog, CountryballCog, UnionCommands, QuestsCog, AchievementsCog, WondersCog, EspionageCog, EventsCog, SeasonsCog, TutorialCog, DailyCog, LivingEconomyCog, RoadmapRoundCog, WarDepthCog, TechCog, PrestigeCog, EngineCog, BotsCog, WarGoalsCog, Round4Cog, Round5Cog, Round6Cog]
         _failed_cogs = []
         for _cls in _cog_classes:
             try:
@@ -296,6 +308,22 @@ class WarBot(commands.Bot):
                     "TURSO_AUTH_TOKEN in the host env and restart.")
         except Exception:
             logger.exception("DB startup ping failed")
+
+        # --- One-time migrations (idempotent): old listings market
+        # + auctions removed -> escrow returned; .invest removed ->
+        # principal refunded. Safe to run every boot.
+        try:
+            def _migrate():
+                from bot import investments as _inv
+                from bot import living_economy as _le
+                from bot import auction as _auc
+                _le.refund_active_listings(self.db)
+                for _a in _auc.list_active(self.db, settle=False):
+                    _auc.cancel_auction(self.db, _a.get("seller_id"), _a.get("id"))
+                _inv.refund_all(self.db, self.civ_manager)
+            await asyncio.to_thread(_migrate)
+        except Exception:
+            logger.exception("market/invest migration error")
 
         # --- Start background tasks ---
         if self.events_task is None or self.events_task.done():

@@ -29,7 +29,7 @@ def test_warhelp_covers_every_command_exactly_once(tmp_path):
         f"missing from warhelp: {sorted(registered - set(listed))}; "
         f"listed but not registered: {sorted(set(listed) - registered)}")
     # Top-level (incl. help) + group subcommands; +.rivalry/.rematch.
-    assert len(listed) == 267  # +livewar +aiagents 2026-12-28
+    assert len(listed) == 261  # living economy round
     for cat in HELP_CATEGORIES.values():
         assert cat["commands"], "empty category"
         for desc in cat["commands"].values():
@@ -147,8 +147,7 @@ def test_requirements_cover_third_party_imports():
     package_for = {"discord": "discord.py", "flask": "flask",
                    "aiohttp": "aiohttp", "dotenv": "python-dotenv",
                    "firebase_admin": "firebase-admin", "PIL": "pillow",
-                   "requests": "requests",
-                   "markupsafe": "markupsafe"}
+                   "requests": "requests"}
     for module in sorted(third_party):
         assert package_for[module] in req, \
             f"{module} imported but {package_for[module]} not in requirements"

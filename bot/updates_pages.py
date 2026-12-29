@@ -2,11 +2,8 @@
 
 Future rounds: prepend a bullet to the "Latest" page (or add a
 new page dict) — the command renders PAGES in order with
-Prev/Next buttons and a Page x/y footer. build_embeds() splits
-any page that would break Discord's embed limits (6000 chars
-total, 1024/field, 25 fields — the grown "Latest" page hit
-13.6k and .updates crashed live) into continuation pages, so
-authors only need to keep entries readable, not count chars.
+Prev/Next buttons and a Page x/y footer. Keep each field value
+under Discord's 1024-char limit (tested).
 """
 import discord
 
@@ -16,76 +13,44 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
-            ("📺 War livestream + 🗺️ roadmap",
-             "• **Watch war like a livestream** on the website: "
-             "`/wars/<id>/live` plays the **war-preview map "
-             "animation** (same renderer as `.warpreview`) "
-             "refreshed on new battles, with LIVE overlay, "
-             "ticker, capture meters, play/pause, replay "
-             "scrubber + speed. `.livewar` gets a **Watch "
-             "livestream** button\n"
-             "• **`/roadmap`** on the website + **`.roadmap`** "
-             "in Discord: done / in progress / next / later "
-             "with progress bars\n"
-             "• Quick-tunnel link can take **~10 min** to "
-             "resolve (DNS propagation) — don't restart "
-             "repeatedly, a new URL resets it. Redeploy + "
-             "`.sync` once"),
-            ("🌐 Quick tunnel actually registers (http2 first)",
-             "• Printed trycloudflare URL was announced live "
-             "before cloudflared connected to the edge — on "
-             "UDP-blocked hosts it never registered, hostname "
-             "had no DNS, page loaded for nobody\n"
-             "• Now **live only after Registered tunnel "
-             "connection**; no registration in 60s = kill + "
-             "retry other protocol (**http2 → quic**, "
-             "`NATIONBOT_TUNNEL_PROTOCOL` overrides); "
-             "cloudflared errors logged (redacted, capped). "
-             "Restart only, no `.sync`"),
-            ("🌐 Tunnel DNS + 📄 `.updates` + heartbeat fixes",
-             "• Host DNS can't resolve the tunnel URL? That's "
-             "**inconclusive**, not tunnel death — cloudflared "
-             "is kept, logged once; real 5xx/timeout/refused "
-             "still respawn it\n"
-             "• **`.updates`** no longer crashes over Discord's "
-             "6000-char embed limit — long pages split into "
-             "continuation pages automatically\n"
-             "• Restart no longer false-warns **SECOND BOT "
-             "INSTANCE** from the old process's heartbeat; "
-             "only a live overwrite confirms it. Restart only, "
-             "no `.sync`"),
-            ("🔴 Live war viewing + ⚔️ wars on the website",
-             "• **`.livewar`** — watch a war live in Discord: "
-             "sides, shared score bar, latest battles, province "
-             "meters, refreshing as battles land\n"
-             "• **Website `/wars`** — active + past wars and an "
-             "alliance-wars section (filter/search); click any "
-             "war for its **live view page** (score bar, battle "
-             "log, capture meters, economy ticker, updates "
-             "every 10s, no refresh)\n"
-             "• **`/logs`** — battles + alliance entries + world "
-             "events in one timeline; **`/updates`** — the "
-             "contributor update log (`docs/UPDATE_LOG.md`)\n"
-             "• **Alliance call-to-arms:** `.pact war` calls "
-             "every member in (or tells them the exact fix) — "
-             "bot leaders can trigger alliance wars too; "
-             "**power rescaled ×35** — a town is ~**70k power**, "
-             "ranks re-thresholded, relative strength unchanged\n"
-             "• **🤖 3 AI agents** run the top bot nations "
-             "(persona each, action every **10 min**, replaced "
-             "on death, awake **13:00–01:00 GST**, asleep "
-             "**01:00–13:00 GST**) — watch them at website "
-             "**`/agents`** (filter by agent: thinking/plan/"
-             "goal/threats)\n"
-             "• Redeploy/restart + **`.sync` once** for slash"),
-            ("🌐 Tunnel health fix + faster `.aiagents`",
-             "• Health probe hits **`/health`**, not heavy "
-             "`/map` — slow map no longer kills a healthy "
-             "tunnel/churns URL; failures log the reason, "
-             "local dashboard down = logged, cloudflared left "
-             "alone. Quick tunnel still respawns forever\n"
-             "• **`.aiagents`** 7 DB trips → ~2–3 (15s cache). "
-             "Redeploy/restart only, no `.sync`"),
+            ("📈 NEW `.market` — stock market (Apple Stocks style)",
+             "• Old listings/auction market + `.invest` are **gone** "
+             "(escrow/principal auto-refunded on boot). **`.market`** "
+             "is now a live exchange: dark chart PNG, big price, "
+             "green/red %, gradient line, **1D/1W/1M** pills, "
+             "watchlist sparklines\n"
+             "• **Commodities** food/wood/stone prices move every "
+             "~10 min (shocks: droughts/wars) — `.market buy wood 100`, "
+             "`.market sell`, portfolio P/L, bots trade too\n"
+             "• **Company shares:** `.market ipo` lists your trade/"
+             "front company, price follows performance, "
+             "`.market dividends` claims payouts"),
+            ("🖨️ Print gold, 🎭 forge, 🔍 appraiser, 🕵️ front companies",
+             "• **`.printgold <amount>`** — gold now, **inflation %** "
+             "rises (buy costs up, sell proceeds taxed, happiness "
+             "hit, decays slowly). `.inflation` world board\n"
+             "• **`.forge <resource> <amt>`** counterfeits cheap; "
+             "sell to exchange/nations — caught = **2x fine**, "
+             "buyer furious (grievance/embargo/justify discount)\n"
+             "• **`.appraiser hire` 500g** + `.appraise` catches "
+             "forgeries & spy fronts (auto-check toggle)\n"
+             "• **`.frontcompany found weapons <nation>`** — secret "
+             "gov front, intel reports grow, exposure = host rage"),
+            ("🎬 Timelapse + 🏛️ capital buildings + 🌍 living world",
+             "• **`.timelapse`** — ownership snapshots hourly, "
+             "empire-growth GIF (history starts now, grows daily)\n"
+             "• **`.buildings`** — treasury/granary/barracks/walls/"
+             "market hall/observatory/mint, levels 1–3\n"
+             "• **`.worldevents`** — drought/flood/boom/plague/gold "
+             "rush hit regions + move commodity prices. "
+             "Redeploy + `.sync` once"),
+            ("🌐 Tunnel auto-respawns + faster `.map`",
+             "• Quick tunnel expires/dies? Supervisor now "
+             "**respawns it forever** (backoff, fresh link in "
+             "`.map` button) + health-check kills a hung "
+             "cloudflared — no bot restart needed. `.map` uses "
+             "cache first (was 6.2s live), Refresh forces. "
+             "Rebel attack errors no longer crash"),
             ("🏴 `.status` shows your rebels while joined",
              "• Riding with rebels? **`.status` / `.card` / "
              "`.map`** now show the **rebel faction** as your "
@@ -349,17 +314,6 @@ PAGES = [
              "with no province borders\n"
              "• Map rendering ~**17x faster** (2.5s → 0.14s)"),
             ("🎬 War ends = warpreview","When a war ends by annexation the bot now auto-posts the **warpreview** replay — no more war film. `.warfilm` still works manually."),
-            ("🤝 Bots negotiate now",
-             "Losing bots offer **peace + tribute**, winning "
-             "bots demand it, bot-vs-bot wars end in negotiated "
-             "peace. Peace = **truce** (48h with bots) — no "
-             "instant redeclare. Bots also send fair **trade "
-             "offers** (`.accepttrade`)."),
-            ("🏆 Seasons & chained events",
-             "Season rewards now pay **top 10 + participation** "
-             "(#11-50), podium scales with field size, titles "
-             "for finalists. Choice events can **chain**: your "
-             "choice today returns tomorrow with consequences."),
         ],
     },
     {
@@ -400,24 +354,24 @@ PAGES = [
         "color": discord.Color.orange(),
         "fields": [
             ("Conquered ✅",
-             "Playable rebels • dynasties & heirs • trade "
-             "companies • focus tree + decision missions • war "
+             "Stock market + print/forge/appraiser • front "
+             "companies • timelapse • capital buildings • "
+             "living world • playable rebels • dynasties • "
+             "trade companies • focus tree • war "
              "bonds/loans • espionage depth • duels & "
              "tournaments • world congress • alliance wars • "
              "rivalries • HOI4 map + cities/VP • colonial/"
              "medieval eras • wonders race • profile cards — "
              "see Latest."),
             ("Planned (no dates promised)",
-             "• **Map timelapse export** — your empire's "
-             "growth as a shareable GIF (next up; needs "
-             "ownership-history snapshots first)"),
-            ("Also on deck",
              "• **Moving naval/air campaigns** — fleets that "
              "actually sail the interactive map\n"
-             "• **Living world** — resource price shocks, "
-             "climate disasters, scarcity events\n"
-             "• **Capital buildings** — build up your "
-             "capital province for empire-wide bonuses"),
+             "• **Tech branches** — specialise military / "
+             "economy / espionage"),
+            ("Also on deck",
+             "• **Seasonal resets** — fresh map, legacy rewards\n"
+             "• **Spectator mode** — watch wars live\n"
+             "• **Era crises + refugee flows**"),
         ],
     },
     {
@@ -475,6 +429,17 @@ PAGES = [
         "title": "📜 Older Log",
         "color": discord.Color.dark_grey(),
         "fields": [
+            ("🤝 Bots negotiate now",
+             "Losing bots offer **peace + tribute**, winning "
+             "bots demand it, bot-vs-bot wars end in negotiated "
+             "peace. Peace = **truce** (48h with bots) — no "
+             "instant redeclare. Bots also send fair **trade "
+             "offers** (`.accepttrade`)."),
+            ("🏆 Seasons & chained events",
+             "Season rewards now pay **top 10 + participation** "
+             "(#11-50), podium scales with field size, titles "
+             "for finalists. Choice events can **chain**: your "
+             "choice today returns tomorrow with consequences."),
             ("🔗 Stable dashboard link (optional)",
              "Named Cloudflare tunnel support: set "
              "`CLOUDFLARE_TUNNEL_TOKEN` + `DASHBOARD_URL` and "
@@ -548,79 +513,16 @@ PAGES = [
 ]
 
 
-# Discord embed limits, with headroom: 6000 total chars across
-# title+description+fields+footer, 256 title, 4096 description,
-# 25 fields, 256 field name, 1024 field value.
-MAX_EMBED_CHARS = 5500
-MAX_FIELD_VALUE = 1024
-MAX_FIELD_NAME = 256
-MAX_FIELDS = 25
-_FOOTER = "Use .warhelp to browse every command"
-
-
-def _split_value(value, limit=MAX_FIELD_VALUE):
-    """Split a field value into <=limit chunks, preferring line
-    then space boundaries so bullets stay readable."""
-    chunks = []
-    rest = str(value)
-    while len(rest) > limit:
-        cut = rest.rfind("\n", 0, limit)
-        if cut < limit // 2:
-            cut = rest.rfind(" ", 0, limit)
-        if cut < limit // 2:
-            cut = limit
-        chunks.append(rest[:cut].rstrip())
-        rest = rest[cut:].lstrip("\n ")
-    if rest:
-        chunks.append(rest)
-    return chunks or [""]
-
-
-def _page_fields(page):
-    """Yield (name, value) with name/value within Discord limits;
-    oversized values become "(cont.)" continuation fields."""
-    for name, value in page["fields"]:
-        name = str(name)[:MAX_FIELD_NAME]
-        chunks = _split_value(value)
-        for j, chunk in enumerate(chunks):
-            yield (name if j == 0 else f"{name} (cont.)"[:MAX_FIELD_NAME],
-                   chunk)
-
-
 def build_embeds():
-    """PAGES -> embeds with Page x/y footers, in order.
-
-    A logical page becomes as many physical embeds as needed so
-    every embed stays <=MAX_EMBED_CHARS total (footer included)
-    and <=MAX_FIELDS fields; continuation embeds repeat the
-    title with "(cont.)". No content is dropped."""
-    physical = []  # (title, color, [(name, value), ...])
-    for page in PAGES:
-        title = str(page["title"])[:256]
-        cont_title = f"{title} (cont.)"[:256]
-        # Reserve room for the longest possible footer.
-        footer_len = len(f"Page 999/999 • {_FOOTER}")
-        chunks, current = [], []
-        current_len = len(title) + footer_len
-        for name, value in _page_fields(page):
-            field_len = len(name) + len(value)
-            if current and (len(current) >= MAX_FIELDS
-                            or current_len + field_len
-                            > MAX_EMBED_CHARS):
-                chunks.append(current)
-                current = []
-                current_len = len(cont_title) + footer_len
-            current.append((name, value))
-            current_len += field_len
-        chunks.append(current)
-        for j, fields in enumerate(chunks):
-            physical.append((title if j == 0 else cont_title,
-                             page["color"], fields))
+    """PAGES -> embeds with Page x/y footers, in order."""
     embeds = []
-    for i, (title, color, fields) in enumerate(physical, 1):
-        embed = discord.Embed(title=title, color=color)
-        for name, value in fields:
+    for i, page in enumerate(PAGES, 1):
+        embed = discord.Embed(title=page["title"],
+                              color=page["color"])
+        for name, value in page["fields"]:
             embed.add_field(name=name, value=value, inline=False)
-        embed.set_footer(text=f"Page {i}/{len(physical)} • {_FOOTER}")
+        embed.set_footer(
+            text=f"Page {i}/{len(PAGES)} • "
+                 "Use .warhelp to browse every command")
         embeds.append(embed)
     return embeds

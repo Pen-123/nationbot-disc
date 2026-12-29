@@ -129,8 +129,7 @@ HELP_CATEGORIES = {
         "warhelp": "This help menu: .warhelp [category] (alias: .commands)",
         "ping": "Latency check: gateway, REST, DB + event-loop lag (host vs code verdict)",
         "help": "Default discord.py help",
-        "updates": "Update log (what shipped)",
-        "roadmap": "Roadmap: done / in progress / next / later (+ website /roadmap)",
+        "updates": "Roadmap and update log",
         "sv": "Start a saved AI chat (no 30-min timeout; in-memory only)",
         "svc": "Close and delete your saved AI chat (confirm buttons)",
     }},
@@ -162,7 +161,6 @@ HELP_CATEGORIES = {
         "globaltrade": "Trade 10,000+ of a resource for a random other (Tech 3+)",
         "harvest": "Large harvest",
         "immigration": "Open borders for citizens (protest/riot risk)",
-        "invest": "Invest gold for delayed profit",
         "investmentbank": "Deposit/withdraw/balance — hourly interest",
         "labor": "Forced labor for wood/stone (Tech 3+; alias: .labour)",
         "lottery": "Gamble gold for the jackpot",
@@ -231,7 +229,6 @@ HELP_CATEGORIES = {
         "stealthbattle": "Spy-based stealth attack (15s cooldown)",
         "wars": "Your wars, war score, peace/tribute buttons",
         "warpreview": "War GIF: .warpreview = your war, all = picker, or [name|id|nation|@player|test]",
-        "livewar": "📺 Live war view: score, battles, campaign meters, economy ticker (alias: .watchwar; Refresh/Watch buttons)",
         "warname": "Rename your active war (principals/admins)",
         "lastbattle": "Battle report image of your last battle",
         "peace": "Offer plain peace (buttons/DM; terms via .wars/.peacedraft)",
@@ -310,18 +307,16 @@ HELP_CATEGORIES = {
         "blackmarket": "Random HyperItem — fee preview + confirm first",
         "marketinfo": "Black market information",
         "buycard": "Buy a random card (500 gold)",
-        "market": "Player marketplace: browse listings (select + Buy)",
-        "market list": "List food/wood/stone for gold (escrowed)",
-        "market buy": "Buy a listing by ID, or select+Buy in .market (5% tax)",
-        "market cancel": "Cancel your listing, or Cancel button in .market mine",
-        "market mine": "Your active listings",
-        "market help": "Marketplace rules and usage",
-        "auction": "Resource auctions: browse, ending soonest first",
-        "auction create": "Create an auction (escrowed, 1-48h, optional buyout)",
-        "auction bid": "Bid by ID, or Bid buttons in .auction (outbid = refund)",
-        "auction cancel": "Cancel your auction (seller, before any bid; or .auction mine)",
-        "auction mine": "Auctions you're selling (Cancel buttons) or winning",
-        "auction help": "Auction rules and usage",
+        "market": "📈 Stock market chart; .market buy/sell/ipo/dividends/chart",
+        "printgold": "🖨️ Print gold — inflation rises, prices bite",
+        "inflation": "Your inflation + world inflation board",
+        "forge": "🎭 Forge counterfeit resources, sell them (risk!)",
+        "appraiser": "🔍 Hire appraiser (500g) — catches forgeries/fronts",
+        "appraise": "Appraise incoming lots / hunt front companies",
+        "frontcompany": "🕵️ Spy front company in a host nation; intel reports",
+        "buildings": "🏛️ Capital buildings: treasury/walls/mint/market hall...",
+        "timelapse": "🎬 Map timelapse GIF of empire growth",
+        "worldevents": "🌍 Living-world events: droughts, booms, shocks",
     }},
     "hyperitems": {"name": "💎 HyperItems", "description": "One-time items from .blackmarket; offensive ones confirm first, no union partners", "commands": {
         "backstab": "Dagger vs @user: 60% success; ally loses 60% gold to you + happiness 0, non-ally 10%",
@@ -399,7 +394,6 @@ HELP_CATEGORIES = {
         "revokefakevictory": "Remove phantom Victory achievement + 5k gold: .revokefakevictory @user (bot admin only)",
         "dbping": "DB backend/host/latency/cache diagnostics (send output if laggy)",
         "bots": "🤖 Bot countries by tier 🟢🟡🔴 + your conquer odds (admin: on/off/reseed/count)",
-        "aiagents": "🤖 AI council: top-3 bot agents, personas, thinking, optimal plans, goals (active 13:00-01:00 GST)",
         "scout": "Intel card on any nation: army, land, gold, your conquer odds + advice",
         "fullreset": "New-season wipe of ALL game data (bot admin; button + typed confirm)",
         "era": "Bot-country era roster: .era lists; .era <era> switches seeding/respawns (bot admin)",
@@ -1468,33 +1462,6 @@ class BasicCommands(commands.Cog):
     # =================================================================
     # UPDATES
     # =================================================================
-    @commands.hybrid_command(name='roadmap')
-    async def show_roadmap(self, ctx):
-        """Roadmap summary + website link (bot/roadmap.py)."""
-        from bot.roadmap import roadmap_payload, roadmap_summary_lines
-        from bot.tunnel import public_dashboard_url
-        payload = roadmap_payload()
-        embed = discord.Embed(
-            title="🗺️ NationBot Roadmap",
-            description=(f"{payload['done']}/{payload['total']} "
-                         f"shipped · {payload['overall_pct']}% overall"),
-            color=discord.Color.blurple())
-        embed.add_field(name="Plan",
-                        value="\n".join(roadmap_summary_lines())[:1024],
-                        inline=False)
-        base = public_dashboard_url()
-        view = None
-        if base:
-            view = discord.ui.View()
-            view.add_item(discord.ui.Button(
-                label="Open roadmap on website", emoji="🌐",
-                url=f"{base}/roadmap"))
-            embed.set_footer(text="Full roadmap with progress bars "
-                                  "on the website. Quick-tunnel link "
-                                  "may take a few minutes to resolve "
-                                  "after a restart (DNS propagation).")
-        await ctx.send(embed=embed, view=view)
-
     @commands.hybrid_command(name='updates')
     async def show_updates(self, ctx):
         """Paginated changelog + roadmap (Prev/Next buttons)."""

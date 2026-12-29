@@ -15,7 +15,7 @@ on the bot, not the app-command tree, and are never touched.
 (declare/attack/peace/recruit/start/expand/...), 70 -> 104 under
 7 groups; then the REST promoted too — union/industry/casino/
 hyper/military/commerce groups added, 104 -> 217 hybrid
-subcommands under 13 groups (+livewar in /settlement, /war full) (+ /customize flageditor, since
+subcommands under 13 groups (+ /customize flageditor, since
 /nation is at the 25 cap), every player-facing (and admin,
 with its in-callback guards) command now has a slash form.  The
 only prefix-only command left is BasicCommands' fallback .status,
@@ -48,9 +48,10 @@ SLASH_GROUPS = {
         "coalition", "acceptcall", "rejectcall"]),
     "economy": ("Gold, store, market, auctions, moving", [
         "store", "blackmarket", "inventory", "marketinfo",
-        "market", "auction", "daily", "move",
+        "market", "daily", "move",
+        "printgold", "inflation", "forge",
         "recruit", "tax", "work", "gather", "farm", "mine",
-        "harvest", "invest", "lottery", "jobs",
+        "harvest", "lottery", "jobs",
         "industrial_banking",
         # Round 5: war bonds/loans 2026-12-28
         "bonds",
@@ -67,7 +68,7 @@ SLASH_GROUPS = {
     # customization that arrives later lives here instead of
     # crowding /progress or /info with off-topic entries.
     "customize": ("Design your nation's flag", [
-        "flageditor"]),
+        "flageditor", "buildings"]),
     "progress": ("Quests, tech, seasons, espionage", [
         "achievements", "quests", "questclaim", "prestige",
         "techtree", "wonders", "season", "seasonclaim", "event",
@@ -80,10 +81,9 @@ SLASH_GROUPS = {
         # Round 6: dynasties & heirs 2026-12-28 (/nation is full)
         "dynasty"]),
     "info": ("Help, updates, leaderboard, ping", [
-        "ping", "updates", "roadmap", "leaderboard", "policieshelp",
+        "ping", "updates", "leaderboard", "policieshelp",
         "indushelp", "sv", "svc", "cities",
-        # AI council: top-3 bot agents + thinking/plans
-        "aiagents"]),
+        "timelapse", "worldevents"]),
     "admin": ("Bot-admin only", [
         "sync", "exportdb", "rust", "py",
         "alliancecheck", "revokefakevictory", "dbping",
@@ -112,9 +112,7 @@ SLASH_GROUPS = {
         # Round 4: duels/tournaments/world congress 2026-12-28
         "duel", "tournament", "congress",
         # Round 6: playable rebels 2026-12-28 (/war is full)
-        "rebels", "return",
-        # live war viewing 2026-12-28 (/war still at its 25 cap)
-        "livewar"]),
+        "rebels", "return", "appraise", "frontcompany"]),
     "casino": ("Gambling and street crime", [
         "slots", "blackjack", "extracards", "extragamble",
         "arrest", "rob"]),
@@ -137,7 +135,8 @@ SLASH_GROUPS = {
         "megaproject",
         # trade routes + embargoes (2026-12-28)
         "traderoute", "acceptroute", "rejectroute",
-        "traderoutes", "embargo"]),
+        "traderoutes", "embargo",
+        "appraiser"]),
 }
 COMMAND_GROUPS = {cmd: group
                   for group, (_desc, cmds) in SLASH_GROUPS.items()

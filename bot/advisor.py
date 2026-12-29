@@ -18,7 +18,6 @@ PURPOSES = {
     "expand": "claim a bordering unowned province",
     "map": "world/region map (.map europe, dropdown, lines)",
     "bots": "bot empires near you + conquer odds",
-    "aiagents": "AI council: top-3 bot agents, thinking, optimal plans, goals (active 13:00-01:00 GST)",
     "justify": "justify war first (goal picker, 1 min) then declare",
     "declare": "declare war (needs ready justification)",
     "annexland": "victory settlement annex/puppet/liberate",
@@ -43,8 +42,10 @@ PURPOSES = {
     "warpreview": "watch a war replay (no args = your war)",
     "scout": "intel on a nation", "rename": "rename your nation",
     "color": "map colour", "flag": "custom flag",
-    "store": "buy items", "market": "player marketplace",
-    "auction": "timed resource auctions",
+    "store": "buy items", "market": "stock market: commodities+company shares, Apple-Stocks chart; .market buy/sell/ipo/dividends (replaces old listings/.invest)",
+    "printgold": "print gold, inflation rises", "forge": "counterfeit resources, sell at risk",
+    "appraiser": "hire 500g, catches forgeries/fronts", "frontcompany": "spy front company in host nation",
+    "buildings": "capital buildings", "timelapse": "map timelapse GIF",
     "quests": "daily quests", "achievements": "achievements/titles",
 }
 

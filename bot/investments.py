@@ -60,3 +60,30 @@ def settle_due(db, civ_manager, now=None, rng=None):
             continue
         paid.append((user_id, returns))
     return paid
+
+
+def refund_all(db, civ_manager):
+    """`.invest` removed 2026-12-29 (stock market replaces it):
+    refund every pending principal in full, exactly once
+    (claim = delete doc first; restore on payout failure).
+    Idempotent — safe every boot. Returns [(user_id, amount)]."""
+    refunded = []
+    try:
+        docs = list(db.client.collection(COLLECTION).stream())
+    except Exception:
+        logger.exception("investment refund scan failed")
+        return refunded
+    for doc in docs:
+        data = doc.to_dict() or {}
+        user_id = str(data.get("user_id"))
+        amount = int(data.get("amount") or 0)
+        doc.reference.delete()
+        if amount <= 0:
+            continue
+        if not civ_manager.update_resources(user_id, {"gold": amount}):
+            db.client.collection(COLLECTION).document(doc.id).set(data)
+            logger.warning("investment refund failed for %s, "
+                           "restored for retry", user_id)
+            continue
+        refunded.append((user_id, amount))
+    return refunded

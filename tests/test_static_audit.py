@@ -39,7 +39,8 @@ KNOWN_COLLECTIONS = {
     "civilizations", "guild_settings", "province_campaigns",
     "pacts", "pact_invites", "pending_investments", "wonder_race",
     "congress", "duels", "duel_records", "tournaments",
-    "alliance_wars", "ai_agents", "ai_agent_log",
+    "alliance_wars", "economy_state", "company_listings",
+    "map_snapshots", "world_events",
 }
 
 

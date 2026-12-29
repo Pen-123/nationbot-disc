@@ -56,15 +56,9 @@ Environment variables (see `.env.example`):
 | `DASHBOARD_URL` | no | Public dashboard base URL for the `.map` 🌐 button. With `CLOUDFLARE_TUNNEL_TOKEN` set, this is the named tunnel's stable hostname (e.g. `https://map.example.com`) and the bot runs the tunnel to serve it. Without a token it wins over the quick tunnel (host serves it itself); X Systems example: `DASHBOARD_URL=http://195.123.189.238:25638` with `PORT=25638` (or the injected `SERVER_PORT`) |
 | `CLOUDFLARE_TUNNEL_TOKEN` | no | Named Cloudflare tunnel token for a stable dashboard link (see "Stable dashboard link" below). **Secret** — host env only, never commit/paste it. `TUNNEL_TOKEN` accepted as a fallback name. Unset = default quick tunnel |
 | `NATIONBOT_CACHE_DIR` | no | Cache dir for the pinned cloudflared binary |
-| `NATIONBOT_TUNNEL_PROTOCOL` | no (auto) | cloudflared edge protocol: `auto` tries **http2 (TCP) first, then quic (UDP)** — QUIC egress is commonly blocked on Pterodactyl hosts, leaving a printed quick-tunnel URL that never registers and has no public DNS. `http2`/`quic` force one. A URL is only announced live after `Registered tunnel connection`; no registration within `NATIONBOT_TUNNEL_REGISTER_TIMEOUT` seconds (default 60) kills and retries the other protocol |
 | `NATIONBOT_TUNNEL` | no (on) | Dashboard tunnel: named tunnel if a token is set, else Cloudflare quick tunnel when no `DASHBOARD_URL`/`WEBSITE_URL` is set — pinned, SHA256-verified cloudflared, `https://*.trycloudflare.com` URL (changes per restart, button stays current). `0` disables both; download/tunnel failure just hides the button / takes the stable link down, bot unaffected |
 | `ADMIN_ALLOWED_IDS` | recommended | Comma-separated Discord IDs allowed admin commands; if unset a hardcoded fallback list is used |
 | `GROQ_API_KEY`, `OPENROUTER`, `OPENAI_API_KEY` | no | Optional AI-flavoured commands |
-| `AI_AGENTS_ENABLED` | no (on) | Top-3 bot-country AI agents (`.aiagents`): one action each per tick, published thinking/plans/goals. Active **13:00–01:00 GST (Asia/Dubai)**, sleep 01:00–13:00 GST |
-| `AI_AGENTS_INTERVAL_MINUTES` | no (10) | AI-agent tick interval (aligned, first tick not immediate) |
-| `AI_AGENTS_STATUS_TTL` | no (15) | Seconds `.aiagents` status is cached |
-| `AI_AGENTS_LLM` | no (off) | `1` lets an LLM only rephrase each agent's concise strategic rationale (hard timeout/token cap); default deterministic, zero tokens |
-| `AI_AGENTS_CHANNEL_ID` | no | Announcement channel for agent actions/call-to-arms; unset = last command channel, else pending in `.aiagents` |
 
 Note: the bot needs the **message content** and **server members** privileged
 intents enabled in the Discord Developer Portal.
@@ -149,21 +143,6 @@ to do.
 
 Troubleshooting:
 
-- **Quick-tunnel link takes ~10 minutes to start working** —
-  normal DNS propagation for a fresh `*.trycloudflare.com`
-  hostname. Wait, don't restart repeatedly: every restart mints
-  a new URL and resets propagation. The bot keeps the same
-  tunnel and does not churn it; a named tunnel (above) avoids
-  this entirely.
-- **Quick-tunnel page does not load / hostname does not
-  resolve** — cloudflared printed a URL but never registered
-  with the Cloudflare edge (usually QUIC/UDP egress blocked).
-  The log now says `waiting for registration, NOT live yet`,
-  shows the relevant `cloudflared:` error lines, and retries
-  http2 → quic automatically. If both protocols fail, the
-  host blocks cloudflared edge egress: use the named tunnel
-  above (same protocols, stable hostname) or serve the
-  dashboard on a host-assigned public port via `DASHBOARD_URL`.
 - **502 / 1033 error page** — the tunnel is up but can't reach
   the dashboard: the public hostname's `localhost:<PORT>`
   doesn't match the port the bot binds, or the bot is still
@@ -266,7 +245,7 @@ particles, camera push-in; <25MB for Discord).
 - `.questclaim` — claim completed quest rewards (same as the button);
   first claim each day pays a streak bonus (50 gold × streak, cap 350)
 - `.warhelp` — category select menu covering **every** command
-  (206 top-level + 20 group subcommands in 13 categories,
+  (205 top-level + 20 group subcommands in 13 categories,
   coverage-tested against the real bot assembly); `.map` — Refresh button;
   `.reset` — confirm/cancel buttons instead of typing
 - `.store` — item select + Buy button (or `.store <item>`)
@@ -351,15 +330,20 @@ Achievements live in the `achievements` collection, same deal.
   100/125/150/175/200/250/350 gold (1,350/week, under quest income),
   UTC days, missing a day resets the streak (best kept). Streak +
   tutorial progress show on `.status`. State: `daily_streaks`.
-- `.market` — player marketplace for food/wood/stone priced in gold.
-  Listings escrow goods at list time; browse (paginated, select +
-  Buy), `.market list <resource> <amount> <total price>`,
-  `.market buy/cancel <id>`, `.market mine`. Buy is one transaction
-  (5% tax burned, double-buy impossible); 5 active listings/player,
-  7-day lazy expiry with escrow refund, self/same-union buys blocked.
-  Dashboard `/market` lists current offers read-only. (The old
-  black-market info command moved to `.marketinfo`.) Collections:
-  `market_listings`, `market_sellers`.
+- `.market` — **stock market** (2026-12-29; replaced listings
+  market, auctions and `.invest` — escrow/principal auto-refunded
+  on boot). Apple-Stocks-style dark chart PNG (big price, green/red
+  %, gradient line, 1D/1W/1M pills, watchlist sparklines).
+  Commodities food/wood/stone: prices random-walk ~10min ticks with
+  named shocks (living-world events feed `pending_shocks`), spread,
+  portfolio avg-cost/P&L, bots trade. Trade/front companies IPO
+  shares (`.market ipo`), price follows performance, dividends.
+  `.printgold` (inflation), `.forge` counterfeits, `.appraiser`
+  500g catches forgeries/fronts, `.frontcompany` spy fronts.
+  Collections: `economy_state`, `company_listings`.
+- `.timelapse` hourly ownership snapshots (`map_snapshots`, keep
+  60) → empire-growth GIF. `.buildings` capital buildings lv1-3.
+  `.worldevents` drought/flood/boom/plague/gold rush (`world_events`).
 - `.tactics` — AI tactics **button menu** (also `/tactics`): pick a
   target (or `.tactics @rival`), then domain (land/sea/air/combined),
   formation and intensity level from selects; every change
@@ -399,33 +383,12 @@ Achievements live in the `achievements` collection, same deal.
   transactional for solo civs. (First-ever `.tech` upgrade no longer
   eats 500g without levelling.)
 - `.prestige` — reset your civ for permanent prestige points
-  (`min(15, √(power/35000) + territories/10 + wonders)` per prestige),
+  (`min(15, √(power/1000) + territories/10 + wonders)` per prestige),
   +1% gather & power per point capped at +25%. Two-step confirm
   listing exactly what's lost (civ/resources/land/military/wonders)
   vs kept (prestige, achievements+title, quest profile). Blocked in
   a union. Points live in the `prestige` collection and show on
   `.status`/`.leaderboard`.
-
-## Resource auctions
-
-- `.auction` — timed bidding on food/wood/stone, the auction sibling
-  of `.market`. Browse ending-soonest first (select → detail with
-  Bid-minimum / +10% / Buyout buttons; anyone can bid, including from
-  the creation announcement), `.auction create <resource> <amount>
-  <starting price> [hours] [buyout]` (1–48h, default 6h, goods
-  escrowed at create), `.auction bid <id> <amount>`,
-  `.auction cancel <id>` (seller only, before any bid),
-  `.auction mine` (selling + winning). Bids escrow gold and refund the
-  outbid player in the same transaction; raising your own bid only
-  escrows the difference. Minimum increment max(10 gold, 5% of current
-  bid); a bid in the final 2 minutes extends the end by 2 minutes
-  (max +30 minutes); buyout settles immediately at the buyout price.
-  Max 3 active auctions/player; 5% sale tax burned (as `.market`);
-  no-bid auctions refund the seller. Settlement is exactly-once
-  (60s loop + lazy settle on browse/bid/mine) and announced in the
-  origin channel with DMs to seller/winner. Dashboard `/auctions`
-  lists live auctions read-only. Collections: `auctions`,
-  `auction_sellers`.
 
 ## Performance notes
 
@@ -662,21 +625,7 @@ one **shared war score** (`.pact war` / `.pact info`). `.pact peace`
 (leader) offers coalition peace priced from that score — white
 peace when even, tribute from the losing leader at a ±30 lead —
 through the normal peace-offer transaction; bot leaders roll
-instantly, players answer `.pact peace accept|decline`. Bot pact
-leaders can also trigger alliance wars themselves (AI agents);
-their justification is seeded by the declare path, players still
-justify manually. On declaration every player member gets a
-**call to arms** ping — Join war / Send aid (10% of gold, cap
-1,000, to their leader) / Stay neutral buttons, or Rally/aid when
-auto-join already piled them in — plus a war-theatre headline and
-economy ticker (market shock + `.bonds` financing). `.livewar`
-(alias `.watchwar`, `/settlement livewar` — `/war` is at its
-25-subcommand cap) shows any war live: sides, shared score,
-battles, province campaign meters, ticker and war log, with
-Refresh (10s cooldown) and Watch (auto-refresh ~5 min) buttons.
-Civilization power was rescaled ×35 (Town ≈52.5k–105k, Superpower
-1.75M–3.5M, Galactic 3.5M+; `bot/power.py` is the one formula) —
-relative standings and ranks are unchanged.
+instantly, players answer `.pact peace accept|decline`.
 
 `.rivalry [nation]` shows the head-to-head record derived from all
 past wars (W-L-D, provinces, points). Lost your last war to them?

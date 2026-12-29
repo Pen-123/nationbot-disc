@@ -306,10 +306,12 @@ class Database:
             "training", "borders", "player_countryballs",
             "active_managers", "union_requests", "annex_requests",
             "coalitions", "coalition_calls", "province_campaigns",
-            "alliance_wars", "ai_agents", "ai_agent_log",
+            "alliance_wars",
             "pacts", "pact_invites", "pending_investments",
             "wonder_race",
             "congress", "duels", "duel_records", "tournaments",
+            "economy_state", "company_listings", "map_snapshots",
+            "world_events",
             # "config" deliberately kept: testing-mode flags, not game data.
             # "guild_settings" deliberately kept: per-server engine
             # preference (/rust vs /py) is server config, not game data.

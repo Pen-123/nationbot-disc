@@ -140,26 +140,6 @@ class EconomyCommands(commands.Cog):
         # One merged hourly loop (was two, each streaming all civs:
         # 48N reads/day; merged + shared fetch = 24N, same payouts).
         self._tasks.append(asyncio.create_task(self._passive_economy_loop()))
-        self._tasks.append(asyncio.create_task(self._investment_settle_loop()))
-
-    async def _investment_settle_loop(self):
-        await self.bot.wait_until_ready()
-        while not self.bot.is_closed():
-            try:
-                from bot import investments
-                paid = await asyncio.to_thread(
-                    investments.settle_due, self.db, self.civ_manager)
-                for user_id, returns in paid:
-                    try:
-                        u = await self.bot.fetch_user(int(user_id))
-                        await u.send(
-                            f"💰 **Investment settled**: "
-                            f"{format_number(returns)} gold!")
-                    except Exception:
-                        pass
-            except Exception:
-                logger.exception("investment settle loop error")
-            await asyncio.sleep(60)
 
     async def cog_unload(self):
         for t in self._tasks:
@@ -1493,43 +1473,6 @@ Return ONLY valid JSON."""
         embed.add_field(name="Net", value=f"{winnings - bet:+,} gold", inline=True)
         embed.add_field(name="Stockpile", value=self._res_ba(
             civ, {"gold": winnings - bet}), inline=False)
-        await ctx.send(embed=embed)
-
-    @commands.hybrid_command(name='invest')
-    @app_commands.describe(amount="Gold to invest (min 100)")
-    @check_cooldown_decorator("invest")
-    @daily_limit_decorator("invest")
-    async def invest_gold(self, ctx, amount: Optional[int] = None):
-        if amount is None:
-            await ctx.send("💼 **Investment** — returns in 2h: 80% chance of 1.2-1.8x, else 0.3-0.7x back.\nUsage: `.invest <gold>` (e.g. `.invest 1000`)\nMinimum: 100 gold · Max: your gold balance.")
-            return False
-        if amount < 100:
-            await ctx.send(f"❌ Minimum investment is 100 gold (you tried {amount:,}). Nothing was charged.")
-            return False
-        user_id = str(ctx.author.id)
-        if not await self.check_civil_war_and_proceed(ctx, user_id):
-            return False
-        civ = (await self.bot.aciv.get_civilization(user_id))
-        if not civ:
-            return await self._no_civ(ctx)
-        if not (await self.bot.aciv.can_afford(user_id, {"gold": amount})):
-            await ctx.send(f"❌ You don't have {amount:,} gold (you have {civ['resources'].get('gold', 0):,}). Nothing was charged.")
-            return False
-
-        if not await self._spend(ctx, user_id, {"gold": amount}):
-            return False
-        # Persisted payout: a restart inside 2h used to eat the
-        # principal (in-memory sleep task). Settle loop pays it.
-        from bot import investments
-        doc_id = await asyncio.to_thread(
-            investments.create_investment, self.db, user_id, amount)
-        if not doc_id:
-            await self.bot.aciv.update_resources(
-                user_id, {"gold": amount})
-            await ctx.send("❌ Investment failed — refunded in full.")
-            return False
-        embed = create_embed("💼 Investment Made", f"Invested {amount:,} gold. Returns in 2h (80% chance of profit).", guilded.Color.blue())
-        embed.add_field(name="Stockpile", value=self._res_ba(civ, {"gold": -amount}), inline=False)
         await ctx.send(embed=embed)
 
     @commands.hybrid_command(name='drive')

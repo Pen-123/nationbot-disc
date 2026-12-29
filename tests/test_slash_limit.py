@@ -53,7 +53,7 @@ def _real_bot(tmp_path):
 def test_slash_grouped_dot_primary(tmp_path):
     bot = _real_bot(tmp_path)
     # Already grouped by the per-cog organize in _real_bot.
-    assert len(COMMAND_GROUPS) == 246  # +roadmap (/info)
+    assert len(COMMAND_GROUPS) == 250  # living economy round
     groups, moved = organize_app_commands(bot.tree)
     assert moved == []  # idempotent on the grouped tree
     top = bot.tree.get_commands()
@@ -87,8 +87,8 @@ def test_slash_grouped_dot_primary(tmp_path):
         "target", "level", "tactic"]
     stance = bot.tree.get_command("war").get_command("stance")
     assert stance.parameters[0].choices
-    auction = bot.tree.get_command("economy").get_command("auction")
-    assert auction.commands  # /economy auction <sub>
+    assert bot.tree.get_command("economy").get_command("market")
+    assert bot.tree.get_command("economy").get_command("printgold")
     # Rest-in-slash round: new groups resolve too.
     assert bot.tree.get_command("union").get_command("unite")
     assert bot.tree.get_command("industry").get_command(
