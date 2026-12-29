@@ -438,7 +438,7 @@ class Round5Cog(commands.Cog):
 
     # ---------------------------------------------------------- bonds
     @commands.hybrid_command(
-        name="bonds", aliases=["loan", "loans"],
+        name="bonds",
         description="War bonds & loans: borrow gold, repay with "
                     "interest, default hurts")
     @app_commands.describe(

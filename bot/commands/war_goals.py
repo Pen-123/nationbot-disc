@@ -175,6 +175,10 @@ class WarGoalsCog(commands.Cog):
             from bot import rivalries as _riv
             seconds, revenge = _riv.justify_seconds(
                 self.db, uid, target_id)
+            from bot import loans as _loans
+            if _loans.has_loan_grievance(civ, target_id):
+                seconds = min(seconds, 30)  # debt grievance discount
+                revenge = True
             just = dict(civ.get("war_justifications") or {})
             just[str(target_id)] = _riv.make_justification(
                 goal, seconds)

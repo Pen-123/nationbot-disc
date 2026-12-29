@@ -13,6 +13,17 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🏦 NEW `.loan` — player + UN loans",
+             "• **`.loan offer <nation> <amount> [days] [interest%]`** "
+             "— borrower gets Accept/Reject buttons, gold moves on accept\n"
+             "• **`.loan un <amount> [days]`** — United Nationbots lend "
+             "up to **500,000g**, term max **3 real days**, interest "
+             "scales with amount/term/credit score\n"
+             "• **`.loan repay [amount]`** partial repayments · "
+             "**`.loans`** ledger + credit score + due-soon warnings\n"
+             "• Default = credit hit, lender grievance (30s justify), "
+             "UN garnish + sanctions. **War on your lender = debt "
+             "betrayal** 💀 debt +25%, happiness -10"),
             ("🔘 Embed buttons everywhere",
              "• ⚖️ **Forge/print exploit patched:** forge 45% "
              "cost, 30% detection, 1h cooldown, unpaid fines = "
@@ -320,6 +331,12 @@ PAGES = [
              "`@NationBot check out my nation` just talks."),
             ("🎬 Find YOUR war instantly",
              "Plain **`.warpreview`** now jumps straight to **your** active war — no hunting through everyone else's. Several wars? Picker lists **⭐ your wars first** (with score). `.warpreview all` = full picker (**⭐ your wars → 🤖 bot wars → ⚔️ other wars**), and `.wars` has a **🎬 Preview** button per war."),
+        ],
+    },
+    {
+        "title": "📝 Recent Rounds",
+        "color": discord.Color.blue(),
+        "fields": [
             ("🗺️ Roadmap conquered + regional maps",
              "• **`.map europe`** / `africa` / `north america` "
              "/ `asia` / `middle east` / `oceania` — zoomed "
@@ -328,12 +345,6 @@ PAGES = [
              "• **Lines: On/Off button** — clean nation fills "
              "with no province borders\n"
              "• Map rendering ~**17x faster** (2.5s → 0.14s)"),
-        ],
-    },
-    {
-        "title": "📝 Recent Rounds",
-        "color": discord.Color.blue(),
-        "fields": [
             ("🎬 War ends = warpreview","When a war ends by annexation the bot now auto-posts the **warpreview** replay — no more war film. `.warfilm` still works manually."),
             ("⚔️ War",
              "• **`.forcepeace`** — capture ≥60% of their "

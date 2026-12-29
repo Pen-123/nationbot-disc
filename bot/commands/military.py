@@ -840,6 +840,10 @@ class MilitaryCommands(commands.Cog):
             if not war_id:
                 await ctx.send("❌ Declaring war failed — no war was started. Try again.")
                 return
+            # Debt betrayal: declaring on your lender.
+            from bot import loans as _loans
+            _betrayal = await asyncio.to_thread(
+                _loans.war_on_lender, self.db, user_id, target_id)
             war_doc = await self.bot.adb.get_war(war_id) or {}
             war_name = war_doc.get("war_name") or "The War"
             (await self.bot.adb.log_event(user_id, "war_declaration", "War Declared",
@@ -847,6 +851,8 @@ class MilitaryCommands(commands.Cog):
 
             embed = create_embed(f"⚔️ {war_name}!", f"**{self._nation(civ, ctx.author)}** has officially declared war on **{self._nation(target_civ, target)}** — historians will call it **{war_name}**. Watch it with `.warpreview {war_name}`.", guilded.Color.red())
             embed.add_field(name="Next Steps", value="You can now use `.attack <target> <level>` (1-10).", inline=False)
+            if _betrayal.get("status") == "betrayal":
+                embed.add_field(name="💀 DEBT BETRAYAL", value=f"You declared war on your lender! Debt spiked to **{_betrayal['owed']:,}g**, happiness -10, credit ruined, they hold a grievance.", inline=False)
             await ctx.send(embed=embed)
             try:
                 await ctx.send(f"{target.mention} ⚔️ **{war_name.upper()}!** {civ['name']} (led by {ctx.author.display_name}) has declared war on your civilization!")

@@ -56,7 +56,7 @@ SLASH_GROUPS = {
         # Round 5: war bonds/loans 2026-12-28
         "bonds",
         # Round 6: trade companies 2026-12-28
-        "company"]),
+        "company", "loan", "loans"]),
     "nation": ("Your nation, map and identity", [
         "status", "overview", "map", "color", "flag", "bots",
         "scout", "start", "rename", "territories", "expand",

@@ -298,6 +298,8 @@ HELP_CATEGORIES = {
         "focus": "🎯 .focus — national focus tree (military/economy/statecraft); .focus <id> starts a timed focus",
         "decisions": "📋 .decisions — timed decision missions; .decisions <id> take, .decisions claim",
         "bonds": "💸 .bonds issue <amount> — war bonds/loans (+25% due in 7d); .bonds repay",
+        "loan": "🏦 .loan offer <nation> <amt> [days] [interest%] / .loan un <amt> [days≤3, max 500k] / .loan repay [amt]",
+        "loans": "🏦 .loans — loan ledger, credit score, due-soon warnings",
         "dynasty": "👑 .dynasty — ruler/heir, succession; .dynasty marry <nation> alliance",
         "company": "🏢 .company charter <province> — trade company gold/day; .company claim",
     }},
