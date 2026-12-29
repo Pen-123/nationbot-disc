@@ -1,12 +1,34 @@
-<nav style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;padding:12px 0;margin-bottom:8px;border-bottom:1px solid #20334d;font-family:Inter,system-ui,sans-serif">
+<style>
+/* Mobile dashboard (loop round 3): included on every subpage */
+img,canvas,svg{max-width:100%;height:auto}
+table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.nb-nav a{padding:10px 2px}
+@media (max-width:768px){
+  body{font-size:15px}
+  main{padding:18px 12px !important}
+  h1{font-size:26px !important}
+  .nb-nav{gap:8px 12px !important}
+  .nb-nav form{margin-inline-start:0 !important;width:100%}
+  .card{padding:12px 14px}
+  select,input,button{min-height:40px}
+}
+</style>
+<nav class="nb-nav" style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;padding:12px 0;margin-bottom:8px;border-bottom:1px solid #20334d;font-family:Inter,system-ui,sans-serif">
 <a href="/" style="color:#eaf2ff;text-decoration:none;font-weight:700">🏛️ NationBot</a>
-<a href="/" style="color:#9ed0ff;text-decoration:none">Dashboard</a>
-<a href="/map" style="color:#9ed0ff;text-decoration:none">World Map</a>
-<a href="/market" style="color:#9ed0ff;text-decoration:none">Marketplace</a>
-<a href="/auctions" style="color:#9ed0ff;text-decoration:none">Auctions</a>
-<a href="/wars" style="color:#9ed0ff;text-decoration:none">Wars</a>
-<a href="/logs" style="color:#9ed0ff;text-decoration:none">Logs</a>
-<a href="/updates" style="color:#9ed0ff;text-decoration:none">Updates</a>
-<a href="/agents" style="color:#9ed0ff;text-decoration:none">Agents</a>
-<a href="/roadmap" style="color:#9ed0ff;text-decoration:none">Roadmap</a>
+<a href="/" style="color:#9ed0ff;text-decoration:none">{{ t('dashboard') }}</a>
+<a href="/map" style="color:#9ed0ff;text-decoration:none">{{ t('world_map') }}</a>
+<a href="/market" style="color:#9ed0ff;text-decoration:none">{{ t('marketplace') }}</a>
+<a href="/auctions" style="color:#9ed0ff;text-decoration:none">{{ t('auctions') }}</a>
+<a href="/wars" style="color:#9ed0ff;text-decoration:none">{{ t('wars') }}</a>
+<a href="/logs" style="color:#9ed0ff;text-decoration:none">{{ t('logs') }}</a>
+<a href="/updates" style="color:#9ed0ff;text-decoration:none">{{ t('updates') }}</a>
+<a href="/agents" style="color:#9ed0ff;text-decoration:none">{{ t('agents') }}</a>
+<a href="/roadmap" style="color:#9ed0ff;text-decoration:none">{{ t('roadmap') }}</a>
+<form method="get" style="margin-inline-start:auto;display:flex;gap:6px;align-items:center">
+<label for="nb-lang" style="color:#9ed0ff;font-size:14px">🌐 {{ t('language') }}</label>
+<select id="nb-lang" name="lang" onchange="this.form.submit()" style="min-height:40px;border-radius:8px;padding:4px 8px;background:#132238;color:#eaf2ff;border:1px solid #20334d">
+{% for code, meta in languages.items() %}<option value="{{ code }}"{% if code == lang %} selected{% endif %}>{{ meta.native }}</option>{% endfor %}
+</select>
+<noscript><button type="submit" style="min-height:40px">OK</button></noscript>
+</form>
 </nav>

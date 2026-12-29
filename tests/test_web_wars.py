@@ -399,12 +399,11 @@ def test_updates_pages_latest_entry():
     from bot.updates_pages import build_embeds
     for embed in build_embeds():
         assert len(embed.fields) <= 25
-    name, value = next(
-        (n, v) for n, v in latest["fields"] if "AI agents" in v)
-    assert ".livewar" in value and "/wars" in value
-    assert "AI agents" in value
-    assert "13:00–01:00 GST" in value
-    assert "01:00–13:00 GST" in value and "IST" not in value
+    # Round 3 prepended its field (the old AI-agents entry this
+    # test pinned was already gone from PAGES on main).
+    name, value = latest["fields"][0]
+    assert "Seasonal Resets" in name
+    assert ".season info" in value and ".language" in value
     assert len(value) < 1024 and len(name) <= 256
 
 

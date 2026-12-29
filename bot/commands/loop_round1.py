@@ -101,7 +101,7 @@ class LoopRound1Cog(commands.Cog):
                  "filters · flat levels: .techtree")
         return embed
 
-    @commands.command(name="research",
+    @commands.hybrid_command(name="research",
                       aliases=["techbranches", "branches"])
     async def research_cmd(self, ctx, arg: str = None):
         """Tech branch tree: RP, prerequisites, exclusive doctrines."""
@@ -158,7 +158,7 @@ class LoopRound1Cog(commands.Cog):
                            "❌ Research failed, try again.")
 
     # ------------------------------------------------------ refugees
-    @commands.command(name="refugees")
+    @commands.hybrid_command(name="refugees")
     async def refugees_cmd(self, ctx):
         """Refugee flows: accept/reject arrivals, return them home."""
         uid = str(ctx.author.id)
@@ -223,7 +223,7 @@ class LoopRound1Cog(commands.Cog):
         return embed, RefugeeView(self, author_id, civ)
 
     # -------------------------------------------------------- crisis
-    @commands.command(name="crisis")
+    @commands.hybrid_command(name="crisis")
     async def crisis_cmd(self, ctx):
         """Era crisis: plague/famine/revolt/crash with choices."""
         uid = str(ctx.author.id)

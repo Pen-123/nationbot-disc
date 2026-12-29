@@ -299,6 +299,8 @@ class Database:
             "airforce", "cards", "cooldowns", "daily_quests",
             "daily_quest_profiles", "achievements", "espionage",
             "choice_events", "seasons", "season_results",
+            "season_meta", "season_archive", "ai_agents",
+            "ai_agent_log",
             "tutorial_progress", "daily_streaks", "market_listings",
             "market_sellers", "prestige", "ceasefires",
             "auctions", "auction_sellers", "extra_economy",

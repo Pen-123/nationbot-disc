@@ -182,6 +182,14 @@ class MapCog(commands.Cog):
         self._ownership_cache_at = now
         return ownership
 
+    def _task_force_markers(self):
+        try:
+            from bot import task_forces
+            return task_forces.map_markers(
+                self.db.get_all_civilizations() or [])
+        except Exception:
+            return []
+
     @staticmethod
     def _signature(ownership_data):
         return hashlib.md5(
@@ -245,7 +253,11 @@ class MapCog(commands.Cog):
         ownership = await asyncio.to_thread(self.get_ownership_data, force)
         ownership, highlight_id, _view = await asyncio.to_thread(
             self._rebel_focus, ownership, highlight_id)
-        key = self._signature(ownership) + suffix
+        markers = await asyncio.to_thread(self._task_force_markers)
+        key = self._signature(ownership) + suffix + ":" + \
+            hashlib.md5(json.dumps(
+                markers, sort_keys=True,
+                default=str).encode()).hexdigest()
         png_bytes = self._map_cache.get(key)
         if png_bytes is None:
             async with self._map_lock:
@@ -256,9 +268,12 @@ class MapCog(commands.Cog):
                 key = self._signature(ownership) + suffix
                 png_bytes = self._map_cache.get(key)
                 if png_bytes is None:
+                    markers = await asyncio.to_thread(
+                        self._task_force_markers)
                     png_bytes = await asyncio.to_thread(
-                        render_map_png, ownership, highlight_id, mode,
-                        region, province_lines)
+                        lambda: render_map_png(
+                            ownership, highlight_id, mode, region,
+                            province_lines, markers=markers))
                     self._map_cache[key] = png_bytes
                     while len(self._map_cache) > self._map_cache_limit:
                         self._map_cache.pop(next(iter(self._map_cache)), None)

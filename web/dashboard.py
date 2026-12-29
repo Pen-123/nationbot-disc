@@ -21,6 +21,7 @@ from bot.database import Database
 from bot.civilization import CivilizationManager
 from bot.map_render import PALETTE, UNOWNED, render_map_png
 from bot.achievements import civ_stats, evaluate, title_for
+from bot import i18n as i18n_core
 from bot import market as market_core
 from bot import auction as auction_core
 from bot.utils import format_number, get_civilization_rank, get_happiness_status
@@ -55,6 +56,32 @@ def _gzip_response(response):
             response.headers["Content-Encoding"] = "gzip"
             response.headers["Vary"] = "Accept-Encoding"
             response.headers.pop("Content-Length", None)
+    return response
+
+
+# --- i18n (loop round 3): ?lang=en|ar|ur|es + nb_lang cookie ---
+# Key strings only (nav/headlines via bot.i18n); ar/ur render RTL.
+@app.context_processor
+def _inject_i18n():
+    lang = (i18n_core.normalize_language(request.args.get("lang"))
+            or i18n_core.normalize_language(
+                request.cookies.get("nb_lang"))
+            or i18n_core.DEFAULT_LANGUAGE)
+    return {
+        "lang": lang,
+        "lang_dir": "rtl" if i18n_core.is_rtl(lang) else "ltr",
+        "languages": i18n_core.LANGUAGES,
+        "t": lambda key, **fmt: i18n_core.t(lang, key, **fmt),
+    }
+
+
+@app.after_request
+def _remember_language(response):
+    lang = i18n_core.normalize_language(request.args.get("lang"))
+    if lang:
+        response.set_cookie("nb_lang", lang,
+                            max_age=365 * 24 * 3600,
+                            samesite="Lax")
     return response
 
 

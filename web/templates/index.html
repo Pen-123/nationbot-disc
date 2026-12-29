@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ lang|default('en') }}" dir="{{ lang_dir|default('ltr') }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -400,6 +400,17 @@
                 font-size: 0.9rem;
             }
         }
+        /* Mobile (loop round 3): no horizontal scroll, tap targets */
+        img, canvas, svg { max-width: 100%; height: auto; }
+        .table-responsive, table { display: block; overflow-x: auto; }
+        @media (max-width: 768px) {
+            .navbar .container-fluid { flex-wrap: wrap; gap: 8px; }
+            .navbar-brand { font-size: 1.1rem; }
+            .navbar-text a { display: inline-block; padding: 10px 4px; }
+            h2 { font-size: 1.35rem; } h4 { font-size: 1.1rem; }
+            .container-fluid { padding-left: 10px; padding-right: 10px; }
+            [dir="rtl"] .navbar-text a { margin-right: 0; margin-left: 14px; }
+        }
     </style>
 </head>
 <body>
@@ -409,10 +420,16 @@
                 <i class="fas fa-crown"></i> WarBot - Civilization Dashboard
             </span>
             <div class="navbar-text">
-                <a href="/" style="color:#9ed0ff;text-decoration:none;margin-right:14px">Dashboard</a>
-                <a href="/map" style="color:#9ed0ff;text-decoration:none;margin-right:14px">World Map</a>
-                <a href="/market" style="color:#9ed0ff;text-decoration:none;margin-right:14px">Marketplace</a>
-                <a href="/auctions" style="color:#9ed0ff;text-decoration:none">Auctions</a>
+                <a href="/" style="color:#9ed0ff;text-decoration:none;margin-right:14px">{{ t('dashboard') }}</a>
+                <a href="/map" style="color:#9ed0ff;text-decoration:none;margin-right:14px">{{ t('world_map') }}</a>
+                <a href="/market" style="color:#9ed0ff;text-decoration:none;margin-right:14px">{{ t('marketplace') }}</a>
+                <a href="/auctions" style="color:#9ed0ff;text-decoration:none">{{ t('auctions') }}</a>
+                <form method="get" style="display:inline-flex;gap:6px;align-items:center;margin-inline-start:14px">
+                    <label for="nb-lang" style="color:#9ed0ff">🌐 {{ t('language') }}</label>
+                    <select id="nb-lang" name="lang" onchange="this.form.submit()" style="min-height:40px;border-radius:8px;padding:4px 8px;background:#132238;color:#eaf2ff;border:1px solid #20334d">
+                    {% for code, meta in languages.items() %}<option value="{{ code }}"{% if code == lang %} selected{% endif %}>{{ meta.native }}</option>{% endfor %}
+                    </select>
+                </form>
             </div>
         </div>
     </nav>
@@ -427,7 +444,7 @@
         <!-- Statistics Overview -->
         <div class="row mb-4">
             <div class="col-12">
-                <h2><i class="fas fa-chart-line"></i> Global Statistics</h2>
+                <h2><i class="fas fa-chart-line"></i> {{ t('global_statistics') }}</h2>
             </div>
         </div>
         
@@ -486,7 +503,7 @@
             <div class="col-lg-6 mb-4">
                 <div class="card">
                     <div class="card-header">
-                        <h4><i class="fas fa-trophy"></i> Top Civilizations by Power</h4>
+                        <h4><i class="fas fa-trophy"></i> {{ t('top_civilizations') }}</h4>
                     </div>
                     <div class="card-body p-0">
                         {% if top_civs %}
@@ -549,11 +566,11 @@
                 </div>
             </div>
 
-            <!-- Recent Events -->
+            <!-- {{ t('recent_events') }} -->
             <div class="col-lg-6 mb-4">
                 <div class="card">
                     <div class="card-header">
-                        <h4><i class="fas fa-newspaper"></i> Recent Events</h4>
+                        <h4><i class="fas fa-newspaper"></i> {{ t('recent_events') }}</h4>
                     </div>
                     <div class="card-body p-0">
                         {% if recent_events %}
@@ -575,7 +592,7 @@
                         {% else %}
                         <div class="empty-state">
                             <i class="fas fa-calendar-times"></i>
-                            <h4>No Recent Events</h4>
+                            <h4>No {{ t('recent_events') }}</h4>
                             <p>Events will appear here as civilizations interact with each other.</p>
                         </div>
                         {% endif %}
@@ -586,11 +603,11 @@
 
         <!-- Additional Statistics Row -->
         <div class="row">
-            <!-- Ideology Distribution -->
+            <!-- {{ t('ideology_distribution') }} -->
             <div class="col-lg-4 mb-4">
                 <div class="card">
                     <div class="card-header">
-                        <h5><i class="fas fa-chart-pie"></i> Ideology Distribution</h5>
+                        <h5><i class="fas fa-chart-pie"></i> {{ t('ideology_distribution') }}</h5>
                     </div>
                     <div class="card-body">
                         {% if stats.get('ideology_distribution', {}) %}
@@ -618,7 +635,7 @@
             <div class="col-lg-8 mb-4">
                 <div class="card">
                     <div class="card-header">
-                        <h5><i class="fas fa-handshake"></i> Active Alliances</h5>
+                        <h5><i class="fas fa-handshake"></i> {{ t('active_alliances') }}</h5>
                     </div>
                     <div class="card-body p-0">
                         {% if alliances %}

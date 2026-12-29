@@ -1097,7 +1097,8 @@ def _draw_hoi4_layer(image, draw, ownership, countries, owners,
 
 
 def render_map_png(ownership, highlight_id=None, mode="colors",
-                   region=None, province_lines=True) -> bytes:
+                   region=None, province_lines=True,
+                   markers=None) -> bytes:
     """Render the world map as PNG bytes.
 
     ownership: {map_id: {"name": str, "provinces": [str, ...],
@@ -1458,6 +1459,42 @@ def render_map_png(ownership, highlight_id=None, mode="colors",
         draw = ImageDraw.Draw(image, "RGBA")
     except Exception:
         logger.exception("HOI4 map layer failed")
+
+    # Task-force markers (fleets/squadrons in sea zones): brass
+    # anchor/wing chips at zone centres, offset per owner so
+    # stacked units stay readable. markers: bot.task_forces
+    # .map_markers() dicts {kind, lon, lat, label, underway}.
+    if markers:
+        try:
+            project = _region_transform(region) if region \
+                else _project
+            seen_at = {}
+            for marker in markers:
+                x, y = project(marker["lon"], marker["lat"])
+                slot = seen_at.get(marker.get("zone"), 0)
+                seen_at[marker.get("zone")] = slot + 1
+                y += slot * 30
+                if not (0 <= x <= WIDTH and TITLE_H <= y <= HEIGHT):
+                    continue
+                label = str(marker.get("label") or "")[:28]
+                font = _font(17)
+                tw = draw.textlength(label, font=font)
+                draw.rounded_rectangle(
+                    [x - tw / 2 - 10, y - 13, x + tw / 2 + 10,
+                     y + 13], radius=6,
+                    fill=(20, 40, 70, 225) if marker.get("kind")
+                    == "fleet" else (70, 40, 20, 225),
+                    outline=HOI4_BRASS, width=2)
+                draw.text((x, y), label,
+                          fill=(240, 236, 220), font=font,
+                          anchor="mm")
+                if marker.get("underway"):
+                    draw.ellipse([x + tw / 2 - 2, y - 18,
+                                  x + tw / 2 + 6, y - 10],
+                                 fill=(255, 200, 60, 255))
+        except Exception:
+            logger.exception("task-force markers failed")
+        draw = ImageDraw.Draw(image, "RGBA")
 
     # Title
     title_font = _font(34)

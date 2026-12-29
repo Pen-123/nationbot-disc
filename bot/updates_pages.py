@@ -13,6 +13,39 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🏁 NEW Seasonal Resets + 🌐 Languages + 📱 Mobile dashboard",
+             "• **`.season info`** — the BIG season (default 30 days): "
+             "countdown, live top-10, end rewards. Admin "
+             "**`.season start [days]`** / **`.season end`** (confirm "
+             "button). Ending archives final standings "
+             "(**`.season archive [n]`**), pays top-10 rewards + "
+             "titles (👑 Season Sovereign…), then **soft-resets "
+             "everyone**: starter stats, territories released — "
+             "**bank account, credit card + credit score, cards and "
+             "titles are KEPT**\n"
+             "• **`.language`** — English / العربية / اردو / Español "
+             "picker buttons; dashboard nav/headlines + `.season "
+             "info` follow it (dashboard also has a 🌐 picker, "
+             "RTL for ar/ur)\n"
+             "• **📱 Dashboard is mobile-friendly now**: no sideways "
+             "scroll, big tap targets, tables swipe"),
+            ("🚢 NEW Fleets, Squadrons + 👀 Spectator Mode",
+             "• **`.fleet deploy`** turns your ships into a real "
+             "unit in a sea zone — **`.fleet move <zone>`** sails "
+             "zone-to-zone over time (12m/hop, `.fleet zones`), "
+             "upkeep per hour, missions: **blockade** (drains "
+             "enemy trade), **bombard**, **intercept** enemy units "
+             "in your zone, **patrol**. Max 3 fleets; deployed "
+             "ships leave the `.navy` pool until `.fleet recall`\n"
+             "• **`.squadron`** same for planes (4m/hop, max 3 "
+             "hops from home, bombard/intercept — air still "
+             "captures nothing). ⚓ Port = expedition fleet + "
+             "faster/free home upkeep. Bots deploy and blockade "
+             "too. Units show as chips on `.map`\n"
+             "• **`.spectate <war|nation>`** live score / "
+             "provinces / battles / fleets; **`.spectate follow`** "
+             "posts updates here after every battle and the "
+             "warpreview GIF when the war ends"),
             ("🌳 NEW Tech Branches + 🏠 Refugees + 🦠 Era Crises",
              "• **`.research`** — real branching tree: ⚔️military "
              "💰economy 🚢naval ✈️air 🏭industry, tiers 1-4, "
@@ -339,18 +372,18 @@ PAGES = [
              "markers with a toggle. Soviet hammer & sickle "
              "redrawn properly (tapered sickle, diagonal "
              "hammer, canton star)."),
-            ("🎬 Warpreview starts at the START",
-             "Opening frame is war-start ownership now — "
-             "Norway-only stays Norway-only, then Finland/"
-             "Sweden/Denmark/Germany flip in battle order. "
-             "Race fixes too: union pool double-spend, peace "
-             "escrow, tunnel bad-token fallback."),
         ],
     },
     {
         "title": "📝 Recent Rounds",
         "color": discord.Color.blue(),
         "fields": [
+            ("🎬 Warpreview starts at the START",
+             "Opening frame is war-start ownership now — "
+             "Norway-only stays Norway-only, then Finland/"
+             "Sweden/Denmark/Germany flip in battle order. "
+             "Race fixes too: union pool double-spend, peace "
+             "escrow, tunnel bad-token fallback."),
             ("🌱 Starter land guaranteed + full bug sweep",
              "**New players can always start:** `.start` grants "
              "**3 starter provinces** (carved from the weakest "
@@ -579,16 +612,40 @@ PAGES = [
 ]
 
 
+MAX_EMBED_CHARS = 5500
+
+
 def build_embeds():
-    """PAGES -> embeds with Page x/y footers, in order."""
+    """PAGES -> embeds with Page x/y footers, in order.
+
+    Logical pages split into physical embeds under Discord's
+    6000-char limit (the Latest page outgrew one embed and
+    .updates crashed live); no field is dropped."""
     embeds = []
-    for i, page in enumerate(PAGES, 1):
-        embed = discord.Embed(title=page["title"],
-                              color=page["color"])
+    for page in PAGES:
+        chunks, current, size = [], [], len(page["title"]) + 60
         for name, value in page["fields"]:
-            embed.add_field(name=name, value=value, inline=False)
+            field_size = len(name) + len(value)
+            if current and (size + field_size > MAX_EMBED_CHARS
+                            or len(current) >= 25):
+                chunks.append(current)
+                current, size = [], len(page["title"]) + 60
+            current.append((name, value))
+            size += field_size
+        if current:
+            chunks.append(current)
+        for index, chunk in enumerate(chunks):
+            title = page["title"] + (
+                f" ({index + 1}/{len(chunks)})"
+                if len(chunks) > 1 else "")
+            embed = discord.Embed(title=title,
+                                  color=page["color"])
+            for name, value in chunk:
+                embed.add_field(name=name, value=value,
+                                inline=False)
+            embeds.append(embed)
+    for i, embed in enumerate(embeds, 1):
         embed.set_footer(
-            text=f"Page {i}/{len(PAGES)} • "
+            text=f"Page {i}/{len(embeds)} • "
                  "Use .warhelp to browse every command")
-        embeds.append(embed)
     return embeds

@@ -83,7 +83,11 @@ SLASH_GROUPS = {
     "info": ("Help, updates, leaderboard, ping", [
         "ping", "updates", "leaderboard", "policieshelp",
         "indushelp", "sv", "svc", "cities",
-        "timelapse", "worldevents", "advisor"]),
+        "timelapse", "worldevents", "advisor",
+        # loop rounds 1-2: /war + /progress are at the 25 cap
+        "research", "refugees", "crisis", "spectate", "livewar",
+        # loop round 3
+        "language"]),
     "admin": ("Bot-admin only", [
         "sync", "exportdb", "rust", "py",
         "alliancecheck", "revokefakevictory", "dbping",
@@ -126,7 +130,9 @@ SLASH_GROUPS = {
         "train", "find", "addborder", "removeborder",
         "rectract", "retrieve", "borderinfo", "buildship",
         "buildplane", "tech", "trainboost",
-        "rapidexpansion", "reclaim"]),
+        "rapidexpansion", "reclaim",
+        # loop round 2: moving fleets/squadrons
+        "fleet", "squadron"]),
     "commerce": ("Extra economy: jobs, coding, trading", [
         "extrainventory", "extrastore", "darkweb", "job",
         "extrawork", "code", "drill", "labor", "raidcaravan",

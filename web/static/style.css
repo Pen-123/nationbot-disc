@@ -543,3 +543,18 @@
     </div>
 </body>
 </html>
+
+/* Mobile dashboard + i18n (loop round 3) */
+img, canvas, svg { max-width: 100%; height: auto; }
+table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.nb-nav a { padding: 10px 2px; }  /* >=40px tap targets with line-height */
+@media (max-width: 768px) {
+    body { font-size: 15px; }
+    .nb-nav { gap: 8px 12px !important; }
+    .nb-nav form { margin-inline-start: 0 !important; width: 100%; }
+    .container, .preview-container { padding: 0.75rem; }
+    h1 { font-size: 1.5rem; } h2 { font-size: 1.25rem; }
+    .row { margin: 0 -0.4rem; }
+    .col, .col-4 { flex: 1 1 100%; padding: 0 0.4rem; }
+}
+[dir="rtl"] body { text-align: right; }
