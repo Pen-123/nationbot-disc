@@ -141,8 +141,14 @@ class LoansCog(commands.Cog):
                     f"{loan['due_at'][:10]}. Default = garnish + sanctions. "
                     f"`.loan repay`")
             else:
-                await ctx.send(f"❌ UN loan refused: {r.get('reason')} "
-                               f"(max 500,000, term ≤3 days, no defaults)")
+                why = {"un_active": "you already have an active UN "
+                       "loan (one at a time, 500k total) — "
+                       "`.loan repay` first",
+                       "in_default": "you are in UN default — "
+                       "repay before borrowing again"}.get(
+                           r.get("reason"), r.get("reason"))
+                await ctx.send(f"❌ UN loan refused: {why} "
+                               f"(max 500,000, term ≤3 days)")
             return
         if action == "repay":
             amount = _amount(rest) if rest else None

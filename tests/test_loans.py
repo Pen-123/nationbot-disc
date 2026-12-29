@@ -76,3 +76,43 @@ def test_player_default_and_war_on_lender_betrayal(db, fake_client):
     assert civ(fake_client, 222)["population"]["happiness"] == 70
     # no loan vs third party = no betrayal
     assert loans.war_on_lender(db, 222, 999, now=NOW)["status"] == "none"
+
+
+def test_un_loan_no_stacking(db, fake_client):
+    make_civ(fake_client, 111, "Borrowia", gold=0)
+    assert loans.un_loan(db, 111, 500000, 3, now=NOW)["status"] == "ok"
+    r = loans.un_loan(db, 111, 500000, 3, now=NOW)
+    assert r["reason"] == "un_active" and r["owed"] > 500000
+    # even a tiny second loan is refused while one is active
+    assert loans.un_loan(db, 111, 100, 1, now=NOW)["reason"] == "un_active"
+    assert civ(fake_client, 111)["resources"]["gold"] == 500000
+    # after full repay a new UN loan works again
+    fake_client.data["civilizations"]["111"]["resources"]["gold"] = 700000
+    loans.repay(db, 111, None, now=NOW)
+    assert loans.un_loan(db, 111, 1000, 1, now=NOW)["status"] == "ok"
+
+
+def test_un_default_garnish_hits_bank_balance(db, fake_client):
+    make_civ(fake_client, 111, "Borrowia", gold=0)
+    loans.un_loan(db, 111, 10000, 1, now=NOW)
+    doc = fake_client.data["civilizations"]["111"]
+    # shield attempt: deposit everything, gold on hand = 0
+    doc["resources"]["gold"] = 0
+    doc["bank"] = {"balance": 10000}
+    loans.settle_defaults(db, 111, now=NOW + timedelta(days=2))
+    c = civ(fake_client, 111)
+    assert c["bank"]["balance"] == 5000  # half of gold+bank garnished
+    assert c["resources"]["gold"] == 0
+
+
+def test_tiny_loans_barely_raise_credit(db, fake_client):
+    make_civ(fake_client, 111, "Farmer", gold=100000)
+    for _ in range(8):
+        assert loans.un_loan(db, 111, 100, 1, now=NOW)["status"] == "ok"
+        loans.repay(db, 111, None, now=NOW)
+    # 8 tiny loans: +2 each = 616, nowhere near Black gate 800
+    assert loans.credit_score(civ(fake_client, 111)) == 616
+    # a real 10k loan still earns full +25
+    loans.un_loan(db, 111, 10000, 1, now=NOW)
+    loans.repay(db, 111, None, now=NOW)
+    assert loans.credit_score(civ(fake_client, 111)) == 641

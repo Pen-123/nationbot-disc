@@ -104,3 +104,18 @@ def test_choose_lower_tier_and_downgrade(db, fake_client):
     assert r["status"] == "ok" and r["fee"] == 0 and r["downgraded"]
     assert bank.apply_card(db, 111, "black",
                            now=NOW)["reason"] == "not_eligible"
+
+
+def test_tier_wealth_is_net_of_debt(db, fake_client):
+    from bot import bank
+    make_civ(fake_client, 111, "BorrowedRich", gold=0)
+    doc = fake_client.data["civilizations"]["111"]
+    doc["resources"]["gold"] = 1_200_000
+    doc["loan_credit"] = {"repaid_points": 200}  # score 800
+    doc["loans"] = [{"id": "x", "lender": "UN", "amount": 500000,
+                     "owed": 550000, "kind": "un"}]
+    c = civ(fake_client, 111)
+    assert bank.wealth(c) == 650_000  # 1.2m liquid - 550k owed
+    assert bank.eligible_tier(c)[0] == "max"  # not Black on borrowed gold
+    doc["loans"] = []
+    assert bank.eligible_tier(civ(fake_client, 111))[0] == "black"

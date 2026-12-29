@@ -1,6 +1,7 @@
 """Nationsbank (2026-12-29): bank account + credit cards.
 
-Tiers are by liquid wealth (gold on hand + bank balance) with a
+Tiers are by NET wealth (gold + bank - loans/card/fraud debt,
+borrowed gold does not count) with a
 credit-score gate (shared with bot.loans credit_score):
   Normal  0-15k wealth,      limit 15k,   1% gold-back, fee 100,   score 500
   Gold    15k-75k,           limit 75k,   2%,           fee 500,   score 600
@@ -19,7 +20,7 @@ Storage: civ["bank"] {balance, card{...}, last_interest_at}.
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from bot.loans import credit_score
+from bot.loans import credit_score, total_owed
 
 TIERS = [
     # key, label, wealth_min, limit, cashback%, fee, min_score, colours
@@ -80,8 +81,17 @@ def _gold(civ):
     return int(_num((civ.get("resources") or {}).get("gold")))
 
 
+def debt(civ):
+    card = card_of(civ) or {}
+    return (total_owed(civ) + int(_num(card.get("balance")))
+            + max(0, int(_num((civ or {}).get("fraud_debt")))))
+
+
 def wealth(civ):
-    return _gold(civ) + int(_num(bank_of(civ).get("balance")))
+    """Net wealth for tier eligibility: liquid minus all debt,
+    floored at 0 — borrowed gold can't buy a Black card."""
+    liquid = _gold(civ) + int(_num(bank_of(civ).get("balance")))
+    return max(0, liquid - debt(civ))
 
 
 def eligible_tier(civ):

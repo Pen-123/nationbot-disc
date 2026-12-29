@@ -41,7 +41,11 @@ PAGES = [
              "**`.loans`** ledger + credit score + due-soon warnings\n"
              "• Default = credit hit, lender grievance (30s justify), "
              "UN garnish + sanctions. **War on your lender = debt "
-             "betrayal** 💀 debt +25%, happiness -10"),
+             "betrayal** 💀 debt +25%, happiness -10\n"
+             "• ⚖️ **UN printer patched:** one active UN loan "
+             "(500k total), garnish hits bank balance too, card "
+             "tiers use net wealth minus debt, tiny loans barely "
+             "raise credit"),
             ("🔘 Embed buttons everywhere",
              "• ⚖️ **Forge/print exploit patched:** forge 45% "
              "cost, 30% detection, 1h cooldown, unpaid fines = "

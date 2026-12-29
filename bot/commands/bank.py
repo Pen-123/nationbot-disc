@@ -15,7 +15,7 @@ from bot.views import AuthorOnlyView
 
 HELP = ("`.bank deposit/withdraw <amt|all>` · `.bank card` buy/upgrade · "
         "`.bank spend <amt>` supplies on credit · `.bank pay [amt]` · "
-        "tiers by wealth+credit: Normal/Gold/Premium/Max/Black")
+        "tiers by net wealth (minus debt)+credit: Normal/Gold/Premium/Max/Black")
 
 
 class BankView(AuthorOnlyView):
@@ -107,7 +107,7 @@ class BankCog(commands.Cog):
             "🏦 Nationsbank",
             f"Balance **{int(b['balance']):,}g** (0.2%/day interest) · "
             f"credit score **{credit_score(civ)}** · "
-            f"wealth {_bank.wealth(civ):,}g\n"
+            f"net wealth {_bank.wealth(civ):,}g (after debt)\n"
             f"Eligible tier: **{elig[1]}** "
             f"(limit {elig[3]:,}g, {elig[4]}% gold-back, "
             f"fee {elig[5]:,}g + {elig[5]//10:,}/statement)")

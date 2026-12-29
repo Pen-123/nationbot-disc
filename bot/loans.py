@@ -10,7 +10,8 @@ happiness hit, ``loan_betrayal`` flag (congress/relations).
 
 UN: ``.loan un <amount> [days]`` up to 500,000, term up to
 3 real days, interest scales with amount/term/credit score.
-Default: garnish gold on hand, happiness + inflation hit,
+ONE active UN loan at a time (500k total outstanding cap).
+Default: garnish gold on hand + bank balance, happiness + inflation hit,
 sanctions flag, no new UN loan until repaid.
 
 Storage: borrower civ ``loans`` + lender civ ``loans_out``
@@ -68,9 +69,20 @@ def offers_of(civ):
             if isinstance(x, dict)]
 
 
+def credit_points_for(amount):
+    """Repaid-loan credit scaled by size: tiny loans barely count
+    (100g -> +2), 10k+ earns the full +25. Stops credit farming."""
+    return max(2, min(25, int(_num(amount)) // 400))
+
+
 def credit_score(civ):
     c = (civ or {}).get("loan_credit") or {}
-    score = 600 + 25 * int(_num(c.get("repaid"))) \
+    # repaid_points (size-scaled) supersedes legacy repaid count;
+    # legacy civs without it keep 25/repaid until their next repay
+    # seeds repaid_points from the old count (see repay()).
+    points = int(_num(c.get("repaid_points"))) \
+        if "repaid_points" in c else 25 * int(_num(c.get("repaid")))
+    score = 600 + points \
         - 100 * int(_num(c.get("defaulted"))) \
         - 75 * int(_num(c.get("betrayals")))
     return max(300, min(850, score))
@@ -230,7 +242,13 @@ def un_loan(db, uid, amount, days=3, now=None):
             civ = {**civ, **settle}
         if has_un_default(civ, now):
             return ({"status": "error", "reason": "in_default",
-                     "owed": total_owed(civ)}, 
+                     "owed": total_owed(civ)},
+                    [("update", "civilizations", uid, settle)] if settle else [])
+        active_un = [x for x in loans_of(civ) if x.get("lender") == "UN"]
+        un_outstanding = sum(int(_num(x.get("owed"))) for x in active_un)
+        if active_un or un_outstanding + amount > UN_MAX:
+            return ({"status": "error", "reason": "un_active",
+                     "owed": un_outstanding, "max": UN_MAX},
                     [("update", "civilizations", uid, settle)] if settle else [])
         pct = un_interest_pct(civ, amount, days)
         loan = {"id": uuid.uuid4().hex[:8], "lender": "UN",
@@ -271,10 +289,14 @@ def _settle(civ, now):
     if any(x.get("lender") == "UN" for x in newly):
         updates["un_sanctions"] = True
         updates["inflation"] = min(100, _num(civ.get("inflation")) + 5)
-        # Garnish up to half gold on hand toward UN debt.
+        # Garnish up to half of gold on hand + bank balance toward
+        # UN debt (depositing borrowed gold no longer shields it).
         gold = _gold(civ)
-        budget = min(gold // 2, sum(int(_num(x["owed"]))
-                    for x in newly if x.get("lender") == "UN"))
+        bank = dict(civ.get("bank") or {})
+        bank_balance = max(0, int(_num(bank.get("balance"))))
+        budget = min((gold + bank_balance) // 2,
+                     sum(int(_num(x["owed"]))
+                         for x in newly if x.get("lender") == "UN"))
         garnished = 0
         for x in loans:
             if garnished >= budget:
@@ -285,7 +307,12 @@ def _settle(civ, now):
                 garnished += pay
         if garnished:
             updates["loans"] = [x for x in loans if int(_num(x["owed"])) > 0]
-            updates["resources"] = _with_gold(civ, gold - garnished)
+            from_gold = min(gold, garnished)
+            updates["resources"] = _with_gold(civ, gold - from_gold)
+            from_bank = garnished - from_gold
+            if from_bank:
+                bank["balance"] = bank_balance - from_bank
+                updates["bank"] = bank
     # Player-lender grievance flags live on lender; borrower marked here.
     updates["loan_defaulted_at"] = _iso(now)
     return updates
@@ -337,13 +364,15 @@ def repay(db, uid, amount=None, now=None):
             return {"status": "error", "reason": "insufficient",
                     "gold": gold, "owed": total}, []
         pay = min(pay, total)
-        remaining, cleared, kept = pay, 0, []
+        remaining, cleared, kept, cleared_points = pay, 0, [], 0
         lender_gains = {}
         for x in loans:
             owed = int(_num(x.get("owed")))
             if remaining >= owed:
                 remaining -= owed
                 cleared += 1
+                cleared_points += credit_points_for(
+                    x.get("amount", owed))
                 if x.get("lender") != "UN":
                     lender_gains[str(x["lender"])] = \
                         lender_gains.get(str(x["lender"]), 0) + owed
@@ -360,7 +389,14 @@ def repay(db, uid, amount=None, now=None):
         updates["loans"] = kept
         updates["resources"] = _with_gold(borrower, gold - pay)
         if cleared:
-            updates["loan_credit"] = _credit(borrower, repaid=cleared)
+            credit = _credit(borrower, repaid=cleared)
+            if "repaid_points" not in credit:
+                # seed from legacy count before this repay
+                credit["repaid_points"] = 25 * int(_num(
+                    (borrower.get("loan_credit") or {}).get("repaid")))
+            credit["repaid_points"] = int(_num(
+                credit.get("repaid_points"))) + cleared_points
+            updates["loan_credit"] = credit
             if not any(x.get("lender") == "UN" and x.get("defaulted")
                        for x in kept):
                 updates["un_sanctions"] = False
