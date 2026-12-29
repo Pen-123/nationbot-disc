@@ -17,6 +17,10 @@ from discord import app_commands
 from discord.ext import commands
 
 from bot import living_economy as _le
+from bot.commands.economy_helpers import EconomyHelpers
+from bot.commands.economy_views import (
+    AppraiserView, ForgeView, FrontCompanyView, InflationView,
+    MarketView, PrintGoldView)
 from bot.utils import create_embed
 
 NO_CIV = "❌ You need a civilization first! Use `.start <name>`"
@@ -81,7 +85,7 @@ def _resolve_nation(db, query, exclude_id=None):
     return None
 
 
-class LivingEconomyCog(commands.Cog):
+class LivingEconomyCog(EconomyHelpers, commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.db = bot.db
@@ -142,7 +146,10 @@ class LivingEconomyCog(commands.Cog):
         if action in ("shares", "portfolio", "holdings"):
             overview = await asyncio.to_thread(
                 _le.market_overview, self.db, uid)
-            await ctx.send(embed=self._portfolio_embed(overview))
+            view = MarketView(self, ctx.author.id,
+                              overview.get("rows") or [])
+            view.message = await ctx.send(
+                embed=self._portfolio_embed(overview), view=view)
             return
         if action in ("listings", "companies"):
             overview = await asyncio.to_thread(
@@ -175,50 +182,15 @@ class LivingEconomyCog(commands.Cog):
 
     async def _market_home(self, ctx, uid, featured=None,
                            range_label="1D"):
-        overview = await asyncio.to_thread(
-            _le.market_overview, self.db, uid)
-        rows = overview.get("rows") or []
-        if featured is None and rows:
-            featured = max(rows, key=lambda r: abs(
-                r.get("change_pct") or 0))
-        lines = []
-        for row in rows:
-            emoji = _le.EMOJI.get(row.get("resource"), "🏢")
-            lines.append(
-                f"{emoji} **{row.get('ticker')}** "
-                f"{row.get('name')} — "
-                f"**{_f(row.get('price'))}** gold "
-                f"({_pct(row.get('change_pct'))}) "
-                f"`{row.get('sparkline')}`")
-        event = overview.get("last_event")
-        if event:
-            lines.append(
-                f"📰 {_le.EMOJI.get(event.get('resource'), '')} "
-                f"{event.get('reason')} "
-                f"({_pct(event.get('pct'))})")
-        if overview.get("inflation"):
-            lines.append(
-                f"🔥 Your inflation: "
-                f"**{_f(overview.get('inflation'), 1)}%** — "
-                "buys cost more, sells pay less "
-                "(`.inflation`)")
-        embed = create_embed(
-            "📈 The Market", "\n".join(lines) + "\n\n"
-            + MARKET_HELP, discord.Color.green())
-        self._add_portfolio_fields(embed, overview)
-        file = None
-        if featured:
-            png = await asyncio.to_thread(
-                _le.render_stock_chart,
-                featured.get("name"), featured.get("ticker"),
-                featured.get("history"),
-                price=featured.get("price"),
-                range_label=range_label, watchlist=rows,
-                subtitle="NationBot Exchange")
-            file = discord.File(io.BytesIO(png),
-                                filename="market.png")
-            embed.set_image(url="attachment://market.png")
-        await ctx.send(embed=embed, file=file)
+        embed, file, rows, featured = await self.market_payload(
+            uid, featured=featured, range_label=range_label)
+        view = MarketView(
+            self, ctx.author.id, rows,
+            selected=(str(featured.get("ticker"))
+                      if featured else None),
+            range_label=range_label)
+        view.message = await ctx.send(
+            embed=embed, file=file, view=view)
 
     def _add_portfolio_fields(self, embed, overview):
         portfolio = overview.get("portfolio") or []
@@ -486,18 +458,9 @@ class LivingEconomyCog(commands.Cog):
                 "`.printgold 1000` (+10% inflation)")
             return
         if parsed is None:
-            status = await asyncio.to_thread(
-                _le.settle_inflation, self.db, uid)
-            if status.get("status") != "ok":
-                await ctx.send(NO_CIV)
-                return
-            await ctx.send(
-                f"🖨️ **{status.get('name')}** inflation: "
-                f"**{_f(status.get('inflation'), 1)}%** "
-                f"(printed {_i(status.get('printed_total'))} "
-                "gold all-time). Print more: "
-                "`.printgold 1000` — every 100 gold = +1% "
-                "inflation, decaying ~1%/hour.")
+            view = PrintGoldView(self, ctx.author.id)
+            view.message = await ctx.send(
+                embed=await self.print_status_embed(uid), view=view)
             return
         result = await asyncio.to_thread(
             _le.print_gold, self.db, uid, parsed)
@@ -561,27 +524,9 @@ class LivingEconomyCog(commands.Cog):
                 f"{_f(status.get('inflation'), 1)}% more, "
                 "sells pay half that in tax.")
             return
-        status = await asyncio.to_thread(
-            _le.settle_inflation, self.db, uid)
-        board = await asyncio.to_thread(
-            _le.inflation_board, self.db)
-        lines = []
-        if status.get("status") == "ok":
-            lines.append(
-                f"🔥 You: **{_f(status.get('inflation'), 1)}%** "
-                f"(printed {_i(status.get('printed_total'))} "
-                "gold). Decays ~1%/hour.")
-        if board:
-            lines.append("\n🖨️ **Worst printers:**")
-            for row in board:
-                lines.append(
-                    f"• {row.get('name')} — "
-                    f"**{_f(row.get('inflation'), 1)}%** "
-                    f"({_i(row.get('printed_total'))} printed)")
-        else:
-            lines.append("No inflation anywhere — nobody's "
-                         "printing. `.printgold 1000` to start.")
-        await ctx.send("\n".join(lines))
+        view = InflationView(self, ctx.author.id)
+        view.message = await ctx.send(
+            embed=await self.inflation_embed(uid), view=view)
 
     # -------------------------------------------------------- forge
     @commands.hybrid_command(
@@ -645,20 +590,9 @@ class LivingEconomyCog(commands.Cog):
                 "🪙 Usage: `.forge <food|wood|stone> <amount>` "
                 "or `.forge sell <resource> <amount> [nation]`")
             return
-        civ = await self.bot.aciv.get_civilization(uid)
-        if not civ:
-            await ctx.send(NO_CIV)
-            return
-        forged = _le.forged_of(civ)
-        stock = ", ".join(
-            f"{_le.EMOJI[r]} {_i(forged[r])} fake {r}"
-            for r in _le.RESOURCES if forged[r]) \
-            or "nothing forged yet"
-        await ctx.send(
-            f"🪙 **Counterfeit stockpile:** {stock}. "
-            "Forge at 20% of market value: `.forge stone 500`, "
-            "then `.forge sell stone 500 [nation]`. Caught = "
-            "2x fine. Appraisers spot fakes 90% of the time.")
+        view = ForgeView(self, ctx.author.id)
+        view.message = await ctx.send(
+            embed=await self.forge_embed(uid), view=view)
 
     async def _forge_sell(self, ctx, uid, parts):
         if len(parts) < 2 or _amount(parts[1]) is None:
@@ -783,26 +717,9 @@ class LivingEconomyCog(commands.Cog):
                     "🔎 No appraiser yet — `.appraiser hire` "
                     f"({_le.APPRAISER_COST} gold).")
             return
-        civ = await self.bot.aciv.get_civilization(uid)
-        if not civ:
-            await ctx.send(NO_CIV)
-            return
-        appraiser = _le.appraiser_of(civ)
-        if appraiser:
-            await ctx.send(
-                f"🔎 Appraiser on staff since "
-                f"{str(appraiser.get('hired_at'))[:10]} · "
-                f"auto-check "
-                f"{'ON' if appraiser.get('auto', True) else 'OFF'}"
-                ". `.appraise` audits fraud claims against "
-                "you; `.appraise <nation>` hunts their spy "
-                "fronts in your nation.")
-        else:
-            await ctx.send(
-                f"🔎 No appraiser — forgers and spy fronts "
-                f"love you. Hire one: `.appraiser hire` "
-                f"({_le.APPRAISER_COST} gold, catches 90% of "
-                "incoming fakes).")
+        view = AppraiserView(self, ctx.author.id)
+        view.message = await ctx.send(
+            embed=await self.appraiser_embed(uid), view=view)
 
     # ----------------------------------------------------- appraise
     @commands.hybrid_command(
@@ -1074,33 +991,9 @@ class LivingEconomyCog(commands.Cog):
                 "<weapons|shipping|tech> <host>` · `reports` "
                 "· `ipo <company>` · `close <company>`")
             return
-        result = await asyncio.to_thread(
-            _le.tick_front_companies, self.db, uid)
-        if result.get("status") != "ok":
-            await ctx.send(NO_CIV)
-            return
-        for event in result.get("events") or []:
-            await ctx.send(event.get("announcement") or "")
-        fronts = [c for c in result.get("companies") or []
-                  if c.get("status") == "active"]
-        if not fronts:
-            await ctx.send(
-                "🕵️ No front companies. Found one secretly: "
-                "`.frontcompany found shipping <nation>` "
-                "(1,500g) — intel on their army, gold and "
-                "war plans accrues hourly.")
-            return
-        lines = [
-            f"🕵️ **{c.get('cover_name')}** ({c.get('type')}) "
-            f"in {c.get('host_name')} — intel "
-            f"{_f(c.get('intel'), 0)}/100, profit "
-            f"{_i(c.get('profit_total'))} gold"
-            + (" · 📈 listed" if c.get("listed") else "")
-            for c in fronts]
-        await ctx.send(
-            "\n".join(lines)
-            + "\n`.frontcompany reports` for intel · "
-              "`.frontcompany ipo <host>` to list shares")
+        embed, fronts = await self.front_embed(uid)
+        view = FrontCompanyView(self, ctx.author.id, fronts)
+        view.message = await ctx.send(embed=embed, view=view)
 
     @frontcompany.autocomplete("query")
     async def frontcompany_autocomplete(self, interaction,

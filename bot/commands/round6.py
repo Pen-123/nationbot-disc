@@ -17,6 +17,7 @@ from bot import dynasty as _dynasty
 from bot import rebels as _rebels
 from bot.autocomplete import nation_choices
 from bot.utils import create_embed
+from bot.views import AuthorOnlyView
 
 
 def _resolve_nation(db, query, exclude_id=None):
@@ -56,6 +57,141 @@ def _return_message(result):
             + f" ({result.get('wins', 0)} wins, "
               f"{result.get('funded', 0):,} gold funded). "
               "`.status` to rule again.")
+
+
+class RebelsView(AuthorOnlyView):
+    """Join/incite picker + Attack/Fund/Leave/Refresh buttons."""
+    def __init__(self, cog, author_id, wars, hotspots):
+        super().__init__(author_id, timeout=180)
+        self.cog = cog
+        self.uid = str(author_id)
+        self.wars, self.hotspots = wars, hotspots
+        self.selected = None
+        self._build()
+
+    def _build(self):
+        self.clear_items()
+        options = []
+        for w in self.wars[:12]:
+            options.append(discord.SelectOption(
+                label=f"🏴 Join rebels vs {w['name']}"[:100],
+                value=f"join:{w['gov_id']}"))
+        for h in self.hotspots[:12]:
+            options.append(discord.SelectOption(
+                label=f"🔥 Incite {h['name']} ({h['unrest']}%)"[:100],
+                value=f"incite:{h['name']}"))
+        if options:
+            sel = discord.ui.Select(
+                placeholder="🏴 Join a rebellion / incite one…",
+                row=0, options=options[:25])
+            sel.callback = self._pick
+            self.add_item(sel)
+        for label, style, cb in (
+                ("✅ Go", discord.ButtonStyle.success, self._go),
+                ("⚔️ Attack", discord.ButtonStyle.danger,
+                 self._attack),
+                ("💰 Fund 500", discord.ButtonStyle.primary,
+                 self._fund),
+                ("🏠 Leave / return",
+                 discord.ButtonStyle.secondary, self._leave),
+                ("🔄 Refresh", discord.ButtonStyle.secondary,
+                 self._refresh)):
+            b = discord.ui.Button(label=label, style=style, row=1)
+            b.callback = cb
+            self.add_item(b)
+
+    async def _show(self, interaction, note=None):
+        embed, wars, hotspots = await self.cog._rebels_embed(
+            self.uid)
+        self.wars, self.hotspots = wars, hotspots
+        self._build()
+        await interaction.edit_original_response(
+            embed=embed, view=self)
+        if note:
+            await interaction.followup.send(
+                str(note)[:1900], ephemeral=True)
+
+    async def _pick(self, interaction):
+        self.selected = interaction.data["values"][0]
+        await interaction.response.defer()
+
+    async def _guarded(self, interaction, fn):
+        if not await self.begin(interaction):
+            return
+        try:
+            await interaction.response.defer()
+            await fn(interaction)
+        finally:
+            self.end()
+
+    async def _refresh(self, interaction):
+        await self._guarded(interaction, self._show)
+
+    async def _go(self, interaction):
+        async def go(i):
+            if not self.selected:
+                await self._show(
+                    i, "🏴 Pick a rebellion/hotspot above first.")
+                return
+            kind, _, target = self.selected.partition(":")
+            if kind == "join":
+                result = await asyncio.to_thread(
+                    _rebels.join_rebels, self.cog.db, self.uid,
+                    target)
+                note = ("🏴 You ride with the rebels! "
+                        "⚔️ Attack below, 🏠 Leave anytime."
+                        if result.get("status") == "ok"
+                        else "🏴 Couldn't join that rebellion.")
+            else:
+                civ = await asyncio.to_thread(
+                    _resolve_nation, self.cog.db, target, self.uid)
+                if not civ:
+                    note = "🏴 That nation vanished."
+                else:
+                    result = await asyncio.to_thread(
+                        _rebels.incite_rebels, self.cog.db,
+                        self.uid, str(civ.get("user_id")))
+                    note = (f"🏴🔥 Rebellion sparked in {target}!"
+                            if result.get("spawned") else
+                            f"🏴 Unrest stirred in {target} "
+                            f"({result.get('unrest')}%)."
+                            if result.get("status") == "ok" else
+                            "🏴 Incite failed (gold? too small?).")
+            await self._show(i, note)
+        await self._guarded(interaction, go)
+
+    async def _attack(self, interaction):
+        async def go(i):
+            result = await asyncio.to_thread(
+                _rebels.attack_rebels, self.cog.db, self.uid, None)
+            if result.get("status") == "ok":
+                note = (f"🏴⚔️ {result.get('province')} — "
+                        f"{result.get('rebel_count')} rebel vs "
+                        f"{result.get('loyalist_count')} loyalist "
+                        "provinces.")
+            else:
+                note = ("🏴 Attack failed — join a rebellion "
+                        "first, or regrouping/train more.")
+            await self._show(i, note)
+        await self._guarded(interaction, go)
+
+    async def _fund(self, interaction):
+        async def go(i):
+            result = await asyncio.to_thread(
+                _rebels.fund_rebels, self.cog.db, self.uid, 500)
+            note = (f"🏴💰 Sent 500 gold — rebel strength "
+                    f"{result.get('strength'):,}."
+                    if result.get("status") == "ok" else
+                    "🏴 Fund failed — join first / need 500 gold.")
+            await self._show(i, note)
+        await self._guarded(interaction, go)
+
+    async def _leave(self, interaction):
+        async def go(i):
+            result = await asyncio.to_thread(
+                _rebels.leave_rebels, self.cog.db, self.uid)
+            await self._show(i, _return_message(result))
+        await self._guarded(interaction, go)
 
 
 class Round6Cog(commands.Cog):
@@ -305,7 +441,11 @@ class Round6Cog(commands.Cog):
                     "nothing to settle. `.civilwar` for status.")
             return
 
-        # List view.
+        embed, wars, hotspots = await self._rebels_embed(uid)
+        view = RebelsView(self, ctx.author.id, wars, hotspots)
+        view.message = await ctx.send(embed=embed, view=view)
+
+    async def _rebels_embed(self, uid):
         wars = await asyncio.to_thread(
             _rebels.active_civil_wars, self.db)
         civ = await self.bot.aciv.get_civilization(uid)
@@ -351,7 +491,8 @@ class Round6Cog(commands.Cog):
             "per win. Governments: `.reclaim` to fight, "
             "`.rebels amnesty` to settle.",
             discord.Color.dark_red())
-        await ctx.send(embed=embed)
+        return embed, wars, hotspots
+
 
     @commands.hybrid_command(
         name="return",

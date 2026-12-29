@@ -23,6 +23,28 @@ class AuthorOnlyView(discord.ui.View):
         self.message = None  # set by caller after sending
         self.deny_message = deny_message or (
             "This isn't your menu — run the command yourself to get one.")
+        self._busy = False
+
+    async def begin(self, interaction):
+        """Double-click guard: True if this click may proceed.
+
+        Call first in spend/action callbacks; pair with end() in a
+        finally block. A second click while the first is still
+        running gets an ephemeral nudge instead of double-charging.
+        """
+        if self._busy:
+            try:
+                await interaction.response.send_message(
+                    "⏳ Still working on your last click…",
+                    ephemeral=True)
+            except Exception:
+                pass
+            return False
+        self._busy = True
+        return True
+
+    def end(self):
+        self._busy = False
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:

@@ -306,7 +306,8 @@ def test_round4_cog_commands(db, fake_client):
         await cog.tournament.callback(cog, ctx, action="start")
         assert ctx.sent[-1].get("embed") is not None
         await cog.congress.callback(cog, ctx, query=None)
-        assert "World Congress" in ctx.sent[-1]["content"]
+        assert "World Congress" in ctx.sent[-1]["embed"].title
+        assert ctx.sent[-1].get("view") is not None
         await cog.congress.callback(
             cog, ctx, query="propose condemn Weakland")
         assert "World Congress" in ctx.sent[-1]["content"]

@@ -44,6 +44,98 @@ class ClaimView(AuthorOnlyView):
         self.stop()
 
 
+class FocusView(AuthorOnlyView):
+    """Pick an available focus + Start, or Cancel/Refresh."""
+    def __init__(self, cog, author_id, civ):
+        super().__init__(author_id, timeout=180)
+        self.cog = cog
+        self.uid = str(author_id)
+        self.available = _ft.available_focuses(civ) if civ else []
+        self.selected = self.available[0] if self.available else None
+        self._build()
+
+    def _build(self):
+        self.clear_items()
+        if self.available:
+            sel = discord.ui.Select(
+                placeholder="🎯 Pick a focus…", row=0,
+                options=[discord.SelectOption(
+                    label=f"{_ft.FOCUSES[i]['name']} ({i})"[:100],
+                    value=i, default=i == self.selected)
+                    for i in self.available[:25]])
+            sel.callback = self._pick
+            self.add_item(sel)
+        for label, style, cb, dis in (
+                ("▶️ Start focus", discord.ButtonStyle.success,
+                 self._start, not self.available),
+                ("✖ Cancel current", discord.ButtonStyle.danger,
+                 self._cancel, False),
+                ("🔄 Refresh", discord.ButtonStyle.secondary,
+                 self._refresh, False)):
+            b = discord.ui.Button(label=label, style=style, row=1,
+                                  disabled=dis)
+            b.callback = cb
+            self.add_item(b)
+
+    async def _show(self, interaction, note=None):
+        embed, settled, civ = await self.cog._focus_embed(self.uid)
+        if embed is None:
+            await interaction.edit_original_response(
+                content="❌ You need a civilization first!",
+                embed=None, view=None)
+            return
+        self.available = _ft.available_focuses(civ)
+        if self.selected not in self.available:
+            self.selected = (self.available[0]
+                             if self.available else None)
+        self._build()
+        await interaction.edit_original_response(
+            content=self.cog._focus_settled_text(settled),
+            embed=embed, view=self)
+        if note:
+            await interaction.followup.send(note, ephemeral=True)
+
+    async def _pick(self, interaction):
+        self.selected = interaction.data["values"][0]
+        self._build()
+        await interaction.response.edit_message(view=self)
+
+    async def _guarded(self, interaction, fn):
+        if not await self.begin(interaction):
+            return
+        try:
+            await interaction.response.defer()
+            await fn(interaction)
+        finally:
+            self.end()
+
+    async def _refresh(self, interaction):
+        await self._guarded(interaction, self._show)
+
+    async def _start(self, interaction):
+        async def go(i):
+            result = await asyncio.to_thread(
+                _ft.start_focus, self.cog.db, self.uid,
+                self.selected)
+            if result.get("status") == "ok":
+                note = (f"🎯 {result['name']} started — done in "
+                        f"{result['minutes']} min.")
+            else:
+                note = "🎯 Can't start that focus right now."
+            await self._show(i, note)
+        await self._guarded(interaction, go)
+
+    async def _cancel(self, interaction):
+        async def go(i):
+            result = await asyncio.to_thread(
+                _ft.cancel_focus, self.cog.db, self.uid)
+            note = ("🎯 Focus cancelled (progress lost)."
+                    if result.get("status") == "ok"
+                    else "🎯 No focus running.")
+            await self._show(i, note)
+        await self._guarded(interaction, go)
+
+
 class Round5Cog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -189,7 +281,8 @@ class Round5Cog(commands.Cog):
                            "Use `.start <name>`")
             return
         note = self._focus_settled_text(settled)
-        await ctx.send(note, embed=embed)
+        view = FocusView(self, ctx.author.id, civ)
+        view.message = await ctx.send(note, embed=embed, view=view)
 
     @focus.autocomplete("query")
     async def focus_autocomplete(self, interaction, current):

@@ -51,6 +51,68 @@ class DuelAcceptView(AuthorOnlyView):
         await self._respond(interaction, False)
 
 
+class CongressView(AuthorOnlyView):
+    """Vote yes/no + refresh on the congress status embed."""
+    def __init__(self, cog, author_id):
+        super().__init__(author_id, timeout=180)
+        self.cog = cog
+        self.uid = str(author_id)
+        for label, style, cb in (
+                ("✅ Vote YES", discord.ButtonStyle.success,
+                 self._yes),
+                ("❌ Vote NO", discord.ButtonStyle.danger,
+                 self._no),
+                ("🔄 Refresh", discord.ButtonStyle.secondary,
+                 self._refresh)):
+            b = discord.ui.Button(label=label, style=style, row=0)
+            b.callback = cb
+            self.add_item(b)
+
+    async def _show(self, interaction, note=None):
+        lines = await asyncio.to_thread(
+            _congress.status_text, self.cog.db)
+        embed = create_embed("🏛️ World Congress",
+                             "\n".join(lines))
+        await interaction.edit_original_response(
+            embed=embed, view=self)
+        if note:
+            await interaction.followup.send(note, ephemeral=True)
+
+    async def _guarded(self, interaction, fn):
+        if not await self.begin(interaction):
+            return
+        try:
+            await interaction.response.defer()
+            await fn(interaction)
+        finally:
+            self.end()
+
+    async def _refresh(self, interaction):
+        await self._guarded(interaction, self._show)
+
+    def _vote_cb(self, choice):
+        async def go(i):
+            result = await asyncio.to_thread(
+                _congress.vote, self.cog.db, self.uid, choice)
+            if result.get("status") == "ok":
+                note = (f"🗳️ Vote cast: {result['choice']} — "
+                        f"Yes {result['yes']} vs No {result['no']}.")
+                outcome = result.get("outcome")
+                if outcome:
+                    note += (" ✅ PASSED." if outcome["passed"]
+                             else " ❌ FAILED.")
+            else:
+                note = "🏛️ No resolution open to vote on."
+            await self._show(i, note)
+        return go
+
+    async def _yes(self, interaction):
+        await self._guarded(interaction, self._vote_cb("yes"))
+
+    async def _no(self, interaction):
+        await self._guarded(interaction, self._vote_cb("no"))
+
+
 class Round4Cog(commands.Cog):
     def __init__(self, bot, rng=None):
         self.bot = bot
@@ -370,7 +432,11 @@ class Round4Cog(commands.Cog):
         if not text:
             lines = await asyncio.to_thread(
                 _congress.status_text, self.db)
-            await ctx.send("\n".join(lines))
+            view = CongressView(self, ctx.author.id)
+            view.message = await ctx.send(
+                embed=create_embed("🏛️ World Congress",
+                                   "\n".join(lines)),
+                view=view)
             return
         head, _, rest = text.partition(" ")
         action = head.lower()

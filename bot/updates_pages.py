@@ -13,6 +13,16 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🔘 Embed buttons everywhere",
+             "• **`.market`** — pick asset + amount, **Buy/Sell**, "
+             "1D/1W/1M chart, Refresh, Dividends, Portfolio buttons\n"
+             "• **`.printgold`** amount buttons + confirm · "
+             "`.forge` resource/amount pickers · `.appraiser` "
+             "hire/auto/appraise · `.frontcompany` reports/IPO/close\n"
+             "• **`.buildings`** picker + build · `.focus` start/"
+             "cancel · `.congress` vote yes/no · `.rebels` join/"
+             "incite/attack/fund/leave · `.timelapse`/`.worldevents`/"
+             "`.inflation` refresh. Owner-only, double-click safe"),
             ("📈 NEW `.market` — stock market (Apple Stocks style)",
              "• Old listings/auction market + `.invest` are **gone** "
              "(escrow/principal auto-refunded on boot). **`.market`** "
@@ -313,13 +323,13 @@ PAGES = [
              "• **Lines: On/Off button** — clean nation fills "
              "with no province borders\n"
              "• Map rendering ~**17x faster** (2.5s → 0.14s)"),
-            ("🎬 War ends = warpreview","When a war ends by annexation the bot now auto-posts the **warpreview** replay — no more war film. `.warfilm` still works manually."),
         ],
     },
     {
         "title": "📝 Recent Rounds",
         "color": discord.Color.blue(),
         "fields": [
+            ("🎬 War ends = warpreview","When a war ends by annexation the bot now auto-posts the **warpreview** replay — no more war film. `.warfilm` still works manually."),
             ("⚔️ War",
              "• **`.forcepeace`** — capture ≥60% of their "
              "war-start land with a +30 score lead and the "
