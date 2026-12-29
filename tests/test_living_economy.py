@@ -214,7 +214,9 @@ def test_print_gold_inflation_cooldown_decay_effects(
     status = le.settle_inflation(db, "111", now=later(hours=10))
     assert abs(status["inflation"] - 10 * 0.99 ** 10) < 0.01
     # Big print after cooldown: happiness penalty.
-    big = le.print_gold(db, "111", 5000, now=later(hours=10))
+    assert le.print_gold(db, "111", 5000,
+                         now=later(hours=10))["reason"] == "range"
+    big = le.print_gold(db, "111", 2000, now=later(hours=10))
     assert big["happiness_penalty"] == 10
     assert civ(fake_client, 111)["population"]["happiness"] == 70
 
@@ -235,13 +237,13 @@ def test_forge_and_exchange_sale(db, fake_client):
     make_civ(fake_client, 111, "Forger", gold=5000)
     made = le.forge_create(db, "111", "stone", 500, now=NOW,
                            rng=SeqRng())
-    assert made["cost"] == 400              # 20% of 500*4
+    assert made["cost"] == 900              # 45% of 500*4
     assert civ(fake_client, 111)["forged"]["stone"] == 500
     sold = le.forge_sell(db, "111", "stone", 500, now=NOW,
                          rng=SeqRng([0.99]))
     assert sold["caught"] is False
     assert sold["proceeds"] == 2000
-    assert civ(fake_client, 111)["resources"]["gold"] == 6600
+    assert civ(fake_client, 111)["resources"]["gold"] == 6100
     assert civ(fake_client, 111)["forged"]["stone"] == 0
 
 
@@ -254,8 +256,10 @@ def test_forge_caught_fine_clamped(db, fake_client):
                          rng=SeqRng([0.0]))
     assert sold["caught"] is True
     assert sold["fine_due"] == 4000
-    assert sold["fine_paid"] == 600         # clamped to gold
+    assert sold["fine_paid"] == 100         # gold on hand
+    assert sold["fraud_debt"] == 3900       # rest is debt
     assert civ(fake_client, 111)["resources"]["gold"] == 0
+    assert civ(fake_client, 111)["fraud_debt"] == 3900
     assert civ(fake_client, 111)["fraud_caught"] == 1
     assert "FORGERY EXPOSED" in sold["announcement"]
 
@@ -298,7 +302,7 @@ def test_auto_appraiser_catches_sale_and_appraise_cooldown(
     le.hire_appraiser(db, "222", now=NOW)
     le.forge_create(db, "111", "wood", 100, now=NOW,
                     rng=SeqRng())
-    # 0.5 beats the 10% base chance but not the appraiser's 90%.
+    # 0.5 beats the 25% base chance but not the appraiser's 90%.
     sold = le.forge_sell(db, "111", "wood", 100, buyer_id="222",
                          now=NOW, rng=SeqRng([0.5]))
     assert sold["caught"] is True
@@ -573,3 +577,39 @@ def test_cog_market_print_forge_front(db, fake_client):
     # Hybrid names/aliases: market primary, stocks alias.
     assert cog.market.name == "market"
     assert "stocks" in cog.market.aliases
+
+
+def test_forge_balanced_ev_cooldown_and_debt_garnish(
+        db, fake_client):
+    # EV at 500 stone: cost 900, proceeds 2000, detect 31.25%
+    # -> 0.6875*2000 - 900 - 0.3125*4000 = -775 (not a printer)
+    chance = le.detection_chance(500, exchange=True)
+    assert chance == 0.3125
+    ev = (1 - chance) * 2000 - 900 - chance * 4000
+    assert ev < 0
+    seed_market(fake_client)
+    make_civ(fake_client, 111, "Forger", gold=5000)
+    assert le.forge_create(db, "111", "stone", 100, now=NOW,
+                           rng=SeqRng())["status"] == "ok"
+    again = le.forge_create(db, "111", "stone", 100, now=NOW,
+                            rng=SeqRng())
+    assert again["reason"] == "cooldown"
+    assert le.forge_create(db, "111", "stone", 100,
+                           now=later(minutes=61),
+                           rng=SeqRng())["status"] == "ok"
+
+
+def test_fraud_debt_repaid_from_print_and_market_sale(
+        db, fake_client):
+    seed_market(fake_client)
+    make_civ(fake_client, 111, "Debtor", gold=100,
+             fraud_debt=1500, resources={"gold": 100,
+             "food": 1000, "wood": 100, "stone": 100})
+    printed = le.print_gold(db, "111", 1000, now=NOW)
+    assert printed["debt_paid"] == 1100
+    assert printed["gold"] == 0
+    assert printed["fraud_debt"] == 400
+    sold = le.sell_commodity(db, "111", "food", 500, now=NOW,
+                             rng=SeqRng())
+    assert sold["status"] == "ok"
+    assert civ(fake_client, 111)["fraud_debt"] < 400

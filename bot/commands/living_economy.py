@@ -442,12 +442,12 @@ class LivingEconomyCog(EconomyHelpers, commands.Cog):
     # --------------------------------------------------- printgold
     @commands.hybrid_command(
         name="printgold",
-        description="Print gold (100-5000) — inflation rises, "
+        description="Print gold (100-2000) — inflation rises, "
                     "decays over time")
-    @app_commands.describe(amount="Gold to print (100-5000)")
+    @app_commands.describe(amount="Gold to print (100-2000)")
     async def printgold(self, ctx,
                         amount: Optional[str] = None):
-        """🖨️ .printgold <100-5000> — mint gold, pay in
+        """🖨️ .printgold <100-2000> — mint gold, pay in
         inflation. Blank = your inflation status."""
         uid = str(ctx.author.id)
         parsed = _amount(amount) if amount else None
@@ -560,7 +560,7 @@ class LivingEconomyCog(EconomyHelpers, commands.Cog):
                 await ctx.send(
                     f"🪙 **Forged {_i(result.get('amount'))} "
                     f"counterfeit {resource}** for "
-                    f"{_i(result.get('cost'))} gold (20% of "
+                    f"{_i(result.get('cost'))} gold (45% of "
                     f"market value @ "
                     f"{_f(result.get('price'))}). Stockpile: "
                     f"{_i(forged.get(resource))} fake "
@@ -576,6 +576,10 @@ class LivingEconomyCog(EconomyHelpers, commands.Cog):
                     f"🪙 Forge {_le.FORGE_MIN}–"
                     f"{_i(_le.FORGE_MAX)} at a time — "
                     "`.forge stone 500`",
+                "cooldown":
+                    "🪙 Forge is cooling down — try again in "
+                    f"{max(1, _i(result.get('wait_seconds')) // 60)}"
+                    " min (1h cooldown).",
                 "insufficient":
                     f"🪙 Forging costs "
                     f"{_i(result.get('cost'))} gold (you have "

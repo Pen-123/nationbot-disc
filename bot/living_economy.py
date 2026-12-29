@@ -9,13 +9,14 @@ One module, five interlocking systems (dot-first, HOI4-simple):
    every 10 minutes, lazily, whenever anyone looks. 2% spread
    each way, big trades move the price, portfolio avg-cost/P&L
    tracked per civ.
-2. **Print gold** (``.printgold``) — mint 100–5,000 gold every
+2. **Print gold** (``.printgold``) — mint 100–2,000 gold every
    6h, but inflation rises 1% per 100 printed and decays ~1%/hour.
    Inflation makes exchange buys cost more and sells pay less,
    and big prints anger your people.
 3. **Forge** (``.forge``) — counterfeit resource stockpiles at
-   20% of market value, sold to the exchange or to a named
-   nation. Detection risk scales with size; caught = 2x fine,
+   45% of market value (1h cooldown), sold to the exchange or to a named
+   nation. Detection risk scales with size; caught = 2x fine (unpaid part
+   becomes fraud debt, garnished from later gold gains),
    half to the victim, grievance + anger recorded.
 4. **Appraiser** (``.appraiser`` / ``.appraise``) — 500 gold
    hire; auto-checks incoming forged sales at 90% detection and
@@ -30,7 +31,8 @@ Storage (all backwards-compatible, no migration):
   * ``company_listings/<owner>:<province-slug>`` — one per IPO.
   * civ fields: ``portfolio``, ``portfolio_realized``,
     ``inflation``, ``inflation_updated_at``, ``printed_total``,
-    ``last_print_at``, ``forged``, ``fraud_claims``,
+    ``last_print_at``, ``forged``, ``last_forge_at``,
+    ``fraud_debt``, ``fraud_claims``,
     ``fraud_anger``, ``fraud_grievance``, ``fraud_caught``,
     ``appraiser``, ``last_appraise_at``, ``shares``.
 
@@ -74,14 +76,15 @@ SHOCK_CHANCE = 0.02                        # per resource per step
 SPREAD = 0.02                              # 2% each way
 MIN_TRADE, MAX_TRADE = 10, 100_000
 
-PRINT_MIN, PRINT_MAX = 100, 5_000
+PRINT_MIN, PRINT_MAX = 100, 2_000
 PRINT_COOLDOWN_HOURS = 6
 INFLATION_CAP = 100.0                      # percent
 INFLATION_DECAY_PER_HOUR = 0.01            # 1%/hour toward 0
 
-FORGE_COST_RATE = 0.20                     # of market value
+FORGE_COST_RATE = 0.45                     # of market value
 FORGE_MIN, FORGE_MAX = 10, 50_000
-DETECT_EXCHANGE, DETECT_NATION = 0.15, 0.10
+DETECT_EXCHANGE, DETECT_NATION = 0.30, 0.25
+FORGE_COOLDOWN_MINUTES = 60
 DETECT_SIZE_BONUS_CAP = 0.25               # +amount/40k, capped
 FINE_MULTIPLE = 2                          # 2x proceeds
 GRIEVANCE_DAYS = 30
@@ -326,6 +329,8 @@ def print_gold(db, uid, amount, now=None):
         inflation = min(INFLATION_CAP, before + amount / 100.0)
         resources = _resources(civ)
         resources["gold"] += amount
+        debt_work = dict(civ)
+        debt_paid = _repay_fraud_debt(debt_work, resources)
         # Big prints / runaway inflation anger the people.
         penalty = (5 if amount >= 2000 else 0) \
             + (5 if inflation > 25 else 0)
@@ -338,12 +343,15 @@ def print_gold(db, uid, amount, now=None):
             "inflation": round(inflation, 4),
             "printed_total": _int(civ.get("printed_total"))
             + amount,
+            "fraud_debt": fraud_debt_of(debt_work),
             "last_print_at": _iso(now)})
         return ({"status": "ok", "amount": amount,
                  "gold": resources["gold"],
                  "inflation": round(inflation, 4),
                  "inflation_before": before,
                  "happiness_penalty": penalty,
+                 "debt_paid": debt_paid,
+                 "fraud_debt": fraud_debt_of(debt_work),
                  "printed_total": updates["printed_total"]},
                 [("update", "civilizations", uid, updates)])
 
@@ -561,6 +569,9 @@ def _trade(db, uid, resource, amount, buying, now, rng):
                          "amount": amount}, [])
             gold_moved = sell_proceeds(amount, price, inflation)
             resources["gold"] += gold_moved
+            _debt_work = dict(civ)
+            _repay_fraud_debt(_debt_work, resources)
+            updates["fraud_debt"] = fraud_debt_of(_debt_work)
             resources[resource] -= amount
             portion = min(amount, entry["amount"])
             if portion:
@@ -659,6 +670,21 @@ def forged_of(civ):
     return {r: max(0, _int(forged.get(r))) for r in RESOURCES}
 
 
+def fraud_debt_of(civ):
+    return max(0, _int((civ or {}).get("fraud_debt")))
+
+
+def _repay_fraud_debt(civ, resources):
+    """Garnish gold on hand against fraud debt; returns paid.
+    Mutates civ["fraud_debt"] and resources["gold"]."""
+    debt = fraud_debt_of(civ)
+    paid = min(debt, max(0, resources.get("gold", 0)))
+    if paid:
+        resources["gold"] -= paid
+        civ["fraud_debt"] = debt - paid
+    return paid
+
+
 def appraiser_of(civ):
     appraiser = (civ or {}).get("appraiser")
     return dict(appraiser) if isinstance(appraiser, dict) \
@@ -686,20 +712,23 @@ def has_fraud_grievance(civ, seller_id, now=None):
 
 
 def _settle_fraud(seller, buyer, proceeds, now):
-    """Fine the seller 2x proceeds (clamped to their gold);
-    half of what's collected goes to the victim nation (for a
-    completed sale that's exactly their refund), half burns.
-    Mutates the working copies' resources/fields; returns
-    (fine_due, fine_paid, compensation)."""
+    """Fine the seller 2x proceeds. Gold on hand pays first;
+    the rest becomes fraud_debt (garnished from later gold
+    gains, so spending first cannot dodge it). Half the fine
+    due goes to the victim nation (for a completed sale
+    that's exactly their refund), half burns. Mutates the
+    working copies; returns (fine_due, fine_paid, comp)."""
     seller_res = _resources(seller)
     fine_due = FINE_MULTIPLE * proceeds
     fine_paid = min(seller_res["gold"], fine_due)
     seller_res["gold"] -= fine_paid
     seller["resources"] = seller_res
+    seller["fraud_debt"] = fraud_debt_of(seller) + (
+        fine_due - fine_paid)
     seller["fraud_caught"] = _int(seller.get("fraud_caught")) + 1
     compensation = 0
     if buyer is not None:
-        compensation = fine_paid // 2
+        compensation = fine_due // 2
         buyer_res = _resources(buyer)
         buyer_res["gold"] += compensation
         buyer["resources"] = buyer_res
@@ -713,7 +742,8 @@ def _settle_fraud(seller, buyer, proceeds, now):
 
 
 def forge_create(db, uid, resource, amount, now=None, rng=None):
-    """Print counterfeit stock: cost 20% of market value."""
+    """Print counterfeit stock: cost 45% of market value,
+    1h cooldown (balanced: small batches are -EV)."""
     now, uid, rng = _now(now), str(uid), _rng(rng)
     resource = normalize_resource(resource)
     if resource is None:
@@ -727,6 +757,15 @@ def forge_create(db, uid, resource, amount, now=None, rng=None):
         civ = docs[("civilizations", uid)]
         if not civ:
             return {"status": "error", "reason": "no_civ"}, []
+        last = _parse(civ.get("last_forge_at"))
+        if last:
+            wait = (last + timedelta(
+                minutes=FORGE_COOLDOWN_MINUTES)
+                - now).total_seconds()
+            if wait > 0:
+                return ({"status": "error",
+                         "reason": "cooldown",
+                         "wait_seconds": int(wait) + 1}, [])
         market, _steps, _events = _advance_market(
             docs[(MARKET_COLLECTION, MARKET_DOC)]
             or _fresh_market(now), now, rng)
@@ -741,7 +780,8 @@ def forge_create(db, uid, resource, amount, now=None, rng=None):
         forged = forged_of(civ)
         forged[resource] += amount
         _infl, updates = _inflation_updates(civ, now)
-        updates.update({"resources": resources, "forged": forged})
+        updates.update({"resources": resources, "forged": forged,
+                        "last_forge_at": _iso(now)})
         return ({"status": "ok", "resource": resource,
                  "amount": amount, "cost": cost, "price": price,
                  "gold": resources["gold"], "forged": forged,
@@ -837,6 +877,7 @@ def forge_sell(db, uid, resource, amount, buyer_id=None,
                 seller, buyer_work, proceeds, now)
             result.update({
                 "fine_due": fine_due, "fine_paid": fine_paid,
+                "fraud_debt": fraud_debt_of(seller),
                 "compensation": comp,
                 "gold": _resources(seller)["gold"],
                 "announcement":
@@ -884,8 +925,13 @@ def forge_sell(db, uid, resource, amount, buyer_id=None,
         else:
             resources["gold"] += proceeds
             result["gold"] = resources["gold"]
+        if not caught:
+            _repay_fraud_debt(seller, seller["resources"])
+            result["gold"] = seller["resources"]["gold"]
+            result["fraud_debt"] = fraud_debt_of(seller)
         updates.update({
             "resources": seller["resources"], "forged": forged,
+            "fraud_debt": fraud_debt_of(seller),
             "fraud_caught": _int(seller.get("fraud_caught"))})
         writes.insert(0, ("update", "civilizations", uid, updates))
         result["forged"] = forged
@@ -1067,6 +1113,8 @@ def appraise(db, uid, resource=None, now=None, rng=None):
                                seller_id, {
                                    "resources":
                                        seller["resources"],
+                                   "fraud_debt":
+                                       fraud_debt_of(seller),
                                    "fraud_caught": _int(
                                        seller.get(
                                            "fraud_caught"))}))

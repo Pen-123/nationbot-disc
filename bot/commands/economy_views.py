@@ -167,7 +167,7 @@ class PrintGoldView(_Guarded):
     def _build(self):
         self.clear_items()
         if self.pending is None:
-            for amount in (100, 500, 1000, 2500, 5000):
+            for amount in (100, 500, 1000, 2000):
                 b = _btn(f"🖨️ {amount:,}",
                          discord.ButtonStyle.primary, row=0)
                 b.callback = self._pick(amount)

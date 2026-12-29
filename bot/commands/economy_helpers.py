@@ -242,7 +242,7 @@ class EconomyHelpers:
             or "nothing forged yet"
         return create_embed(
             "🪙 Counterfeit stockpile",
-            f"**Stock:** {stock}\nForge at 20% of market value "
+            f"**Stock:** {stock}\nForge at 45% of market value, 1h cooldown, 30% exchange detection; unpaid fines become debt "
             "with the pickers below, then sell to the exchange. "
             "Caught = 2x fine. Appraisers spot fakes 90%. Sell to "
             "a nation: `.forge sell stone 500 <nation>`",

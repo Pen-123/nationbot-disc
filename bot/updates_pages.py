@@ -14,6 +14,9 @@ PAGES = [
         "color": discord.Color.green(),
         "fields": [
             ("🔘 Embed buttons everywhere",
+             "• ⚖️ **Forge/print exploit patched:** forge 45% "
+             "cost, 30% detection, 1h cooldown, unpaid fines = "
+             "fraud debt; printgold capped 2,000/6h\n"
              "• **`.market`** — pick asset + amount, **Buy/Sell**, "
              "1D/1W/1M chart, Refresh, Dividends, Portfolio buttons\n"
              "• **`.printgold`** amount buttons + confirm · "
@@ -39,9 +42,11 @@ PAGES = [
              "• **`.printgold <amount>`** — gold now, **inflation %** "
              "rises (buy costs up, sell proceeds taxed, happiness "
              "hit, decays slowly). `.inflation` world board\n"
-             "• **`.forge <resource> <amt>`** counterfeits cheap; "
-             "sell to exchange/nations — caught = **2x fine**, "
-             "buyer furious (grievance/embargo/justify discount)\n"
+             "• **`.forge <resource> <amt>`** counterfeits at "
+             "**45%** value, **30%** detection, **1h cooldown**; "
+             "caught = **2x fine**, unpaid part = **fraud debt** "
+             "garnished from later gold, buyer furious\n"
+             "• **`.printgold`** capped **2,000**/6h\n"
              "• **`.appraiser hire` 500g** + `.appraise` catches "
              "forgeries & spy fronts (auto-check toggle)\n"
              "• **`.frontcompany found weapons <nation>`** — secret "
