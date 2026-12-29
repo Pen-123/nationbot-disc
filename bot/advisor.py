@@ -45,6 +45,8 @@ PURPOSES = {
     "store": "buy items", "market": "stock market: commodities+company shares, Apple-Stocks chart; .market buy/sell/ipo/dividends (replaces old listings/.invest)",
     "printgold": "print gold, inflation rises", "forge": "counterfeit resources, sell at risk",
     "appraiser": "hire 500g, catches forgeries/fronts", "frontcompany": "spy front company in host nation",
+    "advisor": "advisor agent does actions rich/expand/defend/happy, loop mode, log",
+    "bank": "Nationsbank account + credit cards Normal/Gold/Premium/Max/Black by wealth+credit, gold-back cashback, .bank deposit/withdraw/card/spend/pay",
     "buildings": "capital buildings", "timelapse": "map timelapse GIF",
     "quests": "daily quests", "achievements": "achievements/titles",
 }

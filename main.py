@@ -38,6 +38,8 @@ from bot.commands.seasons import SeasonsCog
 from bot.commands.tutorial import TutorialCog, DailyCog
 from bot.commands.living_economy import LivingEconomyCog
 from bot.commands.loans import LoansCog
+from bot.commands.bank import BankCog
+from bot.commands.advisor_agent import AdvisorAgentCog
 from bot.commands.roadmap_round import RoadmapRoundCog
 from bot.commands.war_depth import WarDepthCog
 from bot.commands.tech import TechCog
@@ -246,7 +248,7 @@ class WarBot(commands.Bot):
 
         # --- Load all cogs (one failing cog must not kill
         # every later cog + auto-sync) ---
-        _cog_classes = [BasicCommands, MilitaryCommands, DiplomacyCommands, StoreCommands, HyperItemCommands, AdminCommands, IndustrialCog, TerritoryCog, MapCog, CountryballCog, UnionCommands, QuestsCog, AchievementsCog, WondersCog, EspionageCog, EventsCog, SeasonsCog, TutorialCog, DailyCog, LivingEconomyCog, RoadmapRoundCog, WarDepthCog, TechCog, PrestigeCog, EngineCog, BotsCog, WarGoalsCog, Round4Cog, Round5Cog, Round6Cog, LoansCog]
+        _cog_classes = [BasicCommands, MilitaryCommands, DiplomacyCommands, StoreCommands, HyperItemCommands, AdminCommands, IndustrialCog, TerritoryCog, MapCog, CountryballCog, UnionCommands, QuestsCog, AchievementsCog, WondersCog, EspionageCog, EventsCog, SeasonsCog, TutorialCog, DailyCog, LivingEconomyCog, RoadmapRoundCog, WarDepthCog, TechCog, PrestigeCog, EngineCog, BotsCog, WarGoalsCog, Round4Cog, Round5Cog, Round6Cog, LoansCog, BankCog, AdvisorAgentCog]
         _failed_cogs = []
         for _cls in _cog_classes:
             try:

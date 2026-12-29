@@ -61,6 +61,8 @@ COG_IMPORTS = [
     ("bot.commands.round5", "Round5Cog"),
     ("bot.commands.round6", "Round6Cog"),
     ("bot.commands.loans", "LoansCog"),
+    ("bot.commands.bank", "BankCog"),
+    ("bot.commands.advisor_agent", "AdvisorAgentCog"),
 ]
 COG_CLASSES = [getattr(importlib.import_module(m), n) for m, n in COG_IMPORTS]
 
@@ -195,7 +197,7 @@ def test_every_command_callback_smoke(tmp_path, monkeypatch):
     bot, _client, cogs = _make_world(tmp_path)
     commands = _all_commands(cogs)
     top_level = [c for c in commands if " " not in c[2]]
-    assert len(top_level) == 253, (  # + loan/loans
+    assert len(top_level) == 255, (  # + advisor
         f"expected 251 top-level commands, found {len(top_level)}; "
         "update this count deliberately when adding/removing commands")
     assert len(commands) > len(top_level)  # group subcommands included

@@ -56,7 +56,7 @@ SLASH_GROUPS = {
         # Round 5: war bonds/loans 2026-12-28
         "bonds",
         # Round 6: trade companies 2026-12-28
-        "company", "loan", "loans"]),
+        "company", "loan", "loans", "bank"]),
     "nation": ("Your nation, map and identity", [
         "status", "overview", "map", "color", "flag", "bots",
         "scout", "start", "rename", "territories", "expand",
@@ -83,7 +83,7 @@ SLASH_GROUPS = {
     "info": ("Help, updates, leaderboard, ping", [
         "ping", "updates", "leaderboard", "policieshelp",
         "indushelp", "sv", "svc", "cities",
-        "timelapse", "worldevents"]),
+        "timelapse", "worldevents", "advisor"]),
     "admin": ("Bot-admin only", [
         "sync", "exportdb", "rust", "py",
         "alliancecheck", "revokefakevictory", "dbping",

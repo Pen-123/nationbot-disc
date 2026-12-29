@@ -13,6 +13,24 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🤖 NEW Advisor Agent — it DOES stuff",
+             "• **@NationBot make me rich** / `.advisor rich|expand|defend|happy` "
+             "— tax, cheer/festival, advertise, deposit, recruit, justify "
+             "weakest safe bot (never allies/pact/puppets; YOU confirm "
+             "`.declare`)\n"
+             "• **`.advisor loop on [goal]`** manages your country every "
+             "~10 min offline or online, caps+cooldowns, `.advisor log`, "
+             "`.advisor loop off` stops. Allowlisted actions only"),
+            ("🏦 NEW `.bank` — Nationsbank + credit cards",
+             "• **`.bank deposit/withdraw <amt|all>`** 0.2%/day interest · "
+             "credit score shared with `.loan`\n"
+             "• **Cards by wealth+score:** Normal 0-15k (1% gold-back) · "
+             "Gold 15-75k (2%) · Premium 75-500k (3%) · Max 500k-1m (5%) · "
+             "**Black 1m+ (8%)**. Bigger card = bigger fee + per-statement fee\n"
+             "• **Pick any tier up to eligible** (picker shows fee vs "
+             "breakeven spend), downgrade anytime free. `.bank spend` "
+             "supplies on credit, cashback capped/statement, "
+             "`.bank pay` — late = 10% + credit hit + frozen"),
             ("🏦 NEW `.loan` — player + UN loans",
              "• **`.loan offer <nation> <amount> [days] [interest%]`** "
              "— borrower gets Accept/Reject buttons, gold moves on accept\n"
@@ -319,6 +337,12 @@ PAGES = [
              "mid-tick actions, territory races fixed, map "
              "enclaves (Lesotho!) paint right, one broken cog "
              "can't kill the bot, dashboard is truly read-only."),
+        ],
+    },
+    {
+        "title": "📝 Recent Rounds",
+        "color": discord.Color.blue(),
+        "fields": [
             ("🧑‍🏫 Advisor AI actually teaches now",
              "Mention the bot and ask anything: the advisor "
              "knows **all 224 commands** (catalogue generated "
@@ -331,12 +355,6 @@ PAGES = [
              "`@NationBot check out my nation` just talks."),
             ("🎬 Find YOUR war instantly",
              "Plain **`.warpreview`** now jumps straight to **your** active war — no hunting through everyone else's. Several wars? Picker lists **⭐ your wars first** (with score). `.warpreview all` = full picker (**⭐ your wars → 🤖 bot wars → ⚔️ other wars**), and `.wars` has a **🎬 Preview** button per war."),
-        ],
-    },
-    {
-        "title": "📝 Recent Rounds",
-        "color": discord.Color.blue(),
-        "fields": [
             ("🗺️ Roadmap conquered + regional maps",
              "• **`.map europe`** / `africa` / `north america` "
              "/ `asia` / `middle east` / `oceania` — zoomed "
