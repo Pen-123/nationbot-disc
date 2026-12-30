@@ -18,6 +18,55 @@ from bot.views import ProposalView
 
 logger = logging.getLogger(__name__)
 
+# Discord embed limits: description <=4096, title <=256,
+# footer <=2048, total <=6000, <=10 embeds per message.
+# 36 bots with ideologies overflowed one description
+# (~4,500 chars) and Discord rejected .bots outright.
+_EMBED_DESC_BUDGET = 3800
+
+
+def chunked_embeds(title, lines, color, footer=None):
+    """Split lines into embeds that respect Discord limits
+    by construction, whatever the roster size/name length."""
+    footer = (footer or "")[:2048]
+    chunks, current, size = [], [], 0
+    for raw in lines:
+        line = str(raw)
+        if len(line) > _EMBED_DESC_BUDGET:
+            line = line[:_EMBED_DESC_BUDGET - 1] + "…"
+        extra = len(line) + (1 if current else 0)
+        if current and size + extra > _EMBED_DESC_BUDGET:
+            # Never strand a tier header at a chunk's foot.
+            carry = []
+            if current[-1].endswith("**") and len(current) > 1:
+                carry = [current.pop()]
+            chunks.append(current)
+            current, size = carry, sum(len(c) + 1 for c in carry)
+            extra = len(line) + (1 if current else 0)
+        current.append(line)
+        size += extra
+    if current or not chunks:
+        chunks.append(current)
+    embeds = []
+    for i, chunk in enumerate(chunks[:10]):
+        page = f" ({i + 1}/{len(chunks)})" if len(chunks) > 1 else ""
+        embed = discord.Embed(
+            title=(title + page)[:256],
+            description="\n".join(chunk)[:4096],
+            color=color)
+        if footer and i == len(chunks[:10]) - 1:
+            embed.set_footer(text=footer)
+        embeds.append(embed)
+    return embeds
+
+
+def build_bots_embeds(lines):
+    return chunked_embeds(
+        "🤖 Bot Countries", lines, discord.Color.blurple(),
+        footer="Odds = win one level-5 battle; each win captures "
+               "one province. Fight one: .declare Kingdom of "
+               "Prussia then .attack Kingdom of Prussia 5")
+
 
 class BotsCog(commands.Cog):
     def __init__(self, bot):
@@ -130,15 +179,7 @@ class BotsCog(commands.Cog):
             player_soldiers=soldiers if civ else None,
             player_tech=tech, my_land=my_land,
             has_port=bool((civ or {}).get("has_port")))
-        embed = discord.Embed(
-            title="🤖 Bot Countries",
-            description="\n".join(lines),
-            color=discord.Color.blurple())
-        embed.set_footer(
-            text="Odds = win one level-5 battle; each win captures ""one province. "
-                 "Fight one: .declare Kingdom of Prussia then "
-                 ".attack Kingdom of Prussia 5")
-        await ctx.send(embed=embed)
+        await ctx.send(embeds=build_bots_embeds(lines))
 
     async def _nation_autocomplete(self, interaction, current: str):
         from bot.autocomplete import nation_autocomplete
@@ -557,18 +598,14 @@ class BotsCog(commands.Cog):
                 marker = " ← current" if key == cfg["era"] else ""
                 lines.append(
                     f"**{key}**{marker} — {era['label']}\n{names}")
-            embed = discord.Embed(
-                title="🏛️ Bot Country Eras",
-                description="\n\n".join(lines),
-                color=discord.Color.blurple())
-            embed.set_footer(
-                text="Admin: .era modern / ancient / medieval / "
-                     "colonial. "
-                     "Switching "
-                     "doesn't replace live bots — it changes fresh "
-                     "seeding (e.g. after .fullreset), extra bots "
-                     "and respawns of wiped bots.")
-            await ctx.send(embed=embed)
+            await ctx.send(embeds=chunked_embeds(
+                "🏛️ Bot Country Eras", lines,
+                discord.Color.blurple(),
+                footer="Admin: .era modern / ancient / medieval / "
+                       "colonial. Switching doesn't replace live "
+                       "bots — it changes fresh seeding (e.g. "
+                       "after .fullreset), extra bots and "
+                       "respawns of wiped bots."))
             return
         if action not in bc.ERAS:
             await ctx.send(

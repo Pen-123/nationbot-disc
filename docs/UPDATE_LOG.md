@@ -6,6 +6,17 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-30 — `.bots` embed overflow fix
+
+- **Cause:** 36 bots with ideology lines made one embed
+  description ~4,500 chars, over Discord's 4,096 limit, so
+  `.bots` was rejected outright.
+- **Fix:** `.bots` (and `.era`) split into multiple embeds by
+  construction (description budget, title/footer/total caps),
+  safe at the 48-bot cap with long names; regression test
+  asserts every Discord limit and that no bot is dropped.
+- Redeploy/restart to go live; no `.sync` needed.
+
 ## 2026-12-30 — Bot ideologies, 36 countries, alliance-heavy world
 
 - **Bot ideologies:** every bot country spawns/respawns with one

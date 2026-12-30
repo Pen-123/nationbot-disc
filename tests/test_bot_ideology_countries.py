@@ -186,3 +186,39 @@ def test_alliance_war_tuning_constants():
         attacker_power=100, defender_power=1000,
         persona="diplomatic", justification_state="ready")
     assert not gate["ok"]
+
+
+def test_bots_embeds_respect_discord_limits_at_cap():
+    # Regression: 36 bots + ideologies overflowed the 4096-char
+    # embed description and Discord rejected .bots outright.
+    from bot.commands.bots import build_bots_embeds
+    for count in (36, bc.MAX_BOT_COUNT):
+        bots = [{
+            "name": (f"Kingdom of Very Long Named Bohemia "
+                     f"Reborn {i:02d}")[:64],
+            "bot_tier": ("easy", "medium", "hard")[i % 3],
+            "ideology": "authoritarianism",
+            "owned_territories": ["Cyprus"] * 12,
+            "military": {"soldiers": 123456, "tech_level": 5},
+            "resources": {"gold": 1234567},
+        } for i in range(count)]
+        lines = bc.bots_display_lines(
+            bots, player_soldiers=500, my_land=["Cyprus"])
+        assert len("\n".join(lines)) > 4096  # old single embed died
+        embeds = build_bots_embeds(lines)
+        assert 1 < len(embeds) <= 10
+        for embed in embeds:
+            assert len(embed.title) <= 256
+            assert len(embed.description) <= 4096
+            assert len(embed.fields) <= 25
+            footer = embed.footer.text or ""
+            assert len(footer) <= 2048
+            total = (len(embed.title) + len(embed.description)
+                     + len(footer)
+                     + sum(len(f.name) + len(f.value)
+                           for f in embed.fields))
+            assert total <= 6000
+        # No bot dropped in the split.
+        joined = "\n".join(e.description for e in embeds)
+        for bot in bots:
+            assert bot["name"] in joined
