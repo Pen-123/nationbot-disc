@@ -28,7 +28,7 @@ and a normal accepted peace offer) records
 ``civ["truces"] = {other_id: truce_until_iso}`` on BOTH civ docs
 plus a ``ceasefires`` doc, so the existing hostile guard blocks
 declare/attack and the bot tick refuses to declare into a truce.
-48h when a bot is involved, 24h player-vs-player.
+3h for every peace (was 48h/24h — too long).
 
 Anti-spam (all stamps live on civ docs, Turso JSON, no new
 collection):
@@ -60,8 +60,9 @@ from bot.utils import iso_utc, parse_iso_utc, utcnow
 logger = logging.getLogger(__name__)
 
 # ---- balance -----------------------------------------------------------
-TRUCE_HOURS_BOT = 48        # any peace involving a bot country
-TRUCE_HOURS_PLAYER = 24     # player-vs-player peace
+TRUCE_HOURS_BOT = 3         # any peace involving a bot country
+TRUCE_HOURS_PLAYER = 3      # player-vs-player peace
+TRUCE_MAX_HOURS = 3         # existing truces capped to this on load
 PEACE_OFFER_TTL_HOURS = 24
 TRADE_OFFER_TTL_HOURS = 24
 
@@ -315,11 +316,24 @@ def truce_hours_for(civ_a, civ_b):
 
 
 def truce_until(civ, other_id, now=None):
-    """Active truce expiry (datetime) this civ holds vs other, or None."""
+    """Active truce expiry (datetime) this civ holds vs other, or None.
+
+    Existing long truces are capped on load: never more than
+    TRUCE_MAX_HOURS remaining from now."""
     now = now or utcnow()
     raw = ((civ or {}).get("truces") or {}).get(str(other_id))
     until = parse_iso_utc(raw or "")
-    return until if until is not None and until > now else None
+    if until is None or until <= now:
+        return None
+    return min(until, now + timedelta(hours=TRUCE_MAX_HOURS))
+
+
+def format_truce_remaining(until, now=None):
+    """'5h 12m' / '42m' — never days."""
+    now = now or utcnow()
+    seconds = max(0, int((until - now).total_seconds()))
+    hours, minutes = seconds // 3600, (seconds % 3600) // 60
+    return f"{hours}h {minutes}m" if hours else f"{minutes}m"
 
 
 def truce_active(civ_a, civ_b, now=None):

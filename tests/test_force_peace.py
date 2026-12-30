@@ -60,9 +60,9 @@ def test_eligible_vs_bot_forces_peace_keeps_land_sets_truce(
         "owned_territories"] == ["Home", "P1", "P2", "P3"]
     assert fake_client.data["civilizations"]["1"][
         "resources"]["gold"] == 5000
-    # 24h truce via ceasefire mechanic.
+    # 3h truce via ceasefire mechanic.
     assert db.get_active_ceasefire("1", "9001")
-    assert result["truce_hours"] == 24
+    assert result["truce_hours"] == 3
     # Happiness: winner +10, loser -10.
     assert fake_client.data["civilizations"]["1"][
         "population"]["happiness"] == 60

@@ -44,7 +44,9 @@ TRIBUTE_SCALE = ((10_000, 1000), (50_000, 500),
 # Bot accepts puppeting only when clearly losing: down to <=50% of
 # war-start land (or <=2 provinces) AND behind on war score.
 PUPPET_LOSING_FRACTION = 0.5
-INDEPENDENCE_COOLDOWN_DAYS = 7
+INDEPENDENCE_COOLDOWN_DAYS = 3
+CIVIL_WAR_UNREST = 70       # bot puppet auto-rises at this unrest
+CIVIL_WAR_SHORTFALL_UNREST = 50
 REBEL_UNREST = 100
 
 
@@ -145,7 +147,14 @@ def tribute_due(puppet_civ, now=None):
     return now - last >= timedelta(minutes=TRIBUTE_MINUTES)
 
 
-def process_puppets(civs, by_id, touch, events, wars=(), now=None):
+def rebel_volunteers(civ):
+    """Soldiers who rise with a puppet declaring civil war."""
+    unrest = max(0, min(100, int(civ.get("puppet_unrest", 0) or 0)))
+    return min(1000, unrest * 10)
+
+
+def process_puppets(civs, by_id, touch, events, wars=(), now=None,
+                    new_wars=None):
     """Tick pass: tribute, unrest, rebels, independence wins.
 
     Mutates civ dicts in place (bot tick diff-writes them)."""
@@ -186,6 +195,14 @@ def process_puppets(civs, by_id, touch, events, wars=(), now=None):
                     f"**{civ.get('name')}**'s independence war — "
                     f"no retry for {INDEPENDENCE_COOLDOWN_DAYS} days.")
             elif lead >= 30 or not _owned(overlord):
+                # Freedom loot: overlord pays reparations.
+                _loot = min(2000, int((overlord.get("resources")
+                                       or {}).get("gold", 0) or 0))
+                if _loot:
+                    overlord["resources"]["gold"] -= _loot
+                    civ.setdefault("resources", {})["gold"] = \
+                        int(civ["resources"].get("gold", 0) or 0) \
+                        + _loot
                 free_puppet(civ, overlord)
                 war["result"] = "independence"
                 war["ended_at"] = now.isoformat()
@@ -213,7 +230,8 @@ def process_puppets(civs, by_id, touch, events, wars=(), now=None):
         # it slowly (4 at full 1,000), shortfall fast (25), both
         # proportionally less when a rich overlord takes less.
         base = 4 if paid >= due else 25
-        unrest += max(1, int(base * due / TRIBUTE_GOLD + 0.5))
+        unrest = min(100, unrest + max(
+            1, int(base * due / TRIBUTE_GOLD + 0.5)))
         civ["puppet_unrest"] = unrest
         touch(civ); touch(overlord)
         if paid < due:
@@ -222,7 +240,42 @@ def process_puppets(civs, by_id, touch, events, wars=(), now=None):
                 f"{paid:,}/{due:,} tribute to "
                 f"**{overlord.get('name')}** — unrest rising "
                 f"({unrest}%).")
-        if unrest >= REBEL_UNREST:
+        # Civil war vs puppeteer: high unrest (or tribute
+        # shortfall at moderate unrest) -> puppet rises.
+        _cooldown = _parse(civ.get("independence_cooldown_until"))
+        _pair_war = any(
+            {str(w.get("attacker_id")), str(w.get("defender_id"))}
+            == {str(civ.get("user_id")), str(overlord_id)}
+            and w.get("result") == "ongoing" for w in wars or ())
+        if (unrest >= CIVIL_WAR_UNREST
+                or (paid < due
+                    and unrest >= CIVIL_WAR_SHORTFALL_UNREST)) \
+                and not _pair_war \
+                and not (_cooldown and now < _cooldown) \
+                and new_wars is not None:
+            _vol = rebel_volunteers(civ)
+            _mil = civ.setdefault("military", {})
+            _mil["soldiers"] = int(_mil.get("soldiers", 0) or 0) + _vol
+            _wid = (f"civil-{civ.get('user_id')}-{overlord_id}-"
+                    f"{int(now.timestamp())}")
+            new_wars.append({
+                "id": _wid, "attacker_id": str(civ.get("user_id")),
+                "defender_id": str(overlord_id),
+                "war_type": "independence", "civil_war": True,
+                "war_goal": "independence",
+                "war_name": f"{civ.get('name')} Civil War",
+                "declared_at": now.isoformat(), "ended_at": None,
+                "result": "ongoing",
+                "war_score": {"points": {}, "battles": 0}})
+            events.append(
+                f"🔥 **CIVIL WAR!** Puppet **{civ.get('name')}** "
+                f"rises against puppeteer "
+                f"**{overlord.get('name')}** (unrest {unrest}%, "
+                f"+{_vol:,} rebel volunteers)! Win by +30 score "
+                f"to break free; overlord wins by crushing it "
+                f"(-30).")
+            touch(civ)
+        elif unrest >= REBEL_UNREST:
             land = _owned(civ)
             capital = civ.get("capital_province")
             rebels = [p for p in land if p != capital] or land
@@ -256,7 +309,8 @@ def set_puppet(puppet, overlord, now=None):
     puppet["puppet_freed_at"] = None
     puppet["puppet_since"] = now.isoformat()
     puppet["last_tribute_at"] = now.isoformat()
-    puppet["puppet_unrest"] = int(puppet.get("puppet_unrest", 0) or 0)
+    puppet["puppet_unrest"] = max(0, min(
+        100, int(puppet.get("puppet_unrest", 0) or 0)))
     puppets = [str(p) for p in (overlord.get("puppets") or [])]
     if str(puppet.get("user_id")) not in puppets:
         puppets.append(str(puppet.get("user_id")))

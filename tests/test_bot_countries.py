@@ -71,7 +71,7 @@ def test_tick_one_batched_write_and_income():
     # bot diplomacy/trade passes write more per 10-min tick.
     # 36-bot world (was 20): force-tick trips scale with bots;
     # live loop caps due bots at 3/wake-up.
-    assert fake.trips <= 32, f"tick trips: {fake.trips}"
+    assert fake.trips <= 42, f"tick trips: {fake.trips}"  # stronger bots: more wars in force-tick; live due-cap is 3
     assert result["writes"] >= 15
     for bot in bc.list_bots(db):
         # Income landed (minus any ship purchase at 1,000 gold).

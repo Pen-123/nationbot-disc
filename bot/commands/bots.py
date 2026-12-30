@@ -220,6 +220,23 @@ class BotsCog(commands.Cog):
             value=f"{format_number(military.get('soldiers', 0))} soldiers"
                   f" · tech {military.get('tech_level', 1)}",
             inline=True)
+        _navy = bc.bot_navy(civ)
+        _air = bc.bot_airforce(civ)
+        _btech = bc.bot_military_tech(civ)
+        embed.add_field(
+            name="🚢✈️ Fleet & tech",
+            value=(f"{sum(_navy.values())} ships · "
+                   f"{sum(_air.values())} planes · "
+                   f"ground {_btech['ground_tech']} / "
+                   f"naval {_btech['naval_tech']} / "
+                   f"air {_btech['air_tech']}"),
+            inline=True)
+        _adapt = civ.get("adaptation") or {}
+        if _adapt.get("counters"):
+            embed.add_field(
+                name="🧠 Adapting",
+                value=_adapt.get("text", "")[:1000],
+                inline=False)
         embed.add_field(
             name="Land",
             value=f"{len(provinces)} provinces"

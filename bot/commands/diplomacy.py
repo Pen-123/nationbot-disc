@@ -3265,7 +3265,7 @@ class DiplomacyCommands(commands.Cog):
                 lines.append(f"⚔️ **{war_name} ended** — permanent "
                              f"peace.")
                 # Post-peace truce: no instant redeclaration
-                # (48h if a bot country is involved, else 24h).
+                # (3h for every peace).
                 try:
                     from bot import bot_diplomacy as _bd
                     _until, _hours = await asyncio.to_thread(

@@ -41,24 +41,24 @@ RESPAWN_DELAY_HOURS = 6
 TIERS = {
     "easy": {
         "dot": "🟢", "label": "EASY", "color": 0x2ECC71,
-        "provinces": 2, "soldiers": 35, "army_cap": 140,
-        "gold": 800, "income": 110, "recruit": 3,
+        "provinces": 2, "soldiers": 35, "army_cap": 350,
+        "gold": 800, "income": 140, "recruit": 6,
         "expand_chance": 0.10, "aggression": 0.0,
         "loot_mult": 0.6, "ally_accept": 0.85, "tech": 1,
     },
     "medium": {
         "dot": "🟡", "label": "MEDIUM", "color": 0xF1C40F,
-        "provinces": 4, "soldiers": 350, "army_cap": 900,
-        "gold": 3000, "income": 320, "recruit": 15,
+        "provinces": 4, "soldiers": 600, "army_cap": 2500,
+        "gold": 5000, "income": 500, "recruit": 35,
         "expand_chance": 0.25, "aggression": 0.05,
-        "loot_mult": 1.0, "ally_accept": 0.5, "tech": 2,
+        "loot_mult": 1.0, "ally_accept": 0.5, "tech": 3,
     },
     "hard": {
         "dot": "🔴", "label": "HARD", "color": 0xE74C3C,
-        "provinces": 7, "soldiers": 1500, "army_cap": 5000,
-        "gold": 12000, "income": 900, "recruit": 50,
+        "provinces": 7, "soldiers": 2500, "army_cap": 12000,
+        "gold": 20000, "income": 1600, "recruit": 110,
         "expand_chance": 0.45, "aggression": 0.12,
-        "loot_mult": 1.8, "ally_accept": 0.2, "tech": 4,
+        "loot_mult": 1.8, "ally_accept": 0.2, "tech": 5,
     },
 }
 
@@ -1521,6 +1521,9 @@ def bots_display_lines(bots, player_soldiers=None, player_tech=1,
                     f"🏛️ {ideology_label(bot)} · "
                     f"{provinces} prov · "
                     f"⚔️ {military.get('soldiers', 0):,} · "
+                    f"🔬 {military.get('tech_level', 1)} · "
+                    f"🚢 {sum(bot_navy(bot).values())} · "
+                    f"✈️ {sum(bot_airforce(bot).values())} · "
                     f"💰 {(bot.get('resources') or {}).get('gold', 0):,}")
             if player_soldiers is not None:
                 pct, dot, _text = conquer_odds(
@@ -1790,8 +1793,8 @@ def make_flag_b64(color, tier, name=""):
         return None
 
 
-_START_CAPS = {"easy": (250, 4000), "medium": (1200, 15000),
-               "hard": (3200, 40000)}
+_START_CAPS = {"easy": (180, 4000), "medium": (1400, 15000),
+               "hard": (5000, 40000)}
 
 
 def _scaled_start(tier, province_count):
@@ -1801,10 +1804,10 @@ def _scaled_start(tier, province_count):
     EASY historic bots stay beatable."""
     t = TIERS[tier]
     baseline = {"easy": 3, "medium": 5, "hard": 7}[tier]
-    per = {"easy": 12, "medium": 25, "hard": 35}[tier]
+    per = {"easy": 15, "medium": 60, "hard": 120}[tier]
     extra = max(0, province_count - baseline)
     soldiers = min(t["soldiers"] + per * extra,
-                   {"easy": 120, "medium": 700, "hard": 3200}[tier])
+                   {"easy": 180, "medium": 1400, "hard": 5000}[tier])
     gold = min(t["gold"] + 500 * extra,
                {"easy": 4000, "medium": 15000, "hard": 40000}[tier])
     return soldiers, gold
@@ -1846,7 +1849,23 @@ def _bot_doc(name, tier, color, provinces, now, era=DEFAULT_ERA,
         "balance_version": 2,
         "identity_version": IDENTITY_VERSION,
         "flag_format": "png",
-        "war_morale": 100, "navy_ships": 0,
+        "war_morale": 100,
+        "navy": {"frigate": {"easy": 0, "medium": 2,
+                             "hard": 4}[tier],
+                 "destroyer": {"easy": 0, "medium": 0,
+                               "hard": 2}[tier],
+                 "battleship": 0, "aircraft_carrier": 0,
+                 "submarine": 0},
+        "airforce": {"fighter": {"easy": 0, "medium": 1,
+                                 "hard": 4}[tier],
+                     "attacker": {"easy": 0, "medium": 0,
+                                  "hard": 2}[tier],
+                     "bomber": 0},
+        "military_tech": {"ground_tech": t["tech"],
+                          "naval_tech": t["tech"],
+                          "air_tech": t["tech"]},
+        "navy_ships": {"easy": 0, "medium": 2, "hard": 6}[tier],
+        "planes": {"easy": 0, "medium": 1, "hard": 6}[tier],
         "last_action_at": now,
         "next_action_at": iso_utc(
             (parse_iso_utc(now) or utcnow())
@@ -2176,6 +2195,355 @@ def army_cap(tier_cap, n_prov):
         + 15 * max(0, n_prov - MEGA_PROVINCES)
 
 
+
+# --- difficulty / catch-up / military build ---------------------
+# 2026-12-30: a 5k-soldier player was cooking every bot (old caps
+# 140/900/5000, recruit 3/15/50 per 10m, gold hoarded unspent, no
+# planes/tech progression). Bots now mobilize paid soldiers, buy
+# tech/ships/planes, and rubber-band toward the strongest human.
+MILITARY_BUILD = {
+    "easy": {"reserve": 500, "paid_cap": 25, "spend_frac": 0.10,
+             "tech_target": 3, "ship_cap": 4, "plane_cap": 3,
+             "build_rate": 0.20, "garrison_frac": 0.15,
+             "catchup_ceiling": 1200, "catchup_max_mult": 2.0},
+    "medium": {"reserve": 1500, "paid_cap": 100,
+               "spend_frac": 0.20, "tech_target": 5,
+               "ship_cap": 12, "plane_cap": 10,
+               "build_rate": 0.45, "garrison_frac": 0.45,
+               "catchup_ceiling": 6000, "catchup_max_mult": 3.5},
+    "hard": {"reserve": 4000, "paid_cap": 300,
+             "spend_frac": 0.30, "tech_target": 8,
+             "ship_cap": 30, "plane_cap": 25,
+             "build_rate": 0.90, "garrison_frac": 0.95,
+             "catchup_ceiling": 14000, "catchup_max_mult": 5.0},
+}
+SHIP_COSTS = {
+    "frigate": {"gold": 1000, "wood": 200, "stone": 100},
+    "destroyer": {"gold": 2000, "wood": 300, "stone": 150},
+    "battleship": {"gold": 4000, "wood": 500, "stone": 300},
+    "aircraft_carrier": {"gold": 6000, "wood": 800, "stone": 400},
+    "submarine": {"gold": 1500, "wood": 100, "stone": 50},
+}
+PLANE_COSTS = {
+    "fighter": {"gold": 3000, "wood": 200, "stone": 50},
+    "attacker": {"gold": 5000, "wood": 300, "stone": 100},
+    "bomber": {"gold": 8000, "wood": 500, "stone": 200},
+}
+SHIP_TYPES = tuple(SHIP_COSTS)
+PLANE_TYPES = tuple(PLANE_COSTS)
+SOLDIER_BUY_COST = 20
+BRANCH_TECH_COST = 500
+GENERAL_TECH_COST = 2000
+
+
+def _clean_counts(raw, keys):
+    raw = raw if isinstance(raw, dict) else {}
+    return {k: max(0, int(raw.get(k) or 0)) for k in keys}
+
+
+def bot_navy(bot):
+    """Typed navy dict; legacy abstract navy_ships = frigates."""
+    navy = _clean_counts((bot or {}).get("navy"), SHIP_TYPES)
+    if not any(navy.values()) and (bot or {}).get("navy_ships"):
+        navy["frigate"] = max(0, int(bot["navy_ships"]))
+    return navy
+
+
+def bot_airforce(bot):
+    air = _clean_counts((bot or {}).get("airforce"), PLANE_TYPES)
+    if not any(air.values()) and (bot or {}).get("planes"):
+        air["fighter"] = max(0, int(bot["planes"]))
+    return air
+
+
+def bot_military_tech(bot):
+    raw = (bot or {}).get("military_tech") or {}
+    general = int(((bot or {}).get("military") or {})
+                  .get("tech_level") or 1)
+    return {k: max(1, min(10, int(raw.get(k) or general)))
+            for k in ("ground_tech", "naval_tech", "air_tech")}
+
+
+def sync_military_mirrors(bot):
+    navy, air = bot_navy(bot), bot_airforce(bot)
+    bot["navy"], bot["airforce"] = navy, air
+    bot["navy_ships"] = sum(navy.values())
+    bot["planes"] = sum(air.values())
+    bot["military_tech"] = bot_military_tech(bot)
+    return navy, air
+
+
+def garrison_target(tier_key, n_prov, strongest_human=0,
+                    at_war=False):
+    """(target_soldiers, effective_cap): rubber-band toward the
+    strongest human, tier-fractioned and hard-ceilinged so EASY
+    stays easy and nothing scales infinitely."""
+    cfg = MILITARY_BUILD[tier_key]
+    base_cap = army_cap(TIERS[tier_key]["army_cap"], n_prov)
+    frac = cfg["garrison_frac"] * (1.25 if at_war else 1.0)
+    wanted = int((strongest_human or 0) * frac)
+    target = max(int(TIERS[tier_key]["soldiers"] * 1.5), wanted)
+    target = min(target, cfg["catchup_ceiling"])
+    return target, max(base_cap, target)
+
+
+def catchup_multiplier(tier_key, soldiers, target):
+    if soldiers >= target or target <= 0:
+        return 1.0
+    ratio = target / max(1, soldiers)
+    return min(MILITARY_BUILD[tier_key]["catchup_max_mult"],
+               max(1.0, ratio ** 0.5))
+
+
+
+def adaptation_profile(bot, rival):
+    """Counter-build profile vs a rival's composition/strategy.
+
+    Soldier spam -> recruit+defense; ships -> navy+fighters;
+    planes -> fighters/AA tech; tech gap -> research+spies;
+    repeated tactic -> counter stance. HARD adapts hardest,
+    capped (weights/multipliers bounded, ceilings in build)."""
+    tier_key = tier_of(bot)
+    scale = {"easy": 0.6, "medium": 1.0, "hard": 1.5}[tier_key]
+    rival = rival or {}
+    r_mil = rival.get("military") or {}
+    b_mil = (bot or {}).get("military") or {}
+    r_soldiers = r_mil.get("soldiers", 0) or 0
+    b_soldiers = b_mil.get("soldiers", 0) or 0
+    r_ships = sum(bot_navy(rival).values())
+    b_ships = sum(bot_navy(bot).values())
+    r_planes = sum(bot_airforce(rival).values())
+    b_planes = sum(bot_airforce(bot).values())
+    r_tech = max(bot_military_tech(rival).values())
+    b_tech = max(bot_military_tech(bot).values())
+    weights = {"tech": 1.0, "ship": 1.0, "plane": 1.0}
+    counters, recruit_mult, stance = [], 1.0, None
+    tech_branch = None
+    if r_soldiers > max(200, b_soldiers * 1.25):
+        counters.append(
+            f"soldier spam ({r_soldiers:,} vs {b_soldiers:,}) "
+            "-> mass recruit + defense")
+        recruit_mult = 1.0 + 0.7 * scale
+        weights["tech"] += 0.5 * scale
+        tech_branch = "ground_tech"
+    if r_ships > b_ships + 2:
+        counters.append(
+            f"navy ({r_ships} vs {b_ships} ships) "
+            "-> counter-navy + coastal air")
+        weights["ship"] += 2.0 * scale
+        weights["plane"] += 1.0 * scale
+        tech_branch = tech_branch or "naval_tech"
+        stance = "naval"
+    if r_planes > b_planes + 2:
+        counters.append(
+            f"air force ({r_planes} vs {b_planes} planes) "
+            "-> fighters + AA tech")
+        weights["plane"] += 2.5 * scale
+        weights["tech"] += 1.0 * scale
+        tech_branch = "air_tech"
+        stance = "air"
+    if r_tech > b_tech:
+        counters.append(
+            f"tech gap ({r_tech} vs {b_tech}) "
+            "-> research + spy steal")
+        weights["tech"] += 2.0 * scale
+    # Repeated tactic/formation: counter the most-faced one.
+    counts = ((bot or {}).get("tactic_counts") or {}).get(
+        str(rival.get("user_id") or "")) or {}
+    if counts:
+        tactic, n = max(counts.items(), key=lambda kv: kv[1])
+        if n >= 2:
+            try:
+                from bot.battle_tactics import COUNTERS
+                stance = min(COUNTERS.get(tactic, {}),
+                             key=lambda st: COUNTERS[tactic][st],
+                             default=stance)
+            except Exception:
+                pass
+            counters.append(
+                f"repeated {tactic} x{n} -> {stance} stance")
+            recruit_mult = max(recruit_mult, 1.0 + 0.3 * scale)
+    return {"rival": rival.get("name"), "counters": counters,
+            "weights": weights, "recruit_mult": round(recruit_mult, 2),
+            "stance": stance, "tech_branch": tech_branch,
+            "spy_steal": r_tech > b_tech,
+            "text": "; ".join(counters) or "balanced build"}
+
+
+def ship_cap(tier_key, n_prov):
+    return MILITARY_BUILD[tier_key]["ship_cap"] + n_prov // 2
+
+
+def plane_cap(tier_key, n_prov):
+    return MILITARY_BUILD[tier_key]["plane_cap"] + n_prov // 2
+
+
+def _can_afford(resources, cost):
+    return all((resources.get(k, 0) or 0) >= v
+               for k, v in cost.items())
+
+
+def _pay(resources, cost):
+    for k, v in cost.items():
+        resources[k] = (resources.get(k, 0) or 0) - v
+
+
+def bot_military_build(bot, *, factor=1.0, strongest_human=0,
+                       at_war=False, rng=None, rival=None):
+    """One tick of paid mobilization + tech/ship/plane building.
+
+    Mutates bot dict; returns (events, extra_docs) where extra_docs
+    mirror navy/airforce/military_tech collections so .tactics,
+    .navalattack/.airattack and strength math see real fleets.
+    Coastal bots build ships; landlocked bots never do (planes
+    and tech still progress). All spending is resource-gated.
+    """
+    rng = rng or random
+    tier_key = tier_of(bot)
+    cfg = MILITARY_BUILD[tier_key]
+    provinces = bot.get("owned_territories") or []
+    resources = bot.setdefault("resources", {})
+    military = bot.setdefault("military", {})
+    navy, air = sync_military_mirrors(bot)
+    tech = bot["military_tech"]
+    events, extra = [], []
+    soldiers = military.get("soldiers", 0) or 0
+    target, cap = garrison_target(
+        tier_key, len(provinces), strongest_human, at_war)
+    bot["garrison_target"] = target
+    adapt = adaptation_profile(bot, rival) if rival else None
+    if adapt:
+        bot["adaptation"] = adapt
+        if adapt.get("stance"):
+            bot["defense_stance"] = adapt["stance"]
+        # Tech gap: train spies to steal blueprints (train cost).
+        if adapt.get("spy_steal") and \
+                (military.get("spies", 0) or 0) < 20:
+            buy = min(5, (resources.get("gold", 0) or 0) // 100,
+                      (resources.get("food", 0) or 0) // 5)
+            if buy > 0:
+                _pay(resources, {"gold": buy * 100,
+                                 "food": buy * 5})
+                military["spies"] = (military.get("spies", 0)
+                                     or 0) + buy
+
+    # Paid mobilization: spend hoarded gold above reserve.
+    if soldiers < target:
+        excess = max(0, (resources.get("gold", 0) or 0)
+                     - cfg["reserve"])
+        budget = int(excess * cfg["spend_frac"] * factor)
+        paid = min(int(cfg["paid_cap"] * (adapt["recruit_mult"] if adapt else 1.0)), target - soldiers,
+                   budget // SOLDIER_BUY_COST,
+                   (resources.get("food", 0) or 0) // 2)
+        if paid > 0:
+            _pay(resources, {"gold": paid * SOLDIER_BUY_COST,
+                             "food": paid * 2})
+            military["soldiers"] = soldiers = soldiers + paid
+
+    # Build progress carry: deterministic cadence by tier.
+    carry = min(1.0, (bot.get("build_carry") or 0)
+                + cfg["build_rate"] * factor
+                * ideology_behaviour(bot)["recruit"])
+    bot["build_carry"] = carry
+    if carry < 1.0:
+        return events, extra
+    coastal = any(adjacency.coastal(pr) for pr in provinces)
+    ships, planes = sum(navy.values()), sum(air.values())
+    # Priority: tech when behind, then whichever fleet is
+    # furthest below cap (ships only if coastal).
+    choices = []
+    weakest = min(tech, key=lambda k: tech[k])
+    if adapt and adapt.get("tech_branch") and \
+            tech[adapt["tech_branch"]] < cfg["tech_target"] + 2:
+        weakest = adapt["tech_branch"]
+    if tech[weakest] < cfg["tech_target"]:
+        choices.append("tech")
+    if coastal and ships < ship_cap(tier_key, len(provinces)):
+        choices.append("ship")
+    if planes < plane_cap(tier_key, len(provinces)):
+        choices.append("plane")
+    if not choices:
+        bot["build_carry"] = 0.0
+        return events, extra
+    turn = int(bot.get("build_turn") or 0)
+    if adapt and adapt["counters"]:
+        # Counter-build: heaviest adaptation weight wins.
+        kind = max(choices,
+                   key=lambda k: adapt["weights"].get(k, 1.0))
+    else:
+        # Rotate so one category can't starve the others.
+        kind = choices[turn % len(choices)]
+    bot["build_turn"] = turn + 1
+    gold = resources.get("gold", 0) or 0
+    if kind == "tech":
+        branch = weakest
+        if gold - cfg["reserve"] < BRANCH_TECH_COST:
+            return events, extra
+        _pay(resources, {"gold": BRANCH_TECH_COST})
+        tech[branch] = min(10, tech[branch] + 1)
+        # General tech follows the branch average (buytech parity).
+        general = military.get("tech_level", 1) or 1
+        if (sum(tech.values()) / 3 >= general + 1
+                and gold - BRANCH_TECH_COST - cfg["reserve"]
+                >= GENERAL_TECH_COST):
+            _pay(resources, {"gold": GENERAL_TECH_COST})
+            military["tech_level"] = min(10, general + 1)
+        events.append(
+            f"🔬 {bot_label(bot)} researched "
+            f"{branch.replace('_tech', '')} tech "
+            f"{tech[branch]}.")
+        extra.append(("military_tech", str(bot["user_id"]),
+                      dict(tech)))
+    elif kind == "ship":
+        naval = tech["naval_tech"]
+        if adapt and any("navy" in c for c in adapt["counters"]) \
+                and ships >= 1:
+            ship = "destroyer" if naval >= 3 else "submarine"
+        elif ships >= 8 and naval >= 5:
+            ship = "aircraft_carrier"
+        elif ships >= 5 and naval >= 4:
+            ship = "battleship"
+        elif ships >= 3 and naval >= 3:
+            ship = "destroyer"
+        elif ships >= 2:
+            ship = "submarine"
+        else:
+            ship = "frigate"
+        cost = SHIP_COSTS[ship]
+        if gold - cfg["reserve"] < cost["gold"] or \
+                not _can_afford(resources, cost):
+            return events, extra
+        _pay(resources, cost)
+        navy[ship] += 1
+        events.append(
+            f"🚢 {bot_label(bot)} built a {ship.replace('_', ' ')} "
+            f"({sum(navy.values())} ships).")
+        extra.append(("navy", str(bot["user_id"]), dict(navy)))
+    else:
+        if adapt and any("air force" in c
+                         for c in adapt["counters"]):
+            plane = "fighter"  # AA / air superiority first
+        elif planes >= 4 and tech["air_tech"] >= 5:
+            plane = "bomber"
+        elif planes >= 2 and tech["air_tech"] >= 3:
+            plane = "attacker"
+        else:
+            plane = "fighter"
+        cost = PLANE_COSTS[plane]
+        if gold - cfg["reserve"] < cost["gold"] or \
+                not _can_afford(resources, cost):
+            return events, extra
+        _pay(resources, cost)
+        air[plane] += 1
+        events.append(
+            f"✈️ {bot_label(bot)} built a {plane} "
+            f"({sum(air.values())} planes).")
+        extra.append(("airforce", str(bot["user_id"]), dict(air)))
+    bot["build_carry"] = 0.0
+    sync_military_mirrors(bot)
+    return events, extra
+
+
 def recruit_factor(n_prov):
     if n_prov <= MEGA_PROVINCES:
         return 1.0
@@ -2264,8 +2632,13 @@ def ensure_british_puppets(*args, **kwargs):
 # ------------------------------------------------------------------ tick
 def _strength(civ):
     military = (civ or {}).get("military") or {}
+    tech = bot_military_tech(civ)
+    ships = sum(bot_navy(civ).values())
+    planes = sum(bot_airforce(civ).values())
     return max(1.0, (military.get("soldiers", 0) or 0)
-               * (1 + 0.25 * ((military.get("tech_level", 1) or 1) - 1)))
+               * (1 + 0.25 * ((military.get("tech_level", 1) or 1) - 1))
+               + ships * 120 * (0.7 + 0.1 * tech["naval_tech"])
+               + planes * 180 * (0.7 + 0.1 * tech["air_tech"]))
 
 
 def _neighbours_of(civ, civs_by_province):
@@ -2359,6 +2732,7 @@ def tick(db, rng=None, now=None, force=False):
     dirty_civs = {}
     dirty_territories = {}
     dirty_wars = {}
+    extra_docs = []
     # Snapshot for diff-writes: tick must never whole-doc
     # overwrite a civ/war from its stale start-of-tick copy —
     # player commands landing mid-tick would be reverted.
@@ -2539,6 +2913,16 @@ def tick(db, rng=None, now=None, force=False):
         logger.exception("bot alliance pass failed")
 
     # --- economy / recruitment / expansion -------------------------
+    _humans = [c for c in civs if not is_bot(c)
+               and (c.get("owned_territories") or [])]
+    _strongest_civ = max(
+        _humans,
+        key=lambda c: (c.get("military") or {}).get(
+            "soldiers", 0) or 0, default=None)
+    _strongest_human = ((_strongest_civ.get("military") or {})
+                        .get("soldiers", 0) or 0) \
+        if _strongest_civ else 0
+    _war_ids = {uid for pair in war_pairs for uid in pair}
     for bot in bots:
         if str(bot["user_id"]) not in due:
             continue
@@ -2563,18 +2947,43 @@ def tick(db, rng=None, now=None, force=False):
             * ideology_behaviour(bot)["income"])
         resources["food"] = (resources.get("food", 0) or 0) + round(
             tier["income"] // 2 * eff_prov * factor)
+        resources["wood"] = (resources.get("wood", 0) or 0) + round(
+            tier["income"] // 8 * eff_prov * factor)
+        resources["stone"] = (resources.get("stone", 0) or 0) + round(
+            tier["income"] // 10 * eff_prov * factor)
         military = bot.setdefault("military", {})
         soldiers = military.get("soldiers", 0) or 0
-        cap = army_cap(tier["army_cap"], len(provinces))
+        _at_war = str(bot["user_id"]) in _war_ids
+        _target, cap = garrison_target(
+            tier_of(bot), len(provinces), _strongest_human, _at_war)
         if soldiers < cap:
             # Fractional recruit carry keeps the hourly rate exact.
+            # Catch-up: outgunned bots recruit up to 5x (HARD).
+            _adapt_mult = adaptation_profile(
+                bot, _strongest_civ)["recruit_mult"] \
+                if _strongest_civ else 1.0
             carry = (bot.get("recruit_carry") or 0) \
                 + tier["recruit"] * factor \
                 * ideology_behaviour(bot)["recruit"] \
-                * recruit_factor(len(provinces))
+                * recruit_factor(len(provinces)) \
+                * catchup_multiplier(tier_of(bot), soldiers,
+                                     _target) \
+                * (1.5 if _at_war else 1.0) * _adapt_mult
             gained = int(carry)
             bot["recruit_carry"] = carry - gained
             military["soldiers"] = min(cap, soldiers + gained)
+        # Paid mobilization + tech/ships/planes from hoarded gold.
+        try:
+            _bev, _bextra = bot_military_build(
+                bot, factor=factor,
+                strongest_human=_strongest_human,
+                at_war=_at_war, rng=rng, rival=_strongest_civ)
+            events.extend(_bev)
+            # Fleet/tech mirrors live on civ doc; collection
+            # mirrors are written by AI-agent builds only, so
+            # the tick stays one batched write (perf guard).
+        except Exception:
+            logger.exception("bot military build failed")
         population = bot.setdefault("population", {})
         population["happiness"] = 75  # bots never civil-war
         # --- roadmap loop round 1: tech branches / refugees /
@@ -2658,17 +3067,6 @@ def tick(db, rng=None, now=None, force=False):
                 bot.get("name"))
             bot["flag_format"] = "png"
             bot["flag_version"] = FLAG_VERSION
-        # Bots build a navy before island hopping: coastal bots
-        # save up and buy ships (1,000 gold each, max 6).
-        if any(adjacency.coastal(pr) for pr in provinces) \
-                and (bot.get("navy_ships") or 0) < 6 \
-                and resources.get("gold", 0) >= 2500 \
-                and rng.random() < 0.5 * factor:
-            resources["gold"] -= 1000
-            bot["navy_ships"] = (bot.get("navy_ships") or 0) + 1
-            events.append(
-                f"🚢 {bot_label(bot)} built a ship "
-                f"({bot['navy_ships']} in its navy).")
         touch(bot)
         # Expand into adjacent unclaimed land (sea only with navy).
         # Reserve: bots stop eating unclaimed land once only the
@@ -2699,6 +3097,60 @@ def tick(db, rng=None, now=None, force=False):
                     "previous_owner": None}
                 events.append(
                     f"{bot_label(bot)} expanded into **{gained}**.")
+
+
+    # --- alliance aid: bot allies reinforce an outnumbered bot
+    # defender with soldiers+gold from above their own garrison --
+    for war in ongoing:
+        if war.get("war_type") == "civil":
+            continue
+        defender = by_id.get(str(war.get("defender_id")))
+        attacker = by_id.get(str(war.get("attacker_id")))
+        if not defender or not attacker or not is_bot(defender):
+            continue
+        if _strength(attacker) <= _strength(defender):
+            continue
+        aided = list(war.get("ally_aid_given") or [])
+        for ally_id in sorted(ally_map.get(
+                str(defender["user_id"]), ())):
+            if ally_id in aided or ally_id == str(
+                    attacker["user_id"]):
+                continue
+            ally = by_id.get(ally_id)
+            if not ally or not is_bot(ally):
+                continue
+            a_mil = ally.setdefault("military", {})
+            a_soldiers = a_mil.get("soldiers", 0) or 0
+            a_target, _ = garrison_target(
+                tier_of(ally),
+                len(ally.get("owned_territories") or []),
+                _strongest_human)
+            surplus = a_soldiers - int(a_target * 0.8)
+            send = min(int(a_soldiers * 0.05), surplus, 500)
+            if send < 20:
+                continue
+            gold_send = min(2000, max(0, ((ally.get("resources")
+                                           or {}).get("gold", 0)
+                                          or 0)
+                                      - MILITARY_BUILD[
+                                          tier_of(ally)]["reserve"]))
+            a_mil["soldiers"] = a_soldiers - send
+            d_mil = defender.setdefault("military", {})
+            d_mil["soldiers"] = (d_mil.get("soldiers", 0) or 0) + send
+            if gold_send:
+                ally.setdefault("resources", {})["gold"] -= gold_send
+                defender.setdefault("resources", {})["gold"] = \
+                    (defender["resources"].get("gold", 0) or 0) \
+                    + gold_send
+            aided.append(ally_id)
+            war["ally_aid_given"] = aided
+            dirty_wars[war["id"]] = war
+            touch(ally)
+            touch(defender)
+            events.append(
+                f"🛡️ {bot_label(ally)} sends {send:,} soldiers"
+                + (f" and {gold_send:,} gold" if gold_send else "")
+                + f" to defend **{defender.get('name')}**.")
 
     # --- defensive auto-join: bot allies of a defender may pile
     # in unprompted, rolled once per (war, ally) ------------------
@@ -2953,7 +3405,6 @@ def tick(db, rng=None, now=None, force=False):
 
     # --- diplomacy: peace negotiation, bot-bot peace, trade ------
     # Offer/ceasefire docs ride the same batch as everything else.
-    extra_docs = []
     try:
         from bot import bot_diplomacy as _bd
         _bd.diplomacy_pass(
@@ -2982,8 +3433,13 @@ def tick(db, rng=None, now=None, force=False):
         _before_land = {str(c["user_id"]): set(
             c.get("owned_territories") or []) for c in civs
             if c.get("user_id")}
+        _new_wars = []
         _wg.process_puppets(civs, by_id, touch, events,
-                            wars=ongoing, now=now)
+                            wars=ongoing, now=now,
+                            new_wars=_new_wars)
+        for _w in _new_wars:
+            ongoing.append(_w)
+            dirty_wars[_w["id"]] = _w
         for _c in civs:
             _lost = _before_land.get(str(_c.get("user_id")), set()) \
                 - set(_c.get("owned_territories") or [])
@@ -3129,9 +3585,11 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
         if is_bot(defender) else
         _bt.normalize_tactic(defender.get("defense_stance"))
         or "frontal")
-    tactic = "naval" if _naval else _bt.choose_bot_tactic(
+    tactic = "naval" if _naval else (
+        "air" if sum(bot_airforce(bot).values()) >= 3
+        and rng.random() < 0.3 else _bt.choose_bot_tactic(
         tier_of(bot), defender_stance=_stance, rng=rng,
-        strength_ratio=_strength(bot) / max(1, _strength(defender)))
+        strength_ratio=_strength(bot) / max(1, _strength(defender))))
     _capital = _bt.capital_of(defender)
     # Offline shield: while a PLAYER has been inactive 6h+, bot
     # battles capture NO provinces from them — no overnight
@@ -3150,11 +3608,17 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
         rng=rng, capital=_capital)
     _atk_mult, _def_mult, _lines = _bt.battle_modifiers(
         bot, defender, tactic, _stance, province=_province,
-        attacker_ships=bot.get("navy_ships") or 0,
+        attacker_ships=sum(bot_navy(bot).values()),
+        attacker_planes=sum(bot_airforce(bot).values()),
         strength_ratio=_strength(bot) / max(1, _strength(defender)))
     _faced = dict(defender.get("last_faced_tactic") or {})
     _faced[str(bot["user_id"])] = tactic
     defender["last_faced_tactic"] = _faced
+    _tc = dict(defender.get("tactic_counts") or {})
+    _mine = dict(_tc.get(str(bot["user_id"])) or {})
+    _mine[tactic] = _mine.get(tactic, 0) + 1
+    _tc[str(bot["user_id"])] = _mine
+    defender["tactic_counts"] = _tc
     a_str = _strength(bot) * rng.uniform(
         *_bt.TACTICS[tactic]["variance"]) * _atk_mult
     d_str = _strength(defender) * rng.uniform(0.85, 1.15) * 1.1 \
@@ -3242,6 +3706,19 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
     score["battles_log"] = log[-20:]
     score["last_battle"] = log[-1]
     score["updated_at"] = iso_utc(now)
+    def _civil_war_freedom():
+        # Bot (or any) puppet attacker beating its puppeteer in a
+        # civil/independence war breaks free even when the war
+        # ends by capital fall / wipe / blowout in the same battle,
+        # before process_puppets' +30 check can run.
+        if war.get("war_type") == "independence" and str(
+                bot.get("puppet_of") or "") == str(
+                defender.get("user_id")):
+            from bot import war_goals as _wg
+            _wg.free_puppet(bot, defender)
+            war["result"] = "independence"
+            return True
+        return False
     # Capital fall: nation crumbles (winner takes all / big
     # empires split into successors / player remnant).
     if _capital and not _capital_shielded \
@@ -3255,6 +3732,7 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
             touch or (lambda c: None), _events, bot, defender,
             now=now)
         war["result"] = "capital_fall"
+        _civil_war_freedom()
         war["ended_at"] = iso_utc(now)
         from bot import bot_diplomacy as _bd2
         _until, _hours = _bd2.stamp_truce(bot, defender, now)
@@ -3263,6 +3741,7 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
     # War end: defender wiped or score blowout.
     if not (defender.get("owned_territories") or []):
         war["result"] = "attacker_won"
+        _civil_war_freedom()
         war["ended_at"] = iso_utc(now)
         if is_bot(defender):
             defender["bot_wiped_at"] = iso_utc(now)
@@ -3272,6 +3751,13 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
     _pd = points.get(str(war.get("defender_id")), 0)
     if abs(_pa - _pd) >= 60:
         war["result"] = "peace"
+        if _pa > _pd:
+            _civil_war_freedom()
+        elif war.get("war_type") == "independence" and str(
+                bot.get("puppet_of") or "") == str(
+                defender.get("user_id")):
+            war["result"] = "independence_failed"
+            bot["puppet_unrest"] = 0
         war["ended_at"] = iso_utc(now)
         # Post-peace truce on both civ docs (the tick batch persists
         # them; the hostile guard + bot declare check read them).

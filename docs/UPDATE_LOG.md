@@ -6,6 +6,37 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-30 — Bots fight back: growth, fleets, adaptation, 3h truce, puppet civil wars
+
+- **Cause:** a 5k–10k soldier player cooked every bot (caps
+  140/900/5,000, recruit 3/15/50 per 10m, gold hoarded, no
+  planes/tech progression); peace truce was 48h; puppet unrest
+  showed 190–283%.
+- **Growth:** recruit 6/35/110 per 10m, caps 350/2,500/12,000,
+  starts 35/600/2,500, income up. Catch-up garrison vs strongest
+  human (EASY 15% / MEDIUM 45% / HARD 95%, ceilings
+  1,200/6,000/14,000) + paid mobilization from hoarded gold.
+  Vs 10k player HARD targets 9,500 and reaches it in simulation;
+  alliance targets sum past the player. Ally aid reinforces
+  outnumbered bot defenders.
+- **Tech/ships/planes:** bots buy branch+general tech, typed
+  ships (coastal only) and planes (fighters→attackers→bombers),
+  tier caps, resource-gated; shown in `.bots`/`.scout`, used in
+  tactics/battles. AI agents lock in on recruit when outnumbered
+  (500/tick) and prioritize build when behind.
+- **Adaptation:** soldier spam→recruit/defense, ships→counter-navy,
+  planes→fighters/AA, tech gap→research+spies, repeated
+  tactic→counter stance. Visible in `.scout` 🧠 Adapting.
+- **Truce:** exactly **3h** for every peace (was 48h/24h);
+  existing truces capped to 3h remaining / created+3h on load;
+  remaining time shown as hours/mins.
+- **Unrest:** stored/displayed puppet+rebel unrest capped 100%.
+- **Puppet civil wars:** bot puppets auto-rise vs puppeteer at
+  unrest ≥70 (or tribute shortfall ≥50), player puppets via
+  `.independence`; rebel volunteers, win +30 = freedom +
+  reparations, crushed -30 = cooldown.
+- Redeploy/restart to go live; no `.sync` needed.
+
 ## 2026-12-30 — `.pact sneak`: no attempt cooldown
 
 - Removed the 6h per-member attempt cooldown on `.pact sneak`.

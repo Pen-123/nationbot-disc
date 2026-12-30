@@ -215,7 +215,7 @@ def test_losing_bot_offers_peace_tribute_and_player_accepts():
     asyncio.run(cog.accept_peace.callback(cog, ctx, offer_id))
     text = ctx.sent[-1]["content"]
     assert "Peace Accepted" in text and "tribute" in text
-    assert "48h" in text
+    assert "3h" in text
     assert _gold(client, BOT_ID) == bot_gold - amount
     assert _gold(client, PLAYER) == player_gold + amount
     assert client.data["wars"]["w1"]["result"] == "peace"
@@ -223,7 +223,7 @@ def test_losing_bot_offers_peace_tribute_and_player_accepts():
     for uid, other in ((PLAYER, BOT_ID), (BOT_ID, PLAYER)):
         until = parse_iso_utc(
             client.data["civilizations"][uid]["truces"][other])
-        assert until > utcnow() + timedelta(hours=47)
+        assert until > utcnow() + timedelta(hours=2)
     assert db.get_active_ceasefire(PLAYER, BOT_ID) is not None
 
 
@@ -244,7 +244,7 @@ def test_winning_bot_demands_tribute_and_player_pays_on_accept():
 
     result = bd.accept_bot_peace_offer(db, offer_id, PLAYER)
     assert result["status"] == "accepted"
-    assert result["truce_hours"] == 48
+    assert result["truce_hours"] == 3
     assert _gold(client, PLAYER) == 5000 - amount
     assert _gold(client, BOT_ID) == 40000 + amount
     assert client.data["wars"]["w1"]["result"] == "peace"
@@ -276,8 +276,8 @@ def test_truce_blocks_declare_and_expires():
     _player(client)
     _bot(client)
     until_iso, hours = bd.record_truce(db, PLAYER, BOT_ID)
-    assert hours == 48  # bot involved
-    assert parse_iso_utc(until_iso) > utcnow() + timedelta(hours=47)
+    assert hours == 3  # bot involved
+    assert parse_iso_utc(until_iso) > utcnow() + timedelta(hours=2)
 
     cog = MilitaryCommands(bot)
     civ = db.get_civilization(PLAYER)
@@ -289,10 +289,10 @@ def test_truce_blocks_declare_and_expires():
     assert allowed is False
     assert "truce" in ctx.sent[-1]["content"].lower()
 
-    # Player-vs-player truce is 24h; an expired truce doesn't block.
+    # Player-vs-player truce is 3h; an expired truce doesn't block.
     _player(client, uid="222", territories=("Spain",))
     _until, hours = bd.record_truce(db, PLAYER, "222")
-    assert hours == 24
+    assert hours == 3
     past = {"user_id": PLAYER,
             "truces": {BOT_ID: iso_utc(utcnow() - timedelta(hours=1))}}
     other = {"user_id": BOT_ID, "truces": {}}

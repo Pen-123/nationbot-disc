@@ -583,7 +583,7 @@ PAGES = [
             ("🤝 Bots negotiate now",
              "Losing bots offer **peace + tribute**, winning "
              "bots demand it, bot-vs-bot wars end in negotiated "
-             "peace. Peace = **truce** (48h with bots) — no "
+             "peace. Peace = **truce** (3h) — no "
              "instant redeclare. Bots also send fair **trade "
              "offers** (`.accepttrade`)."),
             ("🏆 Seasons & chained events",

@@ -741,16 +741,21 @@ class WarGoalsCog(commands.Cog):
                            "win by +30 score lead to break free!")
             return
         # High unrest = rebels rise with you.
-        unrest = int(civ.get("puppet_unrest", 0) or 0)
+        unrest = max(0, min(100, int(civ.get("puppet_unrest", 0) or 0)))
         war_id = await self.bot.adb.declare_war(
             uid, overlord_id, "independence")
         if not war_id:
             await ctx.send("❌ Couldn't start independence war.")
             return
         await self.bot.adb.update_document(
-            "wars", war_id, {"war_goal": "independence"})
+            "wars", war_id, {"war_goal": "independence",
+                             "civil_war": True})
+        _vol = wg.rebel_volunteers(civ)
+        if _vol:
+            await self.bot.aciv.update_military(
+                uid, {"soldiers": _vol})
         await ctx.send(
-            f"🕊️ **INDEPENDENCE WAR!** {civ.get('name')} rises "
-            f"against its overlord (unrest {unrest}%)! Win with a "
+            f"🔥 **CIVIL WAR!** {civ.get('name')} rises "
+            f"against its puppeteer (unrest {unrest}%, +{_vol:,} rebel volunteers)! Win with a "
             f"+30 war-score lead to break free; lose and control "
             f"tightens for {wg.INDEPENDENCE_COOLDOWN_DAYS} days.")

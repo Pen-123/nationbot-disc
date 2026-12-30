@@ -65,6 +65,7 @@ WINDOW_TEXT = "13:00–01:00 GST (Asia/Dubai); sleeps 01:00–13:00 GST"
 WAR_COOLDOWN_HOURS = 6  # was 24: alliance wars much more common
 MAX_RATIO = 2.5                 # never declare into >2.5x power…
 RECRUIT_GOLD_CAP = 1000
+LOCKIN_RECRUIT_GOLD_CAP = 10000  # 500 soldiers/tick when outnumbered
 SOLDIER_COST = 20               # .buysoldiers price
 
 
@@ -591,7 +592,37 @@ def threat_assessment(agent, civ, ctx):
         risk = "medium"
     else:
         risk = "low"
+    my_soldiers = _soldiers(civ)
+    rival_soldiers = _soldiers(rival) if rival else 0
+    soldier_ratio = rival_soldiers / max(1, my_soldiers)
+    lock_in = bool(wars and soldier_ratio > 1.0) or \
+        soldier_ratio >= 1.25
+    try:
+        from bot import bot_countries as _bc_t
+        my_ships = sum(_bc_t.bot_navy(civ).values())
+        my_planes = sum(_bc_t.bot_airforce(civ).values())
+        my_tech = max(_bc_t.bot_military_tech(civ).values())
+        rival_ships = sum(_bc_t.bot_navy(rival).values()) if rival else 0
+        rival_planes = sum(_bc_t.bot_airforce(rival).values()) if rival else 0
+        rival_tech = max(_bc_t.bot_military_tech(rival).values()) if rival else 1
+    except Exception:
+        my_ships = my_planes = rival_ships = rival_planes = 0
+        my_tech = rival_tech = 1
+        _bc_t = None
     return {
+        "my_soldiers": my_soldiers,
+        "rival_soldiers": rival_soldiers,
+        "soldier_ratio": round(soldier_ratio, 2),
+        "soldier_target": int(rival_soldiers * 1.05),
+        "lock_in": lock_in,
+        "my_ships": my_ships, "my_planes": my_planes,
+        "my_tech": my_tech, "rival_ships": rival_ships,
+        "rival_planes": rival_planes, "rival_tech": rival_tech,
+        "adaptation": (_bc_t.adaptation_profile(civ, rival)
+                       if rival and _bc_t else None),
+        "build_behind": bool(my_tech < rival_tech
+                             or my_ships < rival_ships
+                             or my_planes < rival_planes),
         "strongest_rival": rival.get("name") if rival else None,
         "rival_id": _uid(rival) if rival else None,
         "rival_power": rival_power,
@@ -799,10 +830,26 @@ def candidate_actions(agent, civ, ctx, threat, meta, now):
                     "press the ongoing war province by province"))
     raw.append(("join_war", 70, 35,
                 "honour an ally's war as co-belligerent"))
-    raw.append(("recruit", 55, 5,
-                "turn gold into soldiers before the next crisis"))
-    raw.append(("build", 50, 10,
-                "port/navy reach for overseas power"))
+    if threat.get("lock_in"):
+        raw.append(("recruit", 130, 5,
+                    f"LOCK-IN: {threat.get('my_soldiers', 0):,} vs "
+                    f"{threat.get('rival_soldiers', 0):,} soldiers — "
+                    f"recruit to {threat.get('soldier_target', 0):,} "
+                    "parity before anything else"))
+    else:
+        raw.append(("recruit", 55, 5,
+                    "turn gold into soldiers before the next crisis"))
+    if threat.get("build_behind"):
+        raw.append(("build", 95, 10,
+                    f"behind on tech/ships/planes "
+                    f"({threat.get('my_tech')}/{threat.get('my_ships')}"
+                    f"/{threat.get('my_planes')} vs "
+                    f"{threat.get('rival_tech')}/"
+                    f"{threat.get('rival_ships')}/"
+                    f"{threat.get('rival_planes')}) — build to catch up"))
+    else:
+        raw.append(("build", 50, 10,
+                    "tech/ships/planes and port reach"))
     raw.append(("economy", 60, 15,
                 "bonds/market: make the treasury work"))
     raw.append(("diplomacy", 60, 5,
@@ -817,7 +864,10 @@ def candidate_actions(agent, civ, ctx, threat, meta, now):
             continue
         seen.add(kind)
         score = payoff - risk * 0.5 + bias.get(kind, 0)
-        if kind == agent.get("last_action_kind"):
+        if threat.get("lock_in") and kind != "recruit":
+            score -= 25  # lock-in: soldiers first, everything else waits
+        if kind == agent.get("last_action_kind") and not (
+                threat.get("lock_in") and kind == "recruit"):
             score -= 12  # variety: don't repeat last tick's move
         candidates.append({"action": kind, "payoff": payoff,
                            "risk": risk, "score": round(score, 1),
@@ -1052,14 +1102,19 @@ def _try_campaign(db, agent, civ, ctx, thinking, meta, now):
 
 def _try_recruit(db, agent, civ, ctx, thinking, meta, now):
     gold = _gold(civ)
-    spend = min(RECRUIT_GOLD_CAP, int(gold * 0.10))
+    lock_in = bool((thinking.get("threat") or {}).get("lock_in"))
+    spend = min(LOCKIN_RECRUIT_GOLD_CAP if lock_in
+                else RECRUIT_GOLD_CAP,
+                int(gold * (0.40 if lock_in else 0.10)))
     count = spend // SOLDIER_COST
     if count < 5:
         return None
     try:
         from bot import bot_countries as _bc
-        cap = _bc.army_cap(
-            _bc.TIERS[_bc.tier_of(civ)]["army_cap"], _provinces(civ))
+        _t, cap = _bc.garrison_target(
+            _bc.tier_of(civ), _provinces(civ),
+            (thinking.get("threat") or {}).get(
+                "rival_soldiers", 0), at_war=lock_in)
     except Exception:
         cap = 100000
     if _soldiers(civ) >= cap:
@@ -1090,6 +1145,50 @@ def _try_recruit(db, agent, civ, ctx, thinking, meta, now):
 
 
 def _try_build(db, agent, civ, ctx, thinking, meta, now):
+    """Tech/ships/planes via the shared bot build (tier/coastal
+    aware, resource-gated), port fallback. Mirrors collections."""
+    import copy as _copy
+    from bot import bot_countries as _bc
+    work = _copy.deepcopy(civ)
+    work["build_carry"] = 1.0  # agent chose build: act now
+    # Don't let paid mobilization eat the build budget here.
+    _soldiers_before = _soldiers(work)
+    events, extra = _bc.bot_military_build(
+        work, factor=1.0,
+        strongest_human=(thinking.get("threat") or {}).get(
+            "rival_soldiers", 0),
+        at_war=bool((thinking.get("threat") or {}).get("lock_in")),
+        rival=ctx["by_id"].get(
+            (thinking.get("threat") or {}).get("rival_id")))
+    # Undo any paid mobilization: build action = tech/fleet only.
+    _gained = _soldiers(work) - _soldiers_before
+    if _gained > 0:
+        work["military"]["soldiers"] = _soldiers_before
+        work["resources"]["gold"] = _int(
+            work["resources"].get("gold")) + _gained * SOLDIER_COST
+        work["resources"]["food"] = _int(
+            work["resources"].get("food")) + _gained * 2
+    if events:
+        def _mutate(doc):
+            return {"resources": work.get("resources"),
+                    "military": work.get("military"),
+                    "navy": work.get("navy"),
+                    "airforce": work.get("airforce"),
+                    "military_tech": work.get("military_tech"),
+                    "navy_ships": work.get("navy_ships"),
+                    "planes": work.get("planes"),
+                    "build_turn": work.get("build_turn"),
+                    "build_carry": work.get("build_carry")}
+        ok, _b, _u = db.mutate_civilization(_uid(civ), _mutate)
+        if not ok:
+            return None
+        for collection, doc_id, data in extra:
+            try:
+                db.client.collection(collection).document(
+                    doc_id).set(data)
+            except Exception:
+                pass
+        return {"kind": "build", "text": events[0]}
     gold = _gold(civ)
     if not civ.get("has_port") and gold >= 8000:
         ok, _b, _u = db.mutate_civilization(
@@ -1107,23 +1206,7 @@ def _try_build(db, agent, civ, ctx, thinking, meta, now):
                     "text": (f"⚓ **{civ.get('name')}** builds a "
                              "**port** for 5,000 gold — its fleets "
                              "can now reach any coast on Earth.")}
-        return None
-    ships = _int(civ.get("navy_ships"))
-    if ships < 6 and gold >= 2500:
-        def _mutate(doc):
-            resources = dict(doc.get("resources") or {})
-            if _int(resources.get("gold")) < 1000:
-                return None
-            resources["gold"] = _int(resources.get("gold")) - 1000
-            return {"resources": resources,
-                    "navy_ships": _int(doc.get("navy_ships")) + 1}
-        ok, _b, _u = db.mutate_civilization(_uid(civ), _mutate)
-        if ok:
-            return {"kind": "build",
-                    "text": (f"🚢 **{civ.get('name')}** launches a "
-                             f"warship ({ships + 1} in its navy).")}
     return None
-
 
 def _try_economy(db, agent, civ, ctx, thinking, meta, now):
     from bot import bonds as _bonds

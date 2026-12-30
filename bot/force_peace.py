@@ -14,7 +14,7 @@ Eligibility (either path, at least 1 province captured in both):
     (no grinding the last capital province just to end it).
 
 Terms: war ends immediately, capturer KEEPS captured territory, no
-tribute either way, coalitions dissolve, 24h truce (ceasefire doc —
+tribute either way, coalitions dissolve, 3h truce (ceasefire doc —
 the existing mechanic that blocks declare/attack) so the loser can't
 instantly redeclare. Winner +10 happiness, loser -10 (normal peace
 is +15 both; a capitulation is not a celebration for the loser).
@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 CAPTURE_FRACTION = 0.60
 SCORE_LEAD_MIN = 30
 ENEMY_LEFT_MAX = 2
-TRUCE_HOURS = 24
+TRUCE_HOURS = 3
 WINNER_HAPPINESS = 10
 LOSER_HAPPINESS = -10
 

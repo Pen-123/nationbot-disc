@@ -1065,13 +1065,20 @@ class Database:
         doc = self.client.collection("navy").document(user_id).get()
         if doc.exists:
             data = doc.to_dict()
-            return {
+            navy = {
                 "frigate": data.get("frigate", 0),
                 "destroyer": data.get("destroyer", 0),
                 "battleship": data.get("battleship", 0),
                 "aircraft_carrier": data.get("aircraft_carrier", 0),
                 "submarine": data.get("submarine", 0),
             }
+            if any(navy.values()):
+                return navy
+        # Bot fleets mirror on the civ doc (tick perf).
+        civ = self.get_civilization(user_id) or {}
+        if civ.get("is_bot"):
+            from bot.bot_countries import bot_navy
+            return bot_navy(civ)
         return {"frigate": 0, "destroyer": 0, "battleship": 0,
                 "aircraft_carrier": 0, "submarine": 0}
 
@@ -1096,11 +1103,17 @@ class Database:
         doc = self.client.collection("airforce").document(user_id).get()
         if doc.exists:
             data = doc.to_dict()
-            return {
+            air = {
                 "fighter": data.get("fighter", 0),
                 "attacker": data.get("attacker", 0),
                 "bomber": data.get("bomber", 0),
             }
+            if any(air.values()):
+                return air
+        civ = self.get_civilization(user_id) or {}
+        if civ.get("is_bot"):
+            from bot.bot_countries import bot_airforce
+            return bot_airforce(civ)
         return {"fighter": 0, "attacker": 0, "bomber": 0}
 
     def update_airforce(self, user_id: str, updates: Dict[str, int]) -> bool:
@@ -1129,6 +1142,10 @@ class Database:
                 "naval_tech": data.get("naval_tech", 1),
                 "air_tech": data.get("air_tech", 1),
             }
+        civ = self.get_civilization(user_id) or {}
+        if civ.get("is_bot"):
+            from bot.bot_countries import bot_military_tech
+            return bot_military_tech(civ)
         return {"ground_tech": 1, "naval_tech": 1, "air_tech": 1}
 
     def update_military_tech(self, user_id: str, updates: Dict[str, int]) -> bool:
@@ -1980,6 +1997,13 @@ class Database:
             expires = parse_iso_utc(data.get("expires_at", ""))
             if expires is None:
                 continue
+            # Truces shortened to 3h: cap existing long ceasefires
+            # at created+3h on load.
+            created = parse_iso_utc(data.get("created_at", ""))
+            if created is not None:
+                expires = min(expires,
+                              created + timedelta(hours=3))
+                data["expires_at"] = iso_utc(expires)
             if expires > now:
                 data["id"] = doc.id
                 result.append(data)

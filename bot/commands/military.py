@@ -1208,8 +1208,13 @@ class MilitaryCommands(commands.Cog):
                 _faced = dict(target_civ.get("last_faced_tactic")
                               or {})
                 _faced[str(user_id)] = tactic
+                _tc = dict(target_civ.get("tactic_counts") or {})
+                _mine = dict(_tc.get(str(user_id)) or {})
+                _mine[tactic] = _mine.get(tactic, 0) + 1
+                _tc[str(user_id)] = _mine
                 await self.bot.adb.update_civilization(target_id, {
-                    "last_faced_tactic": _faced})
+                    "last_faced_tactic": _faced,
+                    "tactic_counts": _tc})
             except Exception:
                 logger.exception("tactic state persist failed")
             civ['military']['soldiers'] -= soldier_cost
@@ -1771,7 +1776,23 @@ class MilitaryCommands(commands.Cog):
             asyncio.to_thread(_provinces, target_id, target_civ),
             asyncio.to_thread(self._get_border_info, target_id),
             asyncio.to_thread(self._check_war, user_id, target_id))
-        return dict(zip(keys, values))
+        data = dict(zip(keys, values))
+        # Bot fleets/tech live on the civ doc mirror (tick also
+        # writes navy/airforce/military_tech collections); fall
+        # back so seeded bots show real ships/planes in tactics.
+        from bot import bot_countries as _bc_m
+        for _prefix, _c in (("atk", civ), ("def", target_civ)):
+            if _c and _bc_m.is_bot(_c):
+                if not any((data[_prefix + "_navy"] or {}).values()):
+                    data[_prefix + "_navy"] = _bc_m.bot_navy(_c)
+                if not any((data[_prefix + "_air"] or {}).values()):
+                    data[_prefix + "_air"] = _bc_m.bot_airforce(_c)
+                _mt = _bc_m.bot_military_tech(_c)
+                if max(_mt.values()) > max(
+                        (data[_prefix + "_tech"] or {}).values(),
+                        default=1):
+                    data[_prefix + "_tech"] = _mt
+        return data
 
 
     def _campaign_context(self, user_id, target_id, civ, target_civ,
