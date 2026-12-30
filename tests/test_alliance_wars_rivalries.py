@@ -308,3 +308,72 @@ def test_alliance_war_respects_truce_and_ally_guards():
     assert aw.declare_alliance_war(db, iron, enemy)["reason"] == \
         "truce"
     assert not client.data.get("wars")
+
+
+def _bot_led_world():
+    client, db, bot, iron, enemy = _world()
+    leader = client.data["civilizations"]["111"]
+    leader["is_bot"] = True
+    leader["bot_tier"] = "hard"
+    leader["ideology"] = "monarchy"
+    return client, db, bot, iron, enemy
+
+
+def test_human_member_bot_leader_approves_reasonable_war():
+    client, db, bot, iron, enemy = _bot_led_world()
+    cog = DiplomacyCommands(bot)
+
+    async def run():
+        ctx = FakeCtx(FakeUser(222, "bob"))  # human member
+        await cog.pact_cmd.callback(cog, ctx, "war",
+                                    arg="enemy")
+        text = _last(ctx)
+        assert "approved" in text and "ALLIANCE WAR" in text
+        assert "strength" in text  # numbers shown
+    asyncio.run(run())
+    assert client.data.get("wars")
+    assert aw.alliance_war_for_pact(db, iron["id"])
+
+
+def test_human_member_bot_leader_declines_suicidal_war():
+    client, db, bot, iron, enemy = _bot_led_world()
+    # Enemy pact becomes overwhelmingly stronger (>2.5x).
+    client.data["civilizations"]["999"]["resources"]["gold"] = \
+        500000
+    verdict = aw.bot_leader_war_verdict(db, iron, enemy, "222")
+    assert not verdict["approved"]
+    assert verdict["reason"] == "suicidal"
+    assert verdict["ratio"] > 2.5
+    cog = DiplomacyCommands(bot)
+
+    async def run():
+        ctx = FakeCtx(FakeUser(222, "bob"))
+        await cog.pact_cmd.callback(cog, ctx, "war",
+                                    arg="enemy")
+        text = _last(ctx)
+        assert "declined" in text and "suicide" in text
+        assert "strength" in text
+        # Anti-spam: immediate second request is cooled down.
+        await cog.pact_cmd.callback(cog, ctx, "war",
+                                    arg="enemy")
+        assert "wait" in _last(ctx)
+    asyncio.run(run())
+    assert not client.data.get("wars")
+
+
+def test_human_led_pact_still_leader_only_and_nonmember():
+    client, db, bot, iron, enemy = _world()
+    make_civ(client, 555, "Outsiderland", territories=("Italy",))
+    cog = DiplomacyCommands(bot)
+
+    async def run():
+        ctx = FakeCtx(FakeUser(222, "bob"))  # human-led pact
+        await cog.pact_cmd.callback(cog, ctx, "war",
+                                    arg="enemy")
+        assert "Only the leader" in _last(ctx)
+        ctx_o = FakeCtx(FakeUser(555, "outsider"))
+        await cog.pact_cmd.callback(cog, ctx_o, "war",
+                                    arg="enemy")
+        assert "not in a pact" in _last(ctx_o)
+    asyncio.run(run())
+    assert not client.data.get("wars")

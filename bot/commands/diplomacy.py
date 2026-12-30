@@ -1295,17 +1295,10 @@ class DiplomacyCommands(commands.Cog):
             if text:
                 return text
             return (f"🛡️ **{pact.get('name')}** is at peace. "
-                    "Leader: `.pact war <pact>` declares an "
-                    "alliance war (justify vs their leader first: "
-                    "`.justify <their leader> conquest`). "
+                    "`.pact war <pact>` declares an alliance war "
+                    "(human leader: justify vs their leader first; "
+                    "bot leader judges member requests instantly). "
                     "`.pact list` shows targets.")
-        if str(pact.get("leader_id")) != user_id:
-            leader = await self.bot.aciv.get_civilization(
-                str(pact.get("leader_id")))
-            return (f"❌ Only the leader of **{pact.get('name')}** "
-                    f"({self._label(leader) if leader else '?'}) "
-                    "can declare an alliance war. Next: ask them "
-                    f"to run `.pact war {arg}`.")
         enemy, candidates = await asyncio.to_thread(
             _pacts.find_pact, self.db, arg)
         if not enemy:
@@ -1319,8 +1312,60 @@ class DiplomacyCommands(commands.Cog):
                     "`.pact list` and pick a rival faction.")
         enemy_leader = await self.bot.aciv.get_civilization(
             str(enemy.get("leader_id")))
-        result = await asyncio.to_thread(
-            _aw.declare_alliance_war, self.db, pact, enemy)
+        verdict_line = None
+        bot_approved = False
+        if str(pact.get("leader_id")) != user_id:
+            leader = await self.bot.aciv.get_civilization(
+                str(pact.get("leader_id")))
+            if not (leader or {}).get("is_bot"):
+                return (f"❌ Only the leader of "
+                        f"**{pact.get('name')}** "
+                        f"({self._label(leader) if leader else '?'}) "
+                        "can declare an alliance war. Next: ask "
+                        f"them to run `.pact war {arg}`.")
+            # Bot leader can't be asked in chat: it judges the
+            # member's request instantly, with its numbers.
+            verdict = await asyncio.to_thread(
+                _aw.bot_leader_war_verdict, self.db, pact, enemy,
+                user_id)
+            await asyncio.to_thread(
+                _aw.stamp_war_request, self.db, pact, user_id)
+            numbers = (f"{pact.get('name')} strength "
+                       f"**{verdict['own_power']:,}** vs "
+                       f"{enemy.get('name')} "
+                       f"**{verdict['enemy_power']:,}** "
+                       f"(**{verdict['ratio']}×**, appetite "
+                       f"{verdict['appetite']}×"
+                       + (", hostile ideology"
+                          if verdict["hostile_ideology"] else "")
+                       + (", grievance"
+                          if verdict["grievance"] else "")
+                       + ")")
+            if not verdict["approved"]:
+                why = {
+                    "suicidal": "that's suicide, not a war",
+                    "too_strong": "too strong for us right now",
+                    "war_cooldown": (
+                        "we declared an alliance war recently — "
+                        f"cooldown **{verdict.get('seconds', 0)}s** left"),
+                    "request_cooldown": (
+                        "a war request was just judged — "
+                        f"wait **{verdict.get('seconds', 0)}s**"),
+                }.get(verdict["reason"], verdict["reason"])
+                return (f"🤖 {self._label(leader)} considered "
+                        f"your war request and **declined**: "
+                        f"{why}. {numbers}. Next: grow the pact "
+                        "or pick a weaker rival (`.pact list`).")
+            bot_approved = True
+            verdict_line = (
+                f"🤖 {self._label(leader)} considered your war "
+                f"request and **approved** it. {numbers}.")
+        if bot_approved:
+            result = await asyncio.to_thread(
+                _aw.bot_declare_alliance_war, self.db, pact, enemy)
+        else:
+            result = await asyncio.to_thread(
+                _aw.declare_alliance_war, self.db, pact, enemy)
         if result.get("status") != "ok":
             reason = result.get("reason")
             leader_name = (enemy_leader or {}).get("name") or "them"
@@ -1359,10 +1404,12 @@ class DiplomacyCommands(commands.Cog):
             return ("❌ Alliance war declaration failed — nothing "
                     "changed. Next: `.pact war` to check status, "
                     "then retry.")
+        await asyncio.to_thread(
+            _aw.stamp_alliance_war, self.db, pact)
         self._invalidate(user_id, str(enemy.get("leader_id")),
                          *result.get("joined") or [])
         aw = result["alliance_war"]
-        lines = [
+        lines = ([verdict_line] if verdict_line else []) + [
             f"⚔️ **ALLIANCE WAR!** **{aw.get('attacker_pact_name')}** "
             f"vs **{aw.get('defender_pact_name')}** — "
             f"{len(result.get('joined') or [])} member(s) piled in "

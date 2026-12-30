@@ -472,6 +472,114 @@ def decide_alliance_peace(db, pact, accept):
     return result
 
 
+WAR_REQUEST_COOLDOWN_MINUTES = 10
+SUICIDAL_RATIO = 2.5
+
+
+def bot_leader_war_verdict(db, attacker_pact, defender_pact,
+                           requester_id=None, now=None):
+    """Bot pact leader instantly judges a human member's
+    `.pact war <pact>` request (the leader can't be 'asked' in
+    chat). Same numbers as the proactive bot war pass: pact
+    strength ratio vs ideology-scaled appetite (≤1.8× base),
+    hostile-ideology/grievance appetite bonus, hard suicidal
+    cap, 12h per-pact war cooldown, 10-minute request
+    anti-spam. Returns dict with approved + the numbers, so
+    the command can show its working either way."""
+    from datetime import timedelta
+
+    from bot import pacts as _pacts
+    from bot.bot_countries import ideology_behaviour
+    now = now or datetime.now(timezone.utc)
+    leader_id = str(attacker_pact.get("leader_id"))
+    leader = db.get_civilization(leader_id) or {}
+    verdict = {"approved": False, "reason": "not_bot_leader",
+               "leader": leader}
+    if not leader.get("is_bot"):
+        return verdict
+
+    def _power(pact):
+        return sum(_pacts.strength_score(
+            db.get_civilization(str(m)) or {})
+            for m in pact.get("members") or [])
+
+    own_power = _power(attacker_pact)
+    enemy_power = _power(defender_pact)
+    ratio = enemy_power / max(1, own_power)
+    aggression = ideology_behaviour(leader)["aggression"]
+    appetite = _pacts.BOT_ALLIANCE_WAR_MAX_RATIO * min(
+        1.3, aggression)
+    enemy_leader_id = str(defender_pact.get("leader_id"))
+    enemy_leader = db.get_civilization(enemy_leader_id) or {}
+    hostile = frozenset((
+        str(leader.get("ideology") or ""),
+        str(enemy_leader.get("ideology") or ""))) in \
+        _pacts._HOSTILE_IDEOLOGIES
+    relations = [leader]
+    if requester_id:
+        relations.append(
+            db.get_civilization(str(requester_id)) or {})
+    grievance = any(
+        int((c.get("relations") or {}).get(enemy_leader_id)
+            or 0) <= -2 for c in relations)
+    if hostile:
+        appetite += 0.3
+    if grievance:
+        appetite += 0.4
+    appetite = min(SUICIDAL_RATIO, appetite)
+    verdict.update({
+        "own_power": own_power, "enemy_power": enemy_power,
+        "ratio": round(ratio, 2), "appetite": round(appetite, 2),
+        "aggression": aggression, "hostile_ideology": hostile,
+        "grievance": grievance,
+        "ideology": leader.get("ideology")})
+    last_war = _pacts._parse(
+        attacker_pact.get("last_alliance_war_at"))
+    if last_war and now - last_war < timedelta(
+            hours=_pacts.BOT_ALLIANCE_WAR_COOLDOWN_H):
+        left = timedelta(
+            hours=_pacts.BOT_ALLIANCE_WAR_COOLDOWN_H) - (
+                now - last_war)
+        verdict.update(reason="war_cooldown",
+                       seconds=int(left.total_seconds()))
+        return verdict
+    last_req = _pacts._parse(
+        attacker_pact.get("last_war_request_at"))
+    if last_req and now - last_req < timedelta(
+            minutes=WAR_REQUEST_COOLDOWN_MINUTES):
+        left = timedelta(
+            minutes=WAR_REQUEST_COOLDOWN_MINUTES) - (
+                now - last_req)
+        verdict.update(reason="request_cooldown",
+                       seconds=int(left.total_seconds()))
+        return verdict
+    if ratio > SUICIDAL_RATIO:
+        verdict["reason"] = "suicidal"
+        return verdict
+    if ratio > appetite:
+        verdict["reason"] = "too_strong"
+        return verdict
+    verdict.update(approved=True, reason="approved")
+    return verdict
+
+
+def stamp_war_request(db, pact, requester_id, now=None):
+    """Anti-spam stamp for bot-leader war requests."""
+    from bot import pacts as _pacts
+    pact["last_war_request_at"] = _pacts._iso(
+        now or datetime.now(timezone.utc))
+    pact["last_war_request_by"] = str(requester_id)
+    _pacts._save(db, pact)
+
+
+def stamp_alliance_war(db, pact, now=None):
+    """12h per-pact alliance-war cooldown stamp (any declarer)."""
+    from bot import pacts as _pacts
+    pact["last_alliance_war_at"] = _pacts._iso(
+        now or datetime.now(timezone.utc))
+    _pacts._save(db, pact)
+
+
 def bot_declare_alliance_war(db, attacker_pact, defender_pact,
                              goal="conquest"):
     """Declare path for a BOT pact leader (bot.ai_agents).

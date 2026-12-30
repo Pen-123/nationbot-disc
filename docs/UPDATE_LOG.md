@@ -6,6 +6,19 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-30 — Bot-led pact members can request alliance war
+
+- **Cause:** `.pact war <pact>` was leader-only, so a human in
+  a bot-led pact (e.g. NATO under British Empire) was told to
+  "ask" a bot that can never run the command.
+- **Fix:** bot leader judges a member's request instantly —
+  pact strength ratio vs ideology-scaled appetite, hostile
+  ideology/grievance bonus, hard suicidal cap (>2.5×), 12h
+  war cooldown, 10-minute request anti-spam. Approved wars
+  declare immediately with call-to-arms; declines show the
+  numbers in-channel. Human-led pacts stay leader-only.
+- Redeploy/restart to go live; no `.sync` needed.
+
 ## 2026-12-30 — `.tactics` against bot nations
 
 - **Cause:** the no-target rival picker sliced rivals to
