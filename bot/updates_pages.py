@@ -20,7 +20,9 @@ PAGES = [
              "• Odds shown first: **~60-70% success**, spies/"
              "tech help, HARD leaders watch closer. Success = "
              "war declared despite cooldown. Caught = fine, "
-             "happiness + relation hit, suspicion raises risk"),
+             "happiness + relation hit, suspicion raises risk\n"
+             "• **No attempt cooldown** — retry immediately, "
+             "but each time caught stacks suspicion (-7% odds)"),
             ("🏛️ Bot ideologies + 36 countries + alliance wars",
              "• Every bot country now has an **ideology** "
              "(Soviet=communism, pacifists barely fight, "

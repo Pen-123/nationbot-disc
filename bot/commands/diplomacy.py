@@ -799,8 +799,9 @@ class DiplomacyCommands(commands.Cog):
         "vs their leader first) — every member piles in, shared "
         "war score. `.pact war` = status. Bot leader declined? "
         "`.pact sneak <pact>` — pose as the palace cleaner and "
-        "sway them (odds shown, low risk, caught = fine + "
-        "suspicion). `.pact peace` (leader) "
+        "sway them (odds shown, low risk, no attempt cooldown, "
+        "caught = fine + stacking suspicion). `.pact peace` "
+        "(leader) "
         "offers coalition peace priced from the shared score; "
         "enemy leader answers `.pact peace accept|decline`\n"
         "Members are allies: `.coalition call` works on them.")
@@ -1526,10 +1527,6 @@ class DiplomacyCommands(commands.Cog):
                 f"{plan.get('ratio')}× your strength — past "
                 "the suicidal cap, no drink fixes that. Next: "
                 "grow the pact or pick a weaker rival."),
-            "attempt_cooldown": (
-                "🧹 The palace staff are still watching the "
-                f"cleaners — wait **{plan.get('seconds', 0)}s** "
-                "before sneaking again."),
             "already_alliance_war": (
                 "⚔️ An alliance war is already running — "
                 "`.pact war` for the score."),
@@ -1568,8 +1565,9 @@ class DiplomacyCommands(commands.Cog):
                 "raises risk)\n"
                 "• Your spies/tech improve the odds; a HARD "
                 "leader's staff watch closer\n"
-                f"• One attempt per "
-                f"{_aw.CLEANER_ATTEMPT_COOLDOWN_H}h"),
+                "• No attempt cooldown — but every time caught "
+                "stacks suspicion and the next sneak gets "
+                "riskier"),
             color=discord.Color.dark_teal())
         cog = self
 

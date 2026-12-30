@@ -6,6 +6,15 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-30 — `.pact sneak`: no attempt cooldown
+
+- Removed the 6h per-member attempt cooldown on `.pact sneak`.
+  Retry immediately after being caught — but suspicion still
+  stacks (+1 per catch, −7% success odds per stack, cap 5), so
+  spamming gets riskier fast. All other guards unchanged
+  (suicidal cap, human-led pacts blocked, already-at-war).
+- Redeploy/restart to go live; no `.sync` needed.
+
 ## 2026-12-30 — `.pact sneak`: sway a bot pact leader
 
 - **Cause:** bot leader declines a member's alliance-war request
@@ -18,8 +27,9 @@ in-game by `.updates`.
   it, clamped 35–90%. Success overrides cooldown/appetite and
   declares with call-to-arms; hard suicidal cap (>2.5×) still
   holds. Caught = −250 gold, −8 happiness, leader relation
-  −15, suspicion +1 (−7% per stack next time). One attempt
-  per member per 6h. Human-led pacts blocked.
+  −15, suspicion +1 (−7% per stack next time). ~~One attempt
+  per member per 6h~~ (removed same day, see above).
+  Human-led pacts blocked.
 - Redeploy/restart to go live; no `.sync` needed (same `.pact`
   hybrid, new action).
 

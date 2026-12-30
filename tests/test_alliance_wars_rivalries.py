@@ -413,9 +413,10 @@ def test_cleaner_sway_success_bypasses_war_cooldown():
     assert result["outcome"] == "declared"
     assert client.data.get("wars")
     assert aw.alliance_war_for_pact(db, iron["id"])
-    # Attempt stamped: immediate retry blocked by cooldown/war.
+    # Immediate retry blocked only because the war is running.
     again = aw.cleaner_sway_plan(db, iron, enemy, "222")
     assert not again["eligible"]
+    assert again["reason"] == "already_alliance_war"
 
 
 def test_cleaner_sway_caught_penalties_and_suspicion():
@@ -432,15 +433,19 @@ def test_cleaner_sway_caught_penalties_and_suspicion():
     assert leader["relations"]["222"] == -15
     saved = pacts.pact_for(db, "222")
     assert saved["cleaner_suspicion"] == 1
-    # 6h attempt cooldown, and suspicion lowers next odds.
+    # No attempt cooldown: immediate retry is allowed, but
+    # suspicion lowers the odds (0.60 -> 0.53).
     plan = aw.cleaner_sway_plan(db, saved, enemy, "222")
-    assert plan["reason"] == "attempt_cooldown"
-    assert 0 < plan["seconds"] <= 6 * 3600
-    from datetime import datetime, timedelta, timezone
-    later = datetime.now(timezone.utc) + timedelta(hours=7)
-    plan = aw.cleaner_sway_plan(db, saved, enemy, "222",
-                                now=later)
     assert plan["eligible"] and plan["chance"] == 0.53
+    # Spamming keeps stacking suspicion: caught again at once,
+    # odds drop another 7 points.
+    result = aw.attempt_cleaner_sway(
+        db, saved, enemy, "222", rng=_Rng(0.99))
+    assert result["outcome"] == "caught"
+    assert result["suspicion"] == 2
+    saved = pacts.pact_for(db, "222")
+    plan = aw.cleaner_sway_plan(db, saved, enemy, "222")
+    assert plan["eligible"] and plan["chance"] == 0.46
 
 
 def test_cleaner_sway_blocked_human_led_suicidal_nonmember():

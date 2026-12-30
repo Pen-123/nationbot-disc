@@ -589,7 +589,6 @@ def stamp_alliance_war(db, pact, now=None):
 # (>2.5x) still holds — no drink makes a leader suicidal.
 CLEANER_BASE_CHANCE = 0.70
 CLEANER_MIN_CHANCE, CLEANER_MAX_CHANCE = 0.35, 0.90
-CLEANER_ATTEMPT_COOLDOWN_H = 6
 CLEANER_SUSPICION_PENALTY = 0.07   # per time caught, capped stack
 CLEANER_SUSPICION_CAP = 5
 CLEANER_CAUGHT_GOLD = 250
@@ -603,13 +602,10 @@ def cleaner_sway_plan(db, attacker_pact, defender_pact,
 
     Returns the bot-leader verdict numbers plus chance/caught
     risk and eligible/reason. Reasons: not_member,
-    not_bot_leader (human-led pact), suicidal, attempt_cooldown
-    (+seconds), already_alliance_war, not_declined (leader would
-    approve normally — just run .pact war)."""
+    not_bot_leader (human-led pact), suicidal,
+    already_alliance_war, not_declined (leader would approve
+    normally — just run .pact war)."""
     import math
-    from datetime import timedelta
-
-    from bot import pacts as _pacts
     now = now or datetime.now(timezone.utc)
     requester_id = str(requester_id)
     verdict = bot_leader_war_verdict(
@@ -637,15 +633,6 @@ def cleaner_sway_plan(db, attacker_pact, defender_pact,
         return plan
     if verdict["approved"]:
         plan["reason"] = "not_declined"
-        return plan
-    attempts = attacker_pact.get("cleaner_attempts") or {}
-    last = _pacts._parse(attempts.get(requester_id))
-    if last and now - last < timedelta(
-            hours=CLEANER_ATTEMPT_COOLDOWN_H):
-        left = timedelta(hours=CLEANER_ATTEMPT_COOLDOWN_H) - (
-            now - last)
-        plan.update(reason="attempt_cooldown",
-                    seconds=int(left.total_seconds()))
         return plan
     leader = verdict.get("leader") or {}
     requester = db.get_civilization(requester_id) or {}
@@ -685,8 +672,9 @@ def attempt_cleaner_sway(db, attacker_pact, defender_pact,
                          requester_id, rng=None, now=None):
     """Roll the cleaner sway. Success declares the alliance war
     (cooldown/appetite overridden); caught applies penalties and
-    raises leader suspicion. Attempt stamp (6h, per member) is
-    written either way. Returns plan + outcome:
+    raises leader suspicion. No attempt cooldown — retrying
+    immediately is allowed, but each time caught stacks
+    suspicion (-7% odds each, capped). Returns plan + outcome:
     declared|caught|blocked|declare_failed."""
     import random as _random
 
@@ -698,10 +686,6 @@ def attempt_cleaner_sway(db, attacker_pact, defender_pact,
     if not plan["eligible"]:
         plan["outcome"] = "blocked"
         return plan
-    attempts = dict(attacker_pact.get("cleaner_attempts") or {})
-    attempts[requester_id] = _pacts._iso(now)
-    attacker_pact["cleaner_attempts"] = attempts
-    _pacts._save(db, attacker_pact)
     roll = (rng or _random).random()
     plan["roll"] = round(roll, 3)
     if roll < plan["chance"]:
