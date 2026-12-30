@@ -23,7 +23,8 @@ from bot.utils import iso_utc, parse_iso_utc, utcnow
 logger = logging.getLogger(__name__)
 
 CONFIG_DOC = "bot_countries"
-DEFAULT_COUNT = 20
+DEFAULT_COUNT = 36
+MAX_BOT_COUNT = 48
 TICK_SECONDS = 600  # balance baseline: income/recruit per 10 min
 LOOP_SECONDS = 45   # cog wake-up; only due bots act (staggered)
 # Per-bot action intervals (seconds, randomized each cycle) so bot
@@ -60,6 +61,99 @@ TIERS = {
         "loot_mult": 1.8, "ally_accept": 0.2, "tech": 4,
     },
 }
+
+
+# Bot ideologies: same 12 human ideologies / config modifiers, so
+# combat/economy/diplomacy code that reads civ["ideology"] applies
+# to bots unchanged. Weights vary by name flavour + tier; spawn
+# also avoids piling onto the currently commonest ideology.
+BOT_IDEOLOGIES = ("fascism", "democracy", "communism", "theocracy",
+                  "anarchy", "destruction", "pacifist", "socialism",
+                  "terrorism", "capitalism", "federalism", "monarchy")
+_IDEOLOGY_NAME_HINTS = {
+    "soviet": "communism", "communist": "communism",
+    "people's republic": "communism", "emirate": "theocracy",
+    "sultanate": "theocracy", "caliphate": "theocracy",
+    "kingdom": "monarchy", "empire": "monarchy",
+    "duchy": "monarchy", "electorate": "monarchy",
+    "margraviate": "monarchy", "republic": "democracy",
+    "free city": "capitalism", "commonwealth": "federalism",
+    "confederation": "federalism", "napoleonic": "fascism",
+    "german empire": "fascism",
+}
+_IDEOLOGY_TIER_WEIGHTS = {
+    "easy": {"pacifist": 4, "democracy": 4, "capitalism": 3,
+             "monarchy": 3, "theocracy": 2, "socialism": 2,
+             "federalism": 2, "communism": 1},
+    "medium": {"monarchy": 4, "democracy": 3, "capitalism": 3,
+               "socialism": 3, "federalism": 3, "theocracy": 2,
+               "communism": 2, "fascism": 1, "pacifist": 1},
+    "hard": {"fascism": 4, "monarchy": 3, "communism": 3,
+             "destruction": 2, "capitalism": 2, "theocracy": 1,
+             "terrorism": 1, "anarchy": 1},
+}
+# Behaviour multipliers layered on tier stats in tick().
+IDEOLOGY_BEHAVIOUR = {
+    "fascism": {"aggression": 1.8, "expand": 1.4, "income": 0.95,
+                "recruit": 1.25, "ally": 0.7},
+    "democracy": {"aggression": 0.45, "expand": 0.8, "income": 1.15,
+                  "recruit": 0.85, "ally": 1.4},
+    "communism": {"aggression": 1.25, "expand": 1.2, "income": 1.05,
+                  "recruit": 1.15, "ally": 0.9},
+    "theocracy": {"aggression": 0.9, "expand": 1.0, "income": 1.0,
+                  "recruit": 1.0, "ally": 1.1},
+    "anarchy": {"aggression": 1.5, "expand": 1.3, "income": 0.8,
+                "recruit": 0.9, "ally": 0.4},
+    "destruction": {"aggression": 2.4, "expand": 1.5, "income": 0.75,
+                    "recruit": 1.4, "ally": 0.3},
+    "pacifist": {"aggression": 0.08, "expand": 0.55, "income": 1.2,
+                 "recruit": 0.45, "ally": 1.6},
+    "socialism": {"aggression": 0.7, "expand": 0.9, "income": 1.1,
+                  "recruit": 1.0, "ally": 1.2},
+    "terrorism": {"aggression": 1.9, "expand": 0.8, "income": 0.85,
+                  "recruit": 1.1, "ally": 0.35},
+    "capitalism": {"aggression": 0.6, "expand": 1.05, "income": 1.3,
+                   "recruit": 0.95, "ally": 1.25},
+    "federalism": {"aggression": 0.65, "expand": 0.95, "income": 1.08,
+                   "recruit": 0.95, "ally": 1.45},
+    "monarchy": {"aggression": 1.1, "expand": 1.15, "income": 1.0,
+                 "recruit": 1.1, "ally": 0.95},
+}
+
+
+def pick_bot_ideology(name="", tier="medium", rng=None,
+                      existing=()):
+    """Weighted ideology for a spawning bot. Historic name hints
+    dominate (Soviet->communism, Emirate->theocracy...); otherwise
+    tier weights, damped for ideologies already common live."""
+    rng = rng or random
+    low = str(name or "").lower()
+    for hint, ideology in _IDEOLOGY_NAME_HINTS.items():
+        if hint in low and rng.random() < 0.85:
+            return ideology
+    weights = dict(_IDEOLOGY_TIER_WEIGHTS.get(tier)
+                   or _IDEOLOGY_TIER_WEIGHTS["medium"])
+    counts = {}
+    for civ in existing or ():
+        value = (civ or {}).get("ideology") if isinstance(civ, dict) \
+            else civ
+        if value in BOT_IDEOLOGIES:
+            counts[value] = counts.get(value, 0) + 1
+    for ideology in list(weights):
+        weights[ideology] /= (1 + counts.get(ideology, 0))
+    return rng.choices(list(weights), weights=list(weights.values()))[0]
+
+
+def ideology_behaviour(civ):
+    return IDEOLOGY_BEHAVIOUR.get(
+        str((civ or {}).get("ideology") or "").lower(),
+        {"aggression": 1.0, "expand": 1.0, "income": 1.0,
+         "recruit": 1.0, "ally": 1.0})
+
+
+def ideology_label(civ):
+    value = str((civ or {}).get("ideology") or "").strip()
+    return value.capitalize() if value in BOT_IDEOLOGIES else "None"
 
 # (name, tier, home province preference, map color) — colours are
 # hand-picked for max perceptual distance (pairwise ΔE >= 20, tested)
@@ -1169,6 +1263,22 @@ _RESPAWN_NAMES = [
     "of Saxony", "Republic of Florence", "Kingdom of Aragon",
     "Duchy of Brittany", "Kingdom of Navarre", "Margraviate of "
     "Brandenburg", "Kingdom of Hungary",
+    # Extra countries for the 36-bot world (292 provinces).
+    "Kingdom of Denmark", "Kingdom of Sweden", "Kingdom of Norway",
+    "Republic of Finland", "Kingdom of Portugal",
+    "Republic of Ireland", "Kingdom of Greece",
+    "Republic of Serbia", "Kingdom of Romania",
+    "Kingdom of Bulgaria", "Republic of Albania",
+    "Kingdom of Montenegro", "Republic of Estonia",
+    "Republic of Latvia", "Republic of Lithuania",
+    "Kingdom of Belgium", "Grand Duchy of Luxembourg",
+    "Republic of Iceland", "Kingdom of Morocco",
+    "Republic of Tunisia", "Kingdom of Jordan",
+    "Republic of Lebanon", "Kingdom of Nepal",
+    "Republic of Mongolia", "Kingdom of Bhutan",
+    "Republic of Paraguay", "Republic of Uruguay",
+    "Republic of Ecuador", "Republic of Bolivia",
+    "Kingdom of Papua", "Republic of Aotearoa",
 ]
 
 # Historic home province for every respawn/extra name, so a new
@@ -1188,6 +1298,37 @@ RESPAWN_HOMES = {
     "Kingdom of Navarre": "Northern Spain (Spain)",
     "Margraviate of Brandenburg": "Brandenburg (Germany)",
     "Kingdom of Hungary": "Hungary",
+    "Kingdom of Denmark": "Denmark",
+    "Kingdom of Sweden": "Sweden",
+    "Kingdom of Norway": "Norway",
+    "Republic of Finland": "Finland",
+    "Kingdom of Portugal": "Portugal",
+    "Republic of Ireland": "Ireland",
+    "Kingdom of Greece": "Greece",
+    "Republic of Serbia": "Serbia",
+    "Kingdom of Romania": "Romania",
+    "Kingdom of Bulgaria": "Bulgaria",
+    "Republic of Albania": "Albania",
+    "Kingdom of Montenegro": "Montenegro",
+    "Republic of Estonia": "Estonia",
+    "Republic of Latvia": "Latvia",
+    "Republic of Lithuania": "Lithuania",
+    "Kingdom of Belgium": "Belgium",
+    "Grand Duchy of Luxembourg": "Luxembourg",
+    "Republic of Iceland": "Iceland",
+    "Kingdom of Morocco": "Morocco",
+    "Republic of Tunisia": "Tunisia",
+    "Kingdom of Jordan": "Jordan",
+    "Republic of Lebanon": "Lebanon",
+    "Kingdom of Nepal": "Nepal",
+    "Republic of Mongolia": "Mongolia",
+    "Kingdom of Bhutan": "Bhutan",
+    "Republic of Paraguay": "Paraguay",
+    "Republic of Uruguay": "Uruguay",
+    "Republic of Ecuador": "Ecuador",
+    "Republic of Bolivia": "Bolivia",
+    "Kingdom of Papua": "Papua New Guinea",
+    "Republic of Aotearoa": "New Zealand",
 }
 
 
@@ -1198,6 +1339,71 @@ def is_bot(civ):
 def tier_of(civ):
     tier = str((civ or {}).get("bot_tier") or "medium").lower()
     return tier if tier in TIERS else "medium"
+
+
+MAX_BOT_NAME_LENGTH = 64  # same cap .start/.rename enforce
+_REBORN_SUFFIX = re.compile(r"\s+reborn(?:\s+\d+)?$", re.IGNORECASE)
+
+
+def clean_respawn_base(name):
+    """Base nation name with every trailing 'Reborn [n]' stripped.
+
+    The old respawn fallback appended ' Reborn' to the CURRENT
+    name, so repeated wipes stacked 'X Reborn 2 Reborn Reborn…'
+    without limit. Stripping the whole chain first means the
+    next respawn starts from 'X' again, however bloated the
+    stored name already is."""
+    base = " ".join(str(name or "").split())
+    while True:
+        stripped = _REBORN_SUFFIX.sub("", base).strip()
+        if stripped == base:
+            return base
+        base = stripped
+
+
+def _cap_name(base, suffix):
+    """base + suffix within MAX_BOT_NAME_LENGTH, word-boundary cut."""
+    room = MAX_BOT_NAME_LENGTH - len(suffix)
+    if len(base) > room:
+        base = base[:room].rsplit(" ", 1)[0].strip() or base[:room]
+    return f"{base}{suffix}"
+
+
+def respawn_fallback_name(current_name, used_names):
+    """'<clean base> Reborn', numbered at the END on collision.
+
+    One 'Reborn' maximum, number last ('X Reborn 2', never
+    'X Reborn 2 Reborn'), capped at MAX_BOT_NAME_LENGTH.
+    used_names is a set of lowercased names already taken
+    (including the wiped bot's own current name, so a bot
+    already called 'X Reborn' rises as 'X Reborn 2')."""
+    base = clean_respawn_base(current_name) or "New Nation"
+    name = _cap_name(base, " Reborn")
+    suffix = 2
+    while name.lower() in used_names:
+        name = _cap_name(base, f" Reborn {suffix}")
+        suffix += 1
+    return name
+
+
+def is_bloated_bot_name(name):
+    """Stored name needing normalization: over the cap, or more
+    than one 'Reborn' in the trailing chain."""
+    text = " ".join(str(name or "").split())
+    if len(text) > MAX_BOT_NAME_LENGTH:
+        return True
+    return len(re.findall(r"\breborn\b", text, re.IGNORECASE)) > 1
+
+
+def normalize_bot_name(name, used_names=()):
+    """Collapse a bloated stored name to '<base> Reborn [n]'.
+
+    Non-bloated names pass through unchanged (only capped).
+    used_names: lowercased names taken by OTHER civs."""
+    text = " ".join(str(name or "").split())
+    if not is_bloated_bot_name(text):
+        return text[:MAX_BOT_NAME_LENGTH].strip()
+    return respawn_fallback_name(text, set(used_names))
 
 
 def bot_label(civ):
@@ -1312,6 +1518,7 @@ def bots_display_lines(bots, player_soldiers=None, player_tech=1,
             military = bot.get("military") or {}
             provinces = len(bot.get("owned_territories") or [])
             line = (f"{tier['dot']} 🤖 **{bot.get('name')}** · "
+                    f"🏛️ {ideology_label(bot)} · "
                     f"{provinces} prov · "
                     f"⚔️ {military.get('soldiers', 0):,} · "
                     f"💰 {(bot.get('resources') or {}).get('gold', 0):,}")
@@ -1346,15 +1553,33 @@ def get_config(db):
         data = (doc.to_dict() or {}) if doc.exists else {}
     except Exception:
         data = {}
+    import os
+    try:
+        env_count = int(os.environ.get("BOT_COUNTRY_COUNT") or 0)
+    except ValueError:
+        env_count = 0
+    # Stored counts from the old 20-bot world upgrade to the new
+    # default; an explicit admin count below it via .bots count
+    # is stored with target_count_set and respected.
+    stored = int(data.get("target_count") or 0)
+    if env_count:
+        target = env_count
+    elif stored and data.get("target_count_set"):
+        target = stored
+    else:
+        target = max(stored, DEFAULT_COUNT)
     return {"enabled": data.get("enabled", True),
-            "target_count": int(data.get("target_count")
-                                or DEFAULT_COUNT),
+            "target_count": max(0, min(MAX_BOT_COUNT, target)),
             "era": normalize_era(data.get("era"))}
 
 
 def set_config(db, **updates):
     cfg = get_config(db)
     cfg.update(updates)
+    if "target_count" in updates:
+        cfg["target_count"] = max(
+            0, min(MAX_BOT_COUNT, int(cfg["target_count"])))
+        cfg["target_count_set"] = True
     cfg["era"] = normalize_era(cfg.get("era"))
     db.client.collection("config").document(CONFIG_DOC).set(cfg)
     return cfg
@@ -1471,7 +1696,7 @@ def _home_province(name):
                   COLONIAL_RESPAWN_HOMES):
         if name in homes:
             return homes[name]
-    base = strip_reborn_suffix(name)
+    base = clean_respawn_base(name)
     for homes in (RESPAWN_HOMES, ANCIENT_RESPAWN_HOMES,
                   MEDIEVAL_RESPAWN_HOMES,
                   COLONIAL_RESPAWN_HOMES):
@@ -1585,13 +1810,18 @@ def _scaled_start(tier, province_count):
     return soldiers, gold
 
 
-def _bot_doc(name, tier, color, provinces, now, era=DEFAULT_ERA):
+def _bot_doc(name, tier, color, provinces, now, era=DEFAULT_ERA,
+             rng=None, existing=(), ideology=None):
+    name = normalize_bot_name(name)
     t = TIERS[tier]
     soldiers, gold = _scaled_start(tier, len(provinces))
     return {
         "name": name, "is_bot": True, "bot_tier": tier,
         "bot_era": normalize_era(era),
-        "ideology": None, "map_color": color,
+        "ideology": ideology if ideology in BOT_IDEOLOGIES else
+            pick_bot_ideology(name, tier, rng=rng,
+                              existing=existing),
+            "map_color": color,
         "resources": {"gold": gold, "food": gold // 2,
                       "stone": gold // 4, "wood": gold // 4},
         "population": {"citizens": 500 * len(provinces),
@@ -1681,6 +1911,23 @@ def seed_bots(db, rng=None, force_count=None):
                     claimed.update(
                         p for p in puppet_provinces(_pname)
                         if p not in claimed)
+    # Reserve extra-country homes (36-bot world) so roster
+    # historic expansion / fallback clusters don't swallow e.g.
+    # Denmark before Kingdom of Denmark seeds.
+    _extra_needed = max(0, target - len(existing_bots)
+                        - len(to_seed))
+    _roster_land = set()
+    for _rname, _rt, _rh, _rc in to_seed:
+        _roster_land.update(core_provinces(_rname))
+        _roster_land.update(historic_provinces(_rname))
+    _reserved_homes = set()
+    for _ename in [n for n in era_respawn_names(era)
+                   if n not in existing_names][:_extra_needed]:
+        _home = _home_province(_ename)
+        if _home and _home not in claimed \
+                and _home not in _roster_land:
+            _reserved_homes.add(_home)
+    claimed.update(_reserved_homes)
     allocation = {}
     for name, _tier, _home, _color in to_seed:
         core = [p for p in core_provinces(name)
@@ -1722,7 +1969,8 @@ def seed_bots(db, rng=None, force_count=None):
         claimed.update(provinces)
         bid = bot_id(name)
         batch.set(db.client.collection("civilizations").document(bid),
-                  _bot_doc(name, tier, color, provinces, now, era=era))
+                  _bot_doc(name, tier, color, provinces, now, era=era,
+                           rng=rng, existing=civs))
         for province in provinces:
             batch.set(db.client.collection("territories")
                       .document(province),
@@ -1732,9 +1980,27 @@ def seed_bots(db, rng=None, force_count=None):
     # Admin count above roster size: generated extra bots.
     extra_names = [n for n in era_respawn_names(era)
                    if n not in existing_names]
-    while len(existing_bots) + len(seeded) < target and extra_names:
-        name = extra_names.pop(0)
+    _extra_alloc = []
+    while len(existing_bots) + len(seeded) < target:
+        if extra_names:
+            name = extra_names.pop(0)
+        else:
+            # Era name pool exhausted (ancient/medieval/colonial
+            # have 32): generate from a free province so the
+            # 36-country world works in every era.
+            free_names = [prov.split(" (")[0] for prov in ALL_PROVINCES
+                          if prov not in claimed]
+            name = next(
+                (f"Republic of {base}" for base in free_names
+                 if f"Republic of {base}" not in existing_names
+                 and f"Republic of {base}" not in seeded), None)
+            if name is None:
+                break
         tier = rng.choice(["easy", "easy", "medium", "medium", "hard"])
+        _home = _home_province(name)
+        if _home and _home in _reserved_homes:
+            claimed.discard(_home)  # its own reserved home
+            _reserved_homes.discard(_home)
         free = [p for p in ALL_PROVINCES if p not in claimed]
         if not free:
             break
@@ -1746,14 +2012,32 @@ def seed_bots(db, rng=None, force_count=None):
         bid = bot_id(name)
         color = rng.choice(["#5B7A99", "#7E639E", "#3E7A6B",
                             "#B58A3C", "#A85B4A", "#4A6B8A"])
-        batch.set(db.client.collection("civilizations").document(bid),
-                  _bot_doc(name, tier, color, provinces, now, era=era))
-        for province in provinces:
+        _extra_alloc.append([name, tier, color, provinces, bid])
+        seeded.append(name)
+    # Second pass: homes reserved above left extras tiny; now
+    # every home is claimed, expand each toward tier size.
+    _owned = {prov for _a in _extra_alloc for prov in _a[3]}
+    claimed -= (_reserved_homes - _owned)
+    for _alloc in _extra_alloc:
+        _name, _tier, _color, _provs, _bid = _alloc
+        _want = TIERS[_tier]["provinces"]
+        while len(_provs) < _want:
+            _frontier = [adj for prov in _provs
+                         for adj in _adjacent_provinces(prov)
+                         if adj not in claimed]
+            if not _frontier:
+                break
+            _gained = rng.choice(_frontier)
+            _provs.append(_gained)
+            claimed.add(_gained)
+        batch.set(db.client.collection("civilizations").document(_bid),
+                  _bot_doc(_name, _tier, _color, _provs, now,
+                           era=era, rng=rng, existing=civs))
+        for province in _provs:
             batch.set(db.client.collection("territories")
                       .document(province),
-                      {"owner_id": bid, "conquered_at": now,
+                      {"owner_id": _bid, "conquered_at": now,
                        "previous_owner": None})
-        seeded.append(name)
     if seeded:
         batch.commit()
         db.invalidate_bulk_cache("civilizations", "territories")
@@ -2093,23 +2377,29 @@ def tick(db, rng=None, now=None, force=False):
     roster_colors = all_roster_colors()
     taken_names = {c.get("name") for c in civs}
     for bot in bots:
+        if bot.get("ideology") not in BOT_IDEOLOGIES:
+            bot["ideology"] = pick_bot_ideology(
+                bot.get("name"), tier_of(bot), rng=rng,
+                existing=bots)
+            touch(bot)
         # Rename pre-2026-12-27 silly roster names in place:
         # territory/army/wars untouched, old name kept as
         # former_name + resolution alias. Existing war names stay
         # historical (they record the war as declared).
-        # Collapse legacy stacked-Reborn names ("...Reborn 2
-        # Reborn x40") to the canonical Reborn/Reborn N.
-        _used_lower = {str(n or "").lower()
-                       for n in taken_names}
-        _used_lower.discard((bot.get("name") or "").lower())
-        _canonical = normalize_reborn_name(bot.get("name"),
-                                           _used_lower)
-        if _canonical != bot.get("name"):
-            bot["former_name"] = bot.get("name")
-            taken_names.discard(bot.get("name"))
-            bot["name"] = _canonical
-            taken_names.add(_canonical)
-            touch(bot)
+        # Collapse bloated respawn names already stored live
+        # ('X Reborn 2 Reborn Reborn…' from the old stacking
+        # fallback) to '<base> Reborn [n]' in place.
+        if is_bloated_bot_name(bot.get("name")):
+            others = {str(n).lower() for n in taken_names
+                      if n and n != bot.get("name")}
+            cleaned = normalize_bot_name(bot.get("name"), others)
+            if cleaned and cleaned != bot.get("name"):
+                bot["former_name"] = bot.get("name")
+                taken_names.discard(bot.get("name"))
+                bot["name"] = cleaned
+                taken_names.add(cleaned)
+                bot["identity_version"] = None
+                touch(bot)
         new_name = OLD_NAME_ALIASES.get(
             (bot.get("name") or "").lower())
         if new_name and new_name not in taken_names:
@@ -2227,6 +2517,27 @@ def tick(db, rng=None, now=None, force=False):
                 seconds=_next_action_delay(tier_key, rng)))
             touch(bot)
 
+    # --- bot alliances: proactive ideology-aligned pacts --------
+    try:
+        from bot import pacts as _pacts2
+        _pacts2.bot_alliance_pass(
+            db, civs, existing=_pact_docs, events=events,
+            war_pairs=war_pairs, now=now, rng=rng,
+            due_ids=set(due) if not force else None)
+        # Refresh ally_map so new pact-mates don't declare on
+        # each other later this tick.
+        for _pact in _pact_docs:
+            _members = [str(m) for m in _pact.get("members") or []]
+            for _m in _members:
+                ally_map.setdefault(_m, set()).update(
+                    x for x in _members if x != _m)
+        _pacts2.bot_alliance_war_pass(
+            db, civs, existing=_pact_docs, events=events,
+            war_pairs=war_pairs, now=now, rng=rng,
+            due_ids=set(due) if not force else None)
+    except Exception:
+        logger.exception("bot alliance pass failed")
+
     # --- economy / recruitment / expansion -------------------------
     for bot in bots:
         if str(bot["user_id"]) not in due:
@@ -2248,7 +2559,8 @@ def tick(db, rng=None, now=None, force=False):
         except Exception:
             _income_mult = 1.0
         resources["gold"] = (resources.get("gold", 0) or 0) + round(
-            tier["income"] * eff_prov * factor * _income_mult)
+            tier["income"] * eff_prov * factor * _income_mult
+            * ideology_behaviour(bot)["income"])
         resources["food"] = (resources.get("food", 0) or 0) + round(
             tier["income"] // 2 * eff_prov * factor)
         military = bot.setdefault("military", {})
@@ -2258,6 +2570,7 @@ def tick(db, rng=None, now=None, force=False):
             # Fractional recruit carry keeps the hourly rate exact.
             carry = (bot.get("recruit_carry") or 0) \
                 + tier["recruit"] * factor \
+                * ideology_behaviour(bot)["recruit"] \
                 * recruit_factor(len(provinces))
             gained = int(carry)
             bot["recruit_carry"] = carry - gained
@@ -2365,6 +2678,7 @@ def tick(db, rng=None, now=None, force=False):
         _reserve_hit = (len(ALL_PROVINCES) - len(claimed)
                         <= reserve_provinces())
         if not _reserve_hit and rng.random() < 1 - (1 - tier["expand_chance"]
+                               * ideology_behaviour(bot)["expand"]
                                * expand_factor(len(provinces))) ** factor:
             frontier = []
             for province in provinces:
@@ -2491,7 +2805,8 @@ def tick(db, rng=None, now=None, force=False):
         # unless settling a grudge against a provoker).
         _grudge_ready = bool(bot.get("grudge_target")) and str(
             bot.get("grudge_target")) in neighbours
-        if at_war_with or (not _grudge_ready and rng.random() >= 1 - (1 - tier["aggression"] - 0.04) ** due[str(bot["user_id"])]):
+        if at_war_with or (not _grudge_ready and rng.random() >= 1 - (1 - min(0.9, (tier["aggression"] + 0.04)
+                * ideology_behaviour(bot)["aggression"])) ** due[str(bot["user_id"])]):
             continue
         from bot import bot_diplomacy as _bd
         candidates = []
@@ -2715,7 +3030,9 @@ def tick(db, rng=None, now=None, force=False):
         name = next((n for n in era_respawn_names(cfg["era"])
                      if n.lower() not in used), None)
         if name is None:
-            name = reborn_name(bot.get("name"), used)
+            # Strip any existing Reborn chain first: appending to
+            # the current name stacked 'Reborn' on every wipe.
+            name = respawn_fallback_name(bot.get("name"), used)
         # Rise near the name's historic home (nearest free land
         # when home is taken), never a random continent.
         provinces = _spawn_cluster(

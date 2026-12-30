@@ -59,6 +59,7 @@ Environment variables (see `.env.example`):
 | `NATIONBOT_TUNNEL` | no (on) | Dashboard tunnel: named tunnel if a token is set, else Cloudflare quick tunnel when no `DASHBOARD_URL`/`WEBSITE_URL` is set — pinned, SHA256-verified cloudflared, `https://*.trycloudflare.com` URL (changes per restart, button stays current). `0` disables both; download/tunnel failure just hides the button / takes the stable link down, bot unaffected |
 | `ADMIN_ALLOWED_IDS` | recommended | Comma-separated Discord IDs allowed admin commands; if unset a hardcoded fallback list is used |
 | `GROQ_API_KEY`, `OPENROUTER`, `OPENAI_API_KEY` | no | Optional AI-flavoured commands |
+| `BOT_COUNTRY_COUNT` | no | Bot country target count (default 36, cap 48; admin `.bots count` overrides) |
 | `AI_AGENTS_CHANNEL_ID`, `AI_AGENTS_ENABLED`, `AI_AGENTS_INTERVAL_MINUTES`, `AI_AGENTS_LLM`, `AI_AGENTS_STATUS_TTL` | no | AI-agent announcements/tuning (channel unset = no announcements) |
 | `NATIONBOT_TUNNEL_PROTOCOL`, `NATIONBOT_TUNNEL_REGISTER_TIMEOUT` | no | Cloudflare tunnel protocol/registration timeout tuning |
 

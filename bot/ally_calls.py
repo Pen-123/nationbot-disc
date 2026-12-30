@@ -77,6 +77,17 @@ def ally_accept_chance(db, proposer_id, proposer_civ, bot_id, bot_civ):
     base = bc.TIERS[tier]["ally_accept"]
     factors = [(f"{tier.upper()} bot base", base)]
     p = base
+    _ideo = bc.ideology_behaviour(bot_civ)["ally"]
+    if _ideo != 1.0:
+        delta = base * (_ideo - 1.0)
+        factors.append(
+            (f"{bc.ideology_label(bot_civ)} ideology", delta))
+        p += delta
+    _shared = str((proposer_civ or {}).get("ideology") or "")
+    if _shared and _shared == str(
+            (bot_civ or {}).get("ideology") or ""):
+        factors.append(("shared ideology", 0.12))
+        p += 0.12
     ratio = strength(proposer_civ) / strength(bot_civ)
     delta = max(-0.20, min(0.20, 0.12 * math.log2(max(ratio, 0.05))))
     if abs(delta) >= 0.01:

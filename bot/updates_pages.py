@@ -13,6 +13,17 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🏛️ Bot ideologies + 36 countries + alliance wars",
+             "• Every bot country now has an **ideology** "
+             "(Soviet=communism, pacifists barely fight, "
+             "capitalists earn, fascist/destruction bots hunt "
+             "wars) — see `.bots` / `.scout`\n"
+             "• **36 bot countries** by default (was 20), more "
+             "named nations in every era\n"
+             "• Bots **form/join ideology pacts** proactively "
+             "(Iron Pact, Crimson Concord, Peace League…) and "
+             "pact leaders declare **alliance wars** far more "
+             "often — human members get called to arms"),
             ("🧱 Bohemia Reborn x40 + 🏛️ Free Norge fixes",
              "• Bot respawn names never stack **Reborn** again "
              "(Bohemia Reborn 2 Reborn Reborn… 💀) — canonical "

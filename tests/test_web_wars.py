@@ -399,12 +399,14 @@ def test_updates_pages_latest_entry():
     from bot.updates_pages import build_embeds
     for embed in build_embeds():
         assert len(embed.fields) <= 25
-    # Bohemia/Free Norge fix prepended; balance audit is next.
+    # Bot ideologies prepended; Bohemia/Free Norge, then balance audit.
     name, value = latest["fields"][0]
-    assert "Bohemia" in name and "Free Norge" in name
-    assert "Offline shield" in value
+    assert "ideologies" in name
     assert len(value) < 1024 and len(name) <= 256
     name, value = latest["fields"][1]
+    assert "Bohemia" in name and "Free Norge" in name
+    assert "Offline shield" in value
+    name, value = latest["fields"][2]
     assert "Balance audit" in name
     assert "slippage" in value and "2.2g/food" in value
 

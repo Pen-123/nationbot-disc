@@ -405,7 +405,7 @@ HELP_CATEGORIES = {
         "alliancecheck": "Check if two users share an alliance (bot admin only)",
         "revokefakevictory": "Remove phantom Victory achievement + 5k gold: .revokefakevictory @user (bot admin only)",
         "dbping": "DB backend/host/latency/cache diagnostics (send output if laggy)",
-        "bots": "🤖 Bot countries by tier 🟢🟡🔴 + your conquer odds (admin: on/off/reseed/count)",
+        "bots": "🤖 36 bot countries by tier 🟢🟡🔴 + ideology + your conquer odds (admin: on/off/reseed/count)",
         "scout": "Intel card on any nation: army, land, gold, your conquer odds + advice",
         "fullreset": "New-season wipe of ALL game data (bot admin; button + typed confirm)",
         "era": "Bot-country era roster: .era lists; .era <era> switches seeding/respawns (bot admin)",

@@ -3630,6 +3630,7 @@ def _agents_payload(bundle, agent_filter=None):
             "slug": person["slug"],
             "aliases": aliases,
             "persona": persona,
+            "ideology": _as_str(raw.get("ideology")) or person.get("ideology"),
             "persona_detail": persona_detail,
             "since": since,
             "since_display": _ts_display(since) if since else "—",

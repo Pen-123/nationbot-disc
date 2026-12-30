@@ -64,7 +64,7 @@ def test_fullreset_wipes_all_and_bots_reseed_historic():
     assert list(client.collection("civilizations").stream()) == []
 
     seeded = bc.seed_bots(db)
-    assert len(seeded) == 20
+    assert len(seeded) == 36
     civs = {c["name"]: c for c in db.get_all_civilizations()}
     assert "Soviet Union" in civs and "British Empire" in civs
     assert "German Empire" in civs and "Kingdom of Prussia" in civs
@@ -88,13 +88,13 @@ def test_tick_reseeds_after_wipe_and_second_reset_is_clean():
     db, client = _seeded_world()
     assert db.full_reset() is True
     result = bc.tick(db, force=True)
-    assert len(result.get("seeded") or []) == 20
+    assert len(result.get("seeded") or []) == 36
     assert bc.list_bots(db)
 
     # Reset again: bots gone, reseed again, same clean slate.
     assert db.full_reset() is True
     assert db.get_all_civilizations() == []
     seeded = bc.seed_bots(db)
-    assert len(seeded) == 20
+    assert len(seeded) == 36
     names = {c["name"] for c in db.get_all_civilizations()}
-    assert len(names) == 20 and "Testland" not in names
+    assert len(names) == 36 and "Testland" not in names

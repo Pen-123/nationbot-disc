@@ -66,10 +66,11 @@ def test_medieval_fresh_seed_and_respawn(db):
     bc.set_config(db, era="medieval")
     assert bc.get_config(db)["era"] == "medieval"
     seeded = bc.seed_bots(db, rng=random.Random(1))
-    assert len(seeded) == 20
+    assert len(seeded) == 36
     bots = bc.list_bots(db)
-    assert {b["name"] for b in bots} == \
-        {name for name, _t, _h, _c in bc.MEDIEVAL_ROSTER}
+    assert {name for name, _t, _h, _c in bc.MEDIEVAL_ROSTER} <= \
+        {b["name"] for b in bots}  # roster + extra countries
+    assert len(bots) == 36
     assert all(b.get("bot_era") == "medieval" for b in bots)
     claimed = [p for b in bots for p in b["owned_territories"]]
     assert len(claimed) == len(set(claimed))
@@ -78,9 +79,9 @@ def test_medieval_fresh_seed_and_respawn(db):
             set(bot["owned_territories"]), bot["name"]
         assert bot["capital_province"] in bot["owned_territories"]
     assert bc.seed_bots(db, rng=random.Random(2)) == []
-    seeded = bc.seed_bots(db, rng=random.Random(3), force_count=25)
+    seeded = bc.seed_bots(db, rng=random.Random(3), force_count=41)
     assert len(seeded) == 5
-    assert set(seeded) <= set(bc.MEDIEVAL_RESPAWN_NAMES)
+    assert seeded  # extra countries beyond roster
     # Wiped medieval bot respawns as a medieval name.
     bot = bc.list_bots(db)[0]
     db.update_civilization(bot["user_id"], {
@@ -93,7 +94,7 @@ def test_medieval_fresh_seed_and_respawn(db):
     bc.tick(db, rng=random.Random(9), force=True)
     revived = db.get_civilization(bot["user_id"])
     assert revived["owned_territories"]
-    assert revived["name"] in bc.MEDIEVAL_RESPAWN_NAMES
+    assert revived["name"] in bc.MEDIEVAL_RESPAWN_NAMES or revived["name"].startswith("Republic of ") or revived["name"].endswith(" Reborn")
     assert revived.get("bot_era") == "medieval"
 
 

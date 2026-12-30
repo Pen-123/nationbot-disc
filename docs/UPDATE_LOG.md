@@ -6,6 +6,46 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-30 — Bot ideologies, 36 countries, alliance-heavy world
+
+- **Bot ideologies:** every bot country spawns/respawns with one
+  of the 12 human ideologies (weighted by name/tier — Soviet →
+  communism, Emirate → theocracy…), persisted on the civ doc,
+  shown in `.bots`, `.scout`, map/dashboard and AI agents.
+  Existing live bots are backfilled on the next tick. Ideology
+  drives income/recruit/expansion/aggression/ally-acceptance
+  (pacifists barely fight, destruction/fascist bots hunt wars,
+  capitalists earn) plus existing combat/economy modifiers, and
+  AI-agent persona scoring.
+- **More countries:** default bot count 20 → **36** (cap 48,
+  `.bots count <0-48>` or `BOT_COUNTRY_COUNT` env), extra named
+  countries + generated fallbacks in every era, homes reserved
+  during seeding so empires don't swallow them; 292 provinces
+  still leave starter land free.
+- **Bot alliances much more common:** unaffiliated bots
+  proactively join ideology-aligned pacts or form new ideology
+  pacts (Iron Pact, Crimson Concord, Peace League…) — up to
+  3/tick, hostile ideology pairs blocked.
+- **Bot alliance wars much more common:** bot pact leaders
+  declare proactively (ideology-scaled chance, 12h per-pact
+  cooldown, ratio guard ≤1.8× appetite, max 1/tick, human
+  members called to arms); AI-agent war cooldown 24h → 6h,
+  appetite/bias raised, suicidal gate unchanged.
+- No monthly/auto season reset — Pen's manual `.season`
+  start/end remains the only season reset.
+- Redeploy/restart to go live; no `.sync` needed.
+
+## 2026-12-30 — Respawn name loop fix ("Reborn Reborn Reborn…")
+
+- **Cause:** when era respawn names ran out, the fallback appended
+  " Reborn" to the bot's current name, so every wipe stacked
+  another one ("Kingdom of Bohemia Reborn 2 Reborn Reborn…").
+- **Fix:** respawn names strip the whole existing Reborn chain
+  first — one "Reborn" maximum, collision number at the end
+  ("X Reborn 2"), 64-char cap. Bloated names already stored live
+  normalize in place on the next bot tick. Redeploy/restart to
+  go live; no `.sync` needed.
+
 ## 2026-12-30 — War livestream black-screen fix
 
 - **Cause:** `/wars/<id>/live` used the full Discord war-preview

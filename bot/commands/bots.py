@@ -94,9 +94,9 @@ class BotsCog(commands.Cog):
                 return
             if action == "count":
                 try:
-                    count = max(0, min(30, int(value)))
+                    count = max(0, min(bc.MAX_BOT_COUNT, int(value)))
                 except (TypeError, ValueError):
-                    await ctx.send("Usage: `.bots count <0-30>`")
+                    await ctx.send("Usage: `.bots count <0-48>`")
                     return
                 cfg = await asyncio.to_thread(
                     bc.set_config, self.db, target_count=count)
@@ -185,6 +185,11 @@ class BotsCog(commands.Cog):
                   + (f": {', '.join(provinces[:6])}"
                      + ("…" if len(provinces) > 6 else "")
                      if provinces else ""),
+            inline=True)
+        embed.add_field(
+            name="🏛️ Ideology",
+            value=bc.ideology_label(civ) if is_bot else
+            str(civ.get("ideology") or "None").capitalize(),
             inline=True)
         embed.add_field(
             name="💰 Treasury",

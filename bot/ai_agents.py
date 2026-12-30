@@ -62,7 +62,7 @@ DUBAI = ZoneInfo("Asia/Dubai")
 ACTIVE_START_HOUR = 13          # 13:00 GST
 ACTIVE_END_HOUR = 1             # 01:00 GST next day
 WINDOW_TEXT = "13:00–01:00 GST (Asia/Dubai); sleeps 01:00–13:00 GST"
-WAR_COOLDOWN_HOURS = 24
+WAR_COOLDOWN_HOURS = 6  # was 24: alliance wars much more common
 MAX_RATIO = 2.5                 # never declare into >2.5x power…
 RECRUIT_GOLD_CAP = 1000
 SOLDIER_COST = 20               # .buysoldiers price
@@ -230,14 +230,24 @@ def persona_scores(civ, ally_count=0):
     provinces = max(1, _provinces(civ))
     gold = _num(res.get("gold"))
     resources = sum(_num(v) for v in res.values())
+    _ideo = str(civ.get("ideology") or "").lower()
+    _agg = {"fascism": 1.2, "destruction": 1.6, "terrorism": 1.2,
+            "communism": 0.6, "pacifist": -1.6, "democracy": -0.5,
+            "capitalism": -0.3}.get(_ideo, 0.0)
+    _eco = {"capitalism": 1.2, "democracy": 0.6, "pacifist": 0.6,
+            "socialism": 0.5, "communism": 0.4,
+            "destruction": -0.8}.get(_ideo, 0.0)
+    _dip = {"pacifist": 1.2, "democracy": 0.8, "federalism": 0.9,
+            "socialism": 0.5, "fascism": -0.6,
+            "destruction": -1.0, "terrorism": -0.8}.get(_ideo, 0.0)
     return {
-        "aggressive": (soldiers / (soldiers + citizens) * 4
+        "aggressive": (_agg + soldiers / (soldiers + citizens) * 4
                        + _num(mil.get("tech_level"), 1) * 0.15
                        + min(1.0, soldiers / 2000)),
-        "economic": (min(2.0, gold / provinces / 2000)
+        "economic": (_eco + min(2.0, gold / provinces / 2000)
                      + min(1.0, resources / provinces / 5000)
                      + (0.3 if gold >= 5000 else 0.0)),
-        "diplomatic": (min(2.0, _num(ally_count) * 0.4)
+        "diplomatic": (_dip + min(2.0, _num(ally_count) * 0.4)
                        + _num(pop.get("happiness"), 50) / 100
                        + (0.3 if civ.get("puppet_of") else 0.0)),
     }
@@ -439,6 +449,7 @@ def ensure_agents(db, civs=None, now=None, agents=None):
                 "nation_id": _uid(civ),
                 "nation_name": civ.get("name"),
                 "persona": persona,
+                "ideology": civ.get("ideology"),
                 "since": now.isoformat(),
                 "actions_count": 0,
                 "last_action": None,
@@ -717,15 +728,15 @@ def _war_opportunity(agent, civ, ctx, meta, now):
         rival_power = _pact_power(rival, ctx)
         ratio = rival_power / max(1, own_power)
         # Persona appetite: who picks which fights.
-        appetite = {"aggressive": 1.6, "diplomatic": 1.0,
-                    "economic": 0.7}.get(persona, 1.0)
+        appetite = {"aggressive": 2.2, "diplomatic": 1.4,
+                    "economic": 1.0}.get(persona, 1.2)
         relations = (civ.get("relations") or {}).get(
             rival_leader, 0)
-        grievance = _num(relations) <= -3
+        grievance = _num(relations) <= -2
         if ratio > appetite and not grievance:
             continue
         if persona != "aggressive" and not grievance \
-                and ratio > 0.85:
+                and ratio > 1.15:
             continue
         try:
             from bot import war_goals as _wg
@@ -762,17 +773,17 @@ def candidate_actions(agent, civ, ctx, threat, meta, now):
     wars = _agent_wars(ctx, nation_id)
     gold = _gold(civ)
     provinces = _provinces(civ)
-    bias = {"aggressive": {"campaign": 25, "alliance_war": 25,
+    bias = {"aggressive": {"campaign": 25, "alliance_war": 40,
                            "join_war": 20, "espionage": 10,
                            "recruit": 10, "economy": -10,
                            "diplomacy": -5, "build": 0},
             "economic": {"economy": 30, "build": 15, "recruit": 5,
                          "diplomacy": 10, "campaign": -10,
-                         "alliance_war": -20, "join_war": -10,
+                         "alliance_war": -5, "join_war": -10,
                          "espionage": 5},
             "diplomatic": {"diplomacy": 30, "join_war": 15,
                            "economy": 10, "recruit": 0, "build": 5,
-                           "campaign": -15, "alliance_war": -5,
+                           "campaign": -15, "alliance_war": 10,
                            "espionage": 5}}.get(persona, {})
     raw = []
     opportunity = _war_opportunity(agent, civ, ctx, meta, now)
@@ -1358,6 +1369,7 @@ def _tick(db, now=None, llm_fn=None):
                  "nation_id": agent.get("nation_id"),
                  "nation_name": agent.get("nation_name"),
                  "persona": agent.get("persona"),
+                 "ideology": agent.get("ideology"),
                  "kind": chosen["kind"], "text": chosen["text"],
                  "goal": thinking["goal"],
                  "goal_progress": thinking["goal_progress"],

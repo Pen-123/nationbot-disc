@@ -56,6 +56,11 @@ ROADMAP = [
                    ".spectate live wars, big .season soft resets, "
                    ".language picker, mobile dashboard.",
          "status": "done", "progress": 100},
+        {"title": "Bot ideologies, 36 countries, alliance world",
+         "detail": "Bots spawn with ideologies driving behaviour, "
+                   "36 bot countries, proactive ideology pacts and "
+                   "frequent bot alliance wars with call to arms.",
+         "status": "done", "progress": 100},
         {"title": "Ping diagnostics + slash guardrail",
          "detail": ".ping//ping host-vs-code verdict; slash groups "
                    "keep top-level commands under Discord's 100 cap.",

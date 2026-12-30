@@ -15,19 +15,22 @@ def test_seed_idempotent_and_never_overwrites_player(db):
     db.client.collection("territories").document("Cyprus").set(
         {"owner_id": "1000"})
     seeded = bc.seed_bots(db, rng=random.Random(1))
-    assert len(seeded) == 20
+    assert len(seeded) == 36
     bots = bc.list_bots(db)
-    assert len(bots) == 20
+    assert len(bots) == 36
     tiers = [bc.tier_of(b) for b in bots]
-    assert tiers.count("easy") == 8
-    assert tiers.count("medium") == 7
-    assert tiers.count("hard") == 5
+    # Roster tiers (8/7/5) plus 16 extra countries.
+    assert tiers.count("easy") >= 8
+    assert tiers.count("medium") >= 7
+    assert tiers.count("hard") >= 5
+    assert all(b.get("ideology") in bc.BOT_IDEOLOGIES
+               for b in bots)
     claimed = [p for b in bots for p in b["owned_territories"]]
     assert "Cyprus" not in claimed
     assert len(claimed) == len(set(claimed))  # no overlaps
     # Idempotent: second seed adds nothing.
     assert bc.seed_bots(db, rng=random.Random(2)) == []
-    assert len(bc.list_bots(db)) == 20
+    assert len(bc.list_bots(db)) == 36
 
 
 def test_tier_labels_and_odds(db):
@@ -66,7 +69,9 @@ def test_tick_one_batched_write_and_income():
     # +2 trips: alliances + coalitions scans (ally/call-to-war).
     # Historic pacts (2026-12-28) make ~40 bots pact-allies, so
     # bot diplomacy/trade passes write more per 10-min tick.
-    assert fake.trips <= 20, f"tick trips: {fake.trips}"
+    # 36-bot world (was 20): force-tick trips scale with bots;
+    # live loop caps due bots at 3/wake-up.
+    assert fake.trips <= 32, f"tick trips: {fake.trips}"
     assert result["writes"] >= 15
     for bot in bc.list_bots(db):
         # Income landed (minus any ship purchase at 1,000 gold).
@@ -124,6 +129,62 @@ def test_respawn_after_wipe(db):
     assert revived["owned_territories"]
     assert revived["is_bot"] is True
     assert any("new bot country" in e for e in result["events"])
+
+
+def test_respawn_name_never_stacks_reborn():
+    bloated = ("Kingdom of Bohemia Reborn 2"
+               + " Reborn" * 40)
+    assert bc.clean_respawn_base(bloated) == "Kingdom of Bohemia"
+    assert bc.clean_respawn_base("Bohemia Reborn") == "Bohemia"
+    assert bc.clean_respawn_base("Bohemia Reborn 3") == "Bohemia"
+    assert bc.clean_respawn_base("Bohemia") == "Bohemia"
+    # Bloated stored name respawns clean, one Reborn max.
+    name = bc.respawn_fallback_name(bloated, {bloated.lower()})
+    assert name == "Kingdom of Bohemia Reborn"
+    # Repeated wipes increment the number at the END instead of
+    # appending another Reborn each time.
+    used = {"bohemia reborn"}
+    assert bc.respawn_fallback_name("Bohemia Reborn", used) \
+        == "Bohemia Reborn 2"
+    used.add("bohemia reborn 2")
+    assert bc.respawn_fallback_name("Bohemia Reborn 2", used) \
+        == "Bohemia Reborn 3"
+    # Simulate 50 wipe/respawn cycles: name stays bounded.
+    current, taken = "Bohemia", set()
+    for _ in range(50):
+        taken = {current.lower()}
+        current = bc.respawn_fallback_name(current, taken)
+        assert current.count("Reborn") == 1
+        assert len(current) <= bc.MAX_BOT_NAME_LENGTH
+
+
+def test_bot_name_length_capped():
+    long_base = "Kingdom of " + "Verylongname " * 10
+    name = bc.respawn_fallback_name(long_base, set())
+    assert len(name) <= bc.MAX_BOT_NAME_LENGTH
+    assert name.endswith(" Reborn")
+    doc = bc._bot_doc(long_base + " Reborn" * 20, "easy",
+                      "#123456", ["Cyprus"], iso_utc(utcnow()))
+    assert doc["name"].count("Reborn") == 1
+    assert len(doc["name"]) <= bc.MAX_BOT_NAME_LENGTH
+    # Normal names pass through untouched.
+    assert bc.normalize_bot_name("Kingdom of Prussia") \
+        == "Kingdom of Prussia"
+    assert bc.normalize_bot_name("Bohemia Reborn") \
+        == "Bohemia Reborn"
+
+
+def test_bloated_live_bot_name_normalized_on_tick(db):
+    bc.seed_bots(db, rng=random.Random(1))
+    bot = bc.list_bots(db)[0]
+    bloated = "Kingdom of Bohemia Reborn 2" + " Reborn" * 40
+    db.update_civilization(bot["user_id"], {"name": bloated})
+    db.invalidate_bulk_cache()
+    bc.tick(db, rng=random.Random(9), force=True)
+    renamed = db.get_civilization(bot["user_id"])
+    assert renamed["name"] == "Kingdom of Bohemia Reborn"
+    assert renamed["former_name"] == bloated
+    assert renamed["owned_territories"]  # land untouched
 
 
 def test_respawn_homes_are_real_provinces():

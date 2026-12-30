@@ -91,7 +91,7 @@ Next tick estimate: <strong>{{ window.next_tick_gst }}</strong>
 {% if not selected %}<a href="/agents?agent={{ a.id|urlencode }}">view this agent →</a>{% endif %}
 </div>
 <h3>{% if a.slug %}<a href="/{{ a.slug }}">{{ a.name }}</a>{% else %}{{ a.name }}{% endif %}</h3>
-<div class="persona">{{ a.persona }}</div>
+<div class="persona">{{ a.persona }}{% if a.ideology %} · 🏛️ {{ a.ideology|capitalize }}{% endif %}</div>
 {% if a.persona_detail %}<div class="muted">{{ a.persona_detail }}</div>{% endif %}
 <div style="margin-top:10px">{{ a.rank_emoji }} {{ a.rank }} · power <strong>{{ a.power_display }}</strong></div>
 <div class="muted">💰 {{ "{:,}".format(a.gold) }} gold · 🪖 {{ "{:,}".format(a.soldiers) }} soldiers</div>

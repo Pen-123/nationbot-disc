@@ -408,6 +408,254 @@ def ensure_historic_pacts(db, civs, events=None, touch=None,
     return created
 
 
+# ---- bot alliances: proactive, ideology-aligned -------------------
+BOT_ALLIANCE_JOIN_CHANCE = 0.30   # per due unaffiliated bot/tick
+BOT_ALLIANCE_MAX_PER_TICK = 3
+IDEOLOGY_PACT_NAMES = {
+    "fascism": "Iron Pact", "democracy": "Free Nations Pact",
+    "communism": "Crimson Concord", "theocracy": "Holy League",
+    "anarchy": "Freebooter Compact",
+    "destruction": "Ashen Covenant", "pacifist": "Peace League",
+    "socialism": "Workers' Alliance",
+    "terrorism": "Shadow Network", "capitalism": "Golden Cartel",
+    "federalism": "Federal Union", "monarchy": "Crown Alliance",
+}
+_HOSTILE_IDEOLOGIES = {
+    frozenset(("fascism", "communism")),
+    frozenset(("fascism", "democracy")),
+    frozenset(("communism", "capitalism")),
+    frozenset(("pacifist", "destruction")),
+    frozenset(("pacifist", "terrorism")),
+    frozenset(("democracy", "terrorism")),
+    frozenset(("theocracy", "anarchy")),
+}
+
+
+def pact_ideology(pact, by_id):
+    if pact.get("ideology"):
+        return pact["ideology"]
+    counts = {}
+    for member in pact.get("members") or []:
+        ideology = str((by_id.get(str(member)) or {})
+                       .get("ideology") or "")
+        if ideology:
+            counts[ideology] = counts.get(ideology, 0) + 1
+    return max(counts, key=counts.get) if counts else None
+
+
+def alliance_affinity(bot, pact, by_id):
+    """Join score: shared ideology big +, hostile pair blocked."""
+    mine = str(bot.get("ideology") or "")
+    theirs = pact_ideology(pact, by_id)
+    if mine and theirs and frozenset((mine, theirs)) in \
+            _HOSTILE_IDEOLOGIES:
+        return -1.0
+    score = 1.0
+    if mine and mine == theirs:
+        score += 2.0
+    members = pact.get("members") or []
+    shared = sum(1 for m in members
+                 if str((by_id.get(str(m)) or {})
+                        .get("ideology") or "") == mine and mine)
+    score += 0.5 * shared
+    score += min(1.0, len(members) * 0.1)
+    return score
+
+
+def bot_alliance_pass(db, civs, existing=None, events=None,
+                      war_pairs=(), now=None, rng=None,
+                      due_ids=None):
+    """Unaffiliated bots proactively join an ideology-aligned
+    pact or form a new ideology pact with a like-minded partner.
+    Max BOT_ALLIANCE_MAX_PER_TICK actions; never joins a pact it
+    is at war with; puppets follow overlords (historic pass).
+    Returns actions taken."""
+    rng = rng or random
+    events = events if events is not None else []
+    existing = existing if existing is not None else all_pacts(db)
+    by_id = {str(c["user_id"]): c for c in civs if c.get("user_id")}
+    member_of = {}
+    for pact in existing:
+        for m in pact.get("members") or []:
+            member_of[str(m)] = pact
+    unaffiliated = [c for c in civs if c.get("is_bot")
+                    and str(c.get("user_id")) not in member_of
+                    and (c.get("owned_territories") or [])
+                    and not c.get("puppet_of")
+                    and (due_ids is None
+                         or str(c["user_id"]) in due_ids)]
+    rng.shuffle(unaffiliated)
+    from bot.bot_countries import ideology_behaviour
+    actions = 0
+    dirty = []
+    for bot in unaffiliated:
+        if actions >= BOT_ALLIANCE_MAX_PER_TICK:
+            break
+        if str(bot["user_id"]) in member_of:
+            continue
+        chance = BOT_ALLIANCE_JOIN_CHANCE * \
+            ideology_behaviour(bot)["ally"]
+        if rng.random() >= min(0.85, chance):
+            continue
+        candidates = []
+        for pact in existing:
+            member_ids = {str(m) for m in pact.get("members") or []}
+            if any(str(bot["user_id"]) in pair
+                   and pair & member_ids for pair in war_pairs or ()):
+                continue
+            score = alliance_affinity(bot, pact, by_id)
+            if score > 0:
+                candidates.append((score, pact))
+        candidates.sort(key=lambda item: -item[0])
+        if candidates and (candidates[0][0] >= 2.0
+                           or rng.random() < 0.6):
+            pact = candidates[0][1]
+            pact["members"].append(str(bot["user_id"]))
+            member_of[str(bot["user_id"])] = pact
+            if pact not in dirty:
+                dirty.append(pact)
+            events.append(
+                f"🛡️ **{bot.get('name')}** "
+                f"({str(bot.get('ideology') or '').capitalize()}) "
+                f"joined **{pact.get('name')}**!")
+            actions += 1
+            continue
+        # Form a new ideology pact with a like-minded partner.
+        partners = [c for c in unaffiliated
+                    if c is not bot
+                    and str(c["user_id"]) not in member_of
+                    and str(c.get("ideology") or "")
+                    == str(bot.get("ideology") or "")
+                    and bot.get("ideology")]
+        if not partners:
+            continue
+        partner = partners[0]
+        base = IDEOLOGY_PACT_NAMES.get(
+            str(bot.get("ideology")), "New Alliance")
+        name, suffix = base, 2
+        taken = {str(p.get("name") or "").lower() for p in existing}
+        while name.lower() in taken:
+            name = f"{base} {suffix}"
+            suffix += 1
+        pact_id = str(rng.randint(100000, 999999))
+        while any(p["id"] == pact_id for p in existing):
+            pact_id = str(rng.randint(100000, 999999))
+        pact = {"id": pact_id, "name": name,
+                "leader_id": str(bot["user_id"]),
+                "members": [str(bot["user_id"]),
+                            str(partner["user_id"])],
+                "color": bot.get("map_color"),
+                "flag_image_b64": None,
+                "ideology": bot.get("ideology"),
+                "created_at": _iso(now), "union_vote": None}
+        existing.append(pact)
+        dirty.append(pact)
+        member_of[str(bot["user_id"])] = pact
+        member_of[str(partner["user_id"])] = pact
+        events.append(
+            f"🛡️ **{name}** formed — **{bot.get('name')}** and "
+            f"**{partner.get('name')}** "
+            f"({str(bot.get('ideology')).capitalize()}) ally up!")
+        actions += 1
+    for pact in dirty:
+        _save(db, pact)
+    return actions
+
+
+BOT_ALLIANCE_WAR_CHANCE = 0.10    # per due bot pact leader/tick
+BOT_ALLIANCE_WAR_COOLDOWN_H = 12  # per pact (was agents-only 24h)
+BOT_ALLIANCE_WAR_MAX_RATIO = 1.8  # never suicidal
+
+
+def bot_alliance_war_pass(db, civs, existing=None, events=None,
+                          war_pairs=(), now=None, rng=None,
+                          due_ids=None):
+    """Bot pact leaders declare alliance wars proactively.
+    Ideology aggression scales chance + appetite; ratio guard,
+    per-pact cooldown, no war vs allied/hostile-blocked pacts.
+    Human members are called to arms (claimed, anti-spam) and
+    mentioned in the event. Max 1 declaration per tick."""
+    rng = rng or random
+    now = now or _now()
+    events = events if events is not None else []
+    existing = existing if existing is not None else all_pacts(db)
+    by_id = {str(c["user_id"]): c for c in civs if c.get("user_id")}
+    from bot.bot_countries import ideology_behaviour
+    leaders = []
+    for pact in existing:
+        leader = by_id.get(str(pact.get("leader_id")))
+        if not leader or not leader.get("is_bot"):
+            continue
+        if due_ids is not None and str(leader["user_id"]) not in due_ids:
+            continue
+        if len(pact.get("members") or []) < 2:
+            continue
+        last = _parse(pact.get("last_alliance_war_at"))
+        if last and now - last < timedelta(
+                hours=BOT_ALLIANCE_WAR_COOLDOWN_H):
+            continue
+        leaders.append((pact, leader))
+    rng.shuffle(leaders)
+    for pact, leader in leaders:
+        aggression = ideology_behaviour(leader)["aggression"]
+        if rng.random() >= min(0.6, BOT_ALLIANCE_WAR_CHANCE
+                               * aggression):
+            continue
+        own_power = sum(strength_score(by_id.get(str(m)) or {})
+                        for m in pact.get("members") or [])
+        rivals = []
+        for rival in existing:
+            if rival["id"] == pact["id"]:
+                continue
+            if len(rival.get("members") or []) < 2:
+                continue
+            rival_power = sum(
+                strength_score(by_id.get(str(m)) or {})
+                for m in rival.get("members") or [])
+            ratio = rival_power / max(1, own_power)
+            appetite = BOT_ALLIANCE_WAR_MAX_RATIO * min(
+                1.3, aggression)
+            if ratio > appetite:
+                continue
+            # Ideology enemies first.
+            hostile = frozenset((
+                str(leader.get("ideology") or ""),
+                str(pact_ideology(rival, by_id) or ""))) in \
+                _HOSTILE_IDEOLOGIES
+            rivals.append(((0 if hostile else 1), ratio, rival))
+        if not rivals:
+            continue
+        rivals.sort(key=lambda item: (item[0], item[1]))
+        rival = rivals[0][2]
+        from bot import alliance_wars as _aw
+        result = _aw.bot_declare_alliance_war(db, pact, rival)
+        if result.get("status") != "ok":
+            continue
+        pact["last_alliance_war_at"] = _iso(now)
+        _save(db, pact)
+        aw = result["alliance_war"]
+        mentions = []
+        try:
+            from bot import ally_calls as _ac
+            for target in _ac.call_to_arms_targets(
+                    db, aw, joined_ids=result.get("joined") or (),
+                    declarer_id=str(leader["user_id"])):
+                if _ac.claim_call_to_arms(db, aw["war_id"], target):
+                    mentions.append(f"<@{target['uid']}>")
+        except Exception:
+            logger.exception("bot alliance war call-to-arms failed")
+        text = (f"🚨⚔️ **THE GREAT {str(pact.get('name')).upper()}-"
+                f"{str(rival.get('name')).upper()} WAR NEEDS YOU!** "
+                f"**{leader.get('name')}** declared alliance war: "
+                f"**{pact.get('name')}** vs **{rival.get('name')}**. "
+                f"`.livewar` watches it live.")
+        if mentions:
+            text += " " + " ".join(mentions[:10])
+        events.append(text)
+        return 1
+    return 0
+
+
 def combined_stats(db, pact):
     """Members + combined provinces/soldiers/gold/population."""
     rows = []

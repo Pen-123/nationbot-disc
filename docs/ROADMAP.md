@@ -24,6 +24,8 @@ Mirror changes here for contributors reading the repo.
 - Fleets, squadrons, spectator, seasons (Pen): moving
   `.fleet`/`.squadron`, `.spectate`, big `.season` soft resets,
   `.language`, mobile dashboard
+- Bot ideologies + 36 bot countries + proactive ideology pacts /
+  frequent bot alliance wars
 - `.ping` diagnostics + slash-command guardrail
 
 ## 🔨 In progress
