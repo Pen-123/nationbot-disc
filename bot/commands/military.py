@@ -1955,10 +1955,19 @@ class MilitaryCommands(commands.Cog):
         rec = plan.get("recommended_formation") or {}
         delta = plan.get("formation_delta") or {}
         prob = chosen.get("probability")
+        _bot_line = ""
+        try:
+            from bot import bot_countries as _bc0
+            if _bc0.is_bot(target_civ):
+                _bot_line = (f"{_bc0.bot_label(target_civ)} · "
+                             f"{_bc0.ideology_label(target_civ)}"
+                             f"\n")
+        except Exception:
+            pass
         embed = create_embed(
             f"🧠 AI Offense Plan: {civ.get('name')} → "
             f"{target_civ.get('name')}",
-            f"{plan['verdict']}\n**Your pick:** "
+            f"{_bot_line}{plan['verdict']}\n**Your pick:** "
             f"{state.get('domain')} / {chosen.get('name', '—')} "
             f"level {plan['level']}"
             + (f" — **{prob:.0%}** simulated win chance"
@@ -2345,10 +2354,11 @@ class MilitaryCommands(commands.Cog):
     @commands.hybrid_command(name='tactics',
                              aliases=['offense', 'planattack'])
     @app_commands.describe(
-        target="Civilization leader to plan against (optional: "
-               "menu lets you pick)",
+        target="Nation to plan against — @user, human nation or "
+               "bot nation name (optional: menu lets you pick)",
         options="e.g. 'sea blockade', 'land pincer', 'combined "
                 "echelon 7', 'formations', '7 launch'")
+    @app_commands.autocomplete(target=_nation_autocomplete)
     async def tactics(self, ctx,
                       target: Optional[str] = None,
                       *, options: str = ""):
@@ -2411,6 +2421,7 @@ class MilitaryCommands(commands.Cog):
             # No target: rival picker menu.
             from bot.tactics_menu import TacticsTargetView
             civs = await self.bot.adb.get_all_civilizations()
+            from bot import bot_countries as _bc
             rivals = []
             for civ in civs or []:
                 uid = str(civ.get("user_id") or civ.get("owner_id")
@@ -2419,9 +2430,21 @@ class MilitaryCommands(commands.Cog):
                     continue
                 soldiers = (civ.get("military") or {}).get(
                     "soldiers", 0)
-                rivals.append((uid, civ.get("name", uid),
-                               f"{soldiers:,} soldiers"))
-            rivals.sort(key=lambda r: r[1].lower())
+                if _bc.is_bot(civ):
+                    desc = (f"{soldiers:,} soldiers · "
+                            f"{_bc.tier_of(civ).upper()} · "
+                            f"{_bc.ideology_label(civ)}")
+                    rivals.append((uid, _bc.bot_label(civ), desc,
+                                   "bot"))
+                else:
+                    rivals.append((uid, civ.get("name", uid),
+                                   f"{soldiers:,} soldiers",
+                                   "human"))
+            # Bots first (the common target), then humans; the
+            # picker paginates + filters so all 36+ bots and
+            # every human stay reachable past Discord's 25 cap.
+            rivals.sort(key=lambda r: (r[3] != "bot",
+                                       r[1].lower()))
             if not rivals:
                 await status.edit(
                     content="🧠 **AI Tactics** — mention a target: "
@@ -2452,9 +2475,11 @@ class MilitaryCommands(commands.Cog):
             view = TacticsTargetView(ctx.author.id, rivals, on_pick)
             embed = create_embed(
                 "🧠 AI Tactics — choose target",
-                "Pick a rival civilization to open the planning "
-                "menu: domain, formation, intensity, live "
-                "simulation, launch.",
+                "Pick a rival civilization — 🤖 bot nations "
+                "included — to open the planning menu: domain, "
+                "formation, intensity, live simulation, launch. "
+                "Use All/Bots/Humans + Prev/Next to browse every "
+                "nation, or type `.tactics <nation name>`.",
                 guilded.Color.dark_red())
             await status.edit(content=None, embed=embed, view=view)
             view.message = status

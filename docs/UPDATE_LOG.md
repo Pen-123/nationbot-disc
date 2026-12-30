@@ -6,6 +6,21 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-30 — `.tactics` against bot nations
+
+- **Cause:** the no-target rival picker sliced rivals to
+  Discord's 25-option select cap, so with 36 bot nations most
+  bots were unreachable in the menu; slash `/tactics` also had
+  no nation autocomplete.
+- **Fix:** picker paginates (Prev/Next) with All/Bots/Humans
+  filters, bots listed first with 🤖 tier + ideology; every
+  nation reachable. `/tactics` target autocompletes nation
+  names (bots included); `.tactics <bot name> [options]` text
+  form verified by tests. Tactics embed shows bot tier +
+  ideology; simulation/launch vs bots use existing guards.
+- Redeploy/restart + one `.sync` (slash autocomplete) to go
+  live.
+
 ## 2026-12-30 — `.bots` embed overflow fix
 
 - **Cause:** 36 bots with ideology lines made one embed

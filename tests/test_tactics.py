@@ -216,3 +216,76 @@ def test_menu_state_transitions_and_permissions():
     # Timeout disables everything.
     view.disable_all()
     assert all(item.disabled for item in view.children)
+
+
+def test_target_picker_paginates_all_bots_past_25_cap():
+    from bot.tactics_menu import TacticsTargetView
+    rivals = [(f"bot:nation-{i}", f"🤖 Nation {i:02d}",
+               "100 soldiers · MEDIUM · Monarchy", "bot")
+              for i in range(36)]
+    rivals += [(str(1000 + i), f"Human {i}", "50 soldiers",
+                "human") for i in range(5)]
+    view = TacticsTargetView(111, rivals, lambda i, uid: None)
+    # Every page respects Discord's 25-option select cap...
+    seen = []
+    for page in range(view.page_count()):
+        view.page = page
+        options = view.page_options()
+        assert 0 < len(options) <= 25
+        seen += [o.value for o in options]
+    # ...and every rival, bots included, is reachable.
+    assert set(seen) == {r[0] for r in rivals}
+    assert len(seen) == len(rivals)
+    # Bots filter: 36 bots over 2 pages, no humans.
+    view.filter, view.page = "bot", 0
+    assert view.page_count() == 2
+    bot_seen = []
+    for page in range(view.page_count()):
+        view.page = page
+        bot_seen += [o.value for o in view.page_options()]
+    assert len(bot_seen) == 36
+    assert all(v.startswith("bot:") for v in bot_seen)
+    # Humans filter and legacy 3-tuples (kind inferred from uid).
+    legacy = TacticsTargetView(
+        111, [("bot:prussia", "Prussia", "x"),
+              ("123456789012345678", "Human", "y")],
+        lambda i, uid: None)
+    legacy.filter = "bot"
+    assert [o.value for o in legacy.page_options()] == \
+        ["bot:prussia"]
+
+
+def test_tactics_bot_target_resolution_by_name():
+    from bot import bot_countries as bc
+
+    class DB:
+        civs = [
+            {"name": "Kingdom of Prussia",
+             "user_id": "bot:kingdom-of-prussia",
+             "is_bot": True, "bot_tier": "hard",
+             "ideology": "monarchy",
+             "military": {"soldiers": 500}},
+            {"name": "Free Norge", "user_id": "123456789012345678",
+             "military": {"soldiers": 50}},
+        ]
+
+        def get_all_civilizations(self):
+            return list(self.civs)
+
+        def get_civilization(self, uid):
+            return next((c for c in self.civs
+                         if c["user_id"] == uid), None)
+
+    db = DB()
+    # .tactics Kingdom of Prussia sea blockade (multi-word name
+    # + options) and .tactics Prussia both resolve to the bot.
+    civ, rest = bc.match_name_prefix(
+        db, "Kingdom of Prussia sea blockade")
+    assert civ["user_id"] == "bot:kingdom-of-prussia"
+    assert rest == "sea blockade"
+    target_id, civ = bc.resolve_target(db, "Prussia")
+    assert target_id == "bot:kingdom-of-prussia"
+    assert bc.is_bot(civ) and civ["ideology"] == "monarchy"
+    # Picker value round-trips through resolve_target too.
+    assert bc.resolve_target(db, "bot:kingdom-of-prussia")[0] == \
+        "bot:kingdom-of-prussia"

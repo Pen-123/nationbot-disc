@@ -26,28 +26,111 @@ async def _maybe_await(value):
 
 
 class TacticsTargetView(AuthorOnlyView):
-    """Step 1 when no target given: pick a rival civilization."""
+    """Step 1 when no target given: pick a rival civilization.
+
+    Discord selects cap at 25 options, but the world now holds
+    36+ bot nations plus humans — the old rivals[:25] slice made
+    every nation past the first alphabetical page unreachable
+    (most bots). Paginate instead, with All/Bots/Humans filters,
+    so every rival is pickable. Rivals are (uid, label, desc)
+    or (uid, label, desc, kind) with kind 'bot'/'human'; a
+    'bot:' uid also counts as a bot."""
+
+    PAGE_SIZE = 25
 
     def __init__(self, author_id, rivals, on_pick, timeout=180):
         super().__init__(author_id, timeout=timeout)
         self.on_pick = on_pick
-        options = [discord.SelectOption(label=label[:100],
-                                        value=str(uid),
-                                        description=desc[:100])
-                   for uid, label, desc in rivals[:25]]
+        self.rivals = [self._normalize(r) for r in rivals]
+        self.filter = "all"
+        self.page = 0
+        self._rebuild()
+
+    @staticmethod
+    def _normalize(rival):
+        uid, label, desc = rival[0], rival[1], rival[2]
+        kind = rival[3] if len(rival) > 3 else None
+        if kind not in ("bot", "human"):
+            kind = "bot" if str(uid).startswith("bot:") else "human"
+        return (str(uid), str(label), str(desc or ""), kind)
+
+    def filtered(self):
+        if self.filter == "all":
+            return list(self.rivals)
+        return [r for r in self.rivals if r[3] == self.filter]
+
+    def page_count(self):
+        return max(1, -(-len(self.filtered()) // self.PAGE_SIZE))
+
+    def page_options(self):
+        """SelectOptions for the current page (never >25)."""
+        start = self.page * self.PAGE_SIZE
+        return [discord.SelectOption(label=label[:100],
+                                     value=uid[:100],
+                                     description=desc[:100] or None)
+                for uid, label, desc, _kind
+                in self.filtered()[start:start + self.PAGE_SIZE]]
+
+    def _rebuild(self):
+        self.clear_items()
+        self.page = min(self.page, self.page_count() - 1)
+        options = self.page_options() or [discord.SelectOption(
+            label="No nations in this filter", value="__none__")]
         select = discord.ui.Select(
-            placeholder="🎯 Choose target civilization…",
+            placeholder=(f"🎯 Choose target civilization… "
+                         f"(page {self.page + 1}/{self.page_count()})"),
             options=options, row=0)
         select.callback = self._picked
         self.add_item(select)
+        for value, label in (("all", "🌍 All"),
+                             ("bot", "🤖 Bots"),
+                             ("human", "👤 Humans")):
+            btn = discord.ui.Button(
+                label=label, row=1,
+                style=(discord.ButtonStyle.primary
+                       if self.filter == value
+                       else discord.ButtonStyle.secondary))
+            btn.callback = self._make_filter(value)
+            self.add_item(btn)
+        prev_btn = discord.ui.Button(
+            label="◀ Prev", row=2,
+            style=discord.ButtonStyle.secondary,
+            disabled=self.page <= 0)
+        prev_btn.callback = self._make_page(-1)
+        self.add_item(prev_btn)
+        next_btn = discord.ui.Button(
+            label="Next ▶", row=2,
+            style=discord.ButtonStyle.secondary,
+            disabled=self.page >= self.page_count() - 1)
+        next_btn.callback = self._make_page(1)
+        self.add_item(next_btn)
         cancel = discord.ui.Button(label="Cancel",
                                    style=discord.ButtonStyle.secondary,
-                                   row=1)
+                                   row=2)
         cancel.callback = self._cancel
         self.add_item(cancel)
 
+    def _make_filter(self, value):
+        async def _cb(interaction):
+            self.filter, self.page = value, 0
+            self._rebuild()
+            await interaction.response.edit_message(view=self)
+        return _cb
+
+    def _make_page(self, delta):
+        async def _cb(interaction):
+            self.page = max(0, min(self.page + delta,
+                                   self.page_count() - 1))
+            self._rebuild()
+            await interaction.response.edit_message(view=self)
+        return _cb
+
     async def _picked(self, interaction):
-        await self.on_pick(interaction, interaction.data["values"][0])
+        value = interaction.data["values"][0]
+        if value == "__none__":
+            await interaction.response.defer()
+            return
+        await self.on_pick(interaction, value)
 
     async def _cancel(self, interaction):
         self.disable_all()
