@@ -42,6 +42,20 @@ ROADMAP = [
                    "frontline, flag unit markers gliding, troop "
                    "numbers ticking, date counter, 30fps 12s loop.",
          "status": "done", "progress": 100},
+        {"title": "Living economy + loans/bank (Pen)",
+         "detail": ".market stock exchange, print/forge/appraiser, "
+                   "front companies, timelapse, capital buildings; "
+                   ".loan/.bank credit cards, .advisor agent loop.",
+         "status": "done", "progress": 100},
+        {"title": "Tech branches, refugees, era crises (Pen)",
+         "detail": ".research branching tree with doctrines, "
+                   ".refugees flows, .crisis era events.",
+         "status": "done", "progress": 100},
+        {"title": "Fleets, squadrons, spectator, seasons (Pen)",
+         "detail": "Moving .fleet/.squadron task forces, "
+                   ".spectate live wars, big .season soft resets, "
+                   ".language picker, mobile dashboard.",
+         "status": "done", "progress": 100},
         {"title": "Ping diagnostics + slash guardrail",
          "detail": ".ping//ping host-vs-code verdict; slash groups "
                    "keep top-level commands under Discord's 100 cap.",

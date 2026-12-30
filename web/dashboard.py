@@ -2494,6 +2494,7 @@ def _war_detail(bundle, war_id):
         "timeline": timeline,
         "campaigns": _war_campaigns(bundle, participant_ids),
         "preview_gif_url": f"/api/wars/{war_id}/preview.gif",
+        "preview_poster_url": f"/api/wars/{war_id}/preview.jpg",
         "live_url": f"/wars/{war_id}/live",
         "ticker": ticker[:10],
         "ended_summary": ended_summary,
@@ -2578,19 +2579,42 @@ def _war_preview_gif(bundle, war_id):
         return None, None
     from bot import war_preview
     data = war_preview.assemble_preview_data(db, dict(raw))
-    version = hashlib.md5(json.dumps(
+    version = "web60-" + hashlib.md5(json.dumps(
         data, sort_keys=True, default=str).encode()).hexdigest()[:12]
     with _PREVIEW_LOCK:
         cached = _PREVIEW_CACHE.get(version)
     if cached is not None:
         return cached, version
-    gif = war_preview.render_war_preview_gif(data)
+    gif = war_preview.render_war_preview_gif(
+        data, frames=60, max_width=420)
     with _PREVIEW_LOCK:
         if len(_PREVIEW_CACHE) >= 8:
             _PREVIEW_CACHE.pop(next(iter(_PREVIEW_CACHE)), None)
         _PREVIEW_CACHE[version] = gif
     return gif, version
 
+
+
+def _war_preview_poster(bundle, war_id):
+    """Static map JPEG shown instantly while the GIF renders/loads
+    (the GIF alone left a black stage for tens of seconds)."""
+    raw = bundle["raw_wars"].get(str(war_id))
+    if raw is None or db is None:
+        return None, None
+    from bot import war_preview
+    data = war_preview.assemble_preview_data(db, dict(raw))
+    version = "poster-" + hashlib.md5(json.dumps(
+        data, sort_keys=True, default=str).encode()).hexdigest()[:12]
+    with _PREVIEW_LOCK:
+        cached = _PREVIEW_CACHE.get(version)
+    if cached is not None:
+        return cached, version
+    poster = war_preview.render_war_preview_poster(data)
+    with _PREVIEW_LOCK:
+        if len(_PREVIEW_CACHE) >= 8:
+            _PREVIEW_CACHE.pop(next(iter(_PREVIEW_CACHE)), None)
+        _PREVIEW_CACHE[version] = poster
+    return poster, version
 
 
 def _log_entries(bundle):
@@ -2921,6 +2945,27 @@ def api_war_preview_gif(war_id):
         return jsonify({"error": "preview unavailable"}), 503
     response = make_response(send_file(
         BytesIO(gif), mimetype='image/gif'))
+    response.headers["Cache-Control"] = "public, max-age=60"
+    response.headers["X-Preview-Version"] = version or ""
+    return response
+
+
+@app.route('/api/wars/<war_id>/preview.jpg')
+def api_war_preview_poster(war_id):
+    """Static war-map poster JPEG (instant first paint for the
+    livestream player while the animated GIF loads)."""
+    bundle, _notice = _wars_bundle()
+    if _war_detail(bundle, war_id) is None:
+        return jsonify({"error": "war not found"}), 404
+    try:
+        poster, version = _war_preview_poster(bundle, war_id)
+    except Exception:
+        logger.exception("war preview poster render failed")
+        poster, version = None, None
+    if poster is None:
+        return jsonify({"error": "preview unavailable"}), 503
+    response = make_response(send_file(
+        BytesIO(poster), mimetype='image/jpeg'))
     response.headers["Cache-Control"] = "public, max-age=60"
     response.headers["X-Preview-Version"] = version or ""
     return response

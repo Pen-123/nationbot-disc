@@ -16,6 +16,14 @@ Mirror changes here for contributors reading the repo.
 - Power scores rescaled big (Town ~52k–105k, Superpower 1.75M+)
 - Website wars / logs / agents / updates with live polling
 - War preview GIF (`.warpreview`, Pillow, real-border frontline)
+- Living economy + loans/bank (Pen): `.market` stock exchange,
+  print/forge/appraiser, front companies, timelapse, capital
+  buildings; `.loan`/`.bank` credit cards, `.advisor` agent loop
+- Tech branches, refugees, era crises (Pen): `.research`,
+  `.refugees`, `.crisis`
+- Fleets, squadrons, spectator, seasons (Pen): moving
+  `.fleet`/`.squadron`, `.spectate`, big `.season` soft resets,
+  `.language`, mobile dashboard
 - `.ping` diagnostics + slash-command guardrail
 
 ## 🔨 In progress

@@ -31,7 +31,8 @@ ul.timeline li{border-left:3px solid #2b4365;padding:8px 0 8px 14px;margin-left:
 ul.timeline .when{color:#91a4bd;font-size:13px}
 code{color:#9ed0ff}
 .player{border:1px solid #20334d;border-radius:16px;background:#050d18;padding:14px;margin:18px 0}
-.stage{position:relative;border-radius:12px;overflow:hidden;background:#000;min-height:220px}
+.stage{position:relative;border-radius:12px;overflow:hidden;background:#12283f;min-height:220px}
+.stage-loading{position:absolute;inset:auto 0 38px;text-align:center;color:#cfe2ff;font-size:14px;text-shadow:0 1px 4px #000;pointer-events:none}
 .stage img,.stage canvas{width:100%;display:block}
 .overlay{position:absolute;left:0;right:0;padding:8px 12px;background:rgba(3,8,16,.72);font-size:14px}
 .overlay.top{top:0;display:flex;justify-content:space-between;gap:10px}
@@ -70,7 +71,8 @@ code{color:#9ed0ff}
 </div>
 <div class="stage">
 <img id="preview-gif" alt="Animated war map preview"
- src="{{ war.preview_gif_url }}?v={{ war.preview_version }}">
+ src="{{ war.preview_poster_url }}?v={{ war.preview_version }}">
+<div class="stage-loading" id="stage-loading">🗺️ Loading war map animation…</div>
 <canvas id="freeze" hidden></canvas>
 <div class="overlay top"><span id="ov-score"></span><span id="ov-live">{% if war.live %}🔴 LIVE{% else %}🏁 REPLAY{% endif %}</span></div>
 <div class="overlay bottom" id="ov-ticker"></div>
@@ -160,6 +162,25 @@ code{color:#9ed0ff}
   var idx = Math.max(0, frames.length - 1);
   var follow = live, playing = true, timer = null;
   var img = document.getElementById('preview-gif');
+  var stageLoading = document.getElementById('stage-loading');
+  var gifReady = false;
+  function loadGif() {
+    var probe = new Image();
+    probe.onload = function () {
+      gifReady = true;
+      img.src = probe.src;
+      if (stageLoading) stageLoading.hidden = true;
+    };
+    probe.onerror = function () {
+      if (stageLoading) {
+        stageLoading.hidden = false;
+        stageLoading.textContent =
+          '⚠️ Map animation failed to load — showing static map. ' +
+          'Refresh to retry.';
+      }
+    };
+    probe.src = gifUrl + '?v=' + version;
+  }
   var freeze = document.getElementById('freeze');
   var scrub = document.getElementById('scrub');
   var btnPlay = document.getElementById('btn-play');
@@ -215,7 +236,7 @@ code{color:#9ed0ff}
       freeze.hidden = false; img.hidden = true;
     } else if (on) {
       freeze.hidden = true; img.hidden = false;
-      img.src = gifUrl + '?v=' + version + '&t=' + Date.now();
+      if (gifReady) img.src = gifUrl + '?v=' + version + '&t=' + Date.now(); else loadGif();
     }
   }
   btnPlay.addEventListener('click', function () {
@@ -244,7 +265,7 @@ code{color:#9ed0ff}
     }
     if (w.preview_version && w.preview_version !== version) {
       version = w.preview_version;
-      if (playing) img.src = gifUrl + '?v=' + version;
+      if (playing) loadGif();
     }
     if (!w.live) {
       live = false; follow = false;
@@ -258,7 +279,7 @@ code{color:#9ed0ff}
         ~ war.sides.defender.label) | tojson }};
   document.getElementById('ov-ticker').textContent =
     {{ (war.ticker[0] if war.ticker else '') | tojson }};
-  draw(); arm();
+  draw(); arm(); loadGif();
 })();
 </script>
 

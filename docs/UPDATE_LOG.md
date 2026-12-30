@@ -6,6 +6,66 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-30 — War livestream black-screen fix
+
+- **Cause:** `/wars/<id>/live` used the full Discord war-preview
+  GIF (360 frames, ~12MB, ~30s render) as the player image, on a
+  black stage with no loading state — through the tunnel it read
+  as a black screen with no map.
+- **Fix:** static war-map poster (`/api/wars/<id>/preview.jpg`)
+  paints first, lightweight web GIF (60 frames, 420px, ~2.5MB)
+  swaps in when loaded, visible loading/error state instead of
+  black. Discord `.warpreview` unchanged. Redeploy/restart to
+  go live; no `.sync` needed (no new commands).
+
+## 2026-12-29/30 — Living economy, loans/bank, tech branches, fleets, seasons (Pen-123)
+
+Nine commits on top of the war-livestream/roadmap build
+(`9797b6b`…`2d57f05`); in-game `.updates` already carries these,
+this entry mirrors them for contributors. Alliance wars, AI
+agents (13:00–01:00 GST), live war/livestream, tactics/province
+campaigns, power rescale and tunnel fixes are unchanged.
+
+- **Living economy (`9797b6b`, buttons `a41374d`, patch
+  `c5de284`):** `.market` is now a stock exchange (commodity +
+  company shares, chart PNG, IPO/dividends; old listings/`.invest`
+  removed, escrow refunded). `.printgold` + `.inflation`,
+  `.forge` counterfeits (45% cost, 30% detection, 1h cooldown,
+  fraud debt; print cap 2,000/6h), `.appraiser`/`.appraise`,
+  `.frontcompany` spy fronts, `.timelapse`, `.buildings` capital
+  buildings, `.worldevents` living world. Embed buttons across
+  market/print/forge/appraiser/fronts, buildings, focus,
+  congress and rebels.
+- **Loans + Nationsbank (`ef716f4`, `cec2783`, patch
+  `250106a`):** `.loan offer/un/repay`, `.loans` ledger + credit
+  score; UN loans up to 500k/3 days, default/garnish/sanctions,
+  debt betrayal. One active UN loan, bank garnish, net-wealth
+  card tiers, size-scaled credit. `.bank` deposit/withdraw with
+  interest and credit cards Normal→Black (gold-back cashback,
+  `.bank spend/pay`). `.advisor rich|expand|defend|happy` and
+  `.advisor loop on/off/log` — an allowlisted agent that acts
+  for your nation every ~10 min.
+- **Loop round 1 (`61edd75`):** `.research` branching tech tree
+  (military/economy/naval/air/industry, tiers 1–4, exclusive
+  tier-4 doctrines, live battle/income effects, bots research),
+  `.refugees` accept/reject flows with workforce bonus,
+  `.crisis` era events with 3 choices and market shocks.
+- **Loop rounds 2+3 (`8b8d55d`):** `.fleet`/`.squadron` moving
+  task forces (deploy/move/blockade/bombard/intercept/patrol,
+  upkeep, map chips, bots use them), `.spectate` live war
+  following, big `.season info/start/end/archive` with soft
+  reset (bank/card/score/titles kept), `.language` en/ar/ur/es
+  picker, mobile-friendly dashboard.
+- **Loop round 4 (`2d57f05`):** economy exploit/balance audit —
+  market slippage, card-supply credit premium, size-scaled
+  once/day credit gains, advisor tax cap, inflation cutting
+  income, forgery-fine garnish/block, crisis shock cap ±10%,
+  fleet/squadron return fire.
+- Host: redeploy/restart + `.sync` once for the new slash
+  commands. Test: `.market`, `.loan un 1000`, `.bank`,
+  `.research`, `.fleet zones`, `.spectate`, `.season info`,
+  `.language`, `.updates`.
+
 ## 2026-12-29 — War livestream player + roadmap page
 
 - **Watch war like a video/livestream:** `/wars/<id>/live` (also

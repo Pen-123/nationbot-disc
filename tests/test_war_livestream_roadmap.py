@@ -80,6 +80,7 @@ def test_war_frames_from_campaign_history(dash):
     assert frames[2]["text"] == "Half of France contested."
     assert frames[-1]["label"] == "Now"
     assert war["preview_gif_url"] == "/api/wars/war1/preview.gif"
+    assert war["preview_poster_url"] == "/api/wars/war1/preview.jpg"
     assert war["live_url"] == "/wars/war1/live"
     assert war["preview_version"]
 
@@ -91,6 +92,8 @@ def test_war_live_player_page(dash):
         assert page.status_code == 200
         assert b"War livestream" in page.data
         assert b"preview-gif" in page.data
+        assert b"preview.jpg" in page.data  # poster first paint
+        assert b"stage-loading" in page.data
         assert b'id="scrub"' in page.data
         assert b"Go live" in page.data
         assert b"warpreview" in page.data
@@ -104,8 +107,10 @@ def test_preview_gif_endpoint_uses_war_preview(dash, monkeypatch):
     monkeypatch.setattr(
         war_preview, "assemble_preview_data",
         lambda db, war: {"war_id": war["id"], "battles": 2})
-    def fake_render(data):
+    def fake_render(data, frames=None, max_width=None):
         calls["rendered"] = data
+        calls["frames"] = frames
+        calls["max_width"] = max_width
         return b"GIF89a-fake"
     monkeypatch.setattr(war_preview, "render_war_preview_gif",
                         fake_render)
@@ -114,6 +119,9 @@ def test_preview_gif_endpoint_uses_war_preview(dash, monkeypatch):
     assert resp.mimetype == "image/gif"
     assert resp.data == b"GIF89a-fake"
     assert calls["rendered"]["war_id"] == "war1"
+    # Web GIF is the lightweight cut, not the 360-frame Discord one
+    # (that left the livestream stage black through the tunnel).
+    assert calls["frames"] == 60 and calls["max_width"] == 420
     # Cached by data hash: second hit does not re-render.
     calls.clear()
     assert client.get(
@@ -121,3 +129,40 @@ def test_preview_gif_endpoint_uses_war_preview(dash, monkeypatch):
     assert "rendered" not in calls
     assert client.get(
         "/api/wars/nope/preview.gif").status_code == 404
+
+
+def test_preview_poster_endpoint(dash, monkeypatch):
+    dashboard, client = dash
+    import bot.war_preview as war_preview
+    monkeypatch.setattr(
+        war_preview, "assemble_preview_data",
+        lambda db, war: {"war_id": war["id"]})
+    monkeypatch.setattr(war_preview, "render_war_preview_poster",
+                        lambda data: b"\xff\xd8-fake-jpeg")
+    resp = client.get("/api/wars/war1/preview.jpg")
+    assert resp.status_code == 200
+    assert resp.mimetype == "image/jpeg"
+    assert client.get("/api/wars/nope/preview.jpg").status_code == 404
+
+
+def test_poster_and_web_gif_have_map_pixels():
+    """Regression: livestream showed a black screen, no map. The
+    poster (first paint) and lightweight web GIF must contain the
+    actual map, not black frames."""
+    from io import BytesIO
+    from PIL import Image
+    from bot import war_preview
+    poster = war_preview.render_war_preview_poster(
+        war_preview.demo_war_data())
+    img = Image.open(BytesIO(poster)).convert("RGB")
+    px = list(img.getdata())
+    assert sum(1 for p in px if sum(p) > 60) > len(px) * 0.5
+    gif = war_preview.render_war_preview_gif(
+        war_preview.demo_war_data(), frames=12, max_width=320)
+    anim = Image.open(BytesIO(gif))
+    assert anim.width <= 320 and anim.n_frames >= 10
+    for idx in (0, anim.n_frames // 2, anim.n_frames - 1):
+        anim.seek(idx)
+        frame = anim.convert("RGB")
+        px = list(frame.getdata())
+        assert sum(1 for p in px if sum(p) > 60) > len(px) * 0.5

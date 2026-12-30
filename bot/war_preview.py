@@ -1428,8 +1428,7 @@ def _plane_sprite(participant, side_index, size=30):
     return img
 
 
-def render_war_preview_gif(data, progress=None):
-    """Animated GIF bytes: the full war arc (see module docstring)."""
+def _sides_participants(data):
     sides = list(data.get("sides") or [])
     while len(sides) < 2:
         sides.append({"points": 0, "principal": {"name": "Unknown",
@@ -1442,6 +1441,40 @@ def render_war_preview_gif(data, progress=None):
             [side.get("principal") or {}] +
             list(side.get("members") or []))
     assign_participant_colors(participants)
+    return sides, participants
+
+
+def render_war_preview_poster(data, max_width=720):
+    """Static map JPEG (opening frame geography) for the web player.
+
+    The full GIF takes tens of seconds to render and megabytes to
+    ship through the tunnel; serving it as the <img> src left the
+    livestream stage black until (unless) it arrived. The poster
+    is just the scene's static map, so the page shows the actual
+    war map immediately while the GIF loads behind it."""
+    sides, participants = _sides_participants(data)
+    scene = _scene(data, sides, participants)
+    img = scene["static"].convert("RGB")
+    if max_width and img.width > max_width:
+        img = img.resize(
+            (max_width, max(1, round(img.height * max_width
+                                     / img.width))),
+            Image.LANCZOS)
+    buf = BytesIO()
+    img.save(buf, format="JPEG", quality=82)
+    return buf.getvalue()
+
+
+def render_war_preview_gif(data, progress=None, frames=None,
+                           max_width=None):
+    """Animated GIF bytes: the full war arc (see module docstring).
+
+    frames/max_width downscale for the web livestream: the default
+    360-frame 30fps Discord GIF is ~12MB and ~30s to render, which
+    through the dashboard tunnel reads as a black screen. The web
+    player asks for fewer, smaller frames over the same 12s arc."""
+    total_frames = max(2, int(frames)) if frames else FRAMES
+    sides, participants = _sides_participants(data)
     scene = _scene(data, sides, participants)
     width, height = scene["w"], scene["h"]
     names = [str((s.get("principal") or {}).get("name") or "Unknown")
@@ -1906,7 +1939,7 @@ def render_war_preview_gif(data, progress=None):
         layers, writes only its own image) so frames render in
         parallel without starving the bot event loop — the whole
         render already runs in an executor thread."""
-        t = frame_no / (FRAMES - 1)
+        t = frame_no / (total_frames - 1)
         # Phases: opening .00-.06, battles .06-.44,
         # decisive .44-.80, final map .80-.86, end card .86-1.
         battle_t = min(1.0, max(0.0, (t - 0.06) / 0.38))
@@ -2346,6 +2379,11 @@ def render_war_preview_gif(data, progress=None):
         # No fade to black: first/last frames hold the map/end
         # card (black bookends read as a broken GIF).
         frame = img.convert("RGB")
+        if max_width and frame.width > max_width:
+            frame = frame.resize(
+                (max_width, max(1, round(
+                    frame.height * max_width / frame.width))),
+                Image.LANCZOS)
         return frame.quantize(
             palette=palette_img, dither=Image.Dither.NONE)
 
@@ -2353,28 +2391,29 @@ def render_war_preview_gif(data, progress=None):
     import os
     from concurrent.futures import ThreadPoolExecutor, as_completed
     workers = max(1, min(8, (os.cpu_count() or 2)))
-    frames = [None] * FRAMES
+    frames = [None] * total_frames
     done = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(_render_frame, i): i
-                   for i in range(FRAMES)}
+                   for i in range(total_frames)}
         for fut in as_completed(futures):
             frames[futures[fut]] = fut.result()
             done += 1
             if progress is not None and done % 12 == 0:
                 try:
-                    progress(done, FRAMES)
+                    progress(done, total_frames)
                 except Exception:
                     pass
 
     if progress is not None:
         try:
-            progress(FRAMES, FRAMES)
+            progress(total_frames, total_frames)
         except Exception:
             pass
     buf = BytesIO()
     frames[0].save(buf, format="GIF", save_all=True,
-                   append_images=frames[1:], duration=FRAME_MS,
+                   append_images=frames[1:],
+                   duration=max(20, round(12000 / total_frames)),
                    loop=0, optimize=True)  # uniform 30ms delays; optimize only compresses
     return buf.getvalue()
 

@@ -346,6 +346,20 @@ Achievements live in the `achievements` collection, same deal.
 - `.timelapse` hourly ownership snapshots (`map_snapshots`, keep
   60) → empire-growth GIF. `.buildings` capital buildings lv1-3.
   `.worldevents` drought/flood/boom/plague/gold rush (`world_events`).
+- `.loan offer/un/repay` + `.loans` — player and UN loans (UN max
+  500k/3 days, one active), credit score, default/garnish, debt
+  betrayal. `.bank` — Nationsbank deposits (interest) and credit
+  cards Normal→Black with gold-back cashback (`.bank spend/pay`).
+  `.advisor rich|expand|defend|happy`, `.advisor loop on/off/log`
+  — allowlisted agent acting for your nation every ~10 min.
+- `.research` — branching tech tree (military/economy/naval/air/
+  industry, tiers 1–4, exclusive tier-4 doctrines, live effects).
+  `.refugees` accept/reject flows; `.crisis` era events, 3 choices.
+- `.fleet`/`.squadron` — moving task forces (deploy/move/blockade/
+  bombard/intercept/patrol, upkeep, return fire). `.spectate`
+  live war following. `.season info/start/end/archive` — big
+  season with soft reset (bank/card/score/titles kept).
+  `.language` en/ar/ur/es picker; dashboard is mobile-friendly.
 - `.tactics` — AI tactics **button menu** (also `/tactics`): pick a
   target (or `.tactics @rival`), then domain (land/sea/air/combined),
   formation and intensity level from selects; every change
