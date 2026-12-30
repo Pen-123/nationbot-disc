@@ -13,6 +13,14 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🧹 .pact sneak — sway your bot leader",
+             "• Bot leader declined your alliance war (cooldown "
+             "too long)? `.pact sneak <rival>` — pose as the "
+             "palace cleaner, slip something in their drink\n"
+             "• Odds shown first: **~60-70% success**, spies/"
+             "tech help, HARD leaders watch closer. Success = "
+             "war declared despite cooldown. Caught = fine, "
+             "happiness + relation hit, suspicion raises risk"),
             ("🏛️ Bot ideologies + 36 countries + alliance wars",
              "• Every bot country now has an **ideology** "
              "(Soviet=communism, pacifists barely fight, "

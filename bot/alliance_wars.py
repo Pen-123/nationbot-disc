@@ -580,6 +580,169 @@ def stamp_alliance_war(db, pact, now=None):
     _pacts._save(db, pact)
 
 
+# ---- cleaner sway (espionage vs a bot pact leader) ----------------------
+# A human member of a bot-led pact whose war request was declined
+# (12h war cooldown / too-strong appetite) can pose as the palace
+# cleaner and slip something in the leader's drink. Playful
+# in-game espionage: low base risk, success overrides the
+# cooldown/appetite decline and declares; the hard suicidal cap
+# (>2.5x) still holds — no drink makes a leader suicidal.
+CLEANER_BASE_CHANCE = 0.70
+CLEANER_MIN_CHANCE, CLEANER_MAX_CHANCE = 0.35, 0.90
+CLEANER_ATTEMPT_COOLDOWN_H = 6
+CLEANER_SUSPICION_PENALTY = 0.07   # per time caught, capped stack
+CLEANER_SUSPICION_CAP = 5
+CLEANER_CAUGHT_GOLD = 250
+CLEANER_CAUGHT_HAPPINESS = 8
+CLEANER_CAUGHT_RELATION = 15
+
+
+def cleaner_sway_plan(db, attacker_pact, defender_pact,
+                      requester_id, now=None):
+    """Odds + eligibility for `.pact sneak <rival>`, no writes.
+
+    Returns the bot-leader verdict numbers plus chance/caught
+    risk and eligible/reason. Reasons: not_member,
+    not_bot_leader (human-led pact), suicidal, attempt_cooldown
+    (+seconds), already_alliance_war, not_declined (leader would
+    approve normally — just run .pact war)."""
+    import math
+    from datetime import timedelta
+
+    from bot import pacts as _pacts
+    now = now or datetime.now(timezone.utc)
+    requester_id = str(requester_id)
+    verdict = bot_leader_war_verdict(
+        db, attacker_pact, defender_pact, requester_id, now=now)
+    plan = dict(verdict)
+    plan.update(eligible=False, chance=0.0, caught_risk=1.0,
+                suspicion=min(CLEANER_SUSPICION_CAP, _int(
+                    attacker_pact.get("cleaner_suspicion"))))
+    if requester_id not in [str(m) for m in
+                            attacker_pact.get("members") or []]:
+        plan["reason"] = "not_member"
+        return plan
+    if verdict["reason"] == "not_bot_leader":
+        plan["reason"] = "not_bot_leader"
+        return plan
+    if str(attacker_pact.get("leader_id")) == requester_id:
+        plan["reason"] = "not_bot_leader"
+        return plan
+    for pact in (attacker_pact, defender_pact):
+        if alliance_war_for_pact(db, pact.get("id")):
+            plan["reason"] = "already_alliance_war"
+            return plan
+    if verdict["ratio"] > SUICIDAL_RATIO:
+        plan["reason"] = "suicidal"
+        return plan
+    if verdict["approved"]:
+        plan["reason"] = "not_declined"
+        return plan
+    attempts = attacker_pact.get("cleaner_attempts") or {}
+    last = _pacts._parse(attempts.get(requester_id))
+    if last and now - last < timedelta(
+            hours=CLEANER_ATTEMPT_COOLDOWN_H):
+        left = timedelta(hours=CLEANER_ATTEMPT_COOLDOWN_H) - (
+            now - last)
+        plan.update(reason="attempt_cooldown",
+                    seconds=int(left.total_seconds()))
+        return plan
+    leader = verdict.get("leader") or {}
+    requester = db.get_civilization(requester_id) or {}
+    a_mil = requester.get("military") or {}
+    t_mil = leader.get("military") or {}
+    spy_term = 0.06 * math.log2(
+        (_int(a_mil.get("spies")) + 1)
+        / (_int(t_mil.get("spies")) + 1))
+    spy_term = max(-0.12, min(0.12, spy_term))
+    tech_term = max(-0.08, min(0.08, 0.02 * (
+        _int(a_mil.get("tech_level"), 1)
+        - _int(t_mil.get("tech_level"), 1))))
+    tier = str(leader.get("bot_tier") or "medium").lower()
+    tier_term = {"easy": 0.0, "medium": -0.05,
+                 "hard": -0.10}.get(tier, -0.05)
+    chance = (CLEANER_BASE_CHANCE + spy_term + tech_term
+              + tier_term
+              - CLEANER_SUSPICION_PENALTY * plan["suspicion"])
+    try:
+        from bot import espionage as _esp
+        if _esp.counterintel_active(leader, now):
+            chance -= 0.10
+    except Exception:
+        logger.exception("cleaner counterintel check failed")
+    chance = max(CLEANER_MIN_CHANCE,
+                 min(CLEANER_MAX_CHANCE, chance))
+    plan.update(eligible=True, reason=verdict["reason"],
+                chance=round(chance, 3),
+                caught_risk=round(1 - chance, 3),
+                spy_term=round(spy_term, 3),
+                tech_term=round(tech_term, 3),
+                tier=tier)
+    return plan
+
+
+def attempt_cleaner_sway(db, attacker_pact, defender_pact,
+                         requester_id, rng=None, now=None):
+    """Roll the cleaner sway. Success declares the alliance war
+    (cooldown/appetite overridden); caught applies penalties and
+    raises leader suspicion. Attempt stamp (6h, per member) is
+    written either way. Returns plan + outcome:
+    declared|caught|blocked|declare_failed."""
+    import random as _random
+
+    from bot import pacts as _pacts
+    now = now or datetime.now(timezone.utc)
+    requester_id = str(requester_id)
+    plan = cleaner_sway_plan(db, attacker_pact, defender_pact,
+                             requester_id, now=now)
+    if not plan["eligible"]:
+        plan["outcome"] = "blocked"
+        return plan
+    attempts = dict(attacker_pact.get("cleaner_attempts") or {})
+    attempts[requester_id] = _pacts._iso(now)
+    attacker_pact["cleaner_attempts"] = attempts
+    _pacts._save(db, attacker_pact)
+    roll = (rng or _random).random()
+    plan["roll"] = round(roll, 3)
+    if roll < plan["chance"]:
+        result = bot_declare_alliance_war(
+            db, attacker_pact, defender_pact)
+        plan["declare"] = result
+        if result.get("status") == "ok":
+            stamp_alliance_war(db, attacker_pact, now=now)
+            plan["outcome"] = "declared"
+        else:
+            plan["outcome"] = "declare_failed"
+        return plan
+    # Caught red-handed with the mop bucket.
+    suspicion = min(CLEANER_SUSPICION_CAP,
+                    plan["suspicion"] + 1)
+    attacker_pact["cleaner_suspicion"] = suspicion
+    _pacts._save(db, attacker_pact)
+    requester = db.get_civilization(requester_id) or {}
+    resources = dict(requester.get("resources") or {})
+    gold_fine = min(CLEANER_CAUGHT_GOLD,
+                    _int(resources.get("gold")))
+    resources["gold"] = _int(resources.get("gold")) - gold_fine
+    population = dict(requester.get("population") or {})
+    population["happiness"] = max(
+        0, _int(population.get("happiness"), 50)
+        - CLEANER_CAUGHT_HAPPINESS)
+    db.update_civilization(requester_id, {
+        "resources": resources, "population": population})
+    leader_id = str(attacker_pact.get("leader_id"))
+    leader = db.get_civilization(leader_id) or {}
+    relations = dict(leader.get("relations") or {})
+    relations[requester_id] = _int(
+        relations.get(requester_id)) - CLEANER_CAUGHT_RELATION
+    db.update_civilization(leader_id, {"relations": relations})
+    plan.update(outcome="caught", suspicion=suspicion,
+                penalty={"gold": gold_fine,
+                         "happiness": CLEANER_CAUGHT_HAPPINESS,
+                         "relation": CLEANER_CAUGHT_RELATION})
+    return plan
+
+
 def bot_declare_alliance_war(db, attacker_pact, defender_pact,
                              goal="conquest"):
     """Declare path for a BOT pact leader (bot.ai_agents).

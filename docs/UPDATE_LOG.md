@@ -6,6 +6,23 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-30 — `.pact sneak`: sway a bot pact leader
+
+- **Cause:** bot leader declines a member's alliance-war request
+  (12h war cooldown — e.g. 39,942s left — or too-strong
+  appetite) and there was no recourse but waiting.
+- **Fix:** `.pact sneak <rival pact>` (alias `.pact cleaner`) —
+  pose as the palace cleaner and slip something in the bot
+  leader's drink. Confirm embed shows odds first: **70% base**
+  success, HARD leader −10%, your spies/tech vs theirs shift
+  it, clamped 35–90%. Success overrides cooldown/appetite and
+  declares with call-to-arms; hard suicidal cap (>2.5×) still
+  holds. Caught = −250 gold, −8 happiness, leader relation
+  −15, suspicion +1 (−7% per stack next time). One attempt
+  per member per 6h. Human-led pacts blocked.
+- Redeploy/restart to go live; no `.sync` needed (same `.pact`
+  hybrid, new action).
+
 ## 2026-12-30 — Bot-led pact members can request alliance war
 
 - **Cause:** `.pact war <pact>` was leader-only, so a human in

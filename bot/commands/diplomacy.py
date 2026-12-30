@@ -797,7 +797,10 @@ class DiplomacyCommands(commands.Cog):
         "`.pact uniondecline`)\n"
         "⚔️ **Alliance wars:** `.pact war <pact>` (leader; justify "
         "vs their leader first) — every member piles in, shared "
-        "war score. `.pact war` = status. `.pact peace` (leader) "
+        "war score. `.pact war` = status. Bot leader declined? "
+        "`.pact sneak <pact>` — pose as the palace cleaner and "
+        "sway them (odds shown, low risk, caught = fine + "
+        "suspicion). `.pact peace` (leader) "
         "offers coalition peace priced from the shared score; "
         "enemy leader answers `.pact peace accept|decline`\n"
         "Members are allies: `.coalition call` works on them.")
@@ -883,7 +886,7 @@ class DiplomacyCommands(commands.Cog):
     @commands.cooldown(1, 5, commands.BucketType.user)
     @app_commands.describe(
         action="create/invite/join/decline/leave/kick/list/info/"
-               "color/flag/union/unionaccept/uniondecline/war/peace",
+               "color/flag/union/unionaccept/uniondecline/war/sneak/peace",
         arg="Name / nation / colour, depending on the action")
     async def pact_cmd(self, ctx, action: str = None, *, arg: str = None):
         from bot import pacts as _pacts
@@ -1246,6 +1249,10 @@ class DiplomacyCommands(commands.Cog):
                 ctx, content=await self._pact_war(ctx, civ, arg))
             return
 
+        if action in ("sneak", "cleaner"):
+            await self._pact_sneak(ctx, civ, arg)
+            return
+
         if action == "peace":
             await self._respond(
                 ctx, content=await self._pact_peace(ctx, civ, arg))
@@ -1354,8 +1361,11 @@ class DiplomacyCommands(commands.Cog):
                 }.get(verdict["reason"], verdict["reason"])
                 return (f"🤖 {self._label(leader)} considered "
                         f"your war request and **declined**: "
-                        f"{why}. {numbers}. Next: grow the pact "
-                        "or pick a weaker rival (`.pact list`).")
+                        f"{why}. {numbers}. Next: grow the pact, "
+                        "pick a weaker rival (`.pact list`), or "
+                        f"🧹 `.pact sneak {enemy.get('name')}` — "
+                        "pose as the palace cleaner and sway "
+                        "them (low risk, odds shown first).")
             bot_approved = True
             verdict_line = (
                 f"🤖 {self._label(leader)} considered your war "
@@ -1451,6 +1461,197 @@ class DiplomacyCommands(commands.Cog):
             + len(aw.get("defender_members") or []),
             seed=str(aw.get("war_id"))))
         lines.append("📺 Watch it live: `.livewar`")
+        try:
+            from bot.commands.war_depth import send_call_to_arms
+            await send_call_to_arms(
+                self.bot, self.db, ctx.channel, aw,
+                joined_ids=result.get("joined") or [],
+                declarer_id=user_id)
+        except Exception:
+            logger.exception("call to arms send failed")
+        return "\n".join(lines)
+
+    async def _pact_sneak(self, ctx, civ, arg):
+        """`.pact sneak <rival pact>` — bot leader declined your
+        war request? Pose as the palace cleaner, slip something
+        in their drink, sway them. Odds shown, confirm button,
+        low risk; caught = fine/happiness/relation + suspicion."""
+        from bot import alliance_wars as _aw
+        from bot import pacts as _pacts
+        from bot.views import AuthorOnlyView
+        user_id = str(ctx.author.id)
+        pact = await asyncio.to_thread(
+            _pacts.pact_for, self.db, user_id)
+        if not pact:
+            await self._respond(
+                ctx, content="❌ You're not in a pact. Next: "
+                             "`.pact join <name>` (`.pact list`).")
+            return
+        if not arg:
+            await self._respond(
+                ctx, content="🧹 Usage: `.pact sneak <rival "
+                             "pact>` — after your bot leader "
+                             "declines `.pact war <rival>`. "
+                             "`.pact list` shows rivals.")
+            return
+        enemy, candidates = await asyncio.to_thread(
+            _pacts.find_pact, self.db, arg)
+        if not enemy:
+            hint = (" Did you mean: " + ", ".join(
+                f"`.pact sneak {c}`" for c in candidates[:5])
+                if candidates else "")
+            await self._respond(
+                ctx, content=f"❌ No pact matching **{arg}**."
+                             f"{hint} `.pact list` shows them.")
+            return
+        if str(enemy.get("id")) == str(pact.get("id")):
+            await self._respond(
+                ctx, content="❌ That's your own pact — the "
+                             "cleaner disguise fools nobody "
+                             "there. `.pact list` for rivals.")
+            return
+        leader = await self.bot.aciv.get_civilization(
+            str(pact.get("leader_id")))
+        plan = await asyncio.to_thread(
+            _aw.cleaner_sway_plan, self.db, pact, enemy, user_id)
+        label = self._label(leader) if leader else "?"
+        blocked = {
+            "not_bot_leader": (
+                f"❌ {label} leads **{pact.get('name')}** and "
+                "isn't a bot — no drink-swaying humans. Next: "
+                f"ask them to run `.pact war {enemy.get('name')}`."),
+            "suicidal": (
+                f"🧹 Even the cleaner won't do it: "
+                f"**{enemy.get('name')}** is "
+                f"{plan.get('ratio')}× your strength — past "
+                "the suicidal cap, no drink fixes that. Next: "
+                "grow the pact or pick a weaker rival."),
+            "attempt_cooldown": (
+                "🧹 The palace staff are still watching the "
+                f"cleaners — wait **{plan.get('seconds', 0)}s** "
+                "before sneaking again."),
+            "already_alliance_war": (
+                "⚔️ An alliance war is already running — "
+                "`.pact war` for the score."),
+            "not_declined": (
+                f"🤖 {label} would approve this war anyway — "
+                f"just run `.pact war {enemy.get('name')}`."),
+            "not_member": "❌ You're not in that pact.",
+        }
+        if not plan["eligible"]:
+            await self._respond(
+                ctx, content=blocked.get(
+                    plan["reason"],
+                    "❌ The cleaner plan won't work right now."))
+            return
+        pct = round(plan["chance"] * 100)
+        caught = round(plan["caught_risk"] * 100)
+        embed = discord.Embed(
+            title="🧹 Pose as the palace cleaner?",
+            description=(
+                f"{label} declined war on "
+                f"**{enemy.get('name')}** "
+                f"({plan['own_power']:,} vs "
+                f"{plan['enemy_power']:,}, {plan['ratio']}×, "
+                f"appetite {plan['appetite']}×).\n\n"
+                "Mop bucket, borrowed uniform, one little "
+                "something in the leader's drink… and suddenly "
+                "war sounds like a *great* idea.\n\n"
+                f"• **Success: {pct}%** — war declared, "
+                "cooldown/appetite overridden\n"
+                f"• **Caught: {caught}%** — "
+                f"−{_aw.CLEANER_CAUGHT_GOLD} gold, "
+                f"−{_aw.CLEANER_CAUGHT_HAPPINESS} happiness, "
+                f"leader relation "
+                f"−{_aw.CLEANER_CAUGHT_RELATION}, suspicion "
+                f"+1 (now {plan['suspicion']}, each stack "
+                "raises risk)\n"
+                "• Your spies/tech improve the odds; a HARD "
+                "leader's staff watch closer\n"
+                f"• One attempt per "
+                f"{_aw.CLEANER_ATTEMPT_COOLDOWN_H}h"),
+            color=discord.Color.dark_teal())
+        cog = self
+
+        class SneakView(AuthorOnlyView):
+            def __init__(self):
+                super().__init__(int(user_id), timeout=120)
+
+            @discord.ui.button(label="Slip it in the drink",
+                               style=discord.ButtonStyle.danger,
+                               emoji="🧹")
+            async def sneak_button(self, interaction, button):
+                self.disable_all()
+                await interaction.response.defer()
+                text = await cog._pact_sneak_attempt(
+                    ctx, pact, enemy, user_id)
+                try:
+                    await interaction.edit_original_response(
+                        content=text, embed=None, view=self)
+                except Exception:
+                    await ctx.send(text)
+                self.stop()
+
+            @discord.ui.button(label="Abort",
+                               style=discord.ButtonStyle.secondary)
+            async def abort_button(self, interaction, button):
+                self.disable_all()
+                await interaction.response.edit_message(
+                    content="🧹 Cleaner plan aborted — mop "
+                            "returned, nothing changed.",
+                    embed=None, view=self)
+                self.stop()
+
+        view = SneakView()
+        view.message = await ctx.send(embed=embed, view=view)
+        return view
+
+    async def _pact_sneak_attempt(self, ctx, pact, enemy,
+                                  user_id):
+        from bot import alliance_wars as _aw
+        leader = await self.bot.aciv.get_civilization(
+            str(pact.get("leader_id")))
+        label = self._label(leader) if leader else "?"
+        plan = await asyncio.to_thread(
+            _aw.attempt_cleaner_sway, self.db, pact, enemy,
+            user_id)
+        if plan["outcome"] == "blocked":
+            return ("🧹 The moment passed — the cleaner plan "
+                    "no longer works. Run `.pact sneak "
+                    f"{enemy.get('name')}` to re-check odds.")
+        if plan["outcome"] == "caught":
+            pen = plan["penalty"]
+            self._invalidate(user_id, str(pact.get("leader_id")))
+            return (f"🚨 **CAUGHT!** Palace security grabbed "
+                    f"the 'cleaner' mid-pour. {label} is "
+                    f"furious: −{pen['gold']} gold, "
+                    f"−{pen['happiness']} happiness, leader "
+                    f"relation −{pen['relation']}. Suspicion "
+                    f"now {plan['suspicion']} — next sneak is "
+                    "riskier. No war declared.")
+        if plan["outcome"] == "declare_failed":
+            reason = (plan.get("declare") or {}).get("reason")
+            return (f"🧹 It worked — {label} suddenly loves "
+                    "the war idea… but declaration was blocked "
+                    f"({reason}). Nothing else changed; "
+                    "`.pact war` to check status.")
+        result = plan["declare"]
+        aw = result["alliance_war"]
+        self._invalidate(user_id, str(enemy.get("leader_id")),
+                         *result.get("joined") or [])
+        lines = [
+            f"🧹 **It worked.** {label} sips, blinks, and "
+            f"declares: \"Actually… war with "
+            f"**{enemy.get('name')}**. Brilliant idea. Mine.\"",
+            f"⚔️ **ALLIANCE WAR!** "
+            f"**{aw.get('attacker_pact_name')}** vs "
+            f"**{aw.get('defender_pact_name')}** — "
+            f"{len(result.get('joined') or [])} member(s) "
+            "piled in as co-belligerents.",
+            "Shared score starts 0 — 0. Fight: "
+            "`.attack <enemy nation> 5 flank` · "
+            "`.warpreview` · `.pact war` for the score.",
+            "📺 Watch it live: `.livewar`"]
         try:
             from bot.commands.war_depth import send_call_to_arms
             await send_call_to_arms(

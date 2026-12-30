@@ -377,3 +377,96 @@ def test_human_led_pact_still_leader_only_and_nonmember():
         assert "not in a pact" in _last(ctx_o)
     asyncio.run(run())
     assert not client.data.get("wars")
+
+
+class _Rng:
+    def __init__(self, value):
+        self.value = value
+
+    def random(self):
+        return self.value
+
+
+def _declined_world():
+    """Bot-led pact on war cooldown (the NATO/British Empire
+    case): verdict declines, cleaner sway is eligible."""
+    from datetime import datetime, timedelta, timezone
+    client, db, bot, iron, enemy = _bot_led_world()
+    iron["last_alliance_war_at"] = (
+        datetime.now(timezone.utc)
+        - timedelta(hours=1)).isoformat()
+    pacts._save(db, iron)
+    return client, db, bot, iron, enemy
+
+
+def test_cleaner_sway_success_bypasses_war_cooldown():
+    client, db, bot, iron, enemy = _declined_world()
+    verdict = aw.bot_leader_war_verdict(db, iron, enemy, "222")
+    assert not verdict["approved"]
+    assert verdict["reason"] == "war_cooldown"
+    plan = aw.cleaner_sway_plan(db, iron, enemy, "222")
+    assert plan["eligible"] and plan["reason"] == "war_cooldown"
+    # Low risk: HARD leader, equal spies/tech -> 60% success.
+    assert plan["chance"] == 0.60 and plan["caught_risk"] == 0.40
+    result = aw.attempt_cleaner_sway(
+        db, iron, enemy, "222", rng=_Rng(0.0))
+    assert result["outcome"] == "declared"
+    assert client.data.get("wars")
+    assert aw.alliance_war_for_pact(db, iron["id"])
+    # Attempt stamped: immediate retry blocked by cooldown/war.
+    again = aw.cleaner_sway_plan(db, iron, enemy, "222")
+    assert not again["eligible"]
+
+
+def test_cleaner_sway_caught_penalties_and_suspicion():
+    client, db, bot, iron, enemy = _declined_world()
+    gold_before = db.get_civilization("222")["resources"]["gold"]
+    result = aw.attempt_cleaner_sway(
+        db, iron, enemy, "222", rng=_Rng(0.99))
+    assert result["outcome"] == "caught"
+    assert not client.data.get("wars")
+    civ = db.get_civilization("222")
+    assert civ["resources"]["gold"] == gold_before - 250
+    assert civ["population"]["happiness"] == 80 - 8
+    leader = db.get_civilization("111")
+    assert leader["relations"]["222"] == -15
+    saved = pacts.pact_for(db, "222")
+    assert saved["cleaner_suspicion"] == 1
+    # 6h attempt cooldown, and suspicion lowers next odds.
+    plan = aw.cleaner_sway_plan(db, saved, enemy, "222")
+    assert plan["reason"] == "attempt_cooldown"
+    assert 0 < plan["seconds"] <= 6 * 3600
+    from datetime import datetime, timedelta, timezone
+    later = datetime.now(timezone.utc) + timedelta(hours=7)
+    plan = aw.cleaner_sway_plan(db, saved, enemy, "222",
+                                now=later)
+    assert plan["eligible"] and plan["chance"] == 0.53
+
+
+def test_cleaner_sway_blocked_human_led_suicidal_nonmember():
+    # Human-led pact: no drink-swaying humans.
+    client, db, bot, iron, enemy = _world()
+    plan = aw.cleaner_sway_plan(db, iron, enemy, "222")
+    assert not plan["eligible"]
+    assert plan["reason"] == "not_bot_leader"
+    # Suicidal cap still holds even for the cleaner.
+    client, db, bot, iron, enemy = _declined_world()
+    client.data["civilizations"]["999"]["resources"]["gold"] = \
+        500000
+    plan = aw.cleaner_sway_plan(db, iron, enemy, "222")
+    assert not plan["eligible"] and plan["reason"] == "suicidal"
+    # Non-member cannot sneak.
+    make_civ(client, 555, "Outsiderland", territories=("Italy",))
+    plan = aw.cleaner_sway_plan(db, iron, enemy, "555")
+    assert plan["reason"] == "not_member"
+
+
+def test_cleaner_sway_spies_and_tech_improve_odds():
+    client, db, bot, iron, enemy = _declined_world()
+    base = aw.cleaner_sway_plan(db, iron, enemy, "222")["chance"]
+    client.data["civilizations"]["222"]["military"]["spies"] = 40
+    client.data["civilizations"]["222"]["military"][
+        "tech_level"] = 6
+    boosted = aw.cleaner_sway_plan(db, iron, enemy, "222")
+    assert boosted["chance"] > base
+    assert boosted["chance"] <= aw.CLEANER_MAX_CHANCE
