@@ -75,6 +75,28 @@ def credit_points_for(amount):
     return max(2, min(25, int(_num(amount)) // 400))
 
 
+CREDIT_GAIN_COOLDOWN_H = 24
+
+
+def award_credit(civ, amount, now=None):
+    """loan_credit dict after a repaid obligation of `amount`:
+    size-scaled points, at most one gain per 24h across loans
+    AND card payoffs (passing the same gold back and forth, or
+    spend/pay card cycles, cannot farm the score)."""
+    now = _now(now)
+    c = _credit(civ, repaid=1)
+    if "repaid_points" not in c:
+        c["repaid_points"] = 25 * int(_num(
+            (civ.get("loan_credit") or {}).get("repaid")))
+    last = _parse(c.get("last_credit_gain_at"))
+    if last is None or now - last >= timedelta(
+            hours=CREDIT_GAIN_COOLDOWN_H):
+        c["repaid_points"] = int(_num(c.get("repaid_points"))) \
+            + credit_points_for(amount)
+        c["last_credit_gain_at"] = _iso(now)
+    return c
+
+
 def credit_score(civ):
     c = (civ or {}).get("loan_credit") or {}
     # repaid_points (size-scaled) supersedes legacy repaid count;
@@ -389,14 +411,10 @@ def repay(db, uid, amount=None, now=None):
         updates["loans"] = kept
         updates["resources"] = _with_gold(borrower, gold - pay)
         if cleared:
-            credit = _credit(borrower, repaid=cleared)
-            if "repaid_points" not in credit:
-                # seed from legacy count before this repay
-                credit["repaid_points"] = 25 * int(_num(
-                    (borrower.get("loan_credit") or {}).get("repaid")))
-            credit["repaid_points"] = int(_num(
-                credit.get("repaid_points"))) + cleared_points
-            updates["loan_credit"] = credit
+            # One gated credit gain per repay event (points for
+            # the total cleared principal, capped by the gate).
+            updates["loan_credit"] = award_credit(
+                borrower, pay, now)
             if not any(x.get("lender") == "UN" and x.get("defaulted")
                        for x in kept):
                 updates["un_sanctions"] = False

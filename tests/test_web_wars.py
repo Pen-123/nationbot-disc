@@ -399,11 +399,10 @@ def test_updates_pages_latest_entry():
     from bot.updates_pages import build_embeds
     for embed in build_embeds():
         assert len(embed.fields) <= 25
-    # Round 3 prepended its field (the old AI-agents entry this
-    # test pinned was already gone from PAGES on main).
+    # Round 4 prepended its balance-audit field.
     name, value = latest["fields"][0]
-    assert "Seasonal Resets" in name
-    assert ".season info" in value and ".language" in value
+    assert "Balance audit" in name
+    assert "slippage" in value and "2.2g/food" in value
     assert len(value) < 1024 and len(name) <= 256
 
 

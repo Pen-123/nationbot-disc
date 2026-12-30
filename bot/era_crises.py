@@ -232,6 +232,13 @@ def combined_income_mult(civ, now=None, work=False):
     mult = 1 + pct / 100.0
     mult *= 1 + _refugees.workforce_bonus(civ, now)
     mult *= 1 + income_pct(civ, now) / 100.0
+    # Printed-money inflation taxes real income too (up to
+    # -25% at 50%+ inflation), not just market trades.
+    try:
+        from bot.living_economy import inflation_of
+        mult *= 1 - min(inflation_of(civ, now), 50.0) / 200.0
+    except Exception:
+        pass
     return max(0.1, mult)
 
 

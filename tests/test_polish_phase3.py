@@ -147,7 +147,7 @@ def test_requirements_cover_third_party_imports():
     package_for = {"discord": "discord.py", "flask": "flask",
                    "aiohttp": "aiohttp", "dotenv": "python-dotenv",
                    "firebase_admin": "firebase-admin", "PIL": "pillow",
-                   "requests": "requests"}
+                   "requests": "requests", "markupsafe": "markupsafe"}
     for module in sorted(third_party):
         assert package_for[module] in req, \
             f"{module} imported but {package_for[module]} not in requirements"

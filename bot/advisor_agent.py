@@ -17,7 +17,7 @@ ALLOWLIST = {"tax", "cheer", "festival", "advertise", "deposit",
              "recruit", "justify"}
 GOALS = ("rich", "expand", "defend", "happy")
 MAX_SPEND_PER_RUN = 5_000
-COOLDOWNS_H = {"tax": 1, "cheer": 1, "festival": 4,
+COOLDOWNS_H = {"tax": 4, "cheer": 1, "festival": 4,
                "advertise": 4, "deposit": 1, "recruit": 1,
                "justify": 6}
 COSTS = {"cheer": 50, "festival": 500, "advertise": 200}
@@ -160,9 +160,18 @@ def execute(db, uid, goal="rich", plan=None, now=None):
                     pass
             gold = int(_num(res.get("gold")))
             if a == "tax":
-                gain = min(150_000, int(
+                # Advisor tax is convenience, not a second tax
+                # system: capped well under manual .tax (which
+                # has its own daily cap the advisor must not
+                # bypass hourly at full citizen scale).
+                gain = min(5_000, int(
                     _num(pop.get("citizens"), 1000)
                     * max(0.0, _num(pop.get("happiness"), 50)) / 100))
+                debt = max(0, int(_num(civ.get("fraud_debt"))))
+                garnished = min(debt, gain)
+                if garnished:
+                    civ = {**civ, "fraud_debt": debt - garnished}
+                    gain -= garnished
                 res["gold"] = gold + gain
                 pop["happiness"] = max(0, int(_num(
                     pop.get("happiness"), 50)) - 3)
@@ -230,6 +239,8 @@ def execute(db, uid, goal="rich", plan=None, now=None):
                    "military": mil, "advisor_agent": state}
         if civ.get("bank") is not None:
             updates["bank"] = civ["bank"]
+        if civ.get("fraud_debt") is not None:
+            updates["fraud_debt"] = civ["fraud_debt"]
         if civ.get("war_justifications") is not None:
             updates["war_justifications"] = civ["war_justifications"]
         return ({"status": "ok", "goal": goal, "log": log,

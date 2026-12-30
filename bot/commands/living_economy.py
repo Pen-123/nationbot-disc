@@ -580,6 +580,10 @@ class LivingEconomyCog(EconomyHelpers, commands.Cog):
                     "🪙 Forge is cooling down — try again in "
                     f"{max(1, _i(result.get('wait_seconds')) // 60)}"
                     " min (1h cooldown).",
+                "fraud_debt":
+                    f"🪙 You owe {_i(result.get('fraud_debt'))}g in "
+                    "unpaid forgery fines — no new forging until "
+                    "it's garnished/paid off.",
                 "insufficient":
                     f"🪙 Forging costs "
                     f"{_i(result.get('cost'))} gold (you have "

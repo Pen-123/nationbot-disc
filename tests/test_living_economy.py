@@ -123,7 +123,7 @@ def test_pending_shocks_preserved_then_consumed(db, fake_client):
     result = le.get_market(db, now=later(minutes=10),
                            rng=SeqRng())
     assert result["market"]["pending_shocks"] == []
-    assert result["market"]["prices"]["food"] > 3.5
+    assert 2.0 < result["market"]["prices"]["food"] < 2.3  # shock capped +10% (round 4)
     assert result["events"][0]["external"] is True
     assert result["events"][0]["reason"] == "famine in the north"
     again = le.get_market(db, now=later(minutes=20),
@@ -147,16 +147,16 @@ def test_buy_sell_spread_portfolio_impact(db, fake_client):
     bought = le.buy_commodity(db, "111", "food", 100, now=NOW,
                               rng=SeqRng())
     assert bought["status"] == "ok"
-    assert bought["gold"] == 204            # ceil(100*2*1.02)
-    assert bought["portfolio"]["avg_cost"] == 2.04
+    assert bought["gold"] == 205            # spread + slippage
+    assert bought["portfolio"]["avg_cost"] == 2.05
     assert bought["new_price"] > 2.0        # impact
     assert civ(fake_client, 111)["resources"]["food"] == 1100
     sold = le.sell_commodity(db, "111", "food", 100, now=NOW,
                              rng=SeqRng())
     assert sold["gold"] == 196              # floor(~200*0.98)
     assert sold["portfolio"]["amount"] == 0
-    assert sold["realized"] == -8.0
-    assert civ(fake_client, 111)["resources"]["gold"] == 4992
+    assert sold["realized"] == -9.0
+    assert civ(fake_client, 111)["resources"]["gold"] == 4991
 
 
 def test_trade_errors_change_nothing(db, fake_client):
@@ -337,8 +337,8 @@ def test_ipo_buy_sell_dividend(db, fake_client):
                   now=NOW)["reason"] == "already_listed"
     bought = le.buy_shares(db, "222", listing["id"], 100,
                            now=NOW, rng=SeqRng())
-    assert bought["gold"] == 1020           # spread
-    assert civ(fake_client, 111)["resources"]["gold"] == 6000
+    assert bought["gold"] == 1026           # spread + slippage
+    assert civ(fake_client, 111)["resources"]["gold"] == 6004  # exec price incl. slippage
     assert bought["float_remaining"] == 200
     # Dividends: income 200/day, 25% over 1000 shares,
     # 100 shares x 2 days = 10 gold.

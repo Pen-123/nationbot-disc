@@ -110,9 +110,10 @@ def test_tiny_loans_barely_raise_credit(db, fake_client):
     for _ in range(8):
         assert loans.un_loan(db, 111, 100, 1, now=NOW)["status"] == "ok"
         loans.repay(db, 111, None, now=NOW)
-    # 8 tiny loans: +2 each = 616, nowhere near Black gate 800
-    assert loans.credit_score(civ(fake_client, 111)) == 616
-    # a real 10k loan still earns full +25
-    loans.un_loan(db, 111, 10000, 1, now=NOW)
-    loans.repay(db, 111, None, now=NOW)
-    assert loans.credit_score(civ(fake_client, 111)) == 641
+    # Credit gains are once/day (round 4): 8 same-day tiny
+    # loans earn only the first +2 = 602, nowhere near Black.
+    assert loans.credit_score(civ(fake_client, 111)) == 602
+    # Next day a real 10k loan earns the full +25.
+    loans.un_loan(db, 111, 10000, 1, now=NOW + timedelta(days=1))
+    loans.repay(db, 111, None, now=NOW + timedelta(days=1))
+    assert loans.credit_score(civ(fake_client, 111)) == 627

@@ -39,7 +39,7 @@ def test_card_spend_cashback_cap_and_pay(db, fake_client):
     r = bank.apply_card(db, 111, now=NOW)  # Gold: 2%, fee 500
     assert r["tier"] == "Nationsbank Gold" and r["fee"] == 500
     r = bank.card_spend(db, 111, 10000, now=NOW)
-    assert r["cashback"] == 200 and r["food"] == 5000
+    assert r["cashback"] == 200 and r["food"] == 4545  # 2.2g/unit credit premium
     # Cap is 1% of 75k limit = 750/statement.
     r = bank.card_spend(db, 111, 60000, now=NOW)
     assert r["cashback"] == 550  # 750-200, capped

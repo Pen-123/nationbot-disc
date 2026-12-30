@@ -259,6 +259,9 @@ class EconomyHelpers:
             "no_civ": NO_CIV,
             "bad_amount": f"🪙 Forge {_le.FORGE_MIN}–"
                           f"{_i(_le.FORGE_MAX)} at a time.",
+            "fraud_debt": f"🪙 Unpaid forgery fines "
+                          f"({_i(result.get('fraud_debt'))}g) — "
+                          "no new forging until paid.",
             "insufficient": "🪙 Forging costs "
                             f"{_i(result.get('cost'))} gold "
                             f"(you have {_i(result.get('gold'))}).",

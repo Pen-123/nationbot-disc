@@ -410,6 +410,9 @@ def _advance_market(market, now, rng):
         multiplier = _num(shock.get("multiplier"), 1.0)
         if resource is None or not (0.1 <= multiplier <= 10):
             continue
+        # Cap queued shocks at +-10%: a crisis choice is public
+        # news, not a 50% price lever to pre-position against.
+        multiplier = min(1.10, max(0.90, multiplier))
         market["prices"][resource] = _clamp_price(
             resource, market["prices"][resource] * multiplier)
         events.append({
@@ -539,6 +542,12 @@ def _trade(db, uid, resource, amount, buying, now, rng):
             docs[(MARKET_COLLECTION, MARKET_DOC)]
             or _fresh_market(now), now, rng)
         price = market["prices"][resource]
+        # Execution slippage: half the price impact is paid by
+        # the trader, so buy->sell round trips cannot harvest
+        # the impact move itself (was +0.9%/trip at max size).
+        _move = min(0.05, amount * 0.000002)
+        exec_price = price * (1 + _move / 2 if buying
+                              else 1 - _move / 2)
         inflation, updates = _inflation_updates(civ, now)
         resources = _resources(civ)
         portfolio = portfolio_of(civ)
@@ -546,7 +555,7 @@ def _trade(db, uid, resource, amount, buying, now, rng):
                               {"amount": 0, "avg_cost": 0.0})
         realized = _num(civ.get("portfolio_realized"))
         if buying:
-            gold_moved = buy_cost(amount, price, inflation)
+            gold_moved = buy_cost(amount, exec_price, inflation)
             if resources["gold"] < gold_moved:
                 return ({"status": "error",
                          "reason": "insufficient_gold",
@@ -567,7 +576,7 @@ def _trade(db, uid, resource, amount, buying, now, rng):
                          "resource": resource, "price": price,
                          "have": resources[resource],
                          "amount": amount}, [])
-            gold_moved = sell_proceeds(amount, price, inflation)
+            gold_moved = sell_proceeds(amount, exec_price, inflation)
             resources["gold"] += gold_moved
             _debt_work = dict(civ)
             _repay_fraud_debt(_debt_work, resources)
@@ -757,6 +766,12 @@ def forge_create(db, uid, resource, amount, now=None, rng=None):
         civ = docs[("civilizations", uid)]
         if not civ:
             return {"status": "error", "reason": "no_civ"}, []
+        if fraud_debt_of(civ) > 0:
+            # Unpaid forgery fines block new forging: otherwise
+            # the fine is evadable forever by spending proceeds
+            # and never touching a garnished gold gain.
+            return ({"status": "error", "reason": "fraud_debt",
+                     "fraud_debt": fraud_debt_of(civ)}, [])
         last = _parse(civ.get("last_forge_at"))
         if last:
             wait = (last + timedelta(
@@ -1455,6 +1470,9 @@ def _share_trade(db, uid, listing_id, amount, buying, now, rng):
         listing, _steps, events = _advance_listing(
             current, owner, now, rng)
         price = listing["price"]
+        _move = min(0.05, amount * 0.0001)
+        exec_price = price * (1 + _move / 2 if buying
+                              else 1 - _move / 2)
         inflation, updates = _inflation_updates(trader, now)
         trader_res, owner_res = _resources(trader), \
             _resources(owner)
@@ -1472,7 +1490,7 @@ def _share_trade(db, uid, listing_id, amount, buying, now, rng):
                          "float_remaining": _int(
                              listing.get("float_remaining")),
                          "ticker": listing.get("ticker")}, [])
-            gold_moved = buy_cost(amount, price, inflation)
+            gold_moved = buy_cost(amount, exec_price, inflation)
             if trader_res["gold"] < gold_moved:
                 return ({"status": "error",
                          "reason": "insufficient_gold",
@@ -1481,7 +1499,7 @@ def _share_trade(db, uid, listing_id, amount, buying, now, rng):
                          "price": price}, [])
             trader_res["gold"] -= gold_moved
             # Owner raises the float value; spread/surcharge burn.
-            owner_res["gold"] += math.floor(amount * price)
+            owner_res["gold"] += math.floor(amount * exec_price)
             listing["float_remaining"] = _int(
                 listing.get("float_remaining")) - amount
             unit = gold_moved / amount
@@ -1489,8 +1507,10 @@ def _share_trade(db, uid, listing_id, amount, buying, now, rng):
             entry = {"shares": total, "avg_cost": round(
                 (entry["shares"] * entry["avg_cost"]
                  + amount * unit) / total, 4),
-                "last_dividend_at":
-                    entry.get("last_dividend_at") or _iso(now)}
+                # Dividend clock resets on every buy: topping up
+                # must not backdate dividends on new shares
+                # (claim first, then buy more).
+                "last_dividend_at": _iso(now)}
             holders[uid] = holders.get(uid, 0) + amount
         else:
             if amount > entry["shares"]:
@@ -1498,7 +1518,7 @@ def _share_trade(db, uid, listing_id, amount, buying, now, rng):
                          "reason": "insufficient_shares",
                          "have": entry["shares"],
                          "amount": amount}, [])
-            gold_moved = sell_proceeds(amount, price, inflation)
+            gold_moved = sell_proceeds(amount, exec_price, inflation)
             if owner_res["gold"] < gold_moved:
                 return ({"status": "error",
                          "reason": "owner_illiquid",
@@ -1520,7 +1540,7 @@ def _share_trade(db, uid, listing_id, amount, buying, now, rng):
                 holders[uid] = 0
         shares[str(listing_id)] = entry
         listing["holders"] = holders
-        move = min(0.05, amount * 0.0001)
+        move = _move
         fundamental = _num(listing.get("fundamental"), price)
         listing["price"] = round(min(
             fundamental * PRICE_CAP_X,
@@ -1620,11 +1640,14 @@ def claim_dividends(db, uid, now=None, rng=None):
             return ({"status": "error", "reason": "nothing",
                      "payouts": payouts}, [])
         resources["gold"] += total
+        _debt_work = dict(me)
+        _repay_fraud_debt(_debt_work, resources)
         return ({"status": "ok", "total": total,
                  "payouts": payouts,
                  "gold": resources["gold"]},
                 [("update", "civilizations", uid,
-                  {"resources": resources, "shares": shares})])
+                  {"resources": resources, "shares": shares,
+                   "fraud_debt": fraud_debt_of(_debt_work)})])
 
     ok, result = db.transact_documents(specs, mutator)
     return result if ok and result else {
@@ -2087,8 +2110,14 @@ def _expose_front(owner, host, company, now):
     Mutates working copies; returns announcement."""
     company["status"] = "seized"
     company["exposed_at"] = _iso(now)
+    # Seizure is taken from the owner's gold, never minted:
+    # a colluding host+owner pair cannot print it on a cycle.
+    owner_res = _resources(owner)
+    seized = min(FRONT_SEIZURE_VALUE, max(0, owner_res["gold"]))
+    owner_res["gold"] -= seized
+    owner["resources"] = owner_res
     host_res = _resources(host)
-    host_res["gold"] += FRONT_SEIZURE_VALUE
+    host_res["gold"] += seized
     host["resources"] = host_res
     host["fraud_anger"] = min(100, _int(
         host.get("fraud_anger")) + 40)
@@ -2101,7 +2130,7 @@ def _expose_front(owner, host, company, now):
             f"{company.get('cover_name')} in "
             f"{host.get('name') or 'the host nation'} was a "
             f"front for **{owner.get('name') or 'a foreign power'}"
-            f"** — seized, {FRONT_SEIZURE_VALUE:,} gold in "
+            f"** — seized, {seized:,} gold in "
             f"assets confiscated. Embargo them: `.embargo "
             f"{owner.get('name') or ''}`")
 
@@ -2404,7 +2433,8 @@ def hunt_fronts(db, uid, target_id=None, now=None, rng=None):
             if changed:
                 writes.append(("update", "civilizations",
                                owner_id,
-                               {"front_companies": fronts}))
+                               {"front_companies": fronts,
+                                "resources": owner["resources"]}))
         updates = {"resources": hunter["resources"]}
         if suspects:
             updates["last_hunt_at"] = _iso(now)

@@ -9,7 +9,8 @@ credit-score gate (shared with bot.loans credit_score):
   Max     500k-1m,           limit 1m,    5%,           fee 10k,   score 740
   Black   1m+,               limit 2.5m,  8%,           fee 50k,   score 800
 
-Card spend buys supplies (food at 2g/unit) on credit; gold-back
+Card spend buys supplies (food at 2.2g/unit — a credit premium
+above the 2g market base, so cashback cannot beat resale) on credit; gold-back
 (cashback) is credited to the bank balance, capped per statement
 period at 1% of the limit so buy/sell loops cannot print money
 (market spread alone eats low-tier cashback). Statement every
@@ -20,7 +21,7 @@ Storage: civ["bank"] {balance, card{...}, last_interest_at}.
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from bot.loans import credit_score, total_owed
+from bot.loans import award_credit, credit_score, total_owed
 
 TIERS = [
     # key, label, wealth_min, limit, cashback%, fee, min_score, colours
@@ -40,7 +41,7 @@ DUE_DAYS = 3
 LATE_PCT = 10
 INTEREST_PER_DAY = 0.002
 INTEREST_CAP_DAY = 5_000
-FOOD_PRICE = 2
+FOOD_PRICE = 2.2  # > market base 2.0: kills cashback resale loop
 
 
 def _num(v, d=0):
@@ -325,7 +326,10 @@ def pay_card(db, uid, amount=None, now=None):
         b["card"] = card
         updates = {"resources": _res(civ, gold=_gold(civ) - from_gold)}
         if card["balance"] == 0:
-            updates["loan_credit"] = _credit_delta(civ, repaid=1)
+            # Size-scaled + once-a-day credit (shared gate with
+            # loans): spend 100/pay/repeat must not farm score.
+            updates["loan_credit"] = award_credit(
+                civ, amt, _now(now))
         return ({"status": "ok", "paid": amt,
                  "owed": card["balance"]}, updates)
     return _run(db, uid, fn, now)

@@ -13,6 +13,23 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("⚖️ Balance audit: money printers patched",
+             "• Market/share trades now pay **slippage** — big "
+             "buy→sell round trips can't harvest price impact\n"
+             "• Card supplies cost **2.2g/food** (credit premium): "
+             "gold-back no longer beats resale at any tier\n"
+             "• Credit score gains are **size-scaled, once/day** "
+             "(loan/card cycles can't farm Black)\n"
+             "• Advisor tax capped **5,000g / 4h** (no bypassing "
+             "manual `.tax` limits); inflation now cuts tax/work "
+             "income too\n"
+             "• Unpaid forgery fines **block new forging** and are "
+             "garnished from dividends/advisor tax; front-company "
+             "seizures come from the owner's gold, not thin air\n"
+             "• Crisis market shocks capped **±10%**; dividend "
+             "clock resets when you buy more shares (claim first!); "
+             "fleets/squadrons take **return fire** on "
+             "blockade/bombard"),
             ("🏁 NEW Seasonal Resets + 🌐 Languages + 📱 Mobile dashboard",
              "• **`.season info`** — the BIG season (default 30 days): "
              "countdown, live top-10, end rewards. Admin "

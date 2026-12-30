@@ -410,6 +410,10 @@ def return_home(db, host_id, origin_id, now=None):
         h_st["hosted"] = [h for h in h_st["hosted"]
                           if str(h.get("origin_id")) != origin_id]
         host_pop = dict(host_doc.get("population") or {})
+        # Only citizens the host actually has can go home: the
+        # 50-citizen floor must not mint the difference.
+        count = min(count, max(
+            0, (host_pop.get("citizens") or 0) - 50))
         host_pop["citizens"] = max(
             50, (host_pop.get("citizens") or 0) - count)
         origin_pop = dict(origin_doc.get("population") or {})

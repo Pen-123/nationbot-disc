@@ -723,9 +723,13 @@ def _apply_mission(db, civ, unit, by_id, now, rng):
             mine["gold"] = (mine.get("gold") or 0) + drain // 2
             db.update_civilization(uid, {"resources": mine})
             civ["resources"] = mine
+            lost = _damage_unit(unit, strength * 0.02, rng)
+            note = (f" Coastal guns sank "
+                    f"{sum(lost.values())} of yours."
+                    if lost else "")
             return (f"🚢 **{unit['name']}** blockaded "
                     f"**{target.get('name')}**: drained {drain:,}g "
-                    f"of trade (you took {drain // 2:,}g).")
+                    f"of trade (you took {drain // 2:,}g).{note}")
         military = dict(target.get("military") or {})
         soldiers = military.get("soldiers") or 0
         kills = int(min(soldiers, strength * rng.uniform(0.4, 0.9)))
@@ -735,9 +739,13 @@ def _apply_mission(db, civ, unit, by_id, now, rng):
         db.update_civilization(str(target["user_id"]), {
             "military": military, "resources": resources})
         icon = "✈️" if unit["kind"] == "squadron" else "🚢"
+        # Return fire / AA: bombardment is not free farming.
+        lost = _damage_unit(unit, strength * 0.03, rng)
+        note = (f" AA/coastal fire destroyed "
+                f"{sum(lost.values())} of yours." if lost else "")
         return (f"{icon} **{unit['name']}** bombarded "
                 f"**{target.get('name')}**: {kills:,} soldiers "
-                f"killed, {damage:,}g damage.")
+                f"killed, {damage:,}g damage.{note}")
     return None
 
 
