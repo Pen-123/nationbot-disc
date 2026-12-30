@@ -132,3 +132,114 @@ def test_successor_table_provinces_real():
             assert cf._expand(spec[3]), (name, spec[0])
             for prov in cf._expand(spec[3]):
                 assert prov in ALL_PROVINCES
+
+
+def test_capital_of_no_owned0_fallback():
+    # Missing/stale capital_province: NO capital, not owned[0]
+    # (one capture of an arbitrary border province used to
+    # crumble the player: Free Norge, half the land to Sicily).
+    civ = _civ("42", "Norge", ["A", "B"], bot=False,
+               capital_province=None)
+    assert bt.capital_of(civ) is None
+    civ["capital_province"] = "Gone"
+    assert bt.capital_of(civ) is None
+    civ["capital_province"] = "B"
+    assert bt.capital_of(civ) == "B"
+
+
+def test_player_keeps_name_when_no_land_to_conqueror():
+    # Capital taken but every remaining province kept (<=3):
+    # still "Norge", not "Free Norge".
+    conqueror = _civ("bot:sicily", "Kingdom of Sicily", ["Cap"])
+    player = _civ("42", "Norge", ["A", "B", "C"], bot=False)
+    summary, _, events = _apply([conqueror, player],
+                                conqueror, player)
+    assert summary["to_conqueror"] == []
+    assert player["name"] == "Norge"
+    assert len(player["owned_territories"]) == 3
+    assert "<@42>" in events[0]  # player pinged, not silent
+
+
+def test_player_remnant_contiguous_and_pinged():
+    from bot.regions import states_of
+    land = states_of("Germany") + ["Finland"]  # Finland exclave
+    conqueror = _civ("bot:sicily", "Kingdom of Sicily", ["Cap"])
+    player = _civ("42", "Norge", land, bot=False)
+    summary, _, events = _apply([conqueror, player],
+                                conqueror, player)
+    assert player["name"] == "Free Norge"
+    assert len(player["owned_territories"]) == 3
+    assert "<@42>" in events[0]
+    from bot import adjacency
+    kept = player["owned_territories"]
+    # Contiguous: every kept province borders another kept one
+    # (or is the only one) — no scattered exclaves.
+    for prov in kept:
+        others = [p for p in kept if p != prov]
+        assert adjacency.land_borders([prov], others), kept
+
+
+def test_crumble_db_refused_without_ongoing_war(db):
+    db.create_civilization("1", "Winner")
+    db.create_civilization("42", "Norge")
+    db.update_civilization("42", {
+        "owned_territories": ["A", "B", "C", "D"]})
+    db.invalidate_bulk_cache()
+    # No war doc at all: no crumble, land untouched.
+    assert cf.crumble_db(db, "1", "42") is None
+    assert db.get_civilization("42")["owned_territories"] == \
+        ["A", "B", "C", "D"]
+    assert db.get_civilization("42")["name"] == "Norge"
+
+
+def test_offline_player_capital_shielded_from_bot():
+    # Overnight scenario: Sicily at war with Norge, only the
+    # capital borders Sicily. Player inactive 12h: capital
+    # cannot be captured, no crumble/rename/half-land loss.
+    import random
+    from datetime import timedelta
+
+    from bot import bot_countries as bc
+    from bot.utils import iso_utc, utcnow
+    now = utcnow()
+    for last_active, shielded in (
+            (iso_utc(now - timedelta(hours=12)), True),
+            (iso_utc(now - timedelta(minutes=5)), False)):
+        bot = _civ("bot:sicily", "Kingdom of Sicily",
+                   ["Southern Italy (Italy)"])
+        bot["military"]["soldiers"] = 100000
+        # Capital is the ONLY province bordering Sicily —
+        # capital-last can't save it (the Free Norge setup).
+        player = _civ("42", "Norge",
+                      ["Sicily (Italy)", "Norway", "Sweden",
+                       "Finland", "Denmark", "Estonia"],
+                      bot=False,
+                      last_active=last_active)
+        war = {"id": "w1", "attacker_id": "bot:sicily",
+               "defender_id": "42", "result": "ongoing",
+               "war_score": {}}
+        civs = [bot, player]
+        by_id = {c["user_id"]: c for c in civs}
+        by_province = {p: c for c in civs
+                       for p in c["owned_territories"]}
+        events = []
+        for seed in range(30):
+            bc._resolve_bot_battle(
+                bot, player, war, random.Random(seed), now,
+                {}, by_province, civs=civs, by_id=by_id,
+                touch=lambda c: None, events=events)
+            if war["result"] != "ongoing":
+                break
+        if shielded:
+            assert "Sicily (Italy)" in \
+                player["owned_territories"]
+            assert player["name"] == "Norge"
+            assert len(player["owned_territories"]) == 6
+        else:
+            # Active player: capital can legitimately fall,
+            # battles logged, remnant + ping.
+            assert war["result"] == "capital_fall"
+            assert player["name"] == "Free Norge"
+            assert len(player["owned_territories"]) == 3
+            assert war["war_score"]["battles_log"]
+            assert any("<@42>" in e for e in events)

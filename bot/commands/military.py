@@ -1361,10 +1361,11 @@ class MilitaryCommands(commands.Cog):
                         except Exception:
                             logger.exception(
                                 "war score capture hook failed")
-                    _capital = target_civ.get(
-                        "capital_province") or (
-                        tactic_ctx["def_land"][0]
-                        if tactic_ctx["def_land"] else None)
+                    # Real capital only — no owned[0] fallback
+                    # (arbitrary border province != capital).
+                    _capital = target_civ.get("capital_province")
+                    if _capital not in tactic_ctx["def_land"]:
+                        _capital = None
                     if _left and _capital in captured:
                         # CAPITAL FALLEN: nation crumbles —
                         # winner takes all, big empires split

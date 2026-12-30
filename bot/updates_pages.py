@@ -13,6 +13,20 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🧱 Bohemia Reborn x40 + 🏛️ Free Norge fixes",
+             "• Bot respawn names never stack **Reborn** again "
+             "(Bohemia Reborn 2 Reborn Reborn… 💀) — canonical "
+             "**X Reborn / Reborn 2 / Reborn 3**, existing absurd "
+             "names auto-normalized on boot, and respawns rise "
+             "at their historic home (no more Bohemia in "
+             "Turkmenistan)\n"
+             "• **Offline shield:** bots capture NO provinces "
+             "from a player inactive **6h+** — no overnight "
+             "capital fall, crumble or \"Free <name>\" rename "
+             "while you can't defend. Capital = your real "
+             "capital province only, remnant keeps a contiguous "
+             "3 provinces + half army, and capital-fall "
+             "announcements ping you and are never dropped"),
             ("⚖️ Balance audit: money printers patched",
              "• Market/share trades now pay **slippage** — big "
              "buy→sell round trips can't harvest price impact\n"

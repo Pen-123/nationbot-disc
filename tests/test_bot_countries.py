@@ -308,3 +308,49 @@ def test_identity_repatriates_core_from_bot_not_player(db):
     assert not any(p.endswith("(Egypt)")
                    for p in mamluk["owned_territories"])
     assert egypt["identity_version"] == bc.IDENTITY_VERSION
+
+
+def test_reborn_name_never_stacks():
+    absurd = ("Kingdom of Bohemia Reborn 2"
+              + " Reborn" * 40)
+    assert bc.strip_reborn_suffix(absurd) == "Kingdom of Bohemia"
+    assert bc.reborn_name(absurd, set()) == \
+        "Kingdom of Bohemia Reborn"
+    # Reborn + Reborn 2 held by others -> Reborn 3, never stacked.
+    used = {"kingdom of bohemia reborn",
+            "kingdom of bohemia reborn 2"}
+    assert bc.reborn_name(absurd, used) == \
+        "Kingdom of Bohemia Reborn 3"
+    # Idempotent: feeding the result back changes nothing.
+    once = bc.reborn_name(absurd, set())
+    assert bc.reborn_name(once, set()) == once
+    assert bc.normalize_reborn_name("Kingdom of Bohemia", set()) \
+        == "Kingdom of Bohemia"
+
+
+def test_stacked_reborn_still_finds_home():
+    absurd = ("Kingdom of Bohemia Reborn 2"
+              + " Reborn" * 40)
+    # Was: home lookup stripped one suffix, missed, random spawn
+    # (Bohemia in Turkmenistan).
+    assert bc._home_province(absurd) == "Czechia"
+    provinces = bc._spawn_cluster(absurd, 2, set(),
+                                  random.Random(1))
+    assert provinces[0] == "Czechia"
+
+
+def test_normalize_bot_names_migration(db):
+    absurd = ("Kingdom of Bohemia Reborn 2"
+              + " Reborn" * 40)
+    db.create_civilization("bot:bohemia", absurd)
+    db.update_civilization("bot:bohemia", {"is_bot": True})
+    db.create_civilization("42", absurd)  # player: untouched
+    db.invalidate_bulk_cache()
+    renamed = bc.normalize_bot_names(db)
+    assert renamed == [(absurd, "Kingdom of Bohemia Reborn")]
+    assert db.get_civilization("bot:bohemia")["name"] == \
+        "Kingdom of Bohemia Reborn"
+    assert db.get_civilization("42")["name"] == absurd
+    # Idempotent on reboot.
+    db.invalidate_bulk_cache()
+    assert bc.normalize_bot_names(db) == []

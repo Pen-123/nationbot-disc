@@ -1394,20 +1394,84 @@ def _claim_cluster(home, count, claimed, rng):
     return chosen
 
 
+# Respawn suffixes must never stack: a wiped "Kingdom of Bohemia
+# Reborn 2" rises as "Kingdom of Bohemia Reborn" (or Reborn 3 if
+# Reborn/Reborn 2 are held by OTHER civs), never "...Reborn 2
+# Reborn Reborn...". The stacked form also broke home lookup
+# (only one suffix was stripped), sending Bohemia to Turkmenistan.
+_REBORN_SUFFIX = re.compile(r"(?:\s+Reborn(?:\s+\d+)?)+\s*$",
+                            re.IGNORECASE)
+
+
+def strip_reborn_suffix(name):
+    """Base name with every trailing Reborn/Reborn N stripped."""
+    base = _REBORN_SUFFIX.sub("", str(name or "")).strip()
+    return base or str(name or "").strip()
+
+
+def reborn_name(name, used_lower):
+    """Canonical respawn name: "<base> Reborn", then Reborn 2/3...
+    first one not in used_lower (other civs' names, lowercased)."""
+    base = strip_reborn_suffix(name)
+    candidate = f"{base} Reborn"
+    suffix = 2
+    while candidate.lower() in used_lower:
+        candidate = f"{base} Reborn {suffix}"
+        suffix += 1
+    return candidate
+
+
+def normalize_reborn_name(name, used_lower):
+    """Canonical form of an existing (possibly absurd) Reborn name;
+    names without a Reborn suffix pass through unchanged."""
+    if not _REBORN_SUFFIX.search(str(name or "")):
+        return name
+    return reborn_name(name, used_lower)
+
+
+def normalize_bot_names(db):
+    """Boot migration: collapse stacked-Reborn bot names in place
+    ("...Reborn 2 Reborn x40" -> "...Reborn"). Bot civs only —
+    player names are theirs. Idempotent; returns [(old, new)]."""
+    civs = db.get_all_civilizations() or []
+    used = {str(c.get("name") or "").lower() for c in civs}
+    renamed = []
+    batch = db.client.batch()
+    for civ in civs:
+        if not is_bot(civ) or not civ.get("user_id"):
+            continue
+        old = str(civ.get("name") or "")
+        if not _REBORN_SUFFIX.search(old):
+            continue
+        used.discard(old.lower())
+        new = normalize_reborn_name(old, used)
+        used.add(new.lower())
+        if new != old:
+            batch.update(
+                db.client.collection("civilizations").document(
+                    str(civ["user_id"])), {"name": new})
+            renamed.append((old, new))
+    if renamed:
+        batch.commit()
+        db.invalidate_bulk_cache("civilizations")
+        logger.info("Normalized stacked-Reborn bot names: %s",
+                    renamed)
+    return renamed
+
+
 def _home_province(name):
     """Historic home province for a respawn/extra/roster name.
 
-    Respawn names use RESPAWN_HOMES; a "<roster> Reborn" falls
-    back to that roster bot's core/historic/roster home. None
-    when the name has no known home."""
+    Respawn names use RESPAWN_HOMES; "<roster> Reborn",
+    "Reborn 2" and even legacy stacked-Reborn names fall back
+    to that roster bot's core/historic/roster home. None when
+    the name has no known home."""
     for homes in (RESPAWN_HOMES, ANCIENT_RESPAWN_HOMES,
                   MEDIEVAL_RESPAWN_HOMES,
                   COLONIAL_RESPAWN_HOMES):
         if name in homes:
             return homes[name]
-    base = str(name or "")
-    if base.endswith(" Reborn"):
-        base = base[:-len(" Reborn")]
+    base = strip_reborn_suffix(name)
     for homes in (RESPAWN_HOMES, ANCIENT_RESPAWN_HOMES,
                   MEDIEVAL_RESPAWN_HOMES,
                   COLONIAL_RESPAWN_HOMES):
@@ -2033,6 +2097,19 @@ def tick(db, rng=None, now=None, force=False):
         # territory/army/wars untouched, old name kept as
         # former_name + resolution alias. Existing war names stay
         # historical (they record the war as declared).
+        # Collapse legacy stacked-Reborn names ("...Reborn 2
+        # Reborn x40") to the canonical Reborn/Reborn N.
+        _used_lower = {str(n or "").lower()
+                       for n in taken_names}
+        _used_lower.discard((bot.get("name") or "").lower())
+        _canonical = normalize_reborn_name(bot.get("name"),
+                                           _used_lower)
+        if _canonical != bot.get("name"):
+            bot["former_name"] = bot.get("name")
+            taken_names.discard(bot.get("name"))
+            bot["name"] = _canonical
+            taken_names.add(_canonical)
+            touch(bot)
         new_name = OLD_NAME_ALIASES.get(
             (bot.get("name") or "").lower())
         if new_name and new_name not in taken_names:
@@ -2627,17 +2704,18 @@ def tick(db, rng=None, now=None, force=False):
             continue
         new_tier = rng.choice(["easy", "easy", "medium", "medium",
                                "hard"])
-        used = {str(c.get("name") or "").lower() for c in civs}
+        # Other civs' names only: the wiped bot's OWN name must
+        # not block itself, or every wipe appends another
+        # "Reborn" ("...Reborn 2 Reborn Reborn...") and the
+        # home lookup misses, spawning it on a random continent.
+        used = {str(c.get("name") or "").lower() for c in civs
+                if str(c.get("user_id")) != str(bot.get("user_id"))}
         # Respawn names follow the current era (`.era`): a wiped
         # modern bot rises as an ancient kingdom in ancient era.
         name = next((n for n in era_respawn_names(cfg["era"])
                      if n.lower() not in used), None)
         if name is None:
-            base = f"{bot.get('name')} Reborn"
-            name, suffix = base, 2
-            while name.lower() in used:
-                name = f"{base} {suffix}"
-                suffix += 1
+            name = reborn_name(bot.get("name"), used)
         # Rise near the name's historic home (nearest free land
         # when home is taken), never a random continent.
         provinces = _spawn_cluster(
@@ -2712,6 +2790,13 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
     """One tick battle; mutates civs + war doc in memory."""
     from bot.war_score import battle_points
     from bot import battle_tactics as _bt
+    # Legitimate-war guard: battles (and especially capital
+    # fall) only inside an ongoing war naming this defender.
+    if (war or {}).get("result") != "ongoing" or str(
+            defender.get("user_id")) not in (
+            str((war or {}).get("attacker_id")),
+            str((war or {}).get("defender_id"))):
+        return None
     _def_land = defender.get("owned_territories") or []
     _my_land = bot.get("owned_territories") or []
     _land_bordering = [pr for pr in _def_land
@@ -2731,6 +2816,18 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
         tier_of(bot), defender_stance=_stance, rng=rng,
         strength_ratio=_strength(bot) / max(1, _strength(defender)))
     _capital = _bt.capital_of(defender)
+    # Offline shield: while a PLAYER has been inactive 6h+, bot
+    # battles capture NO provinces from them — no overnight
+    # steamroll, no capital fall/crumble/"Free <name>" while
+    # they can't defend. Battles still log/score (blowout peace
+    # can end it); conquest resumes when they're back.
+    # (Free Norge / half the land to Sicily overnight,
+    # 2026-12-30.)
+    _capital_shielded = False
+    if not is_bot(defender):
+        _last = parse_iso_utc(defender.get("last_active") or "")
+        if _last is None or now - _last >= timedelta(hours=6):
+            _capital_shielded = True
     _province = _bt.pick_capture_province(
         _def_land, _sea_bordering if _naval else _land_bordering,
         rng=rng, capital=_capital)
@@ -2776,6 +2873,8 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
                          if (adjacency.borders(_mine, [pr])
                              if tactic == "naval" else
                              adjacency.land_borders(_mine, [pr]))]
+            if _capital_shielded:
+                bordering = []
             pick = _bt.pick_capture_province(
                 provinces, bordering, rng=rng, capital=_capital)
             if not pick:
@@ -2828,7 +2927,8 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
     score["updated_at"] = iso_utc(now)
     # Capital fall: nation crumbles (winner takes all / big
     # empires split into successors / player remnant).
-    if _capital and _capital in captured_list \
+    if _capital and not _capital_shielded \
+            and _capital in captured_list \
             and (defender.get("owned_territories") or []) \
             and civs is not None:
         from bot import capital_fall as _cf

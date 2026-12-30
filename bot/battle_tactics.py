@@ -275,12 +275,16 @@ def battle_modifiers(attacker_civ, defender_civ, tactic, stance,
 
 
 def capital_of(civ):
+    """The civ's REAL capital, or None. No owned[0] fallback:
+    a missing/stale capital_province used to make an arbitrary
+    border province "the capital", so one bot capture crumbled
+    a player overnight (Free Norge / half the land to Sicily)."""
     civ = civ or {}
     owned = civ.get("owned_territories") or []
     capital = civ.get("capital_province")
     if capital and capital in owned:
         return capital
-    return owned[0] if owned else None
+    return None
 
 
 def _hops_from(start, goal, limit=24):

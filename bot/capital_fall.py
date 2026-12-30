@@ -233,7 +233,40 @@ def plan_crumble(defender_name, remaining, is_player=False):
     remaining = list(remaining or [])
     plan = {}
     if is_player:
-        keep = remaining[-PLAYER_REMNANT:] if remaining else []
+        # Contiguous remnant: BFS from the last province over
+        # land adjacency, so the 3 kept provinces form one
+        # defensible country, not scattered exclaves.
+        keep = []
+        if remaining:
+            try:
+                from bot import adjacency
+                pool = set(remaining)
+                # Try seeds last-first; keep the first cluster
+                # that reaches PLAYER_REMNANT contiguously
+                # (a lone exclave seed must not scatter it).
+                for seed in reversed(remaining):
+                    cluster, frontier = [], [seed]
+                    while frontier and \
+                            len(cluster) < PLAYER_REMNANT:
+                        prov = frontier.pop(0)
+                        if prov in cluster:
+                            continue
+                        cluster.append(prov)
+                        frontier.extend(
+                            n for n in adjacency.neighbors(
+                                prov, sea=False)
+                            if n in pool and n not in cluster)
+                    if len(cluster) > len(keep):
+                        keep = cluster
+                    if len(keep) >= PLAYER_REMNANT:
+                        break
+            except Exception:
+                keep = []
+            for prov in reversed(remaining):
+                if len(keep) >= PLAYER_REMNANT:
+                    break
+                if prov not in keep:
+                    keep.append(prov)
         for prov in remaining:
             plan[prov] = ("remnant", None) if prov in keep \
                 else ("conqueror", None)
@@ -351,8 +384,11 @@ def apply_crumble(civs, by_id, by_province, dirty_territories,
             else None
         mil = defender.setdefault("military", {})
         mil["soldiers"] = int((mil.get("soldiers", 0) or 0) // 2)
-        if remnant and not str(defender.get("name") or "") \
-                .startswith("Free "):
+        # Rename only when land actually went to the conqueror:
+        # keeping every remaining province is not a "Free"
+        # remnant, the country just lost its capital.
+        if remnant and to_conqueror and not str(
+                defender.get("name") or "").startswith("Free "):
             defender["former_name"] = defender.get("name")
             defender["name"] = f"Free {defender.get('name')}"
     else:
@@ -361,7 +397,9 @@ def apply_crumble(civs, by_id, by_province, dirty_territories,
         defender["bot_wiped_at"] = iso_utc(now)
     touch(defender)
     touch(conqueror)
-    msg = (f"🏛️💥 **CAPITAL FALLEN!** {defender.get('name')} "
+    _ping = (f" <@{defender['user_id']}>" if is_player else "")
+    msg = (f"🏛️💥 **CAPITAL FALLEN!**{_ping} "
+           f"{defender.get('name')} "
            f"crumbles to {conqueror.get('name')} — "
            f"{len(to_conqueror)} province(s) annexed outright")
     if spawned:
@@ -388,6 +426,21 @@ def crumble_db(db, conqueror_id, defender_id, now=None):
     conqueror = by_id.get(str(conqueror_id))
     defender = by_id.get(str(defender_id))
     if not conqueror or not defender:
+        return None
+    # Legitimate-war guard: no crumble without an ongoing war
+    # between exactly this pair (capital captured in battle).
+    try:
+        _wars = [dict(d.to_dict() or {}, id=d.id) for d in
+                 db.client.collection("wars").stream()]
+    except Exception:
+        _wars = []
+    _pair = {str(conqueror_id), str(defender_id)}
+    if not any(w.get("result") == "ongoing" and
+               {str(w.get("attacker_id")),
+                str(w.get("defender_id"))} == _pair
+               for w in _wars):
+        logger.warning("capital crumble refused: no ongoing "
+                       "war %s vs %s", conqueror_id, defender_id)
         return None
     by_province = {}
     for civ in civs:

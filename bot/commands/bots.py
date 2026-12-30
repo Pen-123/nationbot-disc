@@ -63,8 +63,16 @@ class BotsCog(commands.Cog):
                 events = result.get("events") or []
                 if events and self._last_channel is not None:
                     # Staggered actions announce spread out; cap
-                    # bursts at 3 per wake-up.
-                    for event in events[:3]:
+                    # bursts at 5 per wake-up, but war warnings
+                    # and capital falls are NEVER dropped (a
+                    # player losing half their land silently
+                    # overnight is how we got Free Norge).
+                    _urgent = [e for e in events if any(
+                        k in e for k in ("🚨", "🏛️💥",
+                                         "CAPITAL FALLEN"))]
+                    _rest = [e for e in events if e not in _urgent]
+                    for event in (_urgent + _rest)[:max(
+                            5, len(_urgent))]:
                         try:
                             await self._last_channel.send(event)
                         except Exception:

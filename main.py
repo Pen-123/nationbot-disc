@@ -320,6 +320,8 @@ class WarBot(commands.Bot):
         # principal refunded. Safe to run every boot.
         try:
             def _migrate():
+                from bot import bot_countries as _bc
+                _bc.normalize_bot_names(self.db)
                 from bot import investments as _inv
                 from bot import living_economy as _le
                 from bot import auction as _auc
