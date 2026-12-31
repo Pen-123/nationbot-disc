@@ -13,6 +13,25 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🚀 Render = permanent website URL",
+             "• On Render the site uses the permanent "
+             "`*.onrender.com` URL automatically and the "
+             "changing Cloudflare quick tunnel is "
+             "**auto-disabled** — Activity/OAuth mappings "
+             "stop breaking every redeploy\n"
+             "• Cleaner startup logs: one slash summary + "
+             "startup timing, no per-cog spam"),
+            ("⌨ EVERYTHING in the app + Activity 404 fixed",
+             "• **⌨ Command Centre** in `/app`: search all **277** "
+             "commands, quick actions, argument forms, output log "
+             "— **245 runnable** (economy, companies/dropship, "
+             "market/bank/loans, pacts, politics, research…)\n"
+             "• Real Discord callbacks: same guards, costs and "
+             "cooldowns; admin/destructive stay in Discord\n"
+             "• **Activity 404 fixed:** app serves at Discord's "
+             "`/?frame_id=` entry, proxy paths handled, session "
+             "works inside the iframe — portal mappings must be "
+             "`/sdk`, `/api`, then `/` = bare domain"),
             ("⚔️ Operation D-T-A — NationBot inside Discord",
              "• **`/app`** HOI4-style full-screen map: click "
              "province, nation panel, diplomacy/economy/military/"

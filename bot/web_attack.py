@@ -108,6 +108,8 @@ def _capture(kwargs):
                 "value": str(getattr(field, "value", ""))[:1024]})
     if kwargs.get("file") is not None:
         out["file"] = getattr(kwargs["file"], "filename", "file")
+    if kwargs.get("view") is not None:
+        out["view"] = True
     return out
 
 

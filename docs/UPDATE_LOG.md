@@ -6,6 +6,52 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-31 — Render: permanent URL, no quick tunnel
+
+- On Render (`RENDER` / `RENDER_EXTERNAL_URL` / hostname /
+  service id) the dashboard URL defaults to
+  `RENDER_EXTERNAL_URL` and the Cloudflare tunnel is
+  **auto-disabled** — no changing trycloudflare hostname
+  breaking Activity URL mappings / OAuth redirects on every
+  redeploy. Explicit `DASHBOARD_URL` still wins;
+  `NATIONBOT_TUNNEL=force` is the only override back.
+- Startup logs cleaned up: slash-group organizing is DEBUG
+  per cog with **one** summary line (groups + subcommands),
+  plus startup timing (dashboard launch, cog load, DB ping,
+  total time to online).
+- Redeploy/restart on Render, no `.sync`. Portal mappings /
+  redirects should point at the permanent
+  `https://<service>.onrender.com` host.
+
+## 2026-12-31 — Activity 404 fixed + EVERYTHING in the app
+
+- **Activity 404 root cause:** Discord loads Activities at
+  `/?frame_id=...` and joins proxy paths onto the root-mapping
+  target; `domain/app` produced `domain/app/` + `domain/app/api/...`
+  404s, and `/` listed before `/sdk` shadowed the SDK mapping.
+  Fix: Flask serves the app at `/?frame_id=...`, `/app/` +
+  `/activity/` work, proxy-joined `/app/api/...` paths rewrite
+  server-side, template URLs are `../`-relative, discordsays
+  origin + SameSite=None;Partitioned cookies in the iframe, and
+  the SDK token exchange now also establishes the web session.
+  Portal: mappings longest-first (`/sdk`, `/api`, then `/` =
+  bare domain, never `domain/app`) — `docs/OPERATION_DTA.md`.
+- **⌨ Command Centre in `/app`:** search/category palette over
+  all 277 commands, quick actions, per-command argument form,
+  output log. 245 runnable (economy, companies/dropship,
+  market/bank/loans, diplomacy/pacts, politics, research,
+  military, industrial…); 32 admin/destructive/confirm/attachment
+  commands stay Discord-only with reasons shown. Whitelist
+  runner invokes real Discord callbacks (guards/costs/cooldowns
+  shared), session + CSRF + rate limit, `web_command` audit.
+- **Province campaign 92% stall fixed:** weak final-stage wins
+  capped at 92% gained 0 forever. The cap now rises +2 per
+  final-stage win (92→94→96→98→100), every win gains at least
+  +2, and the result explains the fast-finish requirements
+  (margin ≥1.12x or intensity 7+).
+- Redeploy/restart, no `.sync`. Update portal URL mappings as
+  above when the tunnel hostname rotates.
+
 ## 2026-12-31 — Attacking commands on the website
 
 - **`/app` ⚔ Attack tab:** login (Discord OAuth or `.link`), click

@@ -124,3 +124,54 @@ def test_profile_legacy_country_expands_to_states():
     far = pc.province_profile("Spain", ["Poland"], ["Spain"],
                               soldiers=500, defender_soldiers=200)
     assert not far["bordering"] and far["recommended"] is None
+
+
+def test_stuck_92_repeated_weak_wins_eventually_capture():
+    # Regression: 92% stage-75, weak wins (margin<1.12, level<7)
+    # used to gain 0 forever (92 -> 92). Every win now gains
+    # at least +2 and repeated wins capture.
+    db = FakeDB()
+    camp = pc.load_campaign(db, "1", "2", "France")
+    camp["progress"] = 92.0
+    pc.save_campaign(db, camp)
+    seen = [92.0]
+    result = None
+    for _ in range(6):
+        result = pc.record_offensive(
+            db, "1", "2", "France", won=True, margin=1.01,
+            level=3, strategy="direct_assault",
+            strategy_score=0.9, attacker_name="Spain",
+            defender_name="Francia")
+        assert result["delta"] >= 2.0, result
+        assert result["after"] > seen[-1]
+        seen.append(result["after"])
+        if result["captured"]:
+            break
+    assert result["captured"] and result["after"] == 100
+    assert len(seen) <= 6  # 92 -> 94 -> 96 -> 98 -> 100
+    # Pure meter: same guarantee without persistence.
+    progress, wins = 92.0, 0
+    for _ in range(6):
+        new, delta = pc.advance_meter(
+            progress, won=True, margin=1.0, level=1,
+            final_stage_wins=wins)
+        assert delta >= 2.0
+        progress, wins = new, wins + 1
+        if progress >= 100:
+            break
+    assert progress == 100
+
+
+def test_final_stage_note_explains_requirements():
+    db = FakeDB()
+    camp = pc.load_campaign(db, "1", "2", "France")
+    camp["progress"] = 92.0
+    pc.save_campaign(db, camp)
+    result = pc.record_offensive(
+        db, "1", "2", "France", won=True, margin=1.01, level=3,
+        strategy="direct_assault", attacker_name="Spain",
+        defender_name="Francia")
+    assert result["after"] == 94.0
+    assert result["note"] and "1.12" in result["note"]
+    assert "level 7" in result["note"]
+    assert result["note"] in result["story"]

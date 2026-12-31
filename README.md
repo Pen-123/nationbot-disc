@@ -53,10 +53,10 @@ Environment variables (see `.env.example`):
 | `MAP_POLYGONS_PATH` | no | Override path for `data/map_polygons.json` |
 | `AUTO_SYNC_COMMANDS` / `TEST_GUILD_ID` | no | Sync slash commands at startup |
 | `WEBSITE_URL` | no | Public dashboard base URL for `.overview` + `.map` links (else tunnel URL) |
-| `DASHBOARD_URL` | no | Public dashboard base URL for the `.map` 🌐 button. With `CLOUDFLARE_TUNNEL_TOKEN` set, this is the named tunnel's stable hostname (e.g. `https://map.example.com`) and the bot runs the tunnel to serve it. Without a token it wins over the quick tunnel (host serves it itself); X Systems example: `DASHBOARD_URL=http://195.123.189.238:25638` with `PORT=25638` (or the injected `SERVER_PORT`) |
+| `DASHBOARD_URL` | no | Public dashboard base URL for the `.map` 🌐 button. With `CLOUDFLARE_TUNNEL_TOKEN` set, this is the named tunnel's stable hostname (e.g. `https://map.example.com`) and the bot runs the tunnel to serve it. Without a token it wins over the quick tunnel (host serves it itself). On Render it defaults to `RENDER_EXTERNAL_URL` and the tunnel auto-disables; X Systems example: `DASHBOARD_URL=http://195.123.189.238:25638` with `PORT=25638` (or the injected `SERVER_PORT`) |
 | `CLOUDFLARE_TUNNEL_TOKEN` | no | Named Cloudflare tunnel token for a stable dashboard link (see "Stable dashboard link" below). **Secret** — host env only, never commit/paste it. `TUNNEL_TOKEN` accepted as a fallback name. Unset = default quick tunnel |
 | `NATIONBOT_CACHE_DIR` | no | Cache dir for the pinned cloudflared binary |
-| `NATIONBOT_TUNNEL` | no (on) | Dashboard tunnel: named tunnel if a token is set, else Cloudflare quick tunnel when no `DASHBOARD_URL`/`WEBSITE_URL` is set — pinned, SHA256-verified cloudflared, `https://*.trycloudflare.com` URL (changes per restart, button stays current). `0` disables both; download/tunnel failure just hides the button / takes the stable link down, bot unaffected |
+| `NATIONBOT_TUNNEL` | no (on) | Dashboard tunnel: named tunnel if a token is set, else Cloudflare quick tunnel when no `DASHBOARD_URL`/`WEBSITE_URL` is set — pinned, SHA256-verified cloudflared, `https://*.trycloudflare.com` URL (changes per restart, button stays current). `0` disables both; on Render the tunnel auto-disables (permanent `*.onrender.com` URL wins; `force` overrides); download/tunnel failure just hides the button / takes the stable link down, bot unaffected |
 | `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | no | Discord OAuth for `/app` website login + Activity (identify only; secret host-env only). Register `{DASHBOARD_URL}/auth/discord/callback` as OAuth2 redirect; `.link` one-time codes work without it / when tunnel URL rotates |
 | `WEB_LOGIN_SECRET` | no | HMAC key for `.link` login codes (default `FLASK_SECRET_KEY`) |
 | `ADMIN_ALLOWED_IDS` | recommended | Comma-separated Discord IDs allowed admin commands; if unset a hardcoded fallback list is used |
@@ -95,7 +95,14 @@ intents enabled in the Discord Developer Portal.
 
 ### Stable dashboard link (named Cloudflare tunnel, optional)
 
-By default the dashboard link is a Cloudflare *quick tunnel*
+On **Render** none of this is needed: Render injects
+`RENDER_EXTERNAL_URL` (permanent `https://<service>.onrender.com`),
+the bot uses it as the dashboard URL automatically, and the
+Cloudflare tunnel is auto-disabled — no changing trycloudflare
+hostname, Activity/OAuth mappings stay put. Set `DASHBOARD_URL`
+only to override with a custom domain.
+
+Elsewhere, by default the dashboard link is a Cloudflare *quick tunnel*
 (`https://*.trycloudflare.com`) that changes on every restart —
 the `.map` 🌐 button always uses the current one, so it works,
 but you can't bookmark or share the link. A *named* tunnel gives

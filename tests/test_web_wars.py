@@ -399,19 +399,20 @@ def test_updates_pages_latest_entry():
     from bot.updates_pages import build_embeds
     for embed in build_embeds():
         assert len(embed.fields) <= 25
-    assert "Operation D-T-A" in latest["fields"][0][0]
-    assert "Dropshipping" in latest["fields"][1][0]
-    assert "Stronger army wins" in latest["fields"][2][0]
-    assert "Live war" in latest["fields"][3][0]
+    assert "EVERYTHING in the app" in latest["fields"][0][0]
+    assert "Operation D-T-A" in latest["fields"][1][0]
+    assert "Dropshipping" in latest["fields"][2][0]
+    assert "Stronger army wins" in latest["fields"][3][0]
+    assert "Live war" in latest["fields"][4][0]
     name, value = latest["fields"][0]
     assert len(value) < 1024 and len(name) <= 256
-    assert "seize" in latest["fields"][4][0]
-    assert "sneak" in latest["fields"][5][0]
-    assert "ideologies" in latest["fields"][6][0]
-    name, value = latest["fields"][7]
+    assert "seize" in latest["fields"][5][0]
+    assert "sneak" in latest["fields"][6][0]
+    assert "ideologies" in latest["fields"][7][0]
+    name, value = latest["fields"][8]
     assert "Bohemia" in name and "Free Norge" in name
     assert "Offline shield" in value
-    name, value = latest["fields"][8]
+    name, value = latest["fields"][9]
     assert "Balance audit" in name
     assert "slippage" in value and "2.2g/food" in value
 

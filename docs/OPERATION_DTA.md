@@ -5,7 +5,8 @@ app inside Discord) and as a normal web page. No new Discord app is
 needed: Pen enables Activities on the **existing NationBot
 application** he owns.
 
-- Page: `/app` (alias `/activity`) — full-screen province map
+- Page: `/app` (alias `/activity`; Discord loads it at
+  `/?frame_id=...`) — full-screen province map
   (existing `data/map_polygons.json` geometry), click province →
   nation panel, top resource bar + date, Diplomacy / Economy /
   Military / Wars tabs, active-fronts panel with war momentum,
@@ -44,8 +45,8 @@ nation shown and your nation auto-selected:
 Set `FLASK_SECRET_KEY` on the host so sessions/codes survive
 restarts (otherwise a per-process key logs everyone out on
 redeploy). Optional `WEB_LOGIN_SECRET` overrides the code HMAC
-key. Login unlocks the **⚔ Attack tab** (below); other game
-actions still happen in Discord.
+key. Login unlocks the **⚔ Attack tab** and the **⌨ Command
+Centre** (below).
 
 ## Attacking from the website
 
@@ -70,6 +71,26 @@ process actions are scheduled onto the bot event loop, so per-user
 locks and cooldowns are shared with Discord. Every action writes an
 audit event (`web_justify`/`web_declare`/`web_attack`).
 
+## Command Centre — everything in the app
+
+Top bar **⌨ Commands** opens the palette: search + category
+filter over all **277** catalogued commands, quick-action
+buttons (economy, military, dropship/corp, market/bank/loans,
+research, pacts…), an arguments form per command and an output
+log. **245 are runnable** from the app; 32 stay Discord-only
+(admin/host control, destructive typed-confirm flows, attachment
+/ DM / gateway commands) and are listed in the palette with the
+reason. Execution (`POST /api/app/command`, `bot/web_commands.py`)
+is whitelist-only (the `.warhelp` catalogue), converts arguments
+per the callback's declared parameters (nation names resolve to
+members, bots included), and invokes the **real Discord
+callbacks** — guards, costs, internal cooldowns and per-user
+locks re-run; discord.py decorator cooldowns are re-enforced
+server-side. Session + CSRF + origin + rate limit required;
+every run writes a `web_command` audit event. Button/menu-only
+flows render their embed as text — use the text-arguments form
+(e.g. `.dropship source Name | pitch`, `.corp register tech llc`).
+
 ## Pen: exact Developer Portal steps
 
 1. Go to <https://discord.com/developers/applications> and open the
@@ -80,18 +101,23 @@ audit event (`web_justify`/`web_declare`/`web_attack`).
 3. **Activities → Settings**: set the activity name/description,
    supported platforms (Web + Desktop + iOS + Android), and max
    participants if asked.
-4. **Activities → URL Mappings** — add exactly:
+4. **Activities → URL Mappings** — add exactly, **longest
+   prefix first, root `/` LAST** (Discord globbing: a `/` mapping
+   listed first shadows `/sdk` and `/api`):
    | Prefix | Target |
    |---|---|
-   | `/` | `your-stable-domain.example` |
-   | `/api` | `your-stable-domain.example/api` |
    | `/sdk` | `cdn.jsdelivr.net/npm/@discord/embedded-app-sdk@1.6.1/+esm` |
-   Target is hostname (+path) only — no `https://`, no port, no
-   trailing path for `/`. The `/api` mapping keeps the page's
-   `/api/ownership`, `/api/wars`, `/api/activity/token` fetches
-   inside Discord's proxy sandbox. `/sdk` serves the Embedded App
-   SDK bundle the page imports (external CDNs are blocked
-   unmapped inside the sandbox).
+   | `/api` | `your-stable-domain.example/api` |
+   | `/` | `your-stable-domain.example` |
+   Target is hostname (+path) only — no `https://`, no port.
+   **Root target is the bare domain, never `domain/app`:** the
+   proxy joins request paths onto the target, so `domain/app`
+   turns the initial load into `domain/app/` and every fetch
+   into `domain/app/api/...` (the 2026-12-31 Activity 404).
+   Discord loads the Activity at `/?frame_id=...`; Flask serves
+   the app there directly. `/app`, `/app/`, `/activity/` also
+   work on the web, and proxy-joined `/app/api/...` paths are
+   rewritten server-side as a safety net.
 5. **OAuth2 → General**: add redirect URIs
    `https://your-stable-domain.example/` (Activity) **and**
    `https://your-stable-domain.example/auth/discord/callback`
@@ -156,13 +182,15 @@ a hostname you do not control.
 ## Security notes
 
 - Dashboard POSTs are only auth (`/api/activity/token`,
-  `/auth/code`, `/auth/logout`) and the authenticated attack
-  endpoints above, all CSRF-token + same-origin checked.
-  Sessions are signed httpOnly SameSite=Lax cookies (Secure on
-  HTTPS); no Discord access token is stored.
+  `/auth/code`, `/auth/logout`), the authenticated attack
+  endpoints and `POST /api/app/command`, all CSRF-token +
+  same-origin checked (discordsays.com Activity origin allowed).
+  Sessions are signed httpOnly cookies (SameSite=Lax on the web,
+  SameSite=None; Partitioned inside the Activity iframe); no
+  Discord access token is stored.
 - The access token returned is the authorizing user's own
   `identify` token, handed back to their client for
   `sdk.commands.authenticate` — standard Activity flow.
-- Attacking is wired (website session; inside the Activity it
-  needs the same website login cookie for now). Build/diplomacy
-  actions are not wired yet.
+- Attacking + the command centre are wired. Inside the
+  Activity, the SDK token exchange also establishes the web
+  session, so both work in the iframe after authorize.

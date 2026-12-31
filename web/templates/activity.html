@@ -14,7 +14,7 @@
 #stage{position:relative;min-height:0;background:#31566b}
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 .panel{position:absolute;top:12px;width:320px;max-width:calc(100vw - 24px);max-height:calc(100% - 24px);overflow:auto;background:rgba(20,26,19,.94);border:1px solid #8a7a45;box-shadow:0 10px 35px #000a;padding:14px;z-index:4}
-#nation{left:12px}#wars-panel{right:12px;width:300px}
+#nation{left:12px}#wars-panel{right:12px;width:300px}#commands-panel{left:344px;width:560px;display:none;z-index:6}.cmd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}.cmd-grid button,.cmd-row button{background:#252d20;color:#e8e2cf;border:1px solid #665c38;padding:7px;cursor:pointer;font-family:inherit;text-align:left}.cmd-row{display:flex;gap:6px;align-items:center;margin:5px 0}.cmd-row small{color:#b7ad8d}#cmd-search,#cmd-args,#cmd-cat{width:100%;background:#10160f;color:#e8e2cf;border:1px solid #665c38;padding:8px;font-family:inherit;margin:5px 0}@media(max-width:900px){#commands-panel{left:8px;right:8px;width:auto}}
 .panel h1{font-size:24px;margin:4px 0}.panel h2{font-size:15px;letter-spacing:.1em;text-transform:uppercase;color:#f0d98c;border-bottom:1px solid #665c38;padding-bottom:5px}
 .flag{width:100%;height:92px;object-fit:cover;border:1px solid #8a7a45}.muted{color:#b7ad8d}.grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}
 .stat{background:#10160f;border:1px solid #45452f;padding:8px}.stat b{display:block;font-size:18px}.stat span{font-size:11px;text-transform:uppercase;color:#b7ad8d}
@@ -27,20 +27,22 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-acti
 @media(max-width:900px){#wars-panel{display:none}#nation{top:auto;bottom:58px;left:8px;right:8px;width:auto;max-height:42%}.res:nth-child(n+5){display:none}}
 {% endraw %}</style></head><body>
 <div id="app">
-<header id="top"><b>⚔ NATIONBOT</b><div class="res"><span>Gold</span> <strong id="r-gold">—</strong></div><div class="res"><span>Manpower</span> <strong id="r-man">—</strong></div><div class="res"><span>Provinces</span> <strong id="r-prov">—</strong></div><div class="res"><span>Wars</span> <strong id="r-wars">—</strong></div><div id="discord-status">{% if web_user %}Discord: {{web_user.display_name or web_user.username}}{% if my_nation %} · {{my_nation}}{% endif %}{% else %}Web mode{% endif %}</div>
-{% if web_user %}<form class="auth" method="post" action="/auth/logout"><input type="hidden" name="csrf_token" value="{{csrf_token}}"><button class="ghost" type="submit">Logout</button></form>
-{% else %}<div class="auth">{% if oauth_enabled %}<a href="/auth/discord">Login with Discord</a>{% endif %}<form class="auth" method="post" action="/auth/code"><input type="hidden" name="csrf_token" value="{{csrf_token}}"><input name="code" placeholder=".link code" aria-label="One-time login code from .link in Discord" autocomplete="one-time-code" maxlength="9"><button type="submit">Use code</button></form></div>{% endif %}
+<header id="top"><b>⚔ NATIONBOT</b><div class="auth"><button id="cmd-toggle" type="button">⌨ Commands</button></div><div class="res"><span>Gold</span> <strong id="r-gold">—</strong></div><div class="res"><span>Manpower</span> <strong id="r-man">—</strong></div><div class="res"><span>Provinces</span> <strong id="r-prov">—</strong></div><div class="res"><span>Wars</span> <strong id="r-wars">—</strong></div><div id="discord-status">{% if web_user %}Discord: {{web_user.display_name or web_user.username}}{% if my_nation %} · {{my_nation}}{% endif %}{% else %}Web mode{% endif %}</div>
+{% if web_user %}<form class="auth" method="post" action="../auth/logout"><input type="hidden" name="csrf_token" value="{{csrf_token}}"><button class="ghost" type="submit">Logout</button></form>
+{% else %}<div class="auth">{% if oauth_enabled %}<a href="../auth/discord">Login with Discord</a>{% endif %}<form class="auth" method="post" action="../auth/code"><input type="hidden" name="csrf_token" value="{{csrf_token}}"><input name="code" placeholder=".link code" aria-label="One-time login code from .link in Discord" autocomplete="one-time-code" maxlength="9"><button type="submit">Use code</button></form></div>{% endif %}
 <div id="clock"></div></header>
 <main id="stage"><div id="toast" role="status"></div>{% if login_notice %}<div id="login-notice" role="alert">{{login_notice}}</div>{% endif %}<canvas id="map" aria-label="Interactive NationBot world map"></canvas><div id="tooltip"></div>
 <aside class="panel" id="nation"><div class="muted">OPERATION D-T-A</div><h1 id="n-name">Select a province</h1><div id="n-body" class="muted">Click any province. Drag to pan, scroll or pinch to zoom. Live data refreshes automatically.</div>
 <div class="tabs" role="tablist"><button data-tab="diplomacy" class="active">Diplomacy</button><button data-tab="economy">Economy</button><button data-tab="military">Military</button><button data-tab="wars">Wars</button><button data-tab="attack">⚔ Attack</button></div><div id="tab-body"></div></aside>
+<aside class="panel" id="commands-panel"><h2>⌨ Command Centre</h2><div id="cmd-body"></div></aside>
 <aside class="panel" id="wars-panel"><h2>Active fronts</h2><div id="war-list" class="muted">Loading wars…</div></aside>
 <div class="zoom"><button id="zin">+</button><button id="zout">−</button><button id="zhome">⌂</button></div></main>
 <footer id="ticker">Live world feed loading…</footer></div>
 <script>
 "use strict";
 const COUNTRIES={{countries|tojson}}, MAP_W={{map_width}}, MAP_H={{map_height}}, UNOWNED={{unowned_color|tojson}};
-const CLIENT_ID={{discord_client_id|tojson}}, WEB_USER={{web_user|tojson}}, MY_OWNER_ID={{my_owner_id|tojson}}, CSRF_TOKEN={{csrf_token|tojson}};
+let CLIENT_ID={{discord_client_id|tojson}}, WEB_USER={{web_user|tojson}}, MY_OWNER_ID={{my_owner_id|tojson}}; let CSRF_TOKEN={{csrf_token|tojson}};
+const COMMANDS={{command_catalogue|tojson}};
 let OWNERS={{owners|tojson}}, PROVINCES={{provinces|tojson}}, MARKERS={{markers|tojson}}, WARS=[];
 {% raw %}
 let selectedProvince=null,selectedOwner=null,activeTab="diplomacy",view={x:0,y:0,w:MAP_W};
@@ -96,7 +98,7 @@ let attackState={domain:"land",formation:null,strategy:null,level:5,goal:"conque
 function toast(msg){const t=document.getElementById("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",7000)}
 function attackPayload(){return{province:selectedProvince,target_id:selectedOwner?selectedOwner.id:null,target_name:selectedOwner?selectedOwner.name:null,domain:attackState.domain,formation:attackState.formation,strategy:attackState.strategy,level:attackState.level,goal:attackState.goal}}
 async function attackFetch(path,body){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":CSRF_TOKEN},body:JSON.stringify(body)});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||("HTTP "+r.status));return data}
-async function loadPreview(){if(!WEB_USER||!selectedOwner||attackBusy)return;attackBusy=true;try{attackPreview=await attackFetch("/api/app/attack/preview",attackPayload());attackState.domain=attackPreview.domain||attackState.domain;attackState.formation=attackPreview.formation;attackState.strategy=attackPreview.strategy;attackState.level=attackPreview.level;attackKey=selectedProvince+"|"+(selectedOwner&&selectedOwner.id)}catch(e){attackPreview={error:e.message}}attackBusy=false;if(activeTab==="attack")renderTab()}
+async function loadPreview(){if(!WEB_USER||!selectedOwner||attackBusy)return;attackBusy=true;try{attackPreview=await attackFetch("../api/app/attack/preview",attackPayload());attackState.domain=attackPreview.domain||attackState.domain;attackState.formation=attackPreview.formation;attackState.strategy=attackPreview.strategy;attackState.level=attackPreview.level;attackKey=selectedProvince+"|"+(selectedOwner&&selectedOwner.id)}catch(e){attackPreview={error:e.message}}attackBusy=false;if(activeTab==="attack")renderTab()}
 function selectField(label,value,options,onchange){const wrap=el("div");wrap.append(el("label",label));const sel=document.createElement("select");for(const [v,t] of options){const o=document.createElement("option");o.value=v;o.textContent=t;if(String(v)===String(value))o.selected=true;sel.append(o)}sel.onchange=()=>onchange(sel.value);wrap.append(sel);return wrap}
 function renderAttack(box){const wrap=el("div",undefined,"atk");
  if(!WEB_USER){wrap.append(el("p","Log in first (top bar) to attack from the website. Same guards, costs and cooldowns as Discord.","muted"));box.append(wrap);return}
@@ -137,58 +139,10 @@ function renderAttack(box){const wrap=el("div",undefined,"atk");
  if(attackLog.length){wrap.append(el("h2","Battle log"));wrap.append(el("div",attackLog.join("\n\n"),"log"))}
  box.append(wrap)}
 async function runAttackAction(action){if(attackBusy)return;attackBusy=true;attackState.confirming=false;renderTab();
- try{const data=await attackFetch("/api/app/attack/action",{action,...attackPayload()});const msg=data.text||(data.ok?"Done":"Blocked");attackLog.unshift(`[${new Date().toLocaleTimeString()}] ${action.toUpperCase()} vs ${data.target?data.target.name:""}\n${msg}`+(data.campaign?`\nCampaign ${data.campaign.province}: ${data.campaign.meter}`:""));toast(msg.slice(0,500))}
+ try{const data=await attackFetch("../api/app/attack/action",{action,...attackPayload()});const msg=data.text||(data.ok?"Done":"Blocked");attackLog.unshift(`[${new Date().toLocaleTimeString()}] ${action.toUpperCase()} vs ${data.target?data.target.name:""}\n${msg}`+(data.campaign?`\nCampaign ${data.campaign.province}: ${data.campaign.meter}`:""));toast(msg.slice(0,500))}
  catch(e){attackLog.unshift(action.toUpperCase()+" failed: "+e.message);toast("⛔ "+e.message)}
  attackBusy=false;attackKey=null;await poll();if(activeTab==="attack")renderTab()}
 document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{activeTab=b.dataset.tab;
-let attackState={domain:"land",formation:null,strategy:null,level:5,goal:"conquest",confirming:false},attackPreview=null,attackLog=[],attackBusy=false,attackKey=null;
-function toast(msg){const t=document.getElementById("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",7000)}
-function attackPayload(){return{province:selectedProvince,target_id:selectedOwner?selectedOwner.id:null,target_name:selectedOwner?selectedOwner.name:null,domain:attackState.domain,formation:attackState.formation,strategy:attackState.strategy,level:attackState.level,goal:attackState.goal}}
-async function attackFetch(path,body){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":CSRF_TOKEN},body:JSON.stringify(body)});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||("HTTP "+r.status));return data}
-async function loadPreview(){if(!WEB_USER||!selectedOwner||attackBusy)return;attackBusy=true;try{attackPreview=await attackFetch("/api/app/attack/preview",attackPayload());attackState.domain=attackPreview.domain||attackState.domain;attackState.formation=attackPreview.formation;attackState.strategy=attackPreview.strategy;attackState.level=attackPreview.level;attackKey=selectedProvince+"|"+(selectedOwner&&selectedOwner.id)}catch(e){attackPreview={error:e.message}}attackBusy=false;if(activeTab==="attack")renderTab()}
-function selectField(label,value,options,onchange){const wrap=el("div");wrap.append(el("label",label));const sel=document.createElement("select");for(const [v,t] of options){const o=document.createElement("option");o.value=v;o.textContent=t;if(String(v)===String(value))o.selected=true;sel.append(o)}sel.onchange=()=>onchange(sel.value);wrap.append(sel);return wrap}
-function renderAttack(box){const wrap=el("div",undefined,"atk");
- if(!WEB_USER){wrap.append(el("p","Log in first (top bar) to attack from the website. Same guards, costs and cooldowns as Discord.","muted"));box.append(wrap);return}
- if(!selectedOwner){wrap.append(el("p","Select a foreign province/nation to attack.","muted"));box.append(wrap);return}
- if(MY_OWNER_ID&&String(selectedOwner.id)===String(MY_OWNER_ID)){wrap.append(el("p","That's your nation. Select a foreign province.","muted"));box.append(wrap);return}
- const key=selectedProvince+"|"+selectedOwner.id;
- if(key!==attackKey&&!attackBusy){attackPreview=null;attackState.confirming=false;loadPreview()}
- wrap.append(el("p",`Target: ${selectedOwner.name} · ${selectedProvince}`));
- const row1=el("div",undefined,"row");
- row1.append(selectField("Domain",attackState.domain,[["land","🪖 Land"],["sea","🚢 Sea"],["air","✈ Air"],["combined","🧩 Combined"]],v=>{attackState.domain=v;attackState.formation=null;attackState.confirming=false;loadPreview()}));
- const forms=((attackPreview&&attackPreview.formation_options)||[]).filter(f=>attackState.domain==="combined"||f.native_domain===attackState.domain);
- row1.append(selectField("Formation",attackState.formation||"",forms.length?forms.map(f=>[f.key,`${f.feasible?"✅":"⛔"} ${f.name}`]):[["","Loading…"]],v=>{attackState.formation=v;attackState.confirming=false;loadPreview()}));
- wrap.append(row1);
- const row2=el("div",undefined,"row");
- const strats=((attackPreview&&attackPreview.campaign&&attackPreview.campaign.strategies)||[]);
- row2.append(selectField("Campaign strategy",attackState.strategy||"",strats.length?strats.map(x=>[x.key||x.strategy,`${x.acceptable?"✅":"⛔"} ${x.label||x.name||x.key}`]):[["","Loading…"]],v=>{attackState.strategy=v;attackState.confirming=false;loadPreview()}));
- const lvlWrap=el("div");lvlWrap.append(el("label","Intensity 1–10"));const lvl=document.createElement("input");lvl.type="number";lvl.min=1;lvl.max=10;lvl.value=attackState.level;lvl.onchange=()=>{attackState.level=Math.max(1,Math.min(10,parseInt(lvl.value)||5));attackState.confirming=false;loadPreview()};lvlWrap.append(lvl);row2.append(lvlWrap);
- wrap.append(row2);
- if(!attackPreview){wrap.append(el("p","Loading tactics preview…","muted"))}
- else if(attackPreview.error){wrap.append(el("p","⛔ "+attackPreview.error))}
- else{const p=attackPreview,c=p.chosen_formation||{},w=p.war||{},camp=p.campaign||{};
-  wrap.append(el("p",`${p.verdict} Win chance: ${p.win_probability==null?"—":Math.round(p.win_probability*100)+"%"} · Expected losses: you ${c.own_losses||"—"}, them ${c.enemy_losses||"—"}`));
-  wrap.append(el("p",`Cost: ${p.soldier_cost} soldiers + ${fmt(p.gold_cost)} gold${p.affordable?"":" ⛔ unaffordable"} · Cooldown: ${p.cooldown_seconds||0}s`,"muted"));
-  if(!p.feasible)wrap.append(el("p","⛔ "+(p.infeasible_reason||"Formation impossible")));
-  if(camp.province){wrap.append(el("p",`Campaign ${camp.province}: ${camp.meter||""}`));const m=el("div",undefined,"meter"),fill=document.createElement("i");fill.style.width=(camp.progress||0)+"%";m.append(fill);wrap.append(m);if(camp.gate_ok===false)wrap.append(el("p","⛔ "+(camp.gate_msg||"Strategy will not work here")))}
-  for(const b of w.blockers||[])wrap.append(el("p","🕊 "+b));
-  for(const r of (p.risks||[]).slice(0,3))wrap.append(el("p","⚠ "+r,"muted"));
-  const goalRow=el("div",undefined,"row");
-  goalRow.append(selectField("War goal",attackState.goal,[["conquest","🏴 Conquest"],["liberation","🕊 Liberation"],["puppet","🎭 Puppet"]],v=>attackState.goal=v));
-  const refresh=el("button","↻ Refresh preview","alt");refresh.onclick=()=>loadPreview();goalRow.append(refresh);wrap.append(goalRow);
-  const actions=el("div",undefined,"row");
-  if(w.can_justify){const b=el("button","📜 Justify war","alt");b.onclick=()=>runAttackAction("justify");actions.append(b)}
-  if(w.can_declare){const b=el("button","⚔ Declare war","alt");b.onclick=()=>runAttackAction("declare");actions.append(b)}
-  if(w.at_war){const b=el("button",attackState.confirming?"🚀 CONFIRM LAUNCH":"⚔ Launch attack");b.disabled=!p.feasible||camp.gate_ok===false||attackBusy;b.onclick=()=>{if(!attackState.confirming){attackState.confirming=true;renderTab()}else runAttackAction("attack")};actions.append(b)}
-  wrap.append(actions);
-  if(attackState.confirming)wrap.append(el("p","Confirm: this charges soldiers/gold and starts the 5s cooldown, exactly like .attack in Discord.","muted"));
- }
- if(attackLog.length){wrap.append(el("h2","Battle log"));wrap.append(el("div",attackLog.join("\n\n"),"log"))}
- box.append(wrap)}
-async function runAttackAction(action){if(attackBusy)return;attackBusy=true;attackState.confirming=false;renderTab();
- try{const data=await attackFetch("/api/app/attack/action",{action,...attackPayload()});const msg=data.text||(data.ok?"Done":"Blocked");attackLog.unshift(`[${new Date().toLocaleTimeString()}] ${action.toUpperCase()} vs ${data.target?data.target.name:""}\n${msg}`+(data.campaign?`\nCampaign ${data.campaign.province}: ${data.campaign.meter}`:""));toast(msg.slice(0,500))}
- catch(e){attackLog.unshift(action.toUpperCase()+" failed: "+e.message);toast("⛔ "+e.message)}
- attackBusy=false;attackKey=null;await poll();if(activeTab==="attack")renderTab()}
 document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("active",x===b));renderTab()});
 function updateTop(){const o=selectedOwner,s=(o&&o.stats)||{};document.getElementById("r-gold").textContent=o?fmt(s.gold):fmt(OWNERS.reduce((a,x)=>a+((x.stats||{}).gold||0),0));
  document.getElementById("r-man").textContent=o?fmt(s.soldiers):fmt(OWNERS.reduce((a,x)=>a+((x.stats||{}).soldiers||0),0));
@@ -199,7 +153,46 @@ function renderWars(){const box=document.getElementById("war-list");box.replaceC
   const bar=el("div",undefined,"bar"),fill=document.createElement("i");fill.style.width=a+"%";bar.append(fill);b.append(bar,el("small",`Momentum ${a}% attacker · ${w.score.battles} battles`));
   b.onclick=()=>{const o=byId(w.attacker.id);if(o&&o.provinces[0])selectProvince(o.provinces[0])};box.append(b)}
  document.getElementById("ticker").textContent="🔴 LIVE  "+WARS.slice(0,5).map(w=>`${w.name}: ${w.score.attacker_points}–${w.score.defender_points}`).join("   •   ")}
-async function poll(){try{const [own,wars]=await Promise.all([fetch("/api/ownership").then(r=>r.json()),fetch("/api/wars?status=ongoing").then(r=>r.json())]);
+
+// ---- Command centre: every playable command, real callbacks ----
+const QUICK=[["status",""],["gather",""],["farm",""],["mine",""],["tax",""],["buysoldiers","100"],["train","soldiers 10"],["buytech",""],["dropship","collect"],["corp",""],["market",""],["bank",""],["loans",""],["research",""],["techtree",""],["pact",""],["allies",""],["wars",""],["daily","claim"],["quests",""],["inventory",""],["store",""],["territories",""],["leaderboard",""]];
+let cmdSelected=null,cmdLog=[],cmdBusy=false;
+function cmdPanel(){return document.getElementById("commands-panel")}
+document.getElementById("cmd-toggle").onclick=()=>{const p=cmdPanel();p.style.display=p.style.display==="block"?"none":"block";if(p.style.display==="block")renderCommands()};
+async function runCommand(name,args){if(cmdBusy)return;if(!WEB_USER){toast("Log in first (top bar / Discord Activity auth) to run commands.");return}
+ cmdBusy=true;try{const r=await fetch("../api/app/command",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":CSRF_TOKEN},body:JSON.stringify({command:name,args:args||""})});
+ const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||("HTTP "+r.status));
+ cmdLog.unshift(`[${new Date().toLocaleTimeString()}] .${name} ${args||""}\n${data.text||""}`+(data.notes&&data.notes.length?"\n"+data.notes.join("\n"):""));toast((data.text||"Done").slice(0,400))}
+ catch(e){cmdLog.unshift(`.${name} failed: ${e.message}`);toast("⛔ "+e.message)}
+ cmdBusy=false;renderCommands();poll()}
+function renderCommands(){const box=document.getElementById("cmd-body");if(!box)return;const q=(box._q||"").toLowerCase(),cat=box._cat||"";
+ box.replaceChildren();
+ const runnable=COMMANDS.filter(c=>c.runnable).length;
+ box.append(el("p",`${runnable}/${COMMANDS.length} commands runnable here. Same guards, costs and cooldowns as Discord. Admin/destructive ones stay in Discord (listed with reasons).`,"muted"));
+ if(!WEB_USER)box.append(el("p","Log in first to run commands.","muted"));
+ box.append(el("h2","Quick actions"));const grid=el("div",undefined,"cmd-grid");
+ for(const [n,a] of QUICK){const b=el("button",`.${n}${a?" "+a:""}`);b.onclick=()=>runCommand(n,a);grid.append(b)}
+ box.append(grid);
+ const search=document.createElement("input");search.id="cmd-search";search.placeholder="Search commands… (economy, corp, pact, market)";search.value=box._q||"";
+ search.oninput=()=>{box._q=search.value;renderCommands();const s2=document.getElementById("cmd-search");s2.focus();s2.setSelectionRange(s2.value.length,s2.value.length)};box.append(search);
+ const cats=[...new Set(COMMANDS.map(c=>c.category))];
+ const sel=document.createElement("select");sel.id="cmd-cat";
+ for(const c of ["",...cats]){const o=document.createElement("option");o.value=c;o.textContent=c||"All categories";if(c===cat)o.selected=true;sel.append(o)}
+ sel.onchange=()=>{box._cat=sel.value;renderCommands()};box.append(sel);
+ if(cmdSelected){const c=COMMANDS.find(x=>x.name===cmdSelected);
+  if(c){box.append(el("h2","."+c.name));box.append(el("p",c.usage,"muted"));
+   if(c.runnable){const inp=document.createElement("input");inp.id="cmd-args";inp.placeholder="Arguments (e.g. nation name, amount, subcommand…)";inp.value=box._args||"";
+    inp.onkeydown=e=>{if(e.key==="Enter")runCommand(c.name,inp.value)};box.append(inp);
+    const run=el("button",cmdBusy?"Running…":"▶ Run ."+c.name);run.disabled=cmdBusy;run.onclick=()=>runCommand(c.name,inp.value);box.append(run)}
+   else box.append(el("p","⛔ "+c.excluded_reason))}}
+ const list=el("div");
+ for(const c of COMMANDS){if(cat&&c.category!==cat)continue;
+  if(q&&!(c.name+" "+c.usage+" "+c.category).toLowerCase().includes(q))continue;
+  const row=el("div",undefined,"cmd-row");const b=el("button","."+c.name);b.onclick=()=>{cmdSelected=c.name;box._args="";renderCommands()};
+  row.append(b,el("small",c.runnable?c.category:"⛔ "+c.excluded_reason));list.append(row)}
+ box.append(list);
+ if(cmdLog.length){box.append(el("h2","Output"));box.append(el("div",cmdLog.join("\n\n"),"log"))}}
+async function poll(){try{const [own,wars]=await Promise.all([fetch("../api/ownership").then(r=>r.json()),fetch("../api/wars?status=ongoing").then(r=>r.json())]);
  OWNERS=own.owners||[];PROVINCES=own.provinces||{};MARKERS=own.markers||[];WARS=wars.wars||[];
  if(selectedProvince){const i=ownerFor(selectedProvince);selectedOwner=i?byId(i.owner_id):null;renderNation()}renderWars();updateTop();draw()}catch(e){document.getElementById("ticker").textContent="Live feed reconnecting…"}}
 function clock(){document.getElementById("clock").textContent=new Date().toLocaleString([],{dateStyle:"medium",timeStyle:"short"})}
@@ -208,12 +201,13 @@ addEventListener("resize",resize);resize();renderWars();updateTop();clock();if(M
 (async()=>{const q=new URLSearchParams(location.search);if(!q.has("frame_id"))return;
  const status=document.getElementById("discord-status");status.textContent="Discord connecting…";
  try{const clientId=q.get("client_id")||CLIENT_ID;if(!clientId)throw new Error("DISCORD_CLIENT_ID not set");
-  const {DiscordSDK}=await import("/sdk")  // URL-mapped to the Embedded App SDK CDN bundle (docs/OPERATION_DTA.md);
+  const {DiscordSDK}=await import("../sdk")  // URL-mapped to the Embedded App SDK CDN bundle (docs/OPERATION_DTA.md);
   const sdk=new DiscordSDK(clientId);await sdk.ready();
   const {code}=await sdk.commands.authorize({client_id:clientId,response_type:"code",state:"",prompt:"none",scope:["identify"]});
-  const r=await fetch("/api/activity/token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})});
+  const r=await fetch("../api/activity/token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})});
   if(!r.ok)throw new Error("token exchange "+r.status);const data=await r.json();
   const auth=await sdk.commands.authenticate({access_token:data.access_token});
+  if(data.user){WEB_USER=data.user;if(data.csrf_token)CSRF_TOKEN=data.csrf_token}
   status.textContent="Discord: "+(auth.user.global_name||auth.user.username);
   const mine=OWNERS.find(o=>String(o.id)===String(auth.user.id)||(String(o.id).startsWith("union:")&&String(o.id).split(":").slice(1).includes(String(auth.user.id))));if(mine&&mine.provinces[0])selectProvince(mine.provinces[0]);
  }catch(e){status.textContent="Discord auth unavailable — web mode";console.warn(e)}})();

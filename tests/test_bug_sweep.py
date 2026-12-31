@@ -25,6 +25,9 @@ def test_tunnel_url_validation(monkeypatch):
     from bot.tunnel import configured_dashboard_url
     monkeypatch.setenv("DASHBOARD_URL", "map.example.com")
     monkeypatch.delenv("WEBSITE_URL", raising=False)
+    for var in ("RENDER", "RENDER_EXTERNAL_URL",
+                "RENDER_EXTERNAL_HOSTNAME", "RENDER_SERVICE_ID"):
+        monkeypatch.delenv(var, raising=False)
     assert configured_dashboard_url() is None
     monkeypatch.setenv("DASHBOARD_URL",
                        "HTTPS://map.example.com/some/path")

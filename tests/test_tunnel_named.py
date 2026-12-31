@@ -10,7 +10,9 @@ import bot.tunnel as tunnel
 
 TOKEN = "eyJtest-secret-tunnel-token-do-not-log"
 ENV_VARS = ("CLOUDFLARE_TUNNEL_TOKEN", "TUNNEL_TOKEN", "DASHBOARD_URL",
-            "WEBSITE_URL", "NATIONBOT_TUNNEL",
+            "WEBSITE_URL", "NATIONBOT_TUNNEL", "RENDER",
+            "RENDER_EXTERNAL_URL", "RENDER_EXTERNAL_HOSTNAME",
+            "RENDER_SERVICE_ID",
             "NATIONBOT_TUNNEL_PROTOCOL",
             "NATIONBOT_TUNNEL_REGISTER_TIMEOUT")
 
@@ -130,6 +132,57 @@ def test_mode_configured_quick_and_off(monkeypatch):
     monkeypatch.setenv("NATIONBOT_TUNNEL", "0")
     assert tunnel.tunnel_mode() == "off"
     assert tunnel.should_start_tunnel() is False
+
+
+def test_render_external_url_is_default_and_kills_quick_tunnel(
+        monkeypatch, caplog):
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv(
+        "RENDER_EXTERNAL_URL", "https://nationbot.onrender.com/")
+    assert tunnel.on_render() is True
+    assert tunnel.configured_dashboard_url() == \
+        "https://nationbot.onrender.com"
+    assert tunnel.public_dashboard_url() == \
+        "https://nationbot.onrender.com"
+    assert tunnel.tunnel_mode() == "configured"
+    assert tunnel.should_start_tunnel() is False
+    created = _mock_thread(monkeypatch)
+    with caplog.at_level(logging.INFO, logger="bot.tunnel"):
+        assert tunnel.start_tunnel_async(10000) is False
+    assert created == []
+    assert "Render detected" in caplog.text
+    assert "auto-disabled" in caplog.text
+
+
+def test_render_detection_variants_and_explicit_url_wins(monkeypatch):
+    # External URL alone (no RENDER flag) still means Render.
+    monkeypatch.setenv(
+        "RENDER_EXTERNAL_URL", "https://nationbot.onrender.com")
+    assert tunnel.on_render() is True
+    assert tunnel.tunnel_mode() == "configured"
+    # Explicit DASHBOARD_URL overrides Render's default.
+    monkeypatch.setenv("DASHBOARD_URL", "https://map.example.com")
+    assert tunnel.configured_dashboard_url() == \
+        "https://map.example.com"
+    assert tunnel.tunnel_mode() == "configured"
+    # Hostname-only fallback.
+    monkeypatch.delenv("DASHBOARD_URL")
+    monkeypatch.delenv("RENDER_EXTERNAL_URL")
+    monkeypatch.setenv(
+        "RENDER_EXTERNAL_HOSTNAME", "nationbot.onrender.com")
+    assert tunnel.configured_dashboard_url() == \
+        "https://nationbot.onrender.com"
+    # RENDER flag with no public URL: no quick tunnel either.
+    monkeypatch.delenv("RENDER_EXTERNAL_HOSTNAME")
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv("CLOUDFLARE_TUNNEL_TOKEN", TOKEN)
+    assert tunnel.tunnel_mode() == "off"
+    assert tunnel.should_start_tunnel() is False
+    # Explicit force is the only way back to a tunnel on Render.
+    monkeypatch.setenv("NATIONBOT_TUNNEL", "force")
+    assert tunnel.tunnel_mode() == "named"
+    monkeypatch.delenv("CLOUDFLARE_TUNNEL_TOKEN")
+    assert tunnel.tunnel_mode() == "quick"
 
 
 def test_tunnel_command_shapes():

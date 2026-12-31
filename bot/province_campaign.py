@@ -25,8 +25,12 @@ import time
 STAGES = (0, 25, 50, 75, 100)
 MAX_DELTA_PER_WIN = 25.0      # hard cap: never fewer than 4 wins
 DEFEAT_REGRESS = 10.0
-FINAL_STAGE_MIN_MARGIN = 1.12  # 75->100 needs a convincing win...
+FINAL_STAGE_MIN_MARGIN = 1.12  # 75->100 fast needs a convincing win...
 FINAL_STAGE_MIN_LEVEL = 7      # ...or a max-effort level 7+ push
+FINAL_STAGE_STALL_CAP = 92.0   # first weak final win stalls here...
+FINAL_STAGE_GRIND_STEP = 2.0   # ...but each further final-stage win
+# raises the cap by this much (92 -> 94 -> 96 -> 98 -> 100), so
+# repeated wins ALWAYS eventually capture; a win never gains 0.
 
 # strategy -> (label, domain, battle tactic, description)
 STRATEGIES = {
@@ -299,7 +303,8 @@ def strategy_gate(profile, strategy):
 
 
 def advance_meter(progress, *, won, margin=1.0, level=5,
-                  strategy_score=0.8, repeat=0, strategy=None):
+                  strategy_score=0.8, repeat=0, strategy=None,
+                  final_stage_wins=0):
     """New progress after one offensive.  Much harder than before:
     capped at +25 (min 4 wins), stage resistance, final-stage gate,
     repeat-strategy adaptation, defeat regresses."""
@@ -323,8 +328,18 @@ def advance_meter(progress, *, won, margin=1.0, level=5,
         delta *= 0.85           # last quarter is a fortress
         if margin < FINAL_STAGE_MIN_MARGIN \
                 and level < FINAL_STAGE_MIN_LEVEL:
-            # Stall short of capture: progress, but no fall yet.
-            new = min(92.0, progress + max(2.0, delta))
+            # Weak final win: stalls short of a fast capture, but
+            # the cap rises with every final-stage win and the
+            # gain is at least +2 — grinding wins capture in at
+            # most 4 more wins from 92, never 92 -> 92 forever.
+            cap = min(100.0, FINAL_STAGE_STALL_CAP
+                      + FINAL_STAGE_GRIND_STEP
+                      * max(0, int(final_stage_wins or 0)))
+            new = min(cap, progress + max(
+                FINAL_STAGE_GRIND_STEP, delta))
+            if new <= progress:      # already at/over the cap
+                new = min(100.0,
+                          progress + FINAL_STAGE_GRIND_STEP)
             return new, new - progress
     elif stage >= 50:
         delta *= 0.92
@@ -431,10 +446,15 @@ def record_offensive(db, attacker_id, defender_id, province, *,
     before = float(camp.get("progress") or 0)
     repeat = (int(camp.get("repeat") or 0)
               if camp.get("last_strategy") == strategy else 0)
+    final_wins = int(camp.get("final_stage_wins") or 0) \
+        if before >= 75 else 0
     after, delta = advance_meter(
         before, won=won, margin=margin, level=level,
         strategy_score=strategy_score, repeat=repeat,
-        strategy=strategy)
+        strategy=strategy, final_stage_wins=final_wins)
+    camp["final_stage_wins"] = (
+        final_wins + 1 if won and before >= 75 and after < 100
+        else 0)
     camp["progress"] = after
     camp["repeat"] = repeat + 1 if won else 0
     camp["last_strategy"] = strategy
@@ -446,6 +466,17 @@ def record_offensive(db, attacker_id, defender_id, province, *,
     story = story_beat(before, after, province=province,
                        attacker=attacker_name, defender=defender_name,
                        strategy=strategy, won=won)
+    note = None
+    if won and before >= 75 and after < 100:
+        note = (f"🏰 Final stage: {before:.0f}% → {after:.0f}%. "
+                f"Fast finish needs a convincing win (margin "
+                f"≥{FINAL_STAGE_MIN_MARGIN}x) or intensity "
+                f"level {FINAL_STAGE_MIN_LEVEL}+; grinding wins "
+                f"still advance +{FINAL_STAGE_GRIND_STEP:.0f}% "
+                f"each and capture in at most "
+                f"{max(1, int((100 - after + FINAL_STAGE_GRIND_STEP - 1) // FINAL_STAGE_GRIND_STEP))} "
+                f"more win(s).")
+        story = story + "\n" + note
     camp.setdefault("history", []).append({
         "ts": time.time(), "won": bool(won), "before": before,
         "after": after, "strategy": strategy, "level": level,
@@ -455,7 +486,7 @@ def record_offensive(db, attacker_id, defender_id, province, *,
             "delta": delta, "stage_before": stage_of(before),
             "stage_after": stage_of(after), "story": story,
             "captured": after >= 100, "saved": saved,
-            "meter": meter_bar(after)}
+            "note": note, "meter": meter_bar(after)}
 
 
 # ---------------- renders + war film ----------------

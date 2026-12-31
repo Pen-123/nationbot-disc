@@ -6,6 +6,7 @@ Every hybrid command must resolve as a group subcommand and as a
 """
 import asyncio
 import importlib
+import logging
 
 import discord
 from discord import app_commands
@@ -153,3 +154,29 @@ def test_describe_sync_error_calls_out_limit():
     assert "100" in msg and "30032" in msg
     assert "prefix" in msg
     assert "boom" in describe_sync_error(RuntimeError("boom"))
+
+
+def test_organize_per_cog_is_not_info_log_spam(caplog):
+    # WarBot.add_cog organizes after every cog; that must not
+    # emit an INFO line per cog (one summary is logged at the
+    # end of startup instead).
+    bot = commands.Bot(command_prefix=".",
+                       intents=discord.Intents.default())
+
+    async def _noop(ctx):
+        pass
+
+    async def load():
+        for name in ("ping", "tactics", "market"):
+            cmd = commands.HybridCommand(
+                _noop, name=name, description="x")
+            bot.add_command(cmd)
+            organize_app_commands(bot.tree)
+
+    with caplog.at_level(logging.DEBUG, logger="bot.slash_commands"):
+        asyncio.run(load())
+    info = [r for r in caplog.records
+            if r.levelno >= logging.INFO
+            and "Slash groups:" in r.getMessage()]
+    assert info == []
+    assert "Slash groups:" in caplog.text  # still at DEBUG

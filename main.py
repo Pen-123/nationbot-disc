@@ -4,6 +4,7 @@ import difflib
 import logging
 import os
 import threading
+import time
 
 import discord
 from discord import app_commands
@@ -78,6 +79,11 @@ logging.basicConfig(
     ]
 )
 logger = logging.getLogger(__name__)
+_PROCESS_STARTED = time.monotonic()
+
+
+def _elapsed(started):
+    return time.monotonic() - started
 
 
 def get_db_path() -> str:
@@ -111,6 +117,7 @@ class WarBot(commands.Bot):
         import time as _time
         self._started_at = _time.time()
         self._last_cmd_perf = None  # {name, ms, trips} for .dbping
+        self._startup_ready_logged = False
         # Backfills discord_username on civ docs (throttled 1/day/user,
         # quota-breaker aware) so the dashboard can show @username.
         self.username_refresher = UsernameRefresher(self.db)
@@ -142,10 +149,13 @@ class WarBot(commands.Bot):
         # are never pruned.
         _groups, _moved = organize_app_commands(self.tree)
         _kept, _pruned = prune_app_commands(self.tree)
+        _subcommands = sum(
+            len(getattr(cmd, "commands", ()) or ())
+            for cmd in self.tree.get_commands())
         logger.info(
-            "Slash commands: %d top-level group commands "
-            "(safe cap %d, Discord limit 100)%s",
-            len(_kept), MAX_SLASH_COMMANDS,
+            "Slash commands: %d top-level group commands, %d "
+            "subcommands (safe cap %d, Discord limit 100)%s",
+            len(_kept), _subcommands, MAX_SLASH_COMMANDS,
             f"; pruned slash-only: {', '.join(_pruned)}"
             if _pruned else "")
         do_sync = os.getenv("AUTO_SYNC_COMMANDS", "false").lower() in {"1", "true", "yes", "on"}
@@ -241,6 +251,7 @@ class WarBot(commands.Bot):
     # SETUP HOOK
     # =================================================================
     async def setup_hook(self):
+        _setup_started = time.monotonic()
         # Geo data is committed to the repo (province_areas.json +
         # data/map_polygons.json). It is generated offline/locally with
         # tools/generate_geojson.py — never on this host, never at startup.
@@ -281,14 +292,14 @@ class WarBot(commands.Bot):
                          ", ".join(_failed_cogs))
         register_bot_runtime(self, asyncio.get_running_loop())
         try:
-            logger.info("All command cogs loaded successfully")
             _prefix = [c for c in self.commands]
             _aliases = sum(len(c.aliases) for c in _prefix)
             logger.info(
-                "Startup banner: cogs=%d (%s) prefix_commands=%d "
-                "aliases=%d slash_commands=%d",
-                len(self.cogs), ", ".join(sorted(self.cogs)),
-                len(_prefix), _aliases, len(self.tree.get_commands()))
+                "Startup: cogs loaded in %.1fs — cogs=%d "
+                "prefix_commands=%d aliases=%d slash_groups=%d",
+                _elapsed(_setup_started), len(self.cogs),
+                len(_prefix), _aliases,
+                len(self.tree.get_commands()))
             if not os.getenv("ADMIN_ALLOWED_IDS"):
                 logger.warning(
                     "ADMIN_ALLOWED_IDS is NOT set — admin commands "
@@ -304,12 +315,15 @@ class WarBot(commands.Bot):
         # actually using and what one round trip costs from here.
         # A minute-per-command on a strong host is latency x trips;
         # this line (and .dbping) shows the latency half.
+        _db_started = time.monotonic()
         try:
             info = await asyncio.to_thread(self.db.db_ping)
             logger.info(
-                "DB startup: backend=%s host=%s first_trip=%sms ok=%s",
+                "DB startup: backend=%s host=%s first_trip=%sms "
+                "ok=%s (%.1fs)",
                 info.get("backend"), info.get("host"),
-                info.get("ping_ms"), info.get("ok"))
+                info.get("ping_ms"), info.get("ok"),
+                _elapsed(_db_started))
             if info.get("backend") == "firestore":
                 logger.warning(
                     "DATABASE_BACKEND is not set to turso — this "
@@ -350,8 +364,13 @@ class WarBot(commands.Bot):
         # real cogs (shared locks/cooldowns with Discord).
         register_bot_runtime(self, asyncio.get_running_loop())
         self._publish_dashboard_snapshot()
-        logger.info(f'{self.user} has connected to Discord!')
-        logger.info('WarBot is online as %s', self.user)
+        if not self._startup_ready_logged:
+            self._startup_ready_logged = True
+            logger.info(
+                "WarBot is online as %s (startup total %.1fs)",
+                self.user, _elapsed(_PROCESS_STARTED))
+        else:
+            logger.info('WarBot reconnected as %s', self.user)
 
     # ---- Dashboard live snapshot (guilds + usernames, zero DB) ----
     def _guild_snapshot(self):
@@ -767,15 +786,23 @@ async def main():
     """Main function to start the bot"""
     load_dotenv()
 
+    _main_started = time.monotonic()
     flask_thread = threading.Thread(target=start_flask_server, daemon=False)
     flask_thread.start()
-    logger.info("Startup complete: Flask thread launched")
 
-    # Public dashboard link: DASHBOARD_URL/WEBSITE_URL env wins;
-    # otherwise a Cloudflare quick tunnel (NATIONBOT_TUNNEL=0 off).
-    # Best-effort — failure hides the .map link, bot unaffected.
-    from bot.tunnel import dashboard_port, start_tunnel_async
+    # Public dashboard link: DASHBOARD_URL/WEBSITE_URL env wins,
+    # then Render's RENDER_EXTERNAL_URL (tunnel auto-disabled
+    # there); otherwise a Cloudflare quick tunnel
+    # (NATIONBOT_TUNNEL=0 off). Best-effort — failure hides the
+    # .map link, bot unaffected.
+    from bot.tunnel import (dashboard_port, public_dashboard_url,
+                            start_tunnel_async, tunnel_mode)
     start_tunnel_async(dashboard_port())
+    logger.info(
+        "Startup: dashboard thread launched in %.1fs "
+        "(link mode=%s url=%s)",
+        _elapsed(_main_started), tunnel_mode(),
+        public_dashboard_url() or "pending tunnel")
 
     await run_discord_bot()
 

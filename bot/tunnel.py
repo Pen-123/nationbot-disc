@@ -18,6 +18,11 @@ passed to cloudflared as an argument (unavoidable) but is never
 logged; tunnel output and errors are redacted before logging.
 
 Priority:
+  0. Render (RENDER / RENDER_EXTERNAL_URL / hostname / service id):
+     Render already serves a permanent public URL, so the tunnel
+     is auto-disabled and RENDER_EXTERNAL_URL is the dashboard URL
+     unless DASHBOARD_URL/WEBSITE_URL explicitly overrides it.
+     NATIONBOT_TUNNEL=force is the only override back to a tunnel.
   1. Tunnel token set — named tunnel; public URL is DASHBOARD_URL
      (WEBSITE_URL accepted as a fallback). The tunnel runs even
      though the URL is configured, because it is what serves it.
@@ -143,27 +148,67 @@ def dashboard_port():
     return 5000
 
 
-def configured_dashboard_url():
-    """Explicit public base URL from env, or None."""
+def _valid_base_url(var, base):
     from urllib.parse import urlparse
-    for var in ("DASHBOARD_URL", "WEBSITE_URL"):
-        base = (os.getenv(var) or "").strip().rstrip("/")
-        if not base or " " in base:
-            continue
-        parsed = urlparse(base)
-        if parsed.scheme.lower() in ("http", "https") \
-                and parsed.netloc and not parsed.query \
-                and not parsed.fragment and not parsed.username:
-            # Normalise scheme case; drop any path (base only,
-            # callers append /map).
-            return f"{parsed.scheme.lower()}://{parsed.netloc}"
-        logger.warning("%s is not a valid base URL, ignoring", var)
+    base = (base or "").strip().rstrip("/")
+    if not base or " " in base:
+        return None
+    parsed = urlparse(base)
+    if parsed.scheme.lower() in ("http", "https") \
+            and parsed.netloc and not parsed.query \
+            and not parsed.fragment and not parsed.username:
+        # Normalise scheme case; drop any path (base only,
+        # callers append /map).
+        return f"{parsed.scheme.lower()}://{parsed.netloc}"
+    logger.warning("%s is not a valid base URL, ignoring", var)
     return None
+
+
+def on_render():
+    """True on Render, which injects RENDER=true plus
+    RENDER_EXTERNAL_URL/HOSTNAME and RENDER_SERVICE_ID."""
+    if (os.getenv("RENDER") or "").strip().lower() in (
+            "1", "true", "yes", "on"):
+        return True
+    return any((os.getenv(var) or "").strip() for var in (
+        "RENDER_EXTERNAL_URL", "RENDER_EXTERNAL_HOSTNAME",
+        "RENDER_SERVICE_ID"))
+
+
+def render_dashboard_url():
+    """Render's permanent public URL, or None."""
+    url = _valid_base_url(
+        "RENDER_EXTERNAL_URL", os.getenv("RENDER_EXTERNAL_URL"))
+    if url:
+        return url
+    host = (os.getenv("RENDER_EXTERNAL_HOSTNAME") or "").strip()
+    if host and " " not in host and "/" not in host:
+        return _valid_base_url(
+            "RENDER_EXTERNAL_HOSTNAME", f"https://{host}")
+    return None
+
+
+def configured_dashboard_url():
+    """Public base URL from env, or None.
+
+    Explicit DASHBOARD_URL/WEBSITE_URL win; on Render the
+    platform's RENDER_EXTERNAL_URL is the default, so no manual
+    DASHBOARD_URL is needed there."""
+    for var in ("DASHBOARD_URL", "WEBSITE_URL"):
+        url = _valid_base_url(var, os.getenv(var))
+        if url:
+            return url
+    return render_dashboard_url()
 
 
 def tunnel_disabled():
     return (os.getenv("NATIONBOT_TUNNEL") or "").strip().lower() in (
         "0", "false", "no", "off")
+
+
+def tunnel_forced():
+    return (os.getenv("NATIONBOT_TUNNEL") or "").strip().lower() in (
+        "force", "forced")
 
 
 def tunnel_token():
@@ -180,6 +225,12 @@ def tunnel_mode():
     "off" | "named" | "configured" | "quick"."""
     if tunnel_disabled():
         return "off"
+    if on_render() and not tunnel_forced():
+        # Render serves the dashboard at its permanent URL;
+        # a quick tunnel would only mint a changing
+        # trycloudflare hostname that breaks Activity/OAuth
+        # mappings. Named tunnels are redundant there too.
+        return "configured" if configured_dashboard_url() else "off"
     if tunnel_token():
         return "named"
     if configured_dashboard_url():
@@ -806,11 +857,24 @@ def start_tunnel_async(port=None):
     try:
         mode = tunnel_mode()
         if mode == "off":
-            logger.info("Dashboard tunnel disabled (NATIONBOT_TUNNEL=0)")
+            if on_render() and not tunnel_forced():
+                logger.info(
+                    "Render detected: Cloudflare tunnel "
+                    "auto-disabled (no RENDER_EXTERNAL_URL; set "
+                    "DASHBOARD_URL for a public link)")
+            else:
+                logger.info(
+                    "Dashboard tunnel disabled (NATIONBOT_TUNNEL=0)")
             return False
         if mode == "configured":
-            logger.info("Dashboard URL from env: %s",
-                        configured_dashboard_url())
+            if on_render() and not tunnel_forced():
+                logger.info(
+                    "Render detected: dashboard URL %s; "
+                    "Cloudflare tunnel auto-disabled",
+                    configured_dashboard_url())
+            else:
+                logger.info("Dashboard URL from env: %s",
+                            configured_dashboard_url())
             return False
         with _lock:
             _state["fallback_quick"] = False

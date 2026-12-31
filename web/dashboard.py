@@ -90,7 +90,32 @@ _WRITE_POST_PATHS = (
     "/api/activity/token", "/auth/code", "/auth/logout",
     # Authenticated website attacking commands (bot/web_attack.py):
     # session + CSRF + same-origin + rate limit checked in-handler.
-    "/api/app/attack/preview", "/api/app/attack/action")
+    "/api/app/attack/preview", "/api/app/attack/action",
+    # Authenticated /app command centre (bot/web_commands.py).
+    "/api/app/command")
+
+
+@app.before_request
+def _activity_proxy_prefix():
+    """Discord Activity proxy joins paths onto the root-mapping
+    target.  With target host/app (or a relative URL resolved
+    under /app/), Flask sees /app/api/... and /app/auth/... —
+    rewrite those to the real routes instead of 404ing.  Also
+    covers /activity/... and doubled /app/app."""
+    from flask import request as _req
+    path = _req.path
+    for prefix in ("/app", "/activity"):
+        while path.startswith(prefix + "/"):
+            rest = path[len(prefix):]
+            if rest == "/" or rest.startswith(
+                    ("/api/", "/auth/", "/app/", "/activity/")):
+                path = rest if rest != "/" else prefix
+                if path in ("/app", "/activity"):
+                    break
+                continue
+            break
+    if path != _req.path:
+        _req.environ["PATH_INFO"] = path
 
 
 @app.before_request
@@ -408,7 +433,11 @@ def _home_bundle():
 
 @app.route('/')
 def dashboard():
-    """Main dashboard page (cached bundle; see _home_bundle)."""
+    """Main dashboard page (cached bundle; see _home_bundle).
+    Discord Activities load at /?frame_id=... — serve the app
+    there directly (no redirect, query string preserved)."""
+    if request.args.get("frame_id"):
+        return activity_app()
     try:
         initialize_services()
         if db is None or civ_manager is None:
@@ -591,7 +620,7 @@ def _render_country_overview(slug):
 @app.route('/<slug>')
 def country_overview(slug):
     """Public country page, e.g. /united-sqr-cosmo-republic."""
-    if slug.lower() in {"api", "map", "map.png", "static", "favicon.ico", "country", "health", "wars", "logs", "updates", "agents"}:
+    if slug.lower() in {"api", "map", "map.png", "static", "favicon.ico", "country", "health", "wars", "logs", "updates", "agents", "app", "activity", "auth", "sdk"}:
         return not_found(None)
     return _render_country_overview(slug)
 
@@ -1451,10 +1480,27 @@ def _cookie_secure():
     return base.startswith("https://")
 
 
+def _in_activity_iframe():
+    origin = request.headers.get("Origin") or ""
+    referer = request.headers.get("Referer") or ""
+    return bool(request.args.get("frame_id")
+                or ".discordsays.com" in origin
+                or ".discordsays.com" in referer)
+
+
 def _set_cookie(response, name, value, max_age, path="/"):
-    response.set_cookie(name, value, max_age=max_age, path=path,
-                        httponly=True, samesite="Lax",
-                        secure=_cookie_secure())
+    # Cross-site Activity iframe: Lax cookies are dropped there;
+    # Discord requires SameSite=None; Partitioned (CHIPS).
+    if _in_activity_iframe():
+        response.set_cookie(
+            name, value, max_age=max_age, path=path,
+            httponly=True, samesite="None", secure=True,
+            partitioned=True)
+    else:
+        response.set_cookie(name, value, max_age=max_age,
+                            path=path, httponly=True,
+                            samesite="Lax",
+                            secure=_cookie_secure())
 
 
 def _current_web_user():
@@ -1518,7 +1564,9 @@ def _same_origin_ok():
     if not origin:
         return True
     from urllib.parse import urlparse
-    return urlparse(origin).netloc == request.host
+    host = urlparse(origin).netloc
+    return host == request.host or host.endswith(
+        ".discordsays.com")
 
 
 def _oauth_configured():
@@ -1549,9 +1597,20 @@ def _my_owner(owners, user):
     return None
 
 
-@app.route('/app')
-@app.route('/activity')
-def activity_app():
+def _command_catalogue():
+    try:
+        from bot import web_commands
+        return web_commands.catalogue()
+    except Exception:
+        logger.exception("command catalogue unavailable")
+        return []
+
+
+@app.route('/app', strict_slashes=False)
+@app.route('/activity', strict_slashes=False)
+@app.route('/app/<path:_subpath>', strict_slashes=False)
+@app.route('/activity/<path:_subpath>', strict_slashes=False)
+def activity_app(_subpath=None):
     """Operation D-T-A: HOI4-style full-screen map. Same page in a
     Discord Activity iframe and normal web; SDK/auth only engage
     when Discord supplies frame_id (see activity.html). Website
@@ -1573,6 +1632,7 @@ def activity_app():
         csrf_token=csrf,
         login_notice=_LOGIN_NOTICES.get(
             request.args.get("login") or ""),
+        command_catalogue=_command_catalogue(),
         map_width=_MAP_W, map_height=_MAP_H))
     if not _csrf_token():
         # Same value the form just rendered with.
@@ -1731,7 +1791,9 @@ def _discord_token_exchange(code, redirect_uri=None):
 @app.route('/api/activity/token', methods=["POST"])
 def api_activity_token():
     """Env-gated OAuth identify exchange for Discord Activities.
-    Writes nothing; the access token goes back to the SDK."""
+    Returns the access token to the SDK and establishes the same
+    signed web session website login uses, so Attack + command
+    centre work inside the Activity iframe."""
     if not _oauth_configured():
         return jsonify({"error": "oauth not configured"}), 503
     code = _as_str(_as_dict(request.get_json(silent=True)).get("code"))
@@ -1744,7 +1806,33 @@ def api_activity_token():
         token = None
     if not token:
         return jsonify({"error": "token exchange failed"}), 502
-    response = jsonify({"access_token": token})
+    user = None
+    try:
+        user = _discord_fetch_user(token)
+    except Exception:
+        logger.warning("Discord Activity user fetch failed")
+    payload = {"access_token": token}
+    csrf = secrets.token_urlsafe(32)
+    if user:
+        payload["user"] = user
+        payload["csrf_token"] = csrf
+    response = jsonify(payload)
+    if user:
+        session_payload = {
+            "user_id": str(user["user_id"]),
+            "username": str(user.get("username") or "")[:64],
+            "display_name": str(user.get("display_name")
+                                or user.get("username")
+                                or "")[:64],
+            "method": "activity",
+            "iat": int(time.time()),
+        }
+        _set_cookie(response, _SESSION_COOKIE,
+                    _sign_payload("nationbot-web-session",
+                                  session_payload),
+                    web_login_core.SESSION_TTL_SECONDS)
+        _set_cookie(response, _CSRF_COOKIE, csrf,
+                    web_login_core.SESSION_TTL_SECONDS)
     response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -1755,7 +1843,8 @@ def api_activity_token():
 # command callbacks in bot/web_attack.py — no guard bypass.
 _ATTACK_RATE = {}            # (kind, user_id, ip) -> [monotonic]
 _ATTACK_RATE_LOCK = threading.Lock()
-_ATTACK_RATE_LIMITS = {"preview": (30, 60), "action": (12, 60)}
+_ATTACK_RATE_LIMITS = {"preview": (30, 60), "action": (12, 60),
+                       "command": (30, 60)}
 
 
 def _attack_rate_ok(kind, user_id):
@@ -1853,6 +1942,51 @@ def api_app_attack_action():
         logger.exception("web attack action failed")
         return jsonify({"error": "action failed — check .status "
                                   "in Discord before retrying"}), 500
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+
+@app.route('/api/app/commands')
+def api_app_commands():
+    """Command-centre catalogue (palette/search data)."""
+    from bot import web_commands
+    return jsonify({"commands": web_commands.catalogue(),
+                    "coverage": web_commands.coverage()})
+
+
+@app.route('/api/app/command', methods=["POST"])
+def api_app_command():
+    """Run one whitelisted command (bot/web_commands.py) for the
+    logged-in user: session + CSRF + same-origin/discordsays +
+    rate limit in front of the real Discord callback."""
+    user, error = _attack_gate("command")
+    if error:
+        return error
+    payload = _attack_payload()
+    if payload is None:
+        return jsonify({"error": "JSON object required"}), 400
+    name = payload.get("command")
+    args = payload.get("args") or ""
+    if not isinstance(name, str) or not isinstance(args, str):
+        return jsonify({"error": "command/args must be text"}), 400
+    initialize_services()
+    if db is None:
+        return jsonify({"error": "database unavailable"}), 503
+    from bot import web_commands
+    try:
+        result = web_commands.run(
+            db, civ_manager, user, name, args,
+            bot=_BOT_RUNTIME.get("bot"),
+            loop=_BOT_RUNTIME.get("loop"))
+    except web_commands.WebCommandError as exc:
+        return jsonify({"error": exc.message}), exc.status
+    except Exception:
+        logger.exception("web command failed")
+        return jsonify({"error": "command failed — check "
+                                  ".status in Discord before "
+                                  "retrying"}), 500
     response = jsonify(result)
     response.headers["Cache-Control"] = "no-store"
     return response

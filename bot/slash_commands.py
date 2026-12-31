@@ -184,7 +184,11 @@ def organize_app_commands(tree):
         if tree.get_command(name) is None:
             tree.add_command(group)
     if moved:
-        logger.info(
+        # DEBUG only: organize runs after every cog at startup
+        # (to stay under Discord's 100-command cap), and an INFO
+        # line per cog buried the real startup logs. main.py
+        # logs one summary once all cogs are loaded.
+        logger.debug(
             "Slash groups: %d top-level group commands, %d "
             "subcommands re-homed (dot commands unchanged)",
             len(groups), len(moved))
