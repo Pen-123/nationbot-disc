@@ -57,6 +57,8 @@ Environment variables (see `.env.example`):
 | `CLOUDFLARE_TUNNEL_TOKEN` | no | Named Cloudflare tunnel token for a stable dashboard link (see "Stable dashboard link" below). **Secret** — host env only, never commit/paste it. `TUNNEL_TOKEN` accepted as a fallback name. Unset = default quick tunnel |
 | `NATIONBOT_CACHE_DIR` | no | Cache dir for the pinned cloudflared binary |
 | `NATIONBOT_TUNNEL` | no (on) | Dashboard tunnel: named tunnel if a token is set, else Cloudflare quick tunnel when no `DASHBOARD_URL`/`WEBSITE_URL` is set — pinned, SHA256-verified cloudflared, `https://*.trycloudflare.com` URL (changes per restart, button stays current). `0` disables both; download/tunnel failure just hides the button / takes the stable link down, bot unaffected |
+| `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` | no | Discord OAuth for `/app` website login + Activity (identify only; secret host-env only). Register `{DASHBOARD_URL}/auth/discord/callback` as OAuth2 redirect; `.link` one-time codes work without it / when tunnel URL rotates |
+| `WEB_LOGIN_SECRET` | no | HMAC key for `.link` login codes (default `FLASK_SECRET_KEY`) |
 | `ADMIN_ALLOWED_IDS` | recommended | Comma-separated Discord IDs allowed admin commands; if unset a hardcoded fallback list is used |
 | `GROQ_API_KEY`, `OPENROUTER`, `OPENAI_API_KEY` | no | Optional AI-flavoured commands |
 | `BOT_COUNTRY_COUNT` | no | Bot country target count (default 36, cap 48; admin `.bots count` overrides) |

@@ -125,6 +125,7 @@ HELP_CATEGORIES = {
         "regions": "View subregions / pick yours once: .regions <subregion>",
         "reset": "Delete YOUR civilization (confirm buttons; irreversible; leave union first)",
         "overview": "Public AI country overview page link for your nation",
+        "link": "One-time website login code for /app (DM; alias .weblogin)",
         "victory": "Your progress toward each victory condition",
         "warhelp": "This help menu: .warhelp [category] (alias: .commands)",
         "ping": "Latency check: gateway, REST, DB + event-loop lag (host vs code verdict)",
@@ -222,7 +223,7 @@ HELP_CATEGORIES = {
         "rivalry": "🔥 Head-to-head: .rivalry [nation] — wars, W-L-D, provinces, revenge",
         "cities": "🏙️ Cities & victory points: .cities [province|city|nation] — tax/manpower value",
         "rematch": "🔥 .rematch <nation> — lost last war? Revenge justify in 30s, then declare",
-        "attack": "Attack .attack <nation> 5 flank (5s); numbers+tech decide; capital fall crumbles",
+        "attack": "Attack .attack <nation> 5 flank (5s cooldown) or /app ⚔ Attack tab; numbers+tech decide",
         "buildport": "⚓ Build a port: 5,000 gold ONE-TIME, then attack overseas ANY country (alias: .port)",
         "stance": "Your defensive tactic stance (.stance flank)",
         "tactics": "AI tactics MENU + battle tactic matrix: exact battle simulation (same rolls/modifiers as .attack), launch",
@@ -1397,6 +1398,45 @@ class BasicCommands(commands.Cog):
             f"Anyone with the link can view the AI-generated country overview."
         )
 
+
+    # LINK — website login code (tunnel-URL-proof)
+    @commands.hybrid_command(name='link', aliases=['weblogin'])
+    @commands.cooldown(1, 30, commands.BucketType.user)
+    async def web_login_link(self, ctx):
+        """One-time code to log in on the website /app map."""
+        from bot import web_login as _web_login
+        code = await asyncio.to_thread(
+            _web_login.issue_code, self.db, str(ctx.author.id),
+            ctx.author.name,
+            getattr(ctx.author, "display_name", None))
+        if not code:
+            await ctx.send("❌ Couldn't issue a login code — "
+                           "try again in a moment.",
+                           ephemeral=True)
+            return
+        from bot.tunnel import public_dashboard_url
+        base = public_dashboard_url()
+        where = (f"Open {base}/app" if base else
+                 "Open the NationBot website /app page")
+        text = (f"🔐 **Website login code: `{code}`**\n"
+                f"{where} and enter it in the **.link code** box. "
+                f"One-time use, expires in "
+                f"{_web_login.CODE_TTL_SECONDS // 60} minutes. "
+                f"Never share it — it logs in as you.")
+        # Code goes ONLY to the owner: ephemeral slash reply or DM.
+        if ctx.interaction is not None:
+            await ctx.send(text, ephemeral=True)
+            return
+        try:
+            await ctx.author.send(text)
+        except discord.Forbidden:
+            await ctx.send("❌ I can't DM you — enable DMs from "
+                           "server members, then run `.link` "
+                           "again. (Codes are never posted "
+                           "publicly.)")
+            return
+        await ctx.send("🔐 Login code sent to your DMs — "
+                       "enter it on the website `/app` page.")
 
     # PING — host vs code diagnosis
     @commands.hybrid_command(name='ping')

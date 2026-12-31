@@ -87,7 +87,7 @@ SLASH_GROUPS = {
         # loop rounds 1-2: /war + /progress are at the 25 cap
         "research", "refugees", "crisis", "spectate", "livewar",
         # loop round 3
-        "language", "corp"]),
+        "language", "corp", "link", "aiagents"]),
     "admin": ("Bot-admin only", [
         "sync", "exportdb", "rust", "py",
         "alliancecheck", "revokefakevictory", "dbping",

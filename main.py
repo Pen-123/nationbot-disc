@@ -12,7 +12,8 @@ from discord.ext import commands
 
 from web.dashboard import (BOT_STATE, app as flask_app,
                            clear_bot_snapshot, note_username,
-                           publish_bot_snapshot)
+                           publish_bot_snapshot,
+                           register_bot_runtime)
 from bot.database import Database
 from bot.async_db import AsyncDatabase, AsyncFacade, UserLockRegistry
 from bot.civilization import CivilizationManager
@@ -278,6 +279,7 @@ class WarBot(commands.Bot):
         if _failed_cogs:
             logger.error("Cogs FAILED to load: %s",
                          ", ".join(_failed_cogs))
+        register_bot_runtime(self, asyncio.get_running_loop())
         try:
             logger.info("All command cogs loaded successfully")
             _prefix = [c for c in self.commands]
@@ -344,6 +346,9 @@ class WarBot(commands.Bot):
 
     async def on_ready(self):
         BOT_STATE["connected"] = True
+        # Website attacking commands run on this loop through the
+        # real cogs (shared locks/cooldowns with Discord).
+        register_bot_runtime(self, asyncio.get_running_loop())
         self._publish_dashboard_snapshot()
         logger.info(f'{self.user} has connected to Discord!')
         logger.info('WarBot is online as %s', self.user)

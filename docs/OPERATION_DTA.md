@@ -1,0 +1,168 @@
+# Operation D-T-A — Discord To App
+
+NationBot's HOI4-style map as a Discord **Activity** (embedded web
+app inside Discord) and as a normal web page. No new Discord app is
+needed: Pen enables Activities on the **existing NationBot
+application** he owns.
+
+- Page: `/app` (alias `/activity`) — full-screen province map
+  (existing `data/map_polygons.json` geometry), click province →
+  nation panel, top resource bar + date, Diplomacy / Economy /
+  Military / Wars tabs, active-fronts panel with war momentum,
+  live polling of `/api/ownership` + `/api/wars` every 10s.
+- Outside Discord it is a normal read-only web page ("Web mode").
+  Inside Discord (`frame_id` in the URL) it loads the Embedded App
+  SDK, runs OAuth `identify`, and selects your nation.
+
+## Website-first login (temporary, works today)
+
+No Activity approval or stable domain needed to log in on the
+website `/app` page. Two routes, same signed httpOnly session
+cookie (7 days, `Logout` in the top bar), your Discord name +
+nation shown and your nation auto-selected:
+
+1. **Login with Discord** (`/auth/discord` → callback
+   `/auth/discord/callback`): OAuth2 `identify` only, CSRF
+   `state` cookie, server-side code exchange, access token
+   discarded after fetching `/users/@me`. Needs
+   `DISCORD_CLIENT_ID`/`DISCORD_CLIENT_SECRET` env **and** the
+   exact redirect URI registered in Developer Portal →
+   OAuth2 → Redirects: `{DASHBOARD_URL}/auth/discord/callback`.
+   Discord matches redirect URIs verbatim, so when the
+   trycloudflare quick-tunnel hostname changes, this route
+   breaks until Pen updates the portal (or a stable domain
+   lands). That is expected — use route 2 meanwhile.
+2. **`.link` code** (alias `.weblogin`, `/info link`): bot DMs
+   you (ephemeral on slash) a one-time code, valid 10 minutes;
+   type it in the `.link code` box on `/app`. Works on ANY
+   current website URL — no portal change when the tunnel
+   rotates. Only an HMAC of the code is stored, redemption
+   consumes it atomically, issuing a new code kills the old
+   one, and repeated wrong guesses are rate-limited per IP.
+   Never share a code; it logs in as you.
+
+Set `FLASK_SECRET_KEY` on the host so sessions/codes survive
+restarts (otherwise a per-process key logs everyone out on
+redeploy). Optional `WEB_LOGIN_SECRET` overrides the code HMAC
+key. Login unlocks the **⚔ Attack tab** (below); other game
+actions still happen in Discord.
+
+## Attacking from the website
+
+Logged in on `/app`, click a foreign province/nation → **⚔ Attack**
+tab: domain (land/sea/air/combined), formation, campaign strategy
+and intensity 1-10, with the exact Discord `.tactics` preview
+(win chance, expected losses, costs, campaign capture meter,
+blockers). Buttons run **Justify** (goal picker, 1 minute) →
+**Declare** → **Launch** (two-step confirm), result toast + battle
+log, map refreshes. Bot nations are valid targets.
+
+Server side (`bot/web_attack.py` + `POST /api/app/attack/preview`
+and `/api/app/attack/action`): session required (401 logged out),
+CSRF token + same-origin (403), per-user/IP rate limits (preview
+30/min, actions 12/min), validated inputs. Execution invokes the
+real Discord callbacks (`.justify` core, `.declare`, tactics launch
+router into `.attack`/`.airattack`/`.navalattack`/`.navalblockade`)
+— union/ally/coalition, truce/ceasefire, war-state, range, campaign
+direct-strategy gate, costs, fatigue and the 5s cooldown all re-run
+exactly as in Discord; there is no web-only bypass. In the bot
+process actions are scheduled onto the bot event loop, so per-user
+locks and cooldowns are shared with Discord. Every action writes an
+audit event (`web_justify`/`web_declare`/`web_attack`).
+
+## Pen: exact Developer Portal steps
+
+1. Go to <https://discord.com/developers/applications> and open the
+   **NationBot** application (the one whose bot token the host runs).
+2. Left sidebar → **Activities** → **Enable Activities** (one-time;
+   if a "request access" form appears, submit it and wait for
+   approval before continuing).
+3. **Activities → Settings**: set the activity name/description,
+   supported platforms (Web + Desktop + iOS + Android), and max
+   participants if asked.
+4. **Activities → URL Mappings** — add exactly:
+   | Prefix | Target |
+   |---|---|
+   | `/` | `your-stable-domain.example` |
+   | `/api` | `your-stable-domain.example/api` |
+   | `/sdk` | `cdn.jsdelivr.net/npm/@discord/embedded-app-sdk@1.6.1/+esm` |
+   Target is hostname (+path) only — no `https://`, no port, no
+   trailing path for `/`. The `/api` mapping keeps the page's
+   `/api/ownership`, `/api/wars`, `/api/activity/token` fetches
+   inside Discord's proxy sandbox. `/sdk` serves the Embedded App
+   SDK bundle the page imports (external CDNs are blocked
+   unmapped inside the sandbox).
+5. **OAuth2 → General**: add redirect URIs
+   `https://your-stable-domain.example/` (Activity) **and**
+   `https://your-stable-domain.example/auth/discord/callback`
+   (website login; while on a quick tunnel, add the current
+   trycloudflare callback too and expect to re-add it whenever
+   the hostname rotates — `.link` codes cover the gap).
+   Copy **Client ID** and **Client Secret** from OAuth2
+   (secret = password-grade, see env below).
+6. **Installation**: enable **Guild Install** (and User Install if
+   wanted). Install link scopes: `bot` + `applications.commands`
+   for the bot itself; the Activity itself only requests the
+   `identify` OAuth scope at runtime. No extra privileged intents
+   are needed for the Activity.
+7. Test: Discord → User Settings → Advanced → **Developer Mode**
+   on. Join a voice channel in a test server → rocket (Activities)
+   button → Developer Activity Shelf → NationBot. It should load
+   the map, ask to authorize `identify`, then show
+   `Discord: <your name>` in the top bar and select your nation.
+8. Publish when happy: Activities settings → make it public /
+   submit for review if Discord asks. Until then only the app
+   owner/team sees it on the shelf.
+
+## Host env (set on the bot host, never commit)
+
+```
+DISCORD_CLIENT_ID=<application/client id — public>
+DISCORD_CLIENT_SECRET=<oauth2 client secret — SECRET>
+```
+
+The client id is rendered into the page; the secret is used only
+server-side (`POST /api/activity/token` and the website OAuth
+callback; env-gated, `Cache-Control: no-store`). Without these
+env vars the page still works in web mode, the token endpoint
+returns 503, **Login with Discord** hides, and `.link` codes
+still log players in.
+
+## Stable HTTPS domain (required)
+
+Discord iframes the mapping target over HTTPS and the target must
+not change. The random `*.trycloudflare.com` quick-tunnel URL
+changes on restart and will break the Activity — use one of:
+
+- **Named Cloudflare tunnel** (already supported): set
+  `CLOUDFLARE_TUNNEL_TOKEN` + `DASHBOARD_URL=https://map.your-domain`
+  and point the tunnel's public hostname at the dashboard port.
+- **VPS / Render / any HTTPS host** running the same Flask
+  dashboard, with the domain above as its public hostname.
+
+Then use that hostname in the URL mappings (step 4) and set
+`DASHBOARD_URL=https://your-stable-domain.example` so bot links
+agree. Fresh hostnames can take ~10 minutes to resolve — do not
+restart repeatedly while waiting.
+
+## Local dev
+
+Run the dashboard, tunnel it (`cloudflared tunnel --url
+http://127.0.0.1:5000`), temporarily set the `/` mapping to the
+tunnel hostname, launch from the Developer Activity Shelf, then
+restore the production mapping. Never leave a mapping pointing at
+a hostname you do not control.
+
+## Security notes
+
+- Dashboard POSTs are only auth (`/api/activity/token`,
+  `/auth/code`, `/auth/logout`) and the authenticated attack
+  endpoints above, all CSRF-token + same-origin checked.
+  Sessions are signed httpOnly SameSite=Lax cookies (Secure on
+  HTTPS); no Discord access token is stored.
+- The access token returned is the authorizing user's own
+  `identify` token, handed back to their client for
+  `sdk.commands.authenticate` — standard Activity flow.
+- Attacking is wired (website session; inside the Activity it
+  needs the same website login cookie for now). Build/diplomacy
+  actions are not wired yet.

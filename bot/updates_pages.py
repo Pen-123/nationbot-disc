@@ -13,6 +13,21 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("⚔️ Operation D-T-A — NationBot inside Discord",
+             "• **`/app`** HOI4-style full-screen map: click "
+             "province, nation panel, diplomacy/economy/military/"
+             "wars tabs, active fronts + momentum, live polling\n"
+             "• Discord **Activity** ready: SDK + OAuth identify "
+             "inside Discord, normal web page outside. Pen enables "
+             "Activities + URL mappings on the existing app — "
+             "`docs/OPERATION_DTA.md`\n"
+             "• **Website login now:** Login with Discord on "
+             "`/app`, or `.link` for a one-time code (works even "
+             "when the tunnel URL changes)\n"
+             "• **⚔ Attack from the website:** click a foreign "
+             "province → domain/formation/strategy/intensity, "
+             "exact `.tactics` odds, Justify → Declare → Launch "
+             "— same guards/cooldowns as Discord, bots included"),
             ("🛒 Dropshipping + 🏢 niche companies",
              "• `.dropship` dashboard: **Source New Product** modal, "
              "AI gatekeeper roasts troll products (**HELL NAH**), "

@@ -53,7 +53,7 @@ def _real_bot(tmp_path):
 def test_slash_grouped_dot_primary(tmp_path):
     bot = _real_bot(tmp_path)
     # Already grouped by the per-cog organize in _real_bot.
-    assert len(COMMAND_GROUPS) == 262  # + loop rounds 1-3
+    assert len(COMMAND_GROUPS) == 266  # +dropship/corp/link/aiagents
     groups, moved = organize_app_commands(bot.tree)
     assert moved == []  # idempotent on the grouped tree
     top = bot.tree.get_commands()
@@ -71,6 +71,7 @@ def test_slash_grouped_dot_primary(tmp_path):
     # Spot-check resolution + nested hybrid groups.
     assert bot.tree.get_command("war").get_command("tactics")
     assert bot.tree.get_command("info").get_command("ping")
+    assert bot.tree.get_command("info").get_command("link")
     assert bot.tree.get_command("economy").get_command("move")
     # 2026-12-28 promotions resolve as group subcommands...
     assert bot.tree.get_command("war").get_command("declare")

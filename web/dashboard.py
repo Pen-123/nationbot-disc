@@ -1,5 +1,5 @@
 from flask import (Flask, render_template, jsonify, send_file,
-                   make_response, request)
+                   make_response, redirect, request)
 import json
 import os
 import sys
@@ -26,6 +26,7 @@ from bot import market as market_core
 from bot import auction as auction_core
 from bot.utils import format_number, get_civilization_rank, get_happiness_status
 from bot.quota import QuotaExceededError, is_quota_error
+from bot import web_login as web_login_core
 try:
     from bot.seasons import hall_of_fame as _seasons_hall_of_fame
 except Exception:  # seasons module absent/broken: map still renders
@@ -85,13 +86,23 @@ def _remember_language(response):
     return response
 
 
+_WRITE_POST_PATHS = (
+    "/api/activity/token", "/auth/code", "/auth/logout",
+    # Authenticated website attacking commands (bot/web_attack.py):
+    # session + CSRF + same-origin + rate limit checked in-handler.
+    "/api/app/attack/preview", "/api/app/attack/action")
+
+
 @app.before_request
 def _read_only_guard():
     # The dashboard is public read-only stats (it may be exposed via
-    # a Cloudflare quick tunnel): reject every non-GET request so no
-    # write/admin surface can ever be reached through it.
+    # a Cloudflare quick tunnel): reject every non-GET request except
+    # the explicit auth / authenticated-attack POSTs above, so no
+    # other write/admin surface can ever be reached through it.
     from flask import request as _req
-    if _req.method not in ("GET", "HEAD", "OPTIONS"):
+    if (_req.method not in ("GET", "HEAD", "OPTIONS")
+            and not (_req.method == "POST"
+                     and _req.path in _WRITE_POST_PATHS)):
         return ("Method not allowed", 405,
                 {"Allow": "GET, HEAD, OPTIONS"})
 
@@ -149,6 +160,24 @@ def _nested(civ, field, key, default=0):
 
 BOT_STATE = {"connected": None, "guilds": [], "usernames": {}}
 _BOT_STATE_LOCK = threading.Lock()
+
+# Live bot runtime (same process only): main.py registers the bot +
+# its event loop so website actions run through the real Discord
+# cogs with shared per-user locks and cooldown tables.
+_BOT_RUNTIME = {"bot": None, "loop": None}
+
+
+def register_bot_runtime(bot, loop=None):
+    global db, civ_manager
+    with _BOT_STATE_LOCK:
+        _BOT_RUNTIME["bot"] = bot
+        if loop is not None:
+            _BOT_RUNTIME["loop"] = loop
+    if bot is not None:
+        # Share the bot's DB/manager instead of a second instance
+        # with its own caches.
+        db = getattr(bot, "db", db)
+        civ_manager = getattr(bot, "civ_manager", civ_manager)
 
 
 def publish_bot_snapshot(guilds=None, usernames=None):
@@ -1345,6 +1374,488 @@ def _cached_list(key, fetch):
         _LIST_CACHE[key] = {"value": copy.deepcopy(items),
                             "ts": time.monotonic(), "db_id": id(db)}
         return items, True, None
+
+
+# --- Website Discord login (Operation D-T-A, website-first) ---
+# OAuth2 identify for the normal website, plus a .link one-time
+# code fallback for when the quick-tunnel hostname changed and
+# Discord's registered redirect URI no longer matches. Session
+# is a signed, httpOnly cookie; no access token is stored.
+_SESSION_COOKIE = "nb_session"
+_STATE_COOKIE = "nb_oauth_state"
+_CSRF_COOKIE = "nb_csrf"
+_CODE_FAILURES = {}          # ip -> [monotonic timestamps]
+_CODE_FAILURE_LOCK = threading.Lock()
+_LOGIN_NOTICES = {
+    "denied": "Discord login was cancelled.",
+    "bad_state": "Login expired or was tampered with — try again.",
+    "failed": "Discord login failed — try again or use a .link code.",
+    "oauth_unconfigured": "Discord OAuth is not configured on "
+                          "the host yet — use a .link code.",
+    "bad_code": "That code is invalid, expired or already used. "
+                "Run .link in Discord for a fresh one.",
+    "rate_limited": "Too many code attempts — wait a few minutes.",
+    "logged_out": "Logged out.",
+}
+
+
+def _sign_payload(salt, payload):
+    """Signed cookie value: b64url(json).issued.hmac — stdlib
+    only, keyed by FLASK_SECRET_KEY (random per-process if unset,
+    which just logs everyone out on restart)."""
+    import base64
+    import hmac as _hmac
+    body = base64.urlsafe_b64encode(
+        json.dumps(payload, separators=(",", ":")).encode()
+    ).decode().rstrip("=")
+    issued = str(int(time.time()))
+    sig = _hmac.new(
+        str(app.config['SECRET_KEY']).encode(),
+        f"{salt}.{body}.{issued}".encode(),
+        hashlib.sha256).hexdigest()
+    return f"{body}.{issued}.{sig}"
+
+
+def _unsign_payload(salt, raw, max_age):
+    import base64
+    import hmac as _hmac
+    try:
+        body, issued, sig = str(raw or "").split(".")
+        issued_i = int(issued)
+    except (ValueError, TypeError):
+        return None
+    if issued_i > time.time() + 60 \
+            or time.time() - issued_i > max_age:
+        return None
+    expected = _hmac.new(
+        str(app.config['SECRET_KEY']).encode(),
+        f"{salt}.{body}.{issued}".encode(),
+        hashlib.sha256).hexdigest()
+    if not secrets.compare_digest(expected, sig):
+        return None
+    try:
+        padded = body + "=" * (-len(body) % 4)
+        return json.loads(base64.urlsafe_b64decode(padded))
+    except Exception:
+        return None
+
+
+def _cookie_secure():
+    if request.is_secure:
+        return True
+    if (request.headers.get("X-Forwarded-Proto") or "") \
+            .split(",")[0].strip().lower() == "https":
+        return True
+    from bot.tunnel import configured_dashboard_url
+    base = configured_dashboard_url() or ""
+    return base.startswith("https://")
+
+
+def _set_cookie(response, name, value, max_age, path="/"):
+    response.set_cookie(name, value, max_age=max_age, path=path,
+                        httponly=True, samesite="Lax",
+                        secure=_cookie_secure())
+
+
+def _current_web_user():
+    raw = request.cookies.get(_SESSION_COOKIE)
+    if not raw:
+        return None
+    data = _unsign_payload("nationbot-web-session", raw,
+                           web_login_core.SESSION_TTL_SECONDS)
+    if not isinstance(data, dict):
+        return None
+    uid = str(data.get("user_id") or "")
+    if not uid.isdigit():
+        return None
+    return {
+        "user_id": uid,
+        "username": _as_str(data.get("username"), "")[:64],
+        "display_name": _as_str(data.get("display_name"), "")[:64],
+        "method": _as_str(data.get("method"), "discord")[:16],
+    }
+
+
+def _login_response(user, method):
+    """Redirect to /app with a fresh signed session cookie."""
+    payload = {
+        "user_id": str(user["user_id"]),
+        "username": str(user.get("username") or "")[:64],
+        "display_name": str(user.get("display_name")
+                            or user.get("username") or "")[:64],
+        "method": method,
+        "iat": int(time.time()),
+    }
+    response = redirect("/app", code=303)
+    _set_cookie(response, _SESSION_COOKIE,
+                _sign_payload("nationbot-web-session", payload),
+                web_login_core.SESSION_TTL_SECONDS)
+    # Rotate CSRF token across the privilege boundary.
+    _set_cookie(response, _CSRF_COOKIE, secrets.token_urlsafe(32),
+                web_login_core.SESSION_TTL_SECONDS)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _csrf_token():
+    return request.cookies.get(_CSRF_COOKIE) or ""
+
+
+def _csrf_ok():
+    sent = (request.form.get("csrf_token")
+            or request.headers.get("X-CSRF-Token") or "")
+    if not sent and request.is_json:
+        sent = _as_str(_as_dict(
+            request.get_json(silent=True)).get("csrf_token"), "")
+    cookie = _csrf_token()
+    return bool(sent and cookie
+                and secrets.compare_digest(str(sent), cookie))
+
+
+def _same_origin_ok():
+    """Reject cross-site POSTs when the browser sends Origin."""
+    origin = request.headers.get("Origin")
+    if not origin:
+        return True
+    from urllib.parse import urlparse
+    return urlparse(origin).netloc == request.host
+
+
+def _oauth_configured():
+    return bool(os.getenv("DISCORD_CLIENT_ID")
+                and os.getenv("DISCORD_CLIENT_SECRET"))
+
+
+def _oauth_redirect_uri():
+    """Registered redirect: DASHBOARD_URL (stable) wins; the
+    current origin is only a local-dev fallback — Discord
+    rejects any URI not registered verbatim in the portal, so
+    a changed trycloudflare hostname breaks OAuth until the
+    portal is updated (use .link codes meanwhile)."""
+    from bot.tunnel import configured_dashboard_url
+    base = configured_dashboard_url() or request.host_url.rstrip("/")
+    return base + "/auth/discord/callback"
+
+
+def _my_owner(owners, user):
+    if not user:
+        return None
+    uid = user["user_id"]
+    for owner in owners:
+        oid = str(owner.get("id") or "")
+        if oid == uid or (oid.startswith("union:")
+                          and uid in oid.split(":")[1:]):
+            return owner
+    return None
+
+
+@app.route('/app')
+@app.route('/activity')
+def activity_app():
+    """Operation D-T-A: HOI4-style full-screen map. Same page in a
+    Discord Activity iframe and normal web; SDK/auth only engage
+    when Discord supplies frame_id (see activity.html). Website
+    visitors log in via /auth/discord or a .link code."""
+    payload = _ownership_payload()
+    user = _current_web_user()
+    mine = _my_owner(payload["owners"], user)
+    csrf = _csrf_token() or secrets.token_urlsafe(32)
+    response = make_response(render_template(
+        'activity.html', countries=_map_countries(),
+        owners=payload["owners"], provinces=payload["provinces"],
+        markers=payload.get("markers") or [],
+        unowned_color=payload["unowned_color"],
+        discord_client_id=os.getenv("DISCORD_CLIENT_ID") or "",
+        web_user=user,
+        my_nation=(mine or {}).get("name"),
+        my_owner_id=(mine or {}).get("id"),
+        oauth_enabled=_oauth_configured(),
+        csrf_token=csrf,
+        login_notice=_LOGIN_NOTICES.get(
+            request.args.get("login") or ""),
+        map_width=_MAP_W, map_height=_MAP_H))
+    if not _csrf_token():
+        # Same value the form just rendered with.
+        _set_cookie(response, _CSRF_COOKIE, csrf,
+                    web_login_core.SESSION_TTL_SECONDS)
+    return response
+
+
+@app.route('/auth/discord')
+def auth_discord():
+    """Start website OAuth2 identify (CSRF state cookie)."""
+    if not _oauth_configured():
+        return redirect("/app?login=oauth_unconfigured", code=303)
+    import urllib.parse
+    state = secrets.token_urlsafe(32)
+    params = urllib.parse.urlencode({
+        "client_id": os.getenv("DISCORD_CLIENT_ID"),
+        "redirect_uri": _oauth_redirect_uri(),
+        "response_type": "code",
+        "scope": "identify",
+        "state": state,
+    })
+    response = redirect(
+        "https://discord.com/oauth2/authorize?" + params, code=303)
+    _set_cookie(response, _STATE_COOKIE,
+                _sign_payload("nationbot-oauth-state", state),
+                600, path="/auth")
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def _discord_fetch_user(access_token):
+    import urllib.request
+    req = urllib.request.Request(
+        "https://discord.com/api/users/@me",
+        headers={"Authorization": f"Bearer {access_token}"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    uid = str(data.get("id") or "")
+    if not uid.isdigit():
+        return None
+    return {"user_id": uid,
+            "username": str(data.get("username") or "")[:64],
+            "display_name": str(data.get("global_name")
+                                or data.get("username") or "")[:64]}
+
+
+@app.route('/auth/discord/callback')
+def auth_discord_callback():
+    def _fail(reason):
+        response = redirect(f"/app?login={reason}", code=303)
+        response.delete_cookie(_STATE_COOKIE, path="/auth")
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    if request.args.get("error"):
+        return _fail("denied")
+    if not _oauth_configured():
+        return _fail("oauth_unconfigured")
+    # CSRF: state must match the signed cookie we set.
+    expected = _unsign_payload(
+        "nationbot-oauth-state",
+        request.cookies.get(_STATE_COOKIE) or "", 600)
+    sent = request.args.get("state") or ""
+    if not expected or not secrets.compare_digest(str(expected),
+                                                  sent):
+        return _fail("bad_state")
+    code = request.args.get("code") or ""
+    if not code or len(code) > 512:
+        return _fail("failed")
+    try:
+        token = _discord_token_exchange(
+            code, redirect_uri=_oauth_redirect_uri())
+        user = _discord_fetch_user(token) if token else None
+    except Exception:
+        logger.warning("Discord website OAuth exchange failed")
+        user = None
+    if not user:
+        return _fail("failed")
+    response = _login_response(user, "discord")
+    response.delete_cookie(_STATE_COOKIE, path="/auth")
+    return response
+
+
+@app.route('/auth/code', methods=["POST"])
+def auth_code():
+    """Redeem a .link one-time code (tunnel-URL-proof login)."""
+    if not _same_origin_ok() or not _csrf_ok():
+        return redirect("/app?login=bad_state", code=303)
+    ip = request.remote_addr or "unknown"
+    now = time.monotonic()
+    with _CODE_FAILURE_LOCK:
+        recent = [t for t in _CODE_FAILURES.get(ip, [])
+                  if now - t < 600]
+        _CODE_FAILURES[ip] = recent
+        if len(recent) >= 10:
+            return redirect("/app?login=rate_limited", code=303)
+    initialize_services()
+    user = web_login_core.redeem_code(
+        db, request.form.get("code") or "")
+    if not user:
+        with _CODE_FAILURE_LOCK:
+            _CODE_FAILURES.setdefault(ip, []).append(now)
+        return redirect("/app?login=bad_code", code=303)
+    return _login_response(user, "code")
+
+
+@app.route('/auth/logout', methods=["POST"])
+def auth_logout():
+    if not _same_origin_ok() or not _csrf_ok():
+        return redirect("/app?login=bad_state", code=303)
+    response = redirect("/app?login=logged_out", code=303)
+    response.delete_cookie(_SESSION_COOKIE, path="/")
+    _set_cookie(response, _CSRF_COOKIE, secrets.token_urlsafe(32),
+                web_login_core.SESSION_TTL_SECONDS)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route('/api/activity/config')
+def api_activity_config():
+    """Public Activity config: client id only, never the secret."""
+    return jsonify({
+        "client_id": os.getenv("DISCORD_CLIENT_ID") or None,
+        "activity_enabled": bool(os.getenv("DISCORD_CLIENT_ID")),
+        "oauth_enabled": _oauth_configured(),
+        "scopes": ["identify"],
+    })
+
+
+def _discord_token_exchange(code, redirect_uri=None):
+    """Exchange an OAuth code server-side. Returns the access
+    token or None. Secret stays in env, never logged. Website
+    OAuth must repeat the exact redirect_uri; Activity codes
+    have none."""
+    import urllib.parse
+    import urllib.request
+    form = {
+        "client_id": os.getenv("DISCORD_CLIENT_ID") or "",
+        "client_secret": os.getenv("DISCORD_CLIENT_SECRET") or "",
+        "grant_type": "authorization_code",
+        "code": code,
+    }
+    if redirect_uri:
+        form["redirect_uri"] = redirect_uri
+    body = urllib.parse.urlencode(form).encode()
+    req = urllib.request.Request(
+        "https://discord.com/api/oauth2/token", data=body,
+        headers={"Content-Type":
+                 "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    token = data.get("access_token")
+    return token if isinstance(token, str) and token else None
+
+
+@app.route('/api/activity/token', methods=["POST"])
+def api_activity_token():
+    """Env-gated OAuth identify exchange for Discord Activities.
+    Writes nothing; the access token goes back to the SDK."""
+    if not _oauth_configured():
+        return jsonify({"error": "oauth not configured"}), 503
+    code = _as_str(_as_dict(request.get_json(silent=True)).get("code"))
+    if not code or len(code) > 512:
+        return jsonify({"error": "invalid code"}), 400
+    try:
+        token = _discord_token_exchange(code)
+    except Exception:
+        logger.warning("Discord Activity token exchange failed")
+        token = None
+    if not token:
+        return jsonify({"error": "token exchange failed"}), 502
+    response = jsonify({"access_token": token})
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+# ---- website attacking commands (/app Attack panel) -------------
+# Authenticated (Discord OAuth / .link session) only, CSRF +
+# same-origin, rate-limited, and executed through the real Discord
+# command callbacks in bot/web_attack.py — no guard bypass.
+_ATTACK_RATE = {}            # (kind, user_id, ip) -> [monotonic]
+_ATTACK_RATE_LOCK = threading.Lock()
+_ATTACK_RATE_LIMITS = {"preview": (30, 60), "action": (12, 60)}
+
+
+def _attack_rate_ok(kind, user_id):
+    limit, window = _ATTACK_RATE_LIMITS[kind]
+    key = (kind, str(user_id), request.remote_addr or "unknown")
+    now = time.monotonic()
+    with _ATTACK_RATE_LOCK:
+        recent = [t for t in _ATTACK_RATE.get(key, [])
+                  if now - t < window]
+        if len(recent) >= limit:
+            _ATTACK_RATE[key] = recent
+            return False
+        recent.append(now)
+        _ATTACK_RATE[key] = recent
+        return True
+
+
+def _attack_gate(kind):
+    """(user, error_response) — session, CSRF, origin, rate."""
+    user = _current_web_user()
+    if not user:
+        return None, (jsonify({
+            "error": "Login with Discord or a .link code first.",
+            "login_required": True}), 401)
+    if not _same_origin_ok() or not _csrf_ok():
+        return None, (jsonify({
+            "error": "CSRF / origin check failed — reload /app."}),
+            403)
+    if not _attack_rate_ok(kind, user["user_id"]):
+        return None, (jsonify({
+            "error": "Too many requests — slow down."}), 429)
+    return user, None
+
+
+def _attack_payload():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return None
+    payload = dict(payload)
+    payload.pop("csrf_token", None)
+    return payload
+
+
+@app.route('/api/app/attack/preview', methods=["POST"])
+def api_app_attack_preview():
+    user, error = _attack_gate("preview")
+    if error:
+        return error
+    payload = _attack_payload()
+    if payload is None:
+        return jsonify({"error": "JSON object required"}), 400
+    initialize_services()
+    if db is None:
+        return jsonify({"error": "database unavailable"}), 503
+    from bot import web_attack
+    try:
+        result = web_attack.preview(
+            db, civ_manager, user, payload,
+            bot=_BOT_RUNTIME.get("bot"),
+            loop=_BOT_RUNTIME.get("loop"))
+    except web_attack.WebAttackError as exc:
+        return jsonify({"error": exc.message}), exc.status
+    except Exception:
+        logger.exception("web attack preview failed")
+        return jsonify({"error": "preview failed — try again"}), 500
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route('/api/app/attack/action', methods=["POST"])
+def api_app_attack_action():
+    user, error = _attack_gate("action")
+    if error:
+        return error
+    payload = _attack_payload()
+    if payload is None:
+        return jsonify({"error": "JSON object required"}), 400
+    action = payload.pop("action", None)
+    if action not in ("justify", "declare", "attack"):
+        return jsonify({
+            "error": "action must be justify, declare or attack"}), 400
+    initialize_services()
+    if db is None:
+        return jsonify({"error": "database unavailable"}), 503
+    from bot import web_attack
+    try:
+        result = web_attack.execute(
+            db, civ_manager, user, action, payload,
+            bot=_BOT_RUNTIME.get("bot"),
+            loop=_BOT_RUNTIME.get("loop"))
+    except web_attack.WebAttackError as exc:
+        return jsonify({"error": exc.message}), exc.status
+    except Exception:
+        logger.exception("web attack action failed")
+        return jsonify({"error": "action failed — check .status "
+                                  "in Discord before retrying"}), 500
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.route('/market')

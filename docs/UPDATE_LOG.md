@@ -6,6 +6,48 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-31 — Attacking commands on the website
+
+- **`/app` ⚔ Attack tab:** login (Discord OAuth or `.link`), click
+  a foreign province/nation (bots included), pick domain
+  land/sea/air/combined + formation + campaign strategy + intensity
+  1-10. Preview is the exact Discord `.tactics` simulation (win
+  chance, expected losses, costs, capture meter, blockers).
+  **Justify → Declare → Launch** (two-step confirm), result
+  toast/battle log, map refreshes.
+- Server: `POST /api/app/attack/preview` + `/api/app/attack/action`,
+  session-only (401), CSRF + same-origin (403), rate-limited,
+  validated. Execution runs the real Discord callbacks
+  (`bot/web_attack.py`) — truce/ceasefire, ally/union, range,
+  campaign strategy gate, costs, fatigue and 5s cooldown shared
+  with Discord, no bypass. Audit events `web_*`.
+- Redeploy/restart, no `.sync`.
+
+## 2026-12-31 — Operation D-T-A: Discord Activity HOI4 map
+
+- **`/app`** (alias `/activity`): full-screen HOI4-style province
+  map in the dashboard — click province, nation panel,
+  Diplomacy/Economy/Military/Wars tabs, top resource bar + date,
+  active fronts with momentum, live polling `/api/ownership` +
+  `/api/wars`. Works as normal web page; inside Discord it loads
+  the Embedded App SDK (only with `frame_id`), OAuth `identify`
+  via env-gated `POST /api/activity/token`, selects your nation.
+- Pen (app owner): enable Activities on the existing NationBot
+  application, URL mappings `/` + `/api`, stable HTTPS domain
+  (named tunnel/VPS — quick tunnel will break it), set
+  `DISCORD_CLIENT_ID`/`DISCORD_CLIENT_SECRET`. Exact steps:
+  `docs/OPERATION_DTA.md`.
+- **Website-first login:** `/app` top bar gets **Login with
+  Discord** (OAuth2 `identify`, CSRF state, signed httpOnly
+  session, logout; redirect `{DASHBOARD_URL}/auth/discord/callback`
+  must be registered in the portal — a rotated trycloudflare
+  hostname breaks it until updated) and a **`.link`** fallback
+  (alias `.weblogin`, `/info link`): bot DMs a one-time,
+  10-minute, HMAC-stored code that logs you in on any current
+  URL. User + nation shown, nation auto-selected. Set
+  `FLASK_SECRET_KEY` so sessions survive redeploys.
+- Redeploy/restart + `.sync` once (new `/info link`).
+
 ## 2026-12-31 — Dropshipping + niche companies, bots trade too
 
 - **`.dropship`** (`/commerce dropship`): dashboard buttons/selects,
