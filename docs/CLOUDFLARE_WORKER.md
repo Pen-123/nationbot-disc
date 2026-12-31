@@ -95,6 +95,19 @@ tunnel — the backend the Worker proxies to would never exist.
 Leave DASHBOARD_URL/WEBSITE_URL unset in this setup (the
 `.link` code login works on any hostname meanwhile).
 
+## Player-facing links
+
+Every link shown to players — `.map` button, `.dashboard`,
+`.link`, `.overview`, live-war, guild welcome — uses the stable
+Worker hostname (`https://nationbot.multibots.workers.dev/app`),
+never the rotating trycloudflare backend. With the three env
+vars above the bot discovers its workers.dev subdomain through
+the Cloudflare API and caches it, so **no extra env var is
+needed**; `CF_WORKERS_SUBDOMAIN` / `CF_PUBLIC_URL` only override
+discovery (e.g. if the token cannot read the subdomain). Until
+the hostname is known, links stay hidden rather than leaking
+the tunnel URL.
+
 ## Notes / limits
 
 - Free Workers tier (100k requests/day) is plenty; the proxy is

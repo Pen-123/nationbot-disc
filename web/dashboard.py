@@ -1475,8 +1475,8 @@ def _cookie_secure():
     if (request.headers.get("X-Forwarded-Proto") or "") \
             .split(",")[0].strip().lower() == "https":
         return True
-    from bot.tunnel import configured_dashboard_url
-    base = configured_dashboard_url() or ""
+    from bot.tunnel import stable_dashboard_url
+    base = stable_dashboard_url() or ""
     return base.startswith("https://")
 
 
@@ -1575,13 +1575,14 @@ def _oauth_configured():
 
 
 def _oauth_redirect_uri():
-    """Registered redirect: DASHBOARD_URL (stable) wins; the
-    current origin is only a local-dev fallback — Discord
-    rejects any URI not registered verbatim in the portal, so
-    a changed trycloudflare hostname breaks OAuth until the
-    portal is updated (use .link codes meanwhile)."""
-    from bot.tunnel import configured_dashboard_url
-    base = configured_dashboard_url() or request.host_url.rstrip("/")
+    """Registered redirect: stable URL wins (DASHBOARD_URL, else
+    the Cloudflare Worker hostname — register
+    https://nationbot.multibots.workers.dev/auth/discord/callback
+    in the portal); the current origin is only a local-dev
+    fallback, since Discord rejects any URI not registered
+    verbatim and a trycloudflare hostname changes per restart."""
+    from bot.tunnel import stable_dashboard_url
+    base = stable_dashboard_url() or request.host_url.rstrip("/")
     return base + "/auth/discord/callback"
 
 

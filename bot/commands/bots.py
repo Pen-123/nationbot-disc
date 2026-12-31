@@ -120,8 +120,19 @@ class BotsCog(commands.Cog):
                         k in e for k in ("🚨", "🏛️💥",
                                          "CAPITAL FALLEN"))]
                     _rest = [e for e in events if e not in _urgent]
+                    _guild = getattr(self._last_channel,
+                                     "guild", None)
                     for event in (_urgent + _rest)[:max(
                             5, len(_urgent))]:
+                        # .notifications: server-muted categories
+                        # don't post; muted users aren't pinged.
+                        # Critical (capital fall) never filtered.
+                        from bot import notifications as _notif
+                        event = await asyncio.to_thread(
+                            _notif.apply, self.db, event,
+                            getattr(_guild, "id", None))
+                        if not event:
+                            continue
                         try:
                             await self._last_channel.send(event)
                         except Exception:

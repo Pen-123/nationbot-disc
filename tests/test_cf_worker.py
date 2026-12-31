@@ -149,3 +149,73 @@ class CfWorkerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PublicUrlTests(unittest.TestCase):
+    def setUp(self):
+        cf_worker._reset_state_for_tests()
+
+    def test_public_url_from_subdomain_env(self):
+        env = dict(ENV, CF_WORKERS_SUBDOMAIN="multibots")
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(
+                cf_worker.public_url(),
+                "https://nationbot.multibots.workers.dev")
+
+    def test_public_url_explicit_env_wins(self):
+        env = dict(ENV, CF_WORKERS_SUBDOMAIN="multibots",
+                   CF_PUBLIC_URL="https://map.example.com/")
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(cf_worker.public_url(),
+                             "https://map.example.com")
+
+    def test_public_url_none_without_env(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(cf_worker.public_url())
+
+    def test_subdomain_discovery_via_api(self):
+        seen = {}
+
+        def opener(request, timeout=None):
+            seen["url"] = request.full_url
+            return _Response(payload={
+                "success": True, "errors": [],
+                "result": {"subdomain": "multibots"}})
+
+        with mock.patch.dict(os.environ, ENV, clear=True):
+            self.assertEqual(
+                cf_worker._fetch_subdomain(opener=opener),
+                "multibots")
+            self.assertTrue(seen["url"].endswith(
+                "/workers/subdomain"))
+            self.assertEqual(
+                cf_worker.public_url(),
+                "https://nationbot.multibots.workers.dev")
+
+    def test_player_links_never_show_tunnel_when_cf_configured(self):
+        import bot.tunnel as tunnel
+        from bot.commands.map_cog import dashboard_map_url
+        tunnel._set_tunnel_url(
+            "https://brave-otter-1234.trycloudflare.com")
+        try:
+            env = dict(ENV, CF_WORKERS_SUBDOMAIN="multibots")
+            with mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(
+                    tunnel.public_dashboard_url(),
+                    "https://nationbot.multibots.workers.dev")
+                self.assertEqual(
+                    dashboard_map_url(),
+                    "https://nationbot.multibots.workers.dev/app")
+            # CF configured, hostname unknown yet: hide, don't leak.
+            with mock.patch.dict(os.environ, ENV, clear=True), \
+                    mock.patch.object(
+                        cf_worker, "_ensure_subdomain_discovery",
+                        return_value=False):
+                self.assertIsNone(tunnel.public_dashboard_url())
+            # No CF at all: tunnel fallback unchanged.
+            with mock.patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(
+                    tunnel.public_dashboard_url(),
+                    "https://brave-otter-1234.trycloudflare.com")
+        finally:
+            tunnel._set_tunnel_url(None)

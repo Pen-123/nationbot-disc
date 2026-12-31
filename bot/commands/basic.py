@@ -126,6 +126,8 @@ HELP_CATEGORIES = {
         "reset": "Delete YOUR civilization (confirm buttons; irreversible; leave union first)",
         "overview": "Public AI country overview page link for your nation",
         "link": "One-time website login code for /app (DM; alias .weblogin)",
+        "dashboard": "Stable website link: interactive map + dashboard (alias .site)",
+        "notifications": "Mute announcement pings: .notifications [wars|rebels|economy|all] on/off",
         "victory": "Your progress toward each victory condition",
         "warhelp": "This help menu: .warhelp [category] (alias: .commands)",
         "ping": "Latency check: gateway, REST, DB + event-loop lag (host vs code verdict)",
@@ -1380,9 +1382,8 @@ class BasicCommands(commands.Cog):
         if not slug:
             slug = user_id[-12:]
 
-        # WEBSITE_URL/DASHBOARD_URL env wins; else the live
-        # Cloudflare tunnel URL (fixes .overview on hosts with no
-        # public link, same resolution as the .map button).
+        # Stable URL resolution (configured > Cloudflare Worker
+        # hostname > quick tunnel), same as the .map button.
         from bot.tunnel import public_dashboard_url
         base_url = public_dashboard_url() or ""
         if not base_url:
@@ -1437,6 +1438,99 @@ class BasicCommands(commands.Cog):
             return
         await ctx.send("🔐 Login code sent to your DMs — "
                        "enter it on the website `/app` page.")
+
+    # DASHBOARD — stable website link (never the tunnel backend)
+    @commands.hybrid_command(name='dashboard', aliases=['site', 'website'])
+    @commands.cooldown(1, 5, commands.BucketType.user)
+    async def dashboard_link(self, ctx):
+        """Stable link to the interactive map + dashboard."""
+        from bot.tunnel import public_dashboard_url
+        base = public_dashboard_url()
+        if not base:
+            await ctx.send(
+                "🌐 The website link is warming up — try again in "
+                "a few seconds. (`.link` gets you a login code.)")
+            return
+        view = discord.ui.View(timeout=None)
+        view.add_item(discord.ui.Button(
+            label="Interactive Map", emoji="🗺️",
+            style=discord.ButtonStyle.link, url=f"{base}/app"))
+        view.add_item(discord.ui.Button(
+            label="Dashboard", emoji="🌐",
+            style=discord.ButtonStyle.link, url=f"{base}/map"))
+        await ctx.send(
+            f"🌐 **NationBot website:** {base}/app\n"
+            f"Interactive map, command centre, wars and stats — "
+            f"same link forever. Log in with `.link`.",
+            view=view)
+
+    # NOTIFICATIONS — per-user pings / per-server announcement mutes
+    @commands.hybrid_command(name='notifications', aliases=['notify'])
+    @commands.cooldown(1, 3, commands.BucketType.user)
+    async def notifications_cmd(self, ctx, category: str = None,
+                                state: str = None):
+        """Mute announcement pings by category (wars/rebels/economy).
+
+        .notifications — your status
+        .notifications wars off — stop war pings for you
+        .notifications all off — mute every announcement ping
+        .notifications server wars off — admins: don't post war
+        announcements in this server at all
+        Capital-fall warnings always ping. Direct replies,
+        proposals and mail are never muted."""
+        from bot import notifications as notif
+        args = [a.lower() for a in (category, state) if a]
+        server = bool(args and args[0] == "server")
+        if server:
+            args = args[1:]
+        cat = args[0] if args and args[0] in (
+            notif.CATEGORIES + ("all",)) else None
+        action = args[1] if len(args) > 1 else (
+            args[0] if args and args[0] in ("on", "off", "status")
+            else None)
+        if args and cat is None and action is None:
+            await ctx.send(
+                "Usage: `.notifications [wars|rebels|economy|all] "
+                "on/off` · `.notifications` for status · admins: "
+                "`.notifications server [category] on/off`")
+            return
+        if server:
+            if ctx.guild is None:
+                await ctx.send("❌ Server settings need a server.")
+                return
+            perms = getattr(ctx.author, "guild_permissions", None)
+            from bot.commands.admin import is_bot_admin
+            if not (perms and perms.administrator) and not \
+                    await is_bot_admin(self.bot, ctx.author):
+                await ctx.send(
+                    "❌ Only server admins can mute announcements "
+                    "for the whole server. Your own pings: "
+                    "`.notifications wars off`")
+                return
+            if action in ("on", "off"):
+                prefs = await asyncio.to_thread(
+                    notif.set_server_pref, self.db, ctx.guild.id,
+                    cat or "all", action == "on")
+            else:
+                prefs = await asyncio.to_thread(
+                    notif.server_prefs, self.db, ctx.guild.id)
+            await ctx.send(
+                "🔔 **Server announcements** (muted categories "
+                "don't post here; capital falls always do):\n"
+                + "\n".join(notif.status_lines(prefs)))
+            return
+        if action in ("on", "off"):
+            prefs = await asyncio.to_thread(
+                notif.set_user_pref, self.db, str(ctx.author.id),
+                cat or "all", action == "on")
+        else:
+            prefs = await asyncio.to_thread(
+                notif.user_prefs, self.db, str(ctx.author.id))
+        await ctx.send(
+            "🔔 **Your announcement pings** (muted = posts still "
+            "show, you just aren't pinged; capital falls always "
+            "ping):\n" + "\n".join(notif.status_lines(prefs))
+            + "\nChange: `.notifications wars off`")
 
     # PING — host vs code diagnosis
     @commands.hybrid_command(name='ping')

@@ -364,13 +364,14 @@ async def setup(bot):
 def dashboard_map_url():
     """Public interactive-map URL, or None when unknown.
 
-    Priority: DASHBOARD_URL env, WEBSITE_URL env, then the live
-    Cloudflare quick-tunnel URL (bot.tunnel) — so on hosts with no
-    public link (X Systems) the button appears once the tunnel is
-    up and always points at the current tunnel."""
+    Resolves through bot.tunnel.public_dashboard_url: configured
+    stable URL, else the stable Cloudflare Worker hostname
+    (nationbot.multibots.workers.dev), else the quick tunnel on
+    hosts with no stable front door. Points at /app, the HOI4
+    interactive map."""
     from bot.tunnel import public_dashboard_url
     base = public_dashboard_url()
-    return base + "/map" if base else None
+    return base + "/app" if base else None
 
 
 class MapRefreshView(AuthorOnlyView):

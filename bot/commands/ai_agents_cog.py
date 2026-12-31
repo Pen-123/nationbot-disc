@@ -285,6 +285,15 @@ class AIAgentsCog(commands.Cog):
                 for announcement in result.get(
                         "announcements") or []:
                     call = announcement.get("call_to_arms") or {}
+                    from bot import notifications as _notif
+                    _text = await asyncio.to_thread(
+                        _notif.apply, self.db,
+                        announcement["text"][:1900],
+                        getattr(getattr(channel, "guild", None),
+                                "id", None))
+                    if not _text:
+                        continue
+                    announcement = {**announcement, "text": _text}
                     try:
                         if call.get("war_id") \
                                 and call.get("targets"):

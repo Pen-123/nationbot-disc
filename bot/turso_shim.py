@@ -668,7 +668,7 @@ _KNOWN_COLLECTIONS = (
     "annex_requests", "coalitions", "province_campaigns",
     "pacts", "pact_invites", "ai_agents", "ai_agent_log",
     "alliance_wars",
-    "config", "guild_settings",
+    "config", "guild_settings", "notification_prefs",
 )
 
 

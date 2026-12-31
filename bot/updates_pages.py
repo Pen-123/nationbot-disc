@@ -13,6 +13,27 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("📱 Tablet Activity header fixed",
+             "• Login with Discord + Commands **wrap** instead of "
+             "clipping off-screen on tablet/mobile\n"
+             "• Safe-area padding, nation panel becomes a bottom "
+             "sheet, wars panel hides on smaller screens"),
+            ("🔔 .notifications — mute the noise",
+             "• `.notifications wars off` / `rebels` / `economy` / "
+             "`all` — stop announcement **pings** for you "
+             "(posts still show)\n"
+             "• Admins: `.notifications server wars off` stops "
+             "that category posting in the server\n"
+             "• Capital-fall warnings **always** ping; proposals, "
+             "mail + direct replies never muted"),
+            ("🌐 Every link is the stable Workers URL now",
+             "• `.map` button, **`.dashboard`** (new, alias "
+             "`.site`), `.link`, `.overview`, live-war + welcome "
+             "all show **nationbot.multibots.workers.dev/app** — "
+             "never the random trycloudflare tunnel\n"
+             "• Bot auto-discovers its workers.dev hostname; "
+             "optional `CF_WORKERS_SUBDOMAIN` / `CF_PUBLIC_URL` "
+             "env overrides it"),
             ("🤖 Advisor nerfed + 🧾 passive hourly tax",
              "• Advisor **only advises** now: 'make me rich' "
              "executes nothing, no auto tax/gather, **loop removed**\n"

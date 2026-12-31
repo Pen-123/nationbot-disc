@@ -13,6 +13,23 @@ Env (host env vars only, never commit / paste in chat):
                  (fallback name: CLOUDFLARE_API_TOKEN)
   CF_ACCOUNT_ID  Cloudflare account id (dashboard sidebar / URL)
   CF_WORKER_NAME Worker script name (default "nationbot")
+  CF_PUBLIC_URL  optional stable public base URL shown to players
+                 (fallback name: PUBLIC_DASHBOARD_URL), e.g.
+                 https://nationbot.multibots.workers.dev
+  CF_WORKERS_SUBDOMAIN
+                 optional workers.dev account subdomain; the
+                 public URL is then derived as
+                 https://<CF_WORKER_NAME>.<subdomain>.workers.dev
+
+Player-facing links (.map button, .link, .overview, live-war)
+must show the stable Worker hostname, never the rotating
+trycloudflare backend. public_url() resolves it with zero extra
+setup in the normal case: CF_PUBLIC_URL wins, then
+CF_WORKERS_SUBDOMAIN derivation, then the account subdomain is
+discovered once via the Cloudflare API
+(GET /accounts/{id}/workers/subdomain) using the same token and
+cached. Discovery runs in a daemon thread and never blocks a
+command; until it lands, callers fall back to the tunnel URL.
 
 All three token+account unset = feature off, one info log, bot
 unaffected. Updates run in a daemon thread with retry/backoff and
@@ -27,6 +44,7 @@ replace the whole secret set.
 """
 import json
 import logging
+import re
 import os
 import threading
 import time
@@ -44,7 +62,11 @@ RETRY_DELAYS = (2, 5, 15, 30)  # seconds between attempts
 REQUEST_TIMEOUT = 15
 
 _lock = threading.Lock()
-_state = {"last_pushed": None, "in_flight": None, "warned_off": False}
+_state = {"last_pushed": None, "in_flight": None, "warned_off": False,
+          "subdomain": None, "subdomain_in_flight": False,
+          "subdomain_next_try": 0.0}
+_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+SUBDOMAIN_RETRY_SECONDS = 300
 
 
 def _config():
@@ -60,6 +82,120 @@ def _config():
 def configured():
     token, account, _ = _config()
     return bool(token and account)
+
+
+def _valid_label(value):
+    value = (value or "").strip().lower()
+    return value if _LABEL_RE.match(value) else None
+
+
+def _env_public_url():
+    for var in ("CF_PUBLIC_URL", "PUBLIC_DASHBOARD_URL"):
+        raw = (os.getenv(var) or "").strip().rstrip("/")
+        if not raw:
+            continue
+        if _valid_backend_url(raw):
+            parsed = urllib.parse.urlparse(raw)
+            return f"{parsed.scheme.lower()}://{parsed.netloc}"
+        logger.warning("%s is not a valid base URL, ignoring", var)
+    return None
+
+
+def _derived_public_url(subdomain):
+    _, _, worker = _config()
+    worker = _valid_label(worker)
+    subdomain = _valid_label(subdomain)
+    if worker and subdomain:
+        return f"https://{worker}.{subdomain}.workers.dev"
+    return None
+
+
+def public_url():
+    """Stable player-facing Worker base URL, or None if unknown.
+
+    Never returns the trycloudflare backend. Kicks off one-shot
+    API subdomain discovery (background) when the auto-updater is
+    configured but no env override is set."""
+    url = _env_public_url()
+    if url:
+        return url
+    url = _derived_public_url(os.getenv("CF_WORKERS_SUBDOMAIN"))
+    if url:
+        return url
+    if not configured():
+        return None
+    with _lock:
+        subdomain = _state["subdomain"]
+    url = _derived_public_url(subdomain)
+    if url:
+        return url
+    _ensure_subdomain_discovery()
+    return None
+
+
+def _fetch_subdomain(opener=None):
+    """GET the account workers.dev subdomain. Returns it or None;
+    detail logging never contains the token."""
+    token, account, _ = _config()
+    if not token or not account:
+        return None
+    endpoint = (
+        f"{API_BASE}/accounts/{urllib.parse.quote(account, safe='')}"
+        "/workers/subdomain")
+    request = urllib.request.Request(
+        endpoint, method="GET",
+        headers={"Authorization": f"Bearer {token}",
+                 "User-Agent": "nationbot-cf-worker-updater"})
+    open_fn = opener or urllib.request.urlopen
+    try:
+        with open_fn(request, timeout=REQUEST_TIMEOUT) as response:
+            payload = response.read()
+        data = json.loads(payload.decode("utf-8", "replace"))
+        subdomain = _valid_label(
+            ((data.get("result") or {}).get("subdomain")))
+    except Exception as exc:
+        logger.warning(
+            "Cloudflare workers.dev subdomain discovery failed "
+            "(%s) — .map may show the tunnel URL until it "
+            "succeeds; set CF_WORKERS_SUBDOMAIN or CF_PUBLIC_URL "
+            "to skip discovery", type(exc).__name__)
+        return None
+    if subdomain:
+        with _lock:
+            _state["subdomain"] = subdomain
+        logger.info("☁️ Stable public URL: %s",
+                    _derived_public_url(subdomain))
+    return subdomain
+
+
+def _ensure_subdomain_discovery(_opener=None, _thread_factory=None):
+    """Background one-shot discovery, cooldown on failure."""
+    if _env_public_url() or _valid_label(
+            os.getenv("CF_WORKERS_SUBDOMAIN")):
+        return False
+    with _lock:
+        if _state["subdomain"] or _state["subdomain_in_flight"]:
+            return False
+        if time.monotonic() < _state["subdomain_next_try"]:
+            return False
+        _state["subdomain_in_flight"] = True
+
+    def _run():
+        try:
+            if not _fetch_subdomain(opener=_opener):
+                with _lock:
+                    _state["subdomain_next_try"] = (
+                        time.monotonic() + SUBDOMAIN_RETRY_SECONDS)
+        finally:
+            with _lock:
+                _state["subdomain_in_flight"] = False
+
+    factory = _thread_factory or (
+        lambda target: threading.Thread(
+            target=target, name="cf-subdomain-discovery",
+            daemon=True))
+    factory(_run).start()
+    return True
 
 
 def _valid_backend_url(url):
@@ -193,6 +329,7 @@ def notify_backend_url(url, _opener=None, _sleep=None,
                 target=target, name="cf-worker-updater",
                 daemon=True))
         factory(_run).start()
+        _ensure_subdomain_discovery()
         return True
     except Exception as exc:  # belt and braces: never break tunnel
         logger.warning("Cloudflare Worker updater error (%s)",

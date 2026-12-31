@@ -131,7 +131,7 @@ def test_map_view_toggle_and_link_button(monkeypatch):
     view._sync_toggle()
     assert view.toggle_button.label == "Colors"
     monkeypatch.setenv("DASHBOARD_URL", "https://example.com/")
-    assert dashboard_map_url() == "https://example.com/map"
+    assert dashboard_map_url() == "https://example.com/app"
     view = MapRefreshView(None, 123, mode="flags")
     assert [getattr(b, "label", None) for b in view.children] == [
         "Refresh map", "Pacts", "Lines: On", None, "Interactive Map"]
@@ -174,11 +174,11 @@ def test_tunnel_priority_and_disable(monkeypatch):
     tunnel._set_tunnel_url("https://brave-otter-1234.trycloudflare.com")
     try:
         assert dashboard_map_url() == \
-            "https://brave-otter-1234.trycloudflare.com/map"
+            "https://brave-otter-1234.trycloudflare.com/app"
         # Explicit env wins over the tunnel and stops it starting.
         monkeypatch.setenv("DASHBOARD_URL", "http://195.123.189.238:25638")
         assert tunnel.should_start_tunnel() is False
-        assert dashboard_map_url() == "http://195.123.189.238:25638/map"
+        assert dashboard_map_url() == "http://195.123.189.238:25638/app"
         monkeypatch.delenv("DASHBOARD_URL")
         monkeypatch.setenv("NATIONBOT_TUNNEL", "0")
         assert tunnel.should_start_tunnel() is False

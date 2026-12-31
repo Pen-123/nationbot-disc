@@ -87,20 +87,22 @@ ROADMAP = [
                    "scrubber over the war timeline.",
          "status": "in_progress", "progress": 80},
         {"title": "Stable website link",
-         "detail": "Quick-tunnel URL changes per restart and DNS can "
-                   "take ~10 minutes to propagate. Named Cloudflare "
-                   "tunnel (token + DASHBOARD_URL) gives a permanent "
-                   "hostname — host setup pending.",
-         "status": "in_progress", "progress": 60},
+         "detail": "Cloudflare Worker front door "
+                   "(nationbot.multibots.workers.dev) proxies to "
+                   "the quick tunnel; bot auto-updates BACKEND_URL "
+                   "and every player link (.map/.dashboard/.link) "
+                   "shows the stable hostname.",
+         "status": "in_progress", "progress": 100},
         {"title": "Roadmap page",
          "detail": "This page + .roadmap in-game, single source in "
                    "bot/roadmap.py.",
          "status": "in_progress", "progress": 90},
     ]},
     {"id": "next", "title": "⏭️ Next", "items": [
-        {"title": "Named tunnel live on host",
-         "detail": "Set CLOUDFLARE_TUNNEL_TOKEN + DASHBOARD_URL so "
-                   "the website link never changes or waits on DNS.",
+        {"title": "Own domain (optional)",
+         "detail": "Workers hostname already stable; a custom "
+                   "domain + named tunnel would remove the quick-"
+                   "tunnel backend hop entirely.",
          "status": "next", "progress": 0},
         {"title": "War film on website",
          "detail": "Play the end-of-war film (.warfilm) on the war "

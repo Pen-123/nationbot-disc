@@ -31,7 +31,17 @@ Priority:
      cannot know the hostname configured in Cloudflare).
   2. DASHBOARD_URL / WEBSITE_URL env, no token — no tunnel; the
      host is assumed to serve that URL itself.
-  3. Cloudflare quick tunnel (changing trycloudflare URL).
+  2b. Cloudflare Worker front door (bot/cf_worker.py): when
+     CF_API_TOKEN/CF_ACCOUNT_ID are set, player-facing links use
+     the stable workers.dev hostname (CF_PUBLIC_URL /
+     PUBLIC_DASHBOARD_URL / CF_WORKERS_SUBDOMAIN env, else the
+     account subdomain discovered via the Cloudflare API). This
+     is display-only and does NOT stop the quick tunnel — the
+     tunnel is the Worker's backend. While discovery is pending
+     the link is hidden rather than showing the rotating
+     trycloudflare hostname.
+  3. Cloudflare quick tunnel (changing trycloudflare URL) —
+     only shown when no stable URL above is configured.
   NATIONBOT_TUNNEL=0 disables both tunnel modes.
   A named tunnel that repeatedly exits without ever registering
   (bad/expired token) falls back to mode 3 after a capped number
@@ -297,20 +307,54 @@ def register_timeout():
         return REGISTER_TIMEOUT_SECONDS
 
 
-def public_dashboard_url():
-    """Current public base URL.
+def stable_dashboard_url():
+    """Stable player-facing base URL, or None.
 
-    Named tunnel: DASHBOARD_URL (the stable hostname). Configured
-    env without a token: that URL. Quick tunnel: the live
-    trycloudflare URL, or None until it is up. Once the named
-    tunnel has repeatedly failed to register and the supervisor
-    fell back to a quick tunnel, the quick URL wins — the stable
-    hostname is dead (bad token) and must not shadow it."""
+    DASHBOARD_URL/WEBSITE_URL/Render first, then the Cloudflare
+    Worker hostname (bot.cf_worker.public_url). Never returns
+    the rotating trycloudflare tunnel URL."""
+    url = configured_dashboard_url()
+    if url:
+        return url
+    try:
+        from bot.cf_worker import public_url
+        return public_url()
+    except Exception:
+        return None
+
+
+def public_dashboard_url():
+    """Current public base URL for player-facing links.
+
+    Every link shown to users (.map button, .dashboard, .link,
+    .overview, live-war) resolves through here. Priority:
+    configured stable URL (DASHBOARD_URL/WEBSITE_URL/Render),
+    then the stable Cloudflare Worker hostname, then — only
+    when no Worker front door is configured — the live quick
+    tunnel. If the Worker is configured but its hostname is not
+    known yet (subdomain discovery pending), return None so the
+    link stays hidden instead of leaking the rotating
+    trycloudflare backend. Once a named tunnel has repeatedly
+    failed and the supervisor fell back to quick, the dead
+    DASHBOARD_URL must not shadow the live backend — but the
+    Worker hostname still wins, since the Worker is repointed
+    at the quick tunnel automatically."""
     with _lock:
         fallback = _state["fallback_quick"]
-    if fallback:
-        return get_tunnel_url()
-    return configured_dashboard_url() or get_tunnel_url()
+    if not fallback:
+        url = configured_dashboard_url()
+        if url:
+            return url
+    try:
+        from bot import cf_worker
+        url = cf_worker.public_url()
+        if url:
+            return url
+        if cf_worker.configured():
+            return None
+    except Exception:
+        pass
+    return get_tunnel_url()
 
 
 def _redact(text, token):
@@ -698,7 +742,7 @@ def _run_one_tunnel(binary, port, token, configured,
             if configured:
                 _set_tunnel_url(configured)
                 logger.info(
-                    "🌐 Named dashboard tunnel live: %s/map "
+                    "🌐 Named dashboard tunnel live: %s/app "
                     "(protocol=%s)", configured, protocol)
             else:
                 logger.info(
@@ -707,7 +751,7 @@ def _run_one_tunnel(binary, port, token, configured,
         elif pending["url"]:
             announced = True
             _set_tunnel_url(pending["url"])
-            logger.info("🌐 Dashboard tunnel live: %s/map "
+            logger.info("🌐 Dashboard tunnel live (backend): %s "
                         "(protocol=%s) — quick-tunnel DNS can "
                         "take a few minutes (~10) to propagate; "
                         "do not restart repeatedly, a new URL "

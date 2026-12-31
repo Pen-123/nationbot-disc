@@ -47,6 +47,17 @@ def welcome_embed(guild_name=None):
             "`/war`, `/economy`, `/diplomacy`, `/nation`, "
             "`/union`, `/industry`, `/hyper` and more."),
         inline=False)
+    try:
+        from bot.tunnel import stable_dashboard_url
+        base = stable_dashboard_url()
+    except Exception:
+        base = None
+    if base:
+        embed.add_field(
+            name="🌐 Play on the web too",
+            value=(f"Interactive map + dashboard: {base}/app\n"
+                   "Log in with `.link` — same nation, bigger map."),
+            inline=False)
     embed.set_footer(text="Good luck, leader. The map won't conquer "
                           "itself. 🗺️")
     return embed

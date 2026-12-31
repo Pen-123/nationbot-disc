@@ -229,7 +229,7 @@ def test_named_supervisor_runs_token_command_and_retries(
         assert kwargs["stdout"] == "PIPE"
     # Token never logged, even when cloudflared output echoes it.
     assert TOKEN not in caplog.text
-    assert "Named dashboard tunnel live: https://map.example.com/map" \
+    assert "Named dashboard tunnel live: https://map.example.com/app" \
         in caplog.text
     # Stored URL cleared after the tunnel dies; the configured
     # stable URL is still what the button uses.
@@ -262,8 +262,8 @@ def test_quick_tunnel_fallback_unchanged(monkeypatch, caplog):
         assert argv == ["/cache/cloudflared", "tunnel",
                         "--no-autoupdate", "--protocol", "http2",
                         "--url", "http://127.0.0.1:5000"]
-    assert "Dashboard tunnel live: " \
-        "https://brave-otter-1234.trycloudflare.com/map" in caplog.text
+    assert "Dashboard tunnel live (backend): " \
+        "https://brave-otter-1234.trycloudflare.com" in caplog.text
     assert tunnel.get_tunnel_url() is None  # cleared on exit
 
 
@@ -601,8 +601,8 @@ def test_quick_registered_before_url_still_announces(
     _mock_supervisor(monkeypatch, lines)
     with caplog.at_level(logging.DEBUG, logger="bot.tunnel"):
         tunnel._run_tunnel(5000, _max_cycles=1)
-    assert "Dashboard tunnel live: " \
-        "https://brave-otter-1234.trycloudflare.com/map" in caplog.text
+    assert "Dashboard tunnel live (backend): " \
+        "https://brave-otter-1234.trycloudflare.com" in caplog.text
 
 
 def test_output_logging_redacts_token_and_caps(monkeypatch, caplog):
