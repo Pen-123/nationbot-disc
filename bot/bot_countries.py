@@ -29,8 +29,8 @@ TICK_SECONDS = 600  # balance baseline: income/recruit per 10 min
 LOOP_SECONDS = 45   # cog wake-up; only due bots act (staggered)
 # Per-bot action intervals (seconds, randomized each cycle) so bot
 # wars/expansions spread out instead of firing in one 10-min burst.
-ACTION_INTERVALS = {"easy": (300, 600), "medium": (210, 420),
-                    "hard": (150, 300)}
+ACTION_INTERVALS = {"easy": (240, 480), "medium": (150, 330),
+                    "hard": (90, 210)}
 
 
 def _next_action_delay(tier, rng):
@@ -39,29 +39,29 @@ def _next_action_delay(tier, rng):
 RESPAWN_DELAY_HOURS = 6
 
 TIERS = {
-    # 2026-12-31 buff round 2 (HARD esp.): recruit/caps/income/
+    # 2026-12-31 buff round 3 (HARD esp.): recruit/caps/income/
     # starts/aggression up again; live bots gain via tick rates,
     # catch-up targets and tier home defence immediately.
     "easy": {
         "dot": "🟢", "label": "EASY", "color": 0x2ECC71,
-        "provinces": 2, "soldiers": 35, "army_cap": 450,
-        "gold": 1000, "income": 170, "recruit": 8,
-        "expand_chance": 0.12, "aggression": 0.0,
+        "provinces": 2, "soldiers": 50, "army_cap": 600,
+        "gold": 1500, "income": 220, "recruit": 10,
+        "expand_chance": 0.15, "aggression": 0.0,
         "loot_mult": 0.6, "ally_accept": 0.85, "tech": 1,
     },
     "medium": {
         "dot": "🟡", "label": "MEDIUM", "color": 0xF1C40F,
-        "provinces": 4, "soldiers": 750, "army_cap": 3500,
-        "gold": 7000, "income": 650, "recruit": 50,
-        "expand_chance": 0.30, "aggression": 0.08,
-        "loot_mult": 1.0, "ally_accept": 0.5, "tech": 3,
+        "provinces": 4, "soldiers": 1000, "army_cap": 5000,
+        "gold": 9000, "income": 850, "recruit": 70,
+        "expand_chance": 0.38, "aggression": 0.12,
+        "loot_mult": 1.0, "ally_accept": 0.5, "tech": 4,
     },
     "hard": {
         "dot": "🔴", "label": "HARD", "color": 0xE74C3C,
-        "provinces": 7, "soldiers": 3500, "army_cap": 18000,
-        "gold": 30000, "income": 2400, "recruit": 170,
-        "expand_chance": 0.50, "aggression": 0.18,
-        "loot_mult": 1.8, "ally_accept": 0.2, "tech": 6,
+        "provinces": 7, "soldiers": 5000, "army_cap": 24000,
+        "gold": 45000, "income": 3400, "recruit": 240,
+        "expand_chance": 0.62, "aggression": 0.26,
+        "loot_mult": 1.8, "ally_accept": 0.2, "tech": 7,
     },
 }
 
@@ -2214,24 +2214,24 @@ def army_cap(tier_cap, n_prov):
 # planes/tech progression). Bots now mobilize paid soldiers, buy
 # tech/ships/planes, and rubber-band toward the strongest human.
 MILITARY_BUILD = {
-    # 2026-12-31 buff round 2: paid mobilization, spend share,
+    # 2026-12-31 buff round 3: paid mobilization, spend share,
     # tech/fleet caps, build cadence, catch-up fraction/ceiling/
-    # multiplier all up (HARD most). HARD now targets 115% of
-    # the strongest human (was 95%) up to 22,000.
-    "easy": {"reserve": 400, "paid_cap": 40, "spend_frac": 0.15,
-             "tech_target": 4, "ship_cap": 6, "plane_cap": 5,
-             "build_rate": 0.30, "garrison_frac": 0.20,
-             "catchup_ceiling": 1800, "catchup_max_mult": 2.5},
-    "medium": {"reserve": 1200, "paid_cap": 180,
-               "spend_frac": 0.30, "tech_target": 6,
-               "ship_cap": 16, "plane_cap": 14,
-               "build_rate": 0.65, "garrison_frac": 0.60,
-               "catchup_ceiling": 9000, "catchup_max_mult": 4.5},
-    "hard": {"reserve": 3000, "paid_cap": 550,
-             "spend_frac": 0.45, "tech_target": 9,
-             "ship_cap": 40, "plane_cap": 35,
-             "build_rate": 1.0, "garrison_frac": 1.15,
-             "catchup_ceiling": 22000, "catchup_max_mult": 7.0},
+    # multiplier all up again (HARD most). HARD now targets 135%
+    # of the strongest human (was 115%) up to 30,000.
+    "easy": {"reserve": 300, "paid_cap": 60, "spend_frac": 0.20,
+             "tech_target": 5, "ship_cap": 8, "plane_cap": 7,
+             "build_rate": 0.40, "garrison_frac": 0.30,
+             "catchup_ceiling": 2500, "catchup_max_mult": 3.0},
+    "medium": {"reserve": 900, "paid_cap": 260,
+               "spend_frac": 0.38, "tech_target": 7,
+               "ship_cap": 22, "plane_cap": 20,
+               "build_rate": 0.80, "garrison_frac": 0.80,
+               "catchup_ceiling": 12000, "catchup_max_mult": 5.5},
+    "hard": {"reserve": 2000, "paid_cap": 800,
+             "spend_frac": 0.55, "tech_target": 10,
+             "ship_cap": 55, "plane_cap": 48,
+             "build_rate": 1.0, "garrison_frac": 1.35,
+             "catchup_ceiling": 30000, "catchup_max_mult": 8.5},
 }
 SHIP_COSTS = {
     "frigate": {"gold": 1000, "wood": 200, "stone": 100},
@@ -2320,7 +2320,7 @@ def adaptation_profile(bot, rival):
     repeated tactic -> counter stance. HARD adapts hardest,
     capped (weights/multipliers bounded, ceilings in build)."""
     tier_key = tier_of(bot)
-    scale = {"easy": 0.8, "medium": 1.25, "hard": 2.0}[tier_key]
+    scale = {"easy": 1.0, "medium": 1.6, "hard": 2.6}[tier_key]
     rival = rival or {}
     r_mil = rival.get("military") or {}
     b_mil = (bot or {}).get("military") or {}
@@ -3560,6 +3560,12 @@ def tick(db, rng=None, now=None, force=False):
 
     if not dirty_civs and not dirty_territories and not dirty_wars \
             and not extra_docs:
+        try:
+            from bot import dropship as _ds
+            events.extend(_ds.bot_tick(db, civs, set(due),
+                                       rng=rng, now=now))
+        except Exception:
+            logger.exception("bot commerce pass failed")
         return {"events": events, "writes": 0}
     batch = db.client.batch()
     writes = 0
@@ -3598,6 +3604,14 @@ def tick(db, rng=None, now=None, force=False):
                   data)
         writes += 1
     batch.commit()
+    # Bot commerce AFTER batch: its transactions must not be
+    # overwritten by the tick's in-memory civ snapshots.
+    try:
+        from bot import dropship as _ds
+        events.extend(_ds.bot_tick(db, civs, set(due),
+                                   rng=rng, now=now))
+    except Exception:
+        logger.exception("bot commerce pass failed")
     db.invalidate_bulk_cache("civilizations", "territories")
     db._notify_civ_write(None)
     return {"events": events, "writes": writes}

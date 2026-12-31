@@ -10,6 +10,12 @@ progress: 0-100 (honest estimate, shown as a bar)
 
 ROADMAP = [
     {"id": "done", "title": "✅ Done", "items": [
+        {"title": "Dropshipping + niche companies",
+         "detail": ".dropship AI-gated products/sponsors/store "
+                   "upgrades; .corp one company per niche, "
+                   "factories/staff/IPO/tax/tariffs/trade wars/"
+                   "sabotage; bots participate.",
+         "status": "done", "progress": 100},
         {"title": "Alliance wars + call to arms",
          "detail": "Pact-vs-pact wars, bots can trigger them, human "
                    "allies get THE GREAT X–Y WAR NEEDS YOU with "

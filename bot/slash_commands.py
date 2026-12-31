@@ -87,7 +87,7 @@ SLASH_GROUPS = {
         # loop rounds 1-2: /war + /progress are at the 25 cap
         "research", "refugees", "crisis", "spectate", "livewar",
         # loop round 3
-        "language"]),
+        "language", "corp"]),
     "admin": ("Bot-admin only", [
         "sync", "exportdb", "rust", "py",
         "alliancecheck", "revokefakevictory", "dbping",
@@ -142,7 +142,7 @@ SLASH_GROUPS = {
         # trade routes + embargoes (2026-12-28)
         "traderoute", "acceptroute", "rejectroute",
         "traderoutes", "embargo",
-        "appraiser"]),
+        "appraiser", "dropship"]),
 }
 COMMAND_GROUPS = {cmd: group
                   for group, (_desc, cmds) in SLASH_GROUPS.items()

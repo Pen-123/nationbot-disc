@@ -86,7 +86,10 @@ ATK_MULT_CAP = (0.85, 1.30)
 DEF_MULT_CAP = (0.80, 1.45)
 # Bot home defence by tier (inside battle_modifiers, so every
 # surface sees it): HARD bots are genuinely hard to shift.
-BOT_DEFENSE_MULT = {"easy": 1.08, "medium": 1.18, "hard": 1.32}
+BOT_DEFENSE_MULT = {"easy": 1.12, "medium": 1.25, "hard": 1.42}
+# Bot attacker edge by tier (inside the same capped stack):
+# HARD bots hit harder too, not only defend harder.
+BOT_ATTACK_MULT = {"easy": 1.03, "medium": 1.08, "hard": 1.15}
 
 
 def ground_tech_mult(tech):
@@ -359,6 +362,14 @@ def battle_modifiers(attacker_civ, defender_civ, tactic, stance,
         lines.append(
             f"📦 Overextended empire: supply lines stretched "
             f"(-{int(round(penalty * 100))}% defender)")
+    if (attacker_civ or {}).get("is_bot"):
+        tier = str((attacker_civ or {}).get("bot_tier")
+                   or "medium").lower()
+        bot_atk = BOT_ATTACK_MULT.get(tier, 1.08)
+        atk *= bot_atk
+        lines.append(
+            f"🤖 Bot offensive ({tier.upper()} "
+            f"+{int(round((bot_atk - 1) * 100))}% attacker)")
     # Bot home defence: tier-scaled, inside the shared modifiers
     # so .attack, bot tick battles, .tactics and .bots odds all
     # price it in identically.
@@ -452,7 +463,7 @@ def choose_bot_stance(tier, last_faced_tactic=None, rng=None,
         return rng.choices(["frontal", "guerrilla", "siege"],
                            weights=[70, 15, 15])[0]
     if tier == "hard":
-        if last_faced_tactic and rng.random() < 0.9:
+        if last_faced_tactic and rng.random() < 0.97:
             return counter_to(last_faced_tactic)
         return rng.choice(["flank", "guerrilla", "siege", "frontal"])
     return rng.choices(
@@ -473,7 +484,7 @@ def choose_bot_tactic(tier, defender_stance=None, rng=None,
     if tier == "hard" and defender_stance:
         # Pick the tactic their stance is weakest against.
         return max(COUNTERS, key=lambda t: COUNTERS[t].get(
-            defender_stance, 1.0)) if rng.random() < 0.85 \
+            defender_stance, 1.0)) if rng.random() < 0.95 \
             else rng.choice(list(TACTICS)[:5])
     return rng.choices(["frontal", "flank", "siege", "blitz",
                         "guerrilla"], weights=[30, 25, 15, 15, 15])[0]

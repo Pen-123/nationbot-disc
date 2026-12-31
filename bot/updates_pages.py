@@ -13,6 +13,21 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🛒 Dropshipping + 🏢 niche companies",
+             "• `.dropship` dashboard: **Source New Product** modal, "
+             "AI gatekeeper roasts troll products (**HELL NAH**), "
+             "approved = hype/margin/trend 24-72h passive gold/hour, "
+             "trend death -90%\n"
+             "• Store tiers, slots 1→10, logistics Sea→Drone, "
+             "marketing + AI **sponsors** (controversy/viral rolls)\n"
+             "• `.corp`: **one company per niche** (tech/fashion/"
+             "food/military/luxury…), factories, staff, **IPO**, "
+             "tax/tariffs, **trade wars**, sabotage — **bots do "
+             "all of it too**\n"
+             "• **Bots buffed AGAIN:** HARD recruit **240**/10m, "
+             "cap **24k**, starts 5k tech 7, catch-up **135%** "
+             "of strongest human, home defence **+42%**, bot "
+             "offensive +15%; agents hungrier, commerce busier"),
             ("⚔️ Stronger army wins + bots buffed + agents hunt you",
              "• Battle rolls narrowed/centred, modifier stack "
              "**capped**, underdog spirit proc **gone** (max +10%), "
@@ -20,7 +35,7 @@ PAGES = [
              "1.25x ~97%, 2x ~100%; blitz still gambles\n"
              "• Bots buffed again (HARD esp.): recruit/caps/"
              "catch-up/adaptation up + tier **home defence** "
-             "(HARD +32%) in `.attack`, tick battles, `.tactics` "
+             "(HARD +42%) in `.attack`, tick battles, `.tactics` "
              "and `.bots` odds — all exact mirrors\n"
              "• 🤖 AI agents act every **2 min** and now "
              "**justify/declare/campaign vs human nations** "

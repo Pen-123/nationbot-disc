@@ -65,12 +65,12 @@ DUBAI = ZoneInfo("Asia/Dubai")
 ACTIVE_START_HOUR = 13          # 13:00 GST
 ACTIVE_END_HOUR = 1             # 01:00 GST next day
 WINDOW_TEXT = "13:00–01:00 GST (Asia/Dubai); sleeps 01:00–13:00 GST"
-WAR_COOLDOWN_HOURS = 6  # was 24: alliance wars much more common
-MAX_RATIO = 2.5                 # never declare into >2.5x power…
-RECRUIT_GOLD_CAP = 1000        # per 10 min, scaled by interval
-LOCKIN_RECRUIT_GOLD_CAP = 10000  # 500 soldiers/10min outnumbered
+WAR_COOLDOWN_HOURS = 4  # was 24, then 6: alliance wars common
+MAX_RATIO = 2.8                 # never declare into >2.8x power…
+RECRUIT_GOLD_CAP = 1800        # per 10 min, scaled by interval
+LOCKIN_RECRUIT_GOLD_CAP = 16000  # 800 soldiers/10min outnumbered
 DEFAULT_INTERVAL_MINUTES = 2
-HUMAN_WAR_COOLDOWN_HOURS = 6   # per agent, after declaring on a human
+HUMAN_WAR_COOLDOWN_HOURS = 4   # per agent, after declaring on a human
 OFFLINE_SHIELD_HOURS = 6       # never target a human inactive 6h+
 SOLDIER_COST = 20               # .buysoldiers price
 
@@ -777,15 +777,15 @@ def _war_opportunity(agent, civ, ctx, meta, now):
         rival_power = _pact_power(rival, ctx)
         ratio = rival_power / max(1, own_power)
         # Persona appetite: who picks which fights.
-        appetite = {"aggressive": 2.2, "diplomatic": 1.4,
-                    "economic": 1.0}.get(persona, 1.2)
+        appetite = {"aggressive": 2.6, "diplomatic": 1.7,
+                    "economic": 1.25}.get(persona, 1.4)
         relations = (civ.get("relations") or {}).get(
             rival_leader, 0)
         grievance = _num(relations) <= -2
         if ratio > appetite and not grievance:
             continue
         if persona != "aggressive" and not grievance \
-                and ratio > 1.15:
+                and ratio > 1.35:
             continue
         try:
             from bot import war_goals as _wg
@@ -847,8 +847,8 @@ def _human_war_opportunity(agent, civ, ctx, meta, now):
     war_enemies = {enemy for _w, enemy, _p
                    in _agent_wars(ctx, nation_id)}
     persona = agent.get("persona")
-    appetite = {"aggressive": 1.3, "economic": 0.75,
-                "diplomatic": 0.6}.get(persona, 1.0)
+    appetite = {"aggressive": 1.6, "economic": 0.95,
+                "diplomatic": 0.8}.get(persona, 1.15)
     try:
         from bot import adjacency as _adj
         from bot import bot_countries as _bc

@@ -1187,6 +1187,16 @@ def _listed_company(owner_civ, listing):
     company — trade company or spy front (seized/closed front
     = dormant, dividends stop)."""
     from bot import companies as _companies
+    if listing.get("kind") == "dropship":
+        from bot import dropship as _ds
+        comp = _ds.company_in(owner_civ, listing.get("niche")) \
+            if owner_civ else None
+        if comp is None:
+            return 1, 0, True
+        hourly = _ds.store_hourly(owner_civ)
+        level = 1 + _int(_ds.store_of(owner_civ).get("tier")) \
+            + _int(comp.get("factories"))
+        return level, int(hourly * 24), False
     if listing.get("kind") == "front":
         front = next((c for c in front_companies_of(owner_civ)
                       if c.get("id") == listing.get("front_id")),
@@ -1210,6 +1220,11 @@ def share_fundamental(listing, owner_civ):
     """Fair price/share: 5 gold x company level, halved while
     the company is dormant (province lost / revoked / seized)."""
     level, _income, dormant = _listed_company(owner_civ, listing)
+    if listing.get("kind") == "dropship" and not dormant:
+        from bot import dropship as _ds
+        comp = _ds.company_in(owner_civ, listing.get("niche")) or {}
+        return max(2.0, 2 + _ds.store_hourly(owner_civ) / 4
+                   + _int(comp.get("factories")) * 3), False
     return SHARE_BASE_PER_LEVEL * max(1, level) \
         * (0.5 if dormant else 1), dormant
 

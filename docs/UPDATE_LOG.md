@@ -6,6 +6,46 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-31 — Dropshipping + niche companies, bots trade too
+
+- **`.dropship`** (`/commerce dropship`): dashboard buttons/selects,
+  **Source New Product** modal (name + pitch + optional source
+  nation). LLM gatekeeper (GROQ/OPENROUTER/OPENAI env, JSON,
+  clamped; deterministic fallback offline) rejects troll/illegal/
+  non-physical with a **HELL NAH** roast; approves with hype 1-100,
+  margin, trend 24-72h. Passive gold/hour, trend death = -90%,
+  collect banks max 72h, store cap 300g/h.
+- Store tiers Basic x1 -> Custom Domain x1.4 (2k) -> Viral Brand
+  x2 (8k) -> Global Giant x3 (25k); slots 1->10; logistics Sea
+  x1/12% refunds -> Air x1.25/6% -> Warehouse x1.5/3% -> Drone
+  x2/0%; marketing campaigns; **Find Sponsor** AI influencer
+  deals with controversy/viral-boom rolls.
+- **`.corp`** (`/info corp`): **one company per niche** (tech,
+  fashion, food, military, luxury, home, fitness, beauty, toys,
+  pets, auto, health), LLC 1k / Corp 5k in any nation, corporate
+  tax + import tariffs fund host treasury, factories (8k, B2B
+  4g/h, cheaper sourcing), staff CMO/COO/Logistics/CFO, **IPO**
+  onto existing company_listings market (`.corp buy/sell`),
+  nation leaders set `.corp policy tax/tariff`, **trade wars**
+  (+25% tariff), sabotage ddos/steal/smear with caught fines.
+- **Bots participate:** due bots set tax/tariffs, register niche
+  companies, dropship, collect, sign sponsors, build factories,
+  IPO, declare trade wars and sabotage rivals.
+- **Bots buffed again (round 3, HARD esp.):** recruit
+  10/70/240 per 10m, caps 600/5,000/24,000, starts
+  50/1,000/5,000, tech 1/4/7, income 220/850/3,400, action
+  intervals faster (HARD 90-210s), paid mobilization
+  60/260/800, catch-up 30%/80%/135% of strongest human
+  (ceilings 2,500/12,000/30,000, multiplier to x8.5 HARD),
+  adaptation scale HARD x2.6, home defence +12/+25/+42%,
+  bot offensive +3/+8/+15%. AI agents: recruit caps up
+  (lock-in 800 soldiers/10m), war/human-war cooldowns 6h->4h,
+  appetites up. Bot commerce: lower gold thresholds, higher
+  company/sponsor/IPO/factory/trade-war/sabotage chances,
+  HARD tariffs to 50%. Caps/perf guards unchanged (due-bot
+  cap still 3/wake-up).
+- Redeploy/restart + `.sync` once (new slash subcommands).
+
 ## 2026-12-31 — Pact leader seizure, .pact aid, more tactics
 
 - **Kill a pact leader, steal his place:** capital-fall kill of

@@ -6,6 +6,8 @@ Mirror changes here for contributors reading the repo.
 
 ## ✅ Done
 
+- **Dropshipping + niche companies** — `.dropship` AI-gated products/sponsors; `.corp` one company per niche, factories/staff/IPO/tax/tariffs/trade wars/sabotage; bots participate.
+
 - Alliance wars + call to arms (bots trigger them; Join / Send aid /
   Stay neutral buttons)
 - 3 AI agents from top bot nations (thinking/plans/goals published,

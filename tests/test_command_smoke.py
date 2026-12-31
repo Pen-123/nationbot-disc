@@ -66,6 +66,8 @@ COG_IMPORTS = [
     ("bot.commands.loop_round1", "LoopRound1Cog"),
     ("bot.commands.loop_round2", "LoopRound2Cog"),
     ("bot.commands.loop_round3", "LoopRound3Cog"),
+    ("bot.commands.dropship", "DropshipCog"),
+    ("bot.commands.ai_agents_cog", "AIAgentsCog"),
 ]
 COG_CLASSES = [getattr(importlib.import_module(m), n) for m, n in COG_IMPORTS]
 

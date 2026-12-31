@@ -133,7 +133,7 @@ def test_bot_flag_and_balance_self_heal_on_tick(db):
                   if b["user_id"] == easy["user_id"])
     assert healed["flag_version"] == bc.FLAG_VERSION
     assert healed["balance_version"] == 2
-    assert healed["military"]["soldiers"] <= bc.TIERS["easy"]["soldiers"] + 3
+    assert healed["military"]["soldiers"] <= bc.TIERS["easy"]["soldiers"] + 30  # recruit+paid mobilization
     img = flag_image(healed, fallback=True)
     assert img.size == (240, 160)
 
@@ -212,16 +212,18 @@ def test_odds_calibrated_to_real_battle():
     # Post-tutorial (~110 soldiers): EASY green >70%.
     pct, dot, _ = bc.conquer_odds(110, 1, easy)
     assert pct > 70 and dot == "🟢"
-    # Mid-game (1,000 tech-1) vs MEDIUM (750, tech 3, home
-    # defence): yellow coin-flip. Tech matters: same army at
-    # tech 6 is green.
+    # Mid-game (1,000 tech-1) vs MEDIUM (1,000, tech 4, +25%
+    # home defence): red. Tech matters: same army at tech 6
+    # is green.
     pct, dot, _ = bc.conquer_odds(1000, 1, medium)
-    assert dot == "🟡" and 30 <= pct < 70
+    assert dot == "🔴" and pct < 30
     assert bc.conquer_odds(1000, 6, medium)[1] == "🟢"
-    # 5k tech-1 no longer cooks HARD (3,500, tech 6, +32% home
-    # defence); 5k at matching tech does.
+    # 5k no longer cooks HARD (5,000, tech 7, +42% home
+    # defence) even at matching tech; 10k matching tech does
+    # (before catch-up grows HARD toward 13,500).
     assert bc.conquer_odds(5000, 1, hard)[1] == "🔴"
-    assert bc.conquer_odds(5000, 6, hard)[1] == "🟢"
+    assert bc.conquer_odds(5000, 7, hard)[1] == "🔴"
+    assert bc.conquer_odds(10000, 7, hard)[1] == "🟢"
     # Monotonic in army size; never a fake 0/100.
     pcts = [bc.conquer_odds(s, 1, medium)[0]
             for s in (10, 100, 500, 1000, 1500, 2000)]

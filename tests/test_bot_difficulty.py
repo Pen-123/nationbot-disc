@@ -21,29 +21,29 @@ def _bot(tier="hard", provinces=("Italy",), gold=50000,
 
 
 def test_tier_growth_rates_and_caps():
-    assert bc.TIERS["easy"]["recruit"] == 8
-    assert bc.TIERS["medium"]["recruit"] == 50
-    assert bc.TIERS["hard"]["recruit"] == 170
-    assert bc.TIERS["easy"]["army_cap"] == 450
-    assert bc.TIERS["medium"]["army_cap"] == 3500
-    assert bc.TIERS["hard"]["army_cap"] == 18000
-    assert bc.TIERS["hard"]["soldiers"] == 3500
-    assert bc.TIERS["hard"]["tech"] == 6
+    assert bc.TIERS["easy"]["recruit"] == 10
+    assert bc.TIERS["medium"]["recruit"] == 70
+    assert bc.TIERS["hard"]["recruit"] == 240
+    assert bc.TIERS["easy"]["army_cap"] == 600
+    assert bc.TIERS["medium"]["army_cap"] == 5000
+    assert bc.TIERS["hard"]["army_cap"] == 24000
+    assert bc.TIERS["hard"]["soldiers"] == 5000
+    assert bc.TIERS["hard"]["tech"] == 7
 
 
 def test_catchup_target_vs_5k_human_is_tiered_and_capped():
     easy, _ = bc.garrison_target("easy", 2, 5000)
     med, _ = bc.garrison_target("medium", 4, 5000)
     hard, cap = bc.garrison_target("hard", 7, 5000)
-    assert (easy, med, hard) == (1000, 3000, 5750)
+    assert (easy, med, hard) == (1500, 4000, 7500)
     # Rubber-band ceiling: infinite human army, finite target.
-    assert bc.garrison_target("hard", 7, 10**9)[0] == 22000
-    assert bc.garrison_target("easy", 2, 10**9)[0] == 1800
+    assert bc.garrison_target("hard", 7, 10**9)[0] == 30000
+    assert bc.garrison_target("easy", 2, 10**9)[0] == 2500
     assert cap >= hard
     # Multiplier capped, 1.0 at/above target.
-    assert bc.catchup_multiplier("hard", 100, 5750) == 7.0
-    assert bc.catchup_multiplier("hard", 5750, 5750) == 1.0
-    assert bc.catchup_multiplier("easy", 35, 1000) == 2.5
+    assert bc.catchup_multiplier("hard", 100, 7500) == 8.5
+    assert bc.catchup_multiplier("hard", 7500, 7500) == 1.0
+    assert bc.catchup_multiplier("easy", 35, 1500) == 3.0
 
 
 def test_paid_mobilization_spends_gold_and_food():
@@ -51,11 +51,11 @@ def test_paid_mobilization_spends_gold_and_food():
     gold0 = bot["resources"]["gold"]
     bc.bot_military_build(bot, strongest_human=5000)
     gained = bot["military"]["soldiers"] - 2500
-    assert 0 < gained <= 550
+    assert 0 < gained <= 800
     # Paid soldiers cost 20g each; HARD build_rate 1.0 means the
     # same tick may also buy tech/a ship/a plane.
     assert bot["resources"]["gold"] <= gold0 - gained * 20
-    assert bot["garrison_target"] == 5750
+    assert bot["garrison_target"] == 7500
 
 
 def test_bot_gains_tech_ships_planes_over_ticks_coastal():
@@ -95,8 +95,8 @@ def test_fleet_caps_respected():
     bot["build_carry"] = 1.0
     events, _ = bc.bot_military_build(bot)
     assert not any("built" in e for e in events)
-    assert bc.ship_cap("easy", 1) == 6
-    assert bc.plane_cap("hard", 7) == 38
+    assert bc.ship_cap("easy", 1) == 8
+    assert bc.plane_cap("hard", 7) == 51
 
 
 def test_tick_grows_bots_and_mirrors_fleets(db):
@@ -186,16 +186,16 @@ def test_simulation_vs_10k_player_hard_reaches_comparable():
                soldiers=2500)
     rival = _rival(10000)
     target, cap = bc.garrison_target("hard", 7, 10000)
-    assert target == 11500
+    assert target == 13500
     for _ in range(144):
         eff = bc.effective_provinces(7)
-        bot["resources"]["gold"] += int(2400 * eff)
+        bot["resources"]["gold"] += int(3400 * eff)
         bot["resources"]["food"] += int(1200 * eff)
         bot["resources"]["wood"] += int(300 * eff)
         bot["resources"]["stone"] += int(240 * eff)
         s = bot["military"]["soldiers"]
         adapt = bc.adaptation_profile(bot, rival)
-        carry = (bot.get("recruit_carry") or 0) + 170 \
+        carry = (bot.get("recruit_carry") or 0) + 240 \
             * bc.catchup_multiplier("hard", s, target) \
             * adapt["recruit_mult"]
         gained = int(carry)
@@ -203,7 +203,7 @@ def test_simulation_vs_10k_player_hard_reaches_comparable():
         bot["military"]["soldiers"] = min(cap, s + gained)
         bc.bot_military_build(bot, strongest_human=10000,
                               rival=rival)
-    assert bot["military"]["soldiers"] >= 11500
+    assert bot["military"]["soldiers"] >= 13500
     # Alliance combined: mediums+easies targets sum past player.
     combined = sum(bc.garrison_target(t, n, 10000)[0]
                    for t, n in (("hard", 7), ("medium", 4),

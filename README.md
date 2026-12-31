@@ -770,6 +770,18 @@ dormant until you hold it again. Slash: `/settlement rebels`,
 `/progress dynasty`, `/economy company` — run `.sync` once after
 redeploy.
 
+**Dropshipping & niche companies:** `.dropship` opens the store
+dashboard (Source New Product modal — LLM gatekeeper with
+deterministic fallback, `DROPSHIP_LLM=0` disables; bot count `BOT_COUNTRY_COUNT`; troll/illegal products get a HELL NAH
+roast, approved get hype/margin/24-72h trend passive gold/hour,
+then -90%). Slots 1-10, store tiers to Global E-Commerce Giant,
+logistics Sea->Drone, marketing, AI sponsors. `.corp` registers
+one company per niche (12 niches) in any nation: corporate tax +
+import tariffs fund the host treasury, factories/staff/IPO
+(existing share market), `.corp policy`, trade wars, sabotage.
+Bot nations do all of this too. Slash: `/commerce dropship`,
+`/info corp` — `.sync` once after redeploy.
+
 ## Capital fall & successor states
 
 Every nation has a **capital province** (+25% defence, shown in

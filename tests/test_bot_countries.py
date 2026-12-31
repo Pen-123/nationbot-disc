@@ -266,7 +266,9 @@ def test_easy_bots_never_declare_on_players(db):
     for war in wars:
         attacker = bots_by_id.get(str(war["attacker_id"]))
         if attacker and str(war["defender_id"]) == "1000":
-            assert bc.tier_of(attacker) == "hard"
+            # EASY never declares on players; MEDIUM/HARD may
+            # (buff rounds: mediums hunt weak neighbours too).
+            assert bc.tier_of(attacker) in ("medium", "hard")
 
 
 def test_fresh_player_balance_vs_tiers(db):

@@ -87,14 +87,21 @@ def test_stacked_modifiers_capped():
 
 
 def test_bot_home_defence_by_tier():
-    for tier, mult in (("easy", 1.08), ("medium", 1.18),
-                       ("hard", 1.32)):
+    for tier, mult in (("easy", 1.12), ("medium", 1.25),
+                       ("hard", 1.42)):
         _a, dfn, _l = bt.battle_modifiers(
             {}, {"is_bot": True, "bot_tier": tier},
             "frontal", "frontal")
         assert dfn == mult
     _a, dfn, _l = bt.battle_modifiers({}, {}, "frontal", "frontal")
     assert dfn == 1.0  # humans get no bot defence
+    # Bot attacker edge by tier, humans none.
+    for tier, mult in (("easy", 1.03), ("medium", 1.08),
+                       ("hard", 1.15)):
+        atk, _d, _l = bt.battle_modifiers(
+            {"is_bot": True, "bot_tier": tier}, {},
+            "frontal", "frontal")
+        assert atk == mult
 
 
 def test_ground_tech_matters_everywhere():
@@ -160,8 +167,8 @@ def test_agent_interval_default_2_env_override(monkeypatch):
     assert aa.next_tick_at(at).astimezone(DUBAI) == \
         datetime(2026, 12, 28, 15, 2, tzinfo=DUBAI)
     # Recruit caps scale with interval (hourly rate unchanged).
-    assert aa._recruit_gold_cap(False) == 200
-    assert aa._recruit_gold_cap(True) == 2000
+    assert aa._recruit_gold_cap(False) == 360
+    assert aa._recruit_gold_cap(True) == 3200
 
 
 def _human_world(last_active=None, truces=None):
