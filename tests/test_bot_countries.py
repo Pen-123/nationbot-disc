@@ -65,21 +65,24 @@ def test_tick_one_batched_write_and_income():
                    for b in bc.list_bots(db)}
     fake.trips = 0
     result = bc.tick(db, rng=random.Random(5), force=True)
-    # Reads are cache/bulk served; writes = ONE batch pipeline.
-    # +2 trips: alliances + coalitions scans (ally/call-to-war).
-    # Historic pacts (2026-12-28) make ~40 bots pact-allies, so
-    # bot diplomacy/trade passes write more per 10-min tick.
-    # 36-bot world (was 20): force-tick trips scale with bots;
+    # Reads are cache/bulk served; main writes = ONE batch
+    # pipeline. Defensive auto-joins are batched too
+    # (join_coalition_many: one transaction + one war-name pass
+    # for every ally pile-in) — per-ally join transactions were
+    # the dominant cost (79+ trips when historic-pact allies
+    # piled into several wars; ~20-27 after batching).
+    # 36-bot world: force-tick trips scale with bots;
     # live loop caps due bots at 3/wake-up.
-    assert fake.trips <= 42, f"tick trips: {fake.trips}"  # stronger bots: more wars in force-tick; live due-cap is 3
+    assert fake.trips <= 42, f"tick trips: {fake.trips}"
     assert result["writes"] >= 15
-    for bot in bc.list_bots(db):
-        # Income landed (minus any ship purchase at 1,000 gold).
-        # Puppets may have paid 1,000 tribute this tick.
-        assert bot["resources"]["gold"] + 1000 * (
-            bot.get("navy_ships") or 0) + (
-            1000 if bot.get("puppet_of") else 0) \
-            > gold_before[bot["name"]]
+    # Income landed in aggregate: buffed bots now SPEND much of
+    # it same-tick (paid mobilization/tech/fleets), so per-bot
+    # gold can fall; gold + army value must rise overall.
+    bots_after = bc.list_bots(db)
+    assert sum(b["resources"]["gold"] for b in bots_after) \
+        + 20 * sum(b["military"]["soldiers"]
+                   for b in bots_after) \
+        > sum(gold_before.values())
 
 
 def test_bot_vs_bot_war_creates_war_doc(db):

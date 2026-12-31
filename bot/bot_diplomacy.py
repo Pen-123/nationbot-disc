@@ -124,10 +124,12 @@ def _label(civ):
 
 
 def strength(civ):
-    """Same shape as bot_countries._strength (soldiers x tech)."""
+    """Same shape as bot_countries._strength (soldiers x shared
+    ground-tech multiplier)."""
+    from bot.battle_tactics import ground_tech_mult
     military = (civ or {}).get("military") or {}
     return max(1.0, (military.get("soldiers", 0) or 0)
-               * (1 + 0.25 * ((military.get("tech_level", 1) or 1) - 1)))
+               * ground_tech_mult(military.get("tech_level", 1)))
 
 
 def _gold(civ):

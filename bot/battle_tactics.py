@@ -14,27 +14,27 @@ import random
 TACTICS = {
     "frontal": {"emoji": "⚔️", "label": "Frontal",
                 "desc": "Raw power straight at them.",
-                "casualty_mult": 1.0, "variance": (0.8, 1.2)},
+                "casualty_mult": 1.0, "variance": (0.85, 1.15)},
     "flank": {"emoji": "🌀", "label": "Flank",
               "desc": "Outmaneuver a frontal/fortified line.",
-              "casualty_mult": 0.85, "variance": (0.8, 1.25)},
+              "casualty_mult": 0.85, "variance": (0.83, 1.17)},
     "siege": {"emoji": "🏰", "label": "Siege",
               "desc": "Slow, low casualties; breaks fortifications "
                       "(first win takes no province, next win does).",
-              "casualty_mult": 0.45, "variance": (0.9, 1.15)},
+              "casualty_mult": 0.45, "variance": (0.92, 1.08)},
     "blitz": {"emoji": "⚡", "label": "Blitz",
-              "desc": "High variance; 35% chance of a second province, "
+              "desc": "High variance (still the gamble); 35% chance of a second province, "
                       "heavy losses if it fails.",
-              "casualty_mult": 1.5, "variance": (0.65, 1.45)},
+              "casualty_mult": 1.5, "variance": (0.70, 1.34)},
     "guerrilla": {"emoji": "🌲", "label": "Guerrilla",
                   "desc": "Underdog/terrain fighting; punches up.",
-                  "casualty_mult": 0.7, "variance": (0.85, 1.3)},
+                  "casualty_mult": 0.7, "variance": (0.82, 1.20)},
     "naval": {"emoji": "🚢", "label": "Naval landing",
               "desc": "Needs ships; strong vs coastal/island land.",
-              "casualty_mult": 0.9, "variance": (0.8, 1.25)},
+              "casualty_mult": 0.9, "variance": (0.83, 1.17)},
     "air": {"emoji": "✈️", "label": "Air support",
             "desc": "Needs planes; kills soldiers/morale, captures NOTHING.",
-            "casualty_mult": 0.8, "variance": (0.85, 1.25)},
+            "casualty_mult": 0.8, "variance": (0.84, 1.18)},
 }
 ALIASES = {"front": "frontal", "charge": "frontal",
            "flanking": "flank", "besiege": "siege",
@@ -46,28 +46,116 @@ ALIASES = {"front": "frontal", "charge": "frontal",
 
 # Attacker tactic vs defender stance -> attacker strength multiplier.
 COUNTERS = {
-    "frontal": {"frontal": 1.0, "flank": 0.9, "siege": 0.85,
-                "blitz": 1.1, "guerrilla": 0.85, "naval": 1.0,
-                "air": 0.95},
-    "flank": {"frontal": 1.25, "flank": 1.0, "siege": 1.15,
-              "blitz": 0.9, "guerrilla": 0.8, "naval": 1.05,
-              "air": 0.9},
-    "siege": {"frontal": 1.1, "flank": 0.95, "siege": 1.2,
-              "blitz": 0.85, "guerrilla": 0.9, "naval": 1.0,
+    "frontal": {"frontal": 1.0, "flank": 0.92, "siege": 0.88,
+                "blitz": 1.08, "guerrilla": 0.88, "naval": 1.0,
+                "air": 0.96},
+    "flank": {"frontal": 1.20, "flank": 1.0, "siege": 1.12,
+              "blitz": 0.92, "guerrilla": 0.85, "naval": 1.04,
+              "air": 0.92},
+    "siege": {"frontal": 1.08, "flank": 0.96, "siege": 1.15,
+              "blitz": 0.88, "guerrilla": 0.92, "naval": 1.0,
               "air": 1.0},
-    "blitz": {"frontal": 1.2, "flank": 1.1, "siege": 0.8,
-              "blitz": 1.0, "guerrilla": 0.75, "naval": 1.1,
-              "air": 0.95},
-    "guerrilla": {"frontal": 1.15, "flank": 1.2, "siege": 0.9,
-                  "blitz": 1.25, "guerrilla": 1.0, "naval": 0.9,
-                  "air": 0.85},
-    "naval": {"frontal": 1.1, "flank": 1.0, "siege": 1.05,
-              "blitz": 0.95, "guerrilla": 0.9, "naval": 1.0,
-              "air": 0.85},
-    "air": {"frontal": 1.15, "flank": 1.1, "siege": 1.1,
-            "blitz": 1.05, "guerrilla": 0.9, "naval": 1.15,
+    "blitz": {"frontal": 1.15, "flank": 1.08, "siege": 0.85,
+              "blitz": 1.0, "guerrilla": 0.80, "naval": 1.08,
+              "air": 0.96},
+    "guerrilla": {"frontal": 1.12, "flank": 1.15, "siege": 0.92,
+                  "blitz": 1.20, "guerrilla": 1.0, "naval": 0.92,
+                  "air": 0.88},
+    "naval": {"frontal": 1.08, "flank": 1.0, "siege": 1.04,
+              "blitz": 0.96, "guerrilla": 0.92, "naval": 1.0,
+              "air": 0.88},
+    "air": {"frontal": 1.12, "flank": 1.08, "siege": 1.08,
+            "blitz": 1.04, "guerrilla": 0.90, "naval": 1.12,
             "air": 1.0},
 }
+
+# ---- shared battle-resolution constants (single source of truth) ----
+# .attack (commands/military.py), bot tick battles
+# (bot_countries._resolve_bot_battle), .tactics sim (tactics.py)
+# and .bots conquer odds (bot_countries._win_probability) ALL read
+# these, so the sim/odds can never drift from resolution again.
+# 2026-12-31 rebalance: rolls narrowed (frontal/defender
+# U(0.8,1.2) -> U(0.85,1.15), blitz U(0.65,1.45) ->
+# U(0.70,1.34)), tactic means centred ~1.0 (guerrilla used to
+# average 1.075 = a hidden +7.5% and win 66% at equal strength),
+# underdog spirit proc removed, stacked modifiers capped.
+DEFENDER_ROLL = (0.85, 1.15)
+# Total battle_modifiers output caps: worst-case swing
+# 1.45/0.85 = 1.71x (was ~3.7x stacked, enough to flip a 2x army).
+ATK_MULT_CAP = (0.85, 1.30)
+DEF_MULT_CAP = (0.80, 1.45)
+# Bot home defence by tier (inside battle_modifiers, so every
+# surface sees it): HARD bots are genuinely hard to shift.
+BOT_DEFENSE_MULT = {"easy": 1.08, "medium": 1.18, "hard": 1.32}
+
+
+def ground_tech_mult(tech):
+    """Ground strength scale from ground/general tech level:
+    +15%/level, tech 1..10 -> x1.0..x2.35. Ground tech used to
+    be fetched and then ignored in .attack strength."""
+    try:
+        level = int(tech or 1)
+    except (TypeError, ValueError):
+        level = 1
+    return 1.0 + 0.15 * (max(1, min(10, level)) - 1)
+
+
+def underdog_mult(defender_ratio):
+    """Defender roll bonus when outmatched >2:1
+    (defender_ratio = defender/attacker effective strength).
+    Max +10% (was +40% deterministic PLUS a 15% x1.5 spirit
+    proc = up to x2.1 stacked). No random proc any more."""
+    if defender_ratio >= 0.5:
+        return 1.0
+    return 1.0 + (0.5 - max(0.0, defender_ratio)) * 0.2
+
+
+def ideology_roll_mults(attacker_civ, defender_civ):
+    """(attacker, defender) ideology roll multipliers, shared by
+    .attack, bot tick battles and the .tactics sim."""
+    atk = dfn = 1.0
+    if (attacker_civ or {}).get("ideology") == "fascism":
+        atk *= 1.05
+    if (defender_civ or {}).get("ideology") == "fascism":
+        dfn *= 1.05
+    if (attacker_civ or {}).get("ideology") == "destruction":
+        atk *= 1.08
+        dfn *= 0.95
+    if (defender_civ or {}).get("ideology") == "pacifist":
+        dfn *= 0.92
+    return atk, dfn
+
+
+def roll_probability(attacker, defender, tactic="frontal",
+                     defender_scale=1.0):
+    """Exact P(attacker wins) for attacker_strength x
+    U(tactic variance) vs defender_strength x defender_scale x
+    U(DEFENDER_ROLL), by numeric integration over the defender
+    roll. THE probability mirror for every resolution surface."""
+    a = max(1e-9, float(attacker or 0))
+    d = max(1e-9, float(defender or 0)) * float(defender_scale)
+    if a <= 0:
+        return 0.0
+    if d <= 0:
+        return 1.0
+    a_lo, a_hi = TACTICS[normalize_tactic(tactic)
+                         or "frontal"]["variance"]
+    d_lo, d_hi = DEFENDER_ROLL
+    t = d / a  # need attacker_roll > t * defender_roll
+
+    def p_above(cut):
+        if cut <= a_lo:
+            return 1.0
+        if cut >= a_hi:
+            return 0.0
+        return (a_hi - cut) / (a_hi - a_lo)
+
+    n = 200
+    h = (d_hi - d_lo) / n
+    total = sum((1 if i in (0, n) else 4 if i % 2 else 2)
+                * p_above(t * (d_lo + i * h))
+                for i in range(n + 1))
+    return max(0.0, min(1.0, total * h / 3 / (d_hi - d_lo)))
 
 _ISLAND = {"Cyprus", "Malta", "Iceland", "Japan", "Sri Lanka",
            "Taiwan", "Philippines", "Indonesia", "Madagascar",
@@ -187,31 +275,31 @@ def battle_modifiers(attacker_civ, defender_civ, tactic, stance,
             f"({int(round((counter - 1) * 100))}%)")
     # Terrain.
     if terrain in ("mountain", "forest") and tactic == "guerrilla":
-        atk *= 1.2
-        lines.append(f"🌲 {terrain.title()} terrain favours guerrillas (+20%)")
+        atk *= 1.12
+        lines.append(f"🌲 {terrain.title()} terrain favours guerrillas (+12%)")
     if terrain == "mountain" and tactic in ("frontal", "blitz"):
-        atk *= 0.85
-        lines.append("⛰️ Mountain passes blunted the assault (-15%)")
+        atk *= 0.90
+        lines.append("⛰️ Mountain passes blunted the assault (-10%)")
     if terrain == "desert" and tactic == "siege":
         atk *= 0.9
         lines.append("🏜️ Desert supply lines strained the siege (-10%)")
     if terrain == "island" and tactic != "naval":
-        dfn *= 1.15
-        lines.append("🏝️ Island defence (+15% defender)")
+        dfn *= 1.10
+        lines.append("🏝️ Island defence (+10% defender)")
     if terrain in ("island",) and tactic == "naval":
-        atk *= 1.2
-        lines.append("🚢 Naval landing on island shores (+20%)")
+        atk *= 1.12
+        lines.append("🚢 Naval landing on island shores (+12%)")
     if tactic == "naval" and attacker_ships:
-        bonus = min(0.25, 0.03 * attacker_ships)
+        bonus = min(0.15, 0.03 * attacker_ships)
         atk *= 1 + bonus
         lines.append(f"🚢 Fleet support (+{int(bonus * 100)}%)")
     if tactic == "air" and attacker_planes:
-        bonus = min(0.25, 0.03 * attacker_planes)
+        bonus = min(0.15, 0.03 * attacker_planes)
         atk *= 1 + bonus
         lines.append(f"✈️ Air support (+{int(bonus * 100)}%)")
     if tactic == "guerrilla" and strength_ratio < 0.7:
-        atk *= 1.2
-        lines.append("🌲 Underdog guerrillas punch up (+20%)")
+        atk *= 1.10
+        lines.append("🌲 Underdog guerrillas punch up (+10%)")
     # Traits + ideology.
     for civ, is_atk in ((attacker_civ, True), (defender_civ, False)):
         trait = trait_for(civ)
@@ -226,8 +314,8 @@ def battle_modifiers(attacker_civ, defender_civ, tactic, stance,
                 f"{'attacker' if is_atk else 'defender'})")
     ideology = (attacker_civ or {}).get("ideology")
     if ideology == "fascism" and tactic == "frontal":
-        atk *= 1.08
-        lines.append("🎖️ Fascist shock troops (+8% frontal)")
+        atk *= 1.05
+        lines.append("🎖️ Fascist shock troops (+5% frontal)")
     def_ideology = (defender_civ or {}).get("ideology")
     if def_ideology == "pacifist" and stance == "guerrilla":
         dfn *= 1.1
@@ -235,8 +323,8 @@ def battle_modifiers(attacker_civ, defender_civ, tactic, stance,
     # Capital defence: the capital province fights hardest —
     # lose it and the nation crumbles (bot/capital_fall.py).
     if province and province == capital_of(defender_civ):
-        dfn *= 1.25
-        lines.append("🏛️ Capital defence (+25% defender) — "
+        dfn *= 1.20
+        lines.append("🏛️ Capital defence (+20% defender) — "
                      "if it falls, the nation crumbles!")
     # Overextension: mega-empires (>15 regions) defend worse,
     # especially far from their capital — supply lines stretch.
@@ -271,6 +359,22 @@ def battle_modifiers(attacker_civ, defender_civ, tactic, stance,
         lines.append(
             f"📦 Overextended empire: supply lines stretched "
             f"(-{int(round(penalty * 100))}% defender)")
+    # Bot home defence: tier-scaled, inside the shared modifiers
+    # so .attack, bot tick battles, .tactics and .bots odds all
+    # price it in identically.
+    if (defender_civ or {}).get("is_bot"):
+        tier = str((defender_civ or {}).get("bot_tier")
+                   or "medium").lower()
+        bot_def = BOT_DEFENSE_MULT.get(tier, 1.18)
+        dfn *= bot_def
+        lines.append(
+            f"🤖 Bot home defence ({tier.upper()} "
+            f"+{int(round((bot_def - 1) * 100))}% defender)")
+    # Cap the STACK: numbers/tech decide, modifiers tilt. No
+    # combination of counter+terrain+trait+capital+tech may
+    # flip a clearly stronger army on its own any more.
+    atk = max(ATK_MULT_CAP[0], min(ATK_MULT_CAP[1], atk))
+    dfn = max(DEF_MULT_CAP[0], min(DEF_MULT_CAP[1], dfn))
     return atk, dfn, lines
 
 
@@ -348,7 +452,7 @@ def choose_bot_stance(tier, last_faced_tactic=None, rng=None,
         return rng.choices(["frontal", "guerrilla", "siege"],
                            weights=[70, 15, 15])[0]
     if tier == "hard":
-        if last_faced_tactic and rng.random() < 0.8:
+        if last_faced_tactic and rng.random() < 0.9:
             return counter_to(last_faced_tactic)
         return rng.choice(["flank", "guerrilla", "siege", "frontal"])
     return rng.choices(
@@ -369,7 +473,7 @@ def choose_bot_tactic(tier, defender_stance=None, rng=None,
     if tier == "hard" and defender_stance:
         # Pick the tactic their stance is weakest against.
         return max(COUNTERS, key=lambda t: COUNTERS[t].get(
-            defender_stance, 1.0)) if rng.random() < 0.75 \
+            defender_stance, 1.0)) if rng.random() < 0.85 \
             else rng.choice(list(TACTICS)[:5])
     return rng.choices(["frontal", "flank", "siege", "blitz",
                         "guerrilla"], weights=[30, 25, 15, 15, 15])[0]
@@ -405,14 +509,15 @@ def morale_of(civ):
 
 
 def morale_mult(civ):
-    """Defender strength scale from war morale (100 -> 1.0)."""
-    return 0.7 + 0.3 * morale_of(civ) / 100
+    """Defender strength scale from war morale (100 -> 1.0,
+    0 -> 0.85; was 0.70, a hidden -30% swing)."""
+    return 0.85 + 0.15 * morale_of(civ) / 100
 
 
 def fatigue_mult(recent_attacks):
     """Attacker spam fatigue: first 2 attacks/hour free, then
-    -5% each, floored at -25%."""
-    return max(0.75, 1 - 0.05 * max(0, int(recent_attacks or 0) - 2))
+    -3% each, floored at -15% (was -5% each to -25%)."""
+    return max(0.85, 1 - 0.03 * max(0, int(recent_attacks or 0) - 2))
 
 
 def capture_count(tactic, won, fortification_broken=False, rng=None):

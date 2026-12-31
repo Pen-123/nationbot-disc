@@ -476,6 +476,18 @@ def crumble_db(db, conqueror_id, defender_id, now=None):
         for uid, civ in touched.items():
             db.update_civilization(uid, {
                 k: v for k, v in civ.items() if k != "user_id"})
+    # Pact leadership seizure: killing a pact leader steals
+    # their place (human or bot).
+    try:
+        from bot import pacts as _pacts
+        _seized = _pacts.seize_leadership(
+            db, str(conqueror_id), str(defender_id))
+        if _seized and summary is not None:
+            summary["pact_seizure"] = _seized
+            summary["message"] = (
+                (summary.get("message") or "") + "\n" + _seized)
+    except Exception:
+        logger.exception("pact leadership seizure failed")
     try:
         db.end_war(str(conqueror_id), str(defender_id),
                    "capital_fall")

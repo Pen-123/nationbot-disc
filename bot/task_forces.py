@@ -684,8 +684,12 @@ def _apply_mission(db, civ, unit, by_id, now, rng):
             return None
         other, ou = enemies[0]
         war = _at_war(db, uid, other["user_id"])
-        my_roll = strength * rng.uniform(0.7, 1.3)
-        their_roll = unit_strength(ou, other) * rng.uniform(0.7, 1.3)
+        # Same narrowed battle roll as .attack (was U(0.7,1.3),
+        # wide enough for a half-strength unit to win ~1 in 6).
+        from bot.battle_tactics import DEFENDER_ROLL as _DR
+        my_roll = strength * rng.uniform(*_DR)
+        their_roll = unit_strength(ou, other) \
+            * rng.uniform(*_DR)
         my_lost = _damage_unit(unit, their_roll * 0.25, rng)
         their_lost = _damage_unit(ou, my_roll * 0.25, rng)
         _persist_unit(db, other, ou)

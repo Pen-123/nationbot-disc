@@ -17,7 +17,7 @@ ROADMAP = [
          "status": "done", "progress": 100},
         {"title": "3 AI agents (top bot nations)",
          "detail": "Personas, published thinking/optimal plans/goals, "
-                   "one action per 10 min, awake 13:00–01:00 GST, "
+                   "one action per 2 min, hunts human nations, awake 13:00–01:00 GST, "
                    "replaced on death. .aiagents + /agents filter.",
          "status": "done", "progress": 100},
         {"title": "Province campaigns",
@@ -60,6 +60,13 @@ ROADMAP = [
          "detail": "Bots spawn with ideologies driving behaviour, "
                    "36 bot countries, proactive ideology pacts and "
                    "frequent bot alliance wars with call to arms.",
+         "status": "done", "progress": 100},
+        {"title": "Mega-fix: stronger wins, live both sides, pact seizure/aid",
+         "detail": "Battle modifier stack capped, bots buffed, "
+                   "agents every 2 min attack humans, live war "
+                   "front follows real battles both ways with "
+                   "both win chances, kill pact leader = seize "
+                   "leadership, .pact aid, more tactics options.",
          "status": "done", "progress": 100},
         {"title": "Ping diagnostics + slash guardrail",
          "detail": ".ping//ping host-vs-code verdict; slash groups "

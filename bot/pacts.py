@@ -675,3 +675,127 @@ def combined_stats(db, pact):
         totals["gold"] += gold
         totals["citizens"] += citizens
     return rows, totals
+
+
+# ---- leadership seizure + aid (2026-12-31 mega-fix) -------------------
+def seize_leadership(db, killer_id, defeated_id):
+    """Kill/wipe a pact leader -> killer steals their place.
+
+    If defeated_id leads a pact and killer is someone else: killer
+    leaves any pact they were in (leadership there passes on /
+    dissolves per remove_member), joins the defeated leader's pact
+    as its new leader, defeated leader is removed from members.
+    Works human or bot killer/leader. Returns announcement text
+    or None when defeated led no pact."""
+    killer_id, defeated_id = str(killer_id), str(defeated_id)
+    if killer_id == defeated_id:
+        return None
+    pact = pact_for(db, defeated_id)
+    if not pact or str(pact.get("leader_id")) != defeated_id:
+        return None
+    old = pact_for(db, killer_id)
+    if old and old["id"] != pact["id"]:
+        remove_member(db, old, killer_id)
+    members = [m for m in pact["members"] if m != defeated_id]
+    if killer_id not in members:
+        members.insert(0, killer_id)
+    else:
+        members.remove(killer_id)
+        members.insert(0, killer_id)
+    pact["members"] = members
+    pact["leader_id"] = killer_id
+    pact["union_vote"] = None
+    pact["leader_seized_from"] = defeated_id
+    pact["leader_seized_at"] = _iso()
+    _save(db, pact)
+    killer = db.get_civilization(killer_id) or {}
+    defeated = db.get_civilization(defeated_id) or {}
+    return (f"👑 **{killer.get('name') or killer_id}** killed the "
+            f"leader of **{pact.get('name')}** "
+            f"({defeated.get('name') or defeated_id}) and seized "
+            f"leadership of the pact!")
+
+
+def parse_aid_args(arg):
+    """'.pact aid <nation/pact> [gold] [soldiers]' trailing numbers.
+
+    Also accepts gold=500 soldiers=100. Returns (target, gold,
+    soldiers)."""
+    tokens = str(arg or "").split()
+    gold = soldiers = 0
+    rest = []
+    for tok in tokens:
+        low = tok.lower()
+        if low.startswith("gold=") and low[5:].isdigit():
+            gold = int(low[5:])
+        elif low.startswith(("soldiers=", "troops=")):
+            val = low.split("=", 1)[1]
+            if val.isdigit():
+                soldiers = int(val)
+        else:
+            rest.append(tok)
+    nums = []
+    while rest and rest[-1].replace(",", "").isdigit() and len(nums) < 2:
+        nums.insert(0, int(rest.pop().replace(",", "")))
+    if nums and not gold:
+        gold = nums[0]
+    if len(nums) > 1 and not soldiers:
+        soldiers = nums[1]
+    return " ".join(rest), gold, soldiers
+
+
+def send_aid(db, sender_id, target_id, gold=0, soldiers=0):
+    """Transfer gold/soldiers sender -> target pact-mate/ally.
+
+    Validates both civs, positive amounts, sufficient balances;
+    debits then credits with rollback on credit failure.
+    Returns (ok, text)."""
+    sender_id, target_id = str(sender_id), str(target_id)
+    gold, soldiers = max(0, int(gold or 0)), max(0, int(soldiers or 0))
+    if sender_id == target_id:
+        return False, "❌ You can't send aid to yourself."
+    if not gold and not soldiers:
+        return False, ("Usage: `.pact aid <nation> <gold> "
+                       "[soldiers]` — e.g. `.pact aid NATO 1000 200` "
+                       "or `.pact aid <member nation> 500`")
+    sender = db.get_civilization(sender_id)
+    target = db.get_civilization(target_id)
+    if not sender or not target:
+        return False, "❌ Sender or target nation not found."
+    s_gold = int((sender.get("resources") or {}).get("gold") or 0)
+    s_sol = int((sender.get("military") or {}).get("soldiers") or 0)
+    if gold > s_gold:
+        return False, f"❌ You have {s_gold:,} gold, not {gold:,}."
+    if soldiers > s_sol:
+        return False, (f"❌ You have {s_sol:,} soldiers, "
+                       f"not {soldiers:,}.")
+    # Debit.
+    s_res = dict(sender.get("resources") or {})
+    s_mil = dict(sender.get("military") or {})
+    s_res["gold"] = s_gold - gold
+    s_mil["soldiers"] = s_sol - soldiers
+    db.client.collection("civilizations").document(
+        sender_id).update({"resources": s_res, "military": s_mil})
+    try:
+        t_res = dict(target.get("resources") or {})
+        t_mil = dict(target.get("military") or {})
+        t_res["gold"] = int(t_res.get("gold") or 0) + gold
+        t_mil["soldiers"] = int(t_mil.get("soldiers") or 0) + soldiers
+        db.client.collection("civilizations").document(
+            target_id).update({"resources": t_res,
+                               "military": t_mil})
+    except Exception:
+        logger.exception("pact aid credit failed, rolling back")
+        db.client.collection("civilizations").document(
+            sender_id).update({"resources": sender.get("resources"),
+                               "military": sender.get("military")})
+        return False, "❌ Aid failed — you were not charged."
+    db.invalidate_bulk_cache("civilizations")
+    parts = []
+    if gold:
+        parts.append(f"{gold:,} gold")
+    if soldiers:
+        parts.append(f"{soldiers:,} soldiers")
+    return True, (f"🤝 **{sender.get('name')}** sent "
+                  f"{' + '.join(parts)} aid to "
+                  f"**{target.get('name')}**.")

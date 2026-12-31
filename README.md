@@ -60,7 +60,7 @@ Environment variables (see `.env.example`):
 | `ADMIN_ALLOWED_IDS` | recommended | Comma-separated Discord IDs allowed admin commands; if unset a hardcoded fallback list is used |
 | `GROQ_API_KEY`, `OPENROUTER`, `OPENAI_API_KEY` | no | Optional AI-flavoured commands |
 | `BOT_COUNTRY_COUNT` | no | Bot country target count (default 36, cap 48; admin `.bots count` overrides) |
-| `AI_AGENTS_CHANNEL_ID`, `AI_AGENTS_ENABLED`, `AI_AGENTS_INTERVAL_MINUTES`, `AI_AGENTS_LLM`, `AI_AGENTS_STATUS_TTL` | no | AI-agent announcements/tuning (channel unset = no announcements) |
+| `AI_AGENTS_CHANNEL_ID`, `AI_AGENTS_ENABLED`, `AI_AGENTS_INTERVAL_MINUTES` (default **2**), `AI_AGENTS_LLM`, `AI_AGENTS_STATUS_TTL` | no | AI-agent announcements/tuning (channel unset = no announcements) |
 | `NATIONBOT_TUNNEL_PROTOCOL`, `NATIONBOT_TUNNEL_REGISTER_TIMEOUT` | no | Cloudflare tunnel protocol/registration timeout tuning |
 
 Note: the bot needs the **message content** and **server members** privileged

@@ -16,7 +16,8 @@ import discord
 from bot.tactics import FORMATIONS
 from bot.views import AuthorOnlyView
 
-LEVEL_CHOICES = [1, 3, 5, 7, 10]
+LEVEL_CHOICES = list(range(1, 11))
+BATTLE_TACTICS = [("frontal","⚔️ Frontal"),("flank","🌀 Flank"),("siege","🏰 Siege"),("blitz","⚡ Blitz"),("guerrilla","🌲 Guerrilla"),("naval","🚢 Naval landing"),("air","✈️ Air support")]
 
 
 async def _maybe_await(value):
@@ -263,16 +264,25 @@ class TacticsMenuView(AuthorOnlyView):
                 for lv in sorted(set(LEVEL_CHOICES + [level]))])
         level_select.callback = self._on_level
         self.add_item(level_select)
+        bt = self.state.get("battle_tactic") or "frontal"
+        tactic_select = discord.ui.Select(
+            placeholder="⚔️ Battle tactic (province capture)",
+            row=3, options=[
+                discord.SelectOption(label=label, value=value,
+                                     default=value == bt)
+                for value, label in BATTLE_TACTICS])
+        tactic_select.callback = self._on_battle_tactic
+        self.add_item(tactic_select)
 
         if self.state.get("confirming"):
             confirm = discord.ui.Button(
                 label="🚀 Confirm — launching the attack",
-                style=discord.ButtonStyle.danger, row=3)
+                style=discord.ButtonStyle.danger, row=4)
             confirm.callback = self._on_confirm_launch
             self.add_item(confirm)
             back = discord.ui.Button(
                 label="← Back to planning",
-                style=discord.ButtonStyle.secondary, row=3)
+                style=discord.ButtonStyle.secondary, row=4)
             back.callback = self._on_back
             self.add_item(back)
             return
@@ -280,24 +290,24 @@ class TacticsMenuView(AuthorOnlyView):
         compare = discord.ui.Button(
             label=("📊 Hide comparison" if self.state.get("compare")
                    else "📊 Compare formations"),
-            style=discord.ButtonStyle.primary, row=3)
+            style=discord.ButtonStyle.primary, row=4)
         compare.callback = self._on_compare
         self.add_item(compare)
         recalc = discord.ui.Button(
             label="🔄 Recalculate",
-            style=discord.ButtonStyle.secondary, row=3)
+            style=discord.ButtonStyle.secondary, row=4)
         recalc.callback = self._on_recalc
         self.add_item(recalc)
         chosen = self.plan.get("chosen_formation") or {}
         launch = discord.ui.Button(
             label="🚀 Launch attack",
-            style=discord.ButtonStyle.danger, row=3,
+            style=discord.ButtonStyle.danger, row=4,
             disabled=not chosen.get("feasible", True))
         launch.callback = self._on_launch
         self.add_item(launch)
         cancel = discord.ui.Button(
             label="Cancel", style=discord.ButtonStyle.secondary,
-            row=3)
+            row=4)
         cancel.callback = self._on_cancel
         self.add_item(cancel)
 
@@ -321,11 +331,12 @@ class TacticsMenuView(AuthorOnlyView):
             btn.callback = (lambda d: lambda i: self._on_level_step(
                 i, d))(delta)
             self.add_item(btn)
-        compare = discord.ui.Button(
-            label="📊 Compare", style=discord.ButtonStyle.primary,
+        bt = self.state.get("battle_tactic") or "frontal"
+        tactic_btn = discord.ui.Button(
+            label=f"⚔️ {bt.title()}", style=discord.ButtonStyle.primary,
             row=4)
-        compare.callback = self._on_compare
-        self.add_item(compare)
+        tactic_btn.callback = self._on_battle_tactic_cycle
+        self.add_item(tactic_btn)
         campaign = self.plan.get("campaign") or {}
         chosen = self.plan.get("chosen_formation") or {}
         launch = discord.ui.Button(
@@ -376,6 +387,20 @@ class TacticsMenuView(AuthorOnlyView):
     async def _on_level(self, interaction):
         await self.apply(level=int(interaction.data["values"][0]),
                          confirming=False)
+        await self._refresh(interaction)
+
+    async def _on_battle_tactic(self, interaction):
+        await self.apply(
+            battle_tactic=interaction.data["values"][0],
+            confirming=False)
+        await self._refresh(interaction)
+
+    async def _on_battle_tactic_cycle(self, interaction):
+        keys = [k for k, _ in BATTLE_TACTICS]
+        cur = self.state.get("battle_tactic") or "frontal"
+        nxt = keys[(keys.index(cur) + 1) % len(keys)] \
+            if cur in keys else "frontal"
+        await self.apply(battle_tactic=nxt, confirming=False)
         await self._refresh(interaction)
 
     async def _on_compare(self, interaction):

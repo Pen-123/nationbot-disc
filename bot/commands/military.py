@@ -331,7 +331,12 @@ class MilitaryCommands(commands.Cog):
         boosted_count = min(soldiers, MAX_BOOSTED_SOLDIERS)
         normal_count = soldiers - boosted_count
         effective_soldiers = normal_count + (boosted_count * multiplier)
-        ground_power = effective_soldiers * 10
+        # Ground tech matters (+15%/level, shared with .tactics
+        # sim + bot strength): it was fetched and ignored, so a
+        # tech-1 and tech-10 army hit identically.
+        from bot.battle_tactics import ground_tech_mult
+        ground_power = effective_soldiers * 10 \
+            * ground_tech_mult(ground_tech)
 
         spies = civ['military']['spies']
         spy_power = spies * 5
@@ -1131,28 +1136,20 @@ class MilitaryCommands(commands.Cog):
 
             _var = _bt.TACTICS[tactic]["variance"]
             attacker_roll = random.uniform(*_var)
-            defender_roll = random.uniform(0.8, 1.2)
+            defender_roll = random.uniform(*_bt.DEFENDER_ROLL)
 
             # Border is enforced in _hostile_guard; shares_border is
             # kept for battle flavour/sea-crossing detection.
-
-            if civ.get('ideology') == 'fascism':
-                attacker_roll *= 1.1
-            if target_civ.get('ideology') == 'fascism':
-                defender_roll *= 1.1
-            if civ.get('ideology') == 'destruction':
-                attacker_roll *= 1.15
-                defender_roll *= 0.9
-            if target_civ.get('ideology') == 'pacifist':
-                defender_roll *= 0.85
-
-            strength_ratio = defender_strength / max(1, attacker_strength)
-            if strength_ratio < 0.5:
-                underdog_bonus = (0.5 - strength_ratio) * 0.8
-                defender_roll *= (1 + underdog_bonus)
-                if strength_ratio < 0.25 and random.random() < 0.15:
-                    defender_roll *= 1.5
-                    await ctx.send("🎯 **UNDERDOG SPIRIT!** The defenders fight with incredible determination!")
+            # Ideology + underdog: shared helpers in battle_tactics
+            # so .tactics/.bots odds mirror this EXACTLY. Underdog
+            # spirit proc removed; bonus capped at +10%.
+            _ideo_atk, _ideo_def = _bt.ideology_roll_mults(
+                civ, target_civ)
+            attacker_roll *= _ideo_atk
+            defender_roll *= _ideo_def
+            strength_ratio = defender_strength / max(
+                1, attacker_strength)
+            defender_roll *= _bt.underdog_mult(strength_ratio)
 
             if lucky_crit:
                 attacker_roll *= 1.5
@@ -2158,8 +2155,9 @@ class MilitaryCommands(commands.Cog):
                if province else "")
             + f" against **{target_civ.get('name')}**…")
         from bot import province_campaign as _pc
-        tactic = (_pc.STRATEGIES[strategy][2]
-                  if strategy in _pc.STRATEGIES else "frontal")
+        tactic = state.get("battle_tactic") or (
+            _pc.STRATEGIES[strategy][2]
+            if strategy in _pc.STRATEGIES else "frontal")
         camp_kw = {"campaign_province": province,
                    "campaign_strategy": strategy}
         if key == "blockade" and domain == "sea" \
@@ -2213,7 +2211,8 @@ class MilitaryCommands(commands.Cog):
                  "level": parsed.get("level") or 0,
                  "province": parsed.get("province"),
                  "strategy": parsed.get("strategy"),
-                 "compare": False, "confirming": False}
+                 "compare": False, "confirming": False,
+                 "battle_tactic": parsed.get("battle_tactic")}
 
         def make_plan(st, d):
             pl = plan_offense(
@@ -2693,7 +2692,7 @@ class MilitaryCommands(commands.Cog):
 
             strength_ratio = target_civ['military']['soldiers'] / max(1, civ['military']['soldiers'])
             if strength_ratio < 0.5:
-                underdog_resistance = (0.5 - strength_ratio) * 0.3
+                underdog_resistance = (0.5 - strength_ratio) * 0.15
                 siege_effectiveness *= (1 - underdog_resistance)
                 await ctx.send("🛡️ **UNDERDOG DEFENSE!** The defenders resist the siege more effectively!")
 
@@ -3941,8 +3940,9 @@ class MilitaryCommands(commands.Cog):
                 asyncio.to_thread(self._get_naval_strength, user_id),
                 asyncio.to_thread(self._get_naval_strength, target_id))
 
-            att_roll = random.uniform(0.8, 1.2)
-            def_roll = random.uniform(0.8, 1.2)
+            from bot.battle_tactics import DEFENDER_ROLL as _DR
+            att_roll = random.uniform(*_DR)
+            def_roll = random.uniform(*_DR)
             att_final = attacker_strength * att_roll
             def_final = defender_strength * def_roll
 
@@ -4071,8 +4071,9 @@ class MilitaryCommands(commands.Cog):
             ground_defense = target_civ['military']['soldiers'] * 0.1
             defender_strength = defender_air_strength + ground_defense
 
-            att_final = attacker_strength * random.uniform(0.8, 1.2)
-            def_final = defender_strength * random.uniform(0.8, 1.2)
+            from bot.battle_tactics import DEFENDER_ROLL as _DR
+            att_final = attacker_strength * random.uniform(*_DR)
+            def_final = defender_strength * random.uniform(*_DR)
 
             if att_final > def_final:
                 margin = att_final / max(1, def_final)

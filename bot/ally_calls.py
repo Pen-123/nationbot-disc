@@ -134,11 +134,14 @@ def ally_accept_chance(db, proposer_id, proposer_civ, bot_id, bot_civ):
 
 def call_accept_chance(db, caller_id, caller_civ, ally_id, ally_civ,
                        war, enemy_id, enemy_civ, side_civs=(),
-                       enemy_side_civs=()):
+                       enemy_side_civs=(), ongoing_wars=None):
     """Odds a bot ally answers .coalition call. Returns (p, factors).
 
     side_civs / enemy_side_civs: civ dicts already fighting each side
-    (principals + coalition), used for combined-strength odds."""
+    (principals + coalition), used for combined-strength odds.
+    ongoing_wars: caller-held ongoing war dicts (bot tick) so the
+    busy-elsewhere check doesn't rescan the wars collection per
+    ally — each coalition write invalidates that scan cache."""
     from bot import adjacency, bot_countries as bc
     tier = bc.tier_of(ally_civ)
     loyalty = {"easy": 0.75, "medium": 0.60, "hard": 0.45}[tier]
@@ -171,10 +174,13 @@ def call_accept_chance(db, caller_id, caller_civ, ally_id, ally_civ,
     # Ally busy in another war?
     try:
         busy = 0
-        for doc in db.client.collection("wars").where(
-                "result", "==", "ongoing").stream():
-            w = doc.to_dict() or {}
-            if doc.id == str(war.get("id")):
+        if ongoing_wars is None:
+            ongoing_wars = [
+                dict(doc.to_dict() or {}, id=doc.id)
+                for doc in db.client.collection("wars").where(
+                    "result", "==", "ongoing").stream()]
+        for w in ongoing_wars:
+            if str(w.get("id")) == str(war.get("id")):
                 continue
             if str(ally_id) in (str(w.get("attacker_id")),
                                 str(w.get("defender_id"))):

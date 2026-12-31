@@ -2,10 +2,13 @@
 
 Three bot nations (by power) become persistent AI agents with
 personas (aggressive / economic / diplomatic, assigned from their
-data). Every tick (default 10 min) each agent takes ONE action
-through the existing game mechanics — alliance wars, coalition
-joins, province campaigns, recruiting/building, market/bonds,
-pact diplomacy, espionage — and publishes its thinking: current
+data). Every tick (default 2 min, AI_AGENTS_INTERVAL_MINUTES)
+each agent takes ONE action
+through the existing game mechanics — alliance wars, direct
+wars on HUMAN nations (justify -> declare -> campaign, truce +
+6h offline shield respected), coalition joins, province
+campaigns, recruiting/building, market/bonds, pact diplomacy,
+espionage — and publishes its thinking: current
 goal + progress, threat assessment, ranked optimal plan (top-3
 candidate actions with payoff/risk), chosen action + why, and
 next intended moves. The rationale is a concise in-game strategic
@@ -64,8 +67,11 @@ ACTIVE_END_HOUR = 1             # 01:00 GST next day
 WINDOW_TEXT = "13:00–01:00 GST (Asia/Dubai); sleeps 01:00–13:00 GST"
 WAR_COOLDOWN_HOURS = 6  # was 24: alliance wars much more common
 MAX_RATIO = 2.5                 # never declare into >2.5x power…
-RECRUIT_GOLD_CAP = 1000
-LOCKIN_RECRUIT_GOLD_CAP = 10000  # 500 soldiers/tick when outnumbered
+RECRUIT_GOLD_CAP = 1000        # per 10 min, scaled by interval
+LOCKIN_RECRUIT_GOLD_CAP = 10000  # 500 soldiers/10min outnumbered
+DEFAULT_INTERVAL_MINUTES = 2
+HUMAN_WAR_COOLDOWN_HOURS = 6   # per agent, after declaring on a human
+OFFLINE_SHIELD_HOURS = 6       # never target a human inactive 6h+
 SOLDIER_COST = 20               # .buysoldiers price
 
 
@@ -77,11 +83,23 @@ def agents_enabled():
 
 
 def interval_minutes():
+    """Tick interval: default 2 minutes, env override
+    AI_AGENTS_INTERVAL_MINUTES (clamped 1..120)."""
     try:
-        value = int(os.getenv("AI_AGENTS_INTERVAL_MINUTES", "10"))
+        value = int(os.getenv(
+            "AI_AGENTS_INTERVAL_MINUTES",
+            str(DEFAULT_INTERVAL_MINUTES)))
     except ValueError:
-        value = 10
+        value = DEFAULT_INTERVAL_MINUTES
     return max(1, min(120, value))
+
+
+def _recruit_gold_cap(lock_in):
+    """Per-tick recruit spend cap, scaled so the HOURLY rate is
+    unchanged when the tick interval changes (2-min ticks do
+    not quintuple agent recruiting)."""
+    base = LOCKIN_RECRUIT_GOLD_CAP if lock_in else RECRUIT_GOLD_CAP
+    return max(100, int(base * interval_minutes() / 10))
 
 
 def llm_enabled():
@@ -795,6 +813,105 @@ def _war_opportunity(agent, civ, ctx, meta, now):
     return best
 
 
+
+def _human_war_opportunity(agent, civ, ctx, meta, now):
+    """Best direct war move against a HUMAN nation, or None.
+
+    Agents hunt players, not just other bots/economy: justify
+    first (1-min brew, same rule as humans), declare when
+    ready, then campaign. Guards: never an ally/puppet/
+    overlord, never into a truce, never a human inactive 6h+
+    (offline shield — no overnight steamroll), never a second
+    front vs the same human, per-agent declare cooldown, and
+    persona appetite on the strength ratio (aggressive attacks
+    near parity, economic/diplomatic only clear wins). Target
+    must be reachable: land border, sea border with navy, or
+    any coast via the agent's port."""
+    now = _aware(now)
+    nation_id = _uid(civ)
+    if _soldiers(civ) < 200:
+        return None
+    cooldowns = (meta or {}).get("human_war_cooldowns") or {}
+    until = cooldowns.get(nation_id)
+    if until:
+        try:
+            until_dt = datetime.fromisoformat(
+                str(until).replace("Z", "+00:00"))
+            if until_dt.tzinfo is None:
+                until_dt = until_dt.replace(tzinfo=timezone.utc)
+            if until_dt > now:
+                return None
+        except ValueError:
+            pass
+    allies = ctx["ally_map"].get(nation_id, set())
+    war_enemies = {enemy for _w, enemy, _p
+                   in _agent_wars(ctx, nation_id)}
+    persona = agent.get("persona")
+    appetite = {"aggressive": 1.3, "economic": 0.75,
+                "diplomatic": 0.6}.get(persona, 1.0)
+    try:
+        from bot import adjacency as _adj
+        from bot import bot_countries as _bc
+        from bot import bot_diplomacy as _bd
+        from bot import war_goals as _wg
+        from bot.utils import parse_iso_utc as _parse
+    except Exception:
+        return None
+    my_land = civ.get("owned_territories") or []
+    my_strength = _bc._strength(civ)
+    has_navy = sum(_bc.bot_navy(civ).values()) > 0
+    has_port = bool(civ.get("has_port"))
+    best = None
+    for target in ctx["civs"]:
+        target_id = _uid(target)
+        if not target_id or target_id == nation_id:
+            continue
+        if is_bot_civ(target):
+            continue  # humans only; bots via alliance wars/tick
+        if target_id in allies or target_id in war_enemies:
+            continue
+        if not (target.get("owned_territories") or []):
+            continue
+        if str(target.get("puppet_of") or "") == nation_id \
+                or str(civ.get("puppet_of") or "") == target_id:
+            continue
+        # Offline shield: inactive (or unknown) 6h+ = untouchable.
+        last = _parse(target.get("last_active") or "")
+        if last is None or now - last >= timedelta(
+                hours=OFFLINE_SHIELD_HOURS):
+            continue
+        if _bd.truce_active(civ, target, now):
+            continue
+        their_land = target.get("owned_territories") or []
+        reachable = _adj.land_borders(my_land, their_land) or (
+            has_navy and _adj.sea_borders(my_land, their_land)) \
+            or has_port
+        if not reachable:
+            continue
+        ratio = _bc._strength(target) / max(1.0, my_strength)
+        relations = _num((civ.get("relations") or {}).get(
+            target_id, 0))
+        grievance = relations <= -2
+        if ratio > appetite + (0.5 if grievance else 0):
+            continue
+        state, _entry, _left = _wg.justification_status(
+            civ, target_id, now=now)
+        if state == "pending":
+            continue  # brewing; declare next tick(s)
+        action = "declare" if state == "ready" else "justify"
+        score = ((1.3 - min(ratio, 1.3))
+                 + _gold(target) / 50000
+                 + _provinces(target) * 0.05
+                 + (0.5 if grievance else 0)
+                 + (0.5 if action == "declare" else 0))
+        if best is None or score > best["score"]:
+            best = {"action": action, "target": target,
+                    "target_id": target_id,
+                    "ratio": round(ratio, 2),
+                    "grievance": grievance, "score": score}
+    return best
+
+
 # ---- candidate plan -----------------------------------------------------
 
 def candidate_actions(agent, civ, ctx, threat, meta, now):
@@ -805,16 +922,19 @@ def candidate_actions(agent, civ, ctx, threat, meta, now):
     gold = _gold(civ)
     provinces = _provinces(civ)
     bias = {"aggressive": {"campaign": 25, "alliance_war": 40,
+                           "human_war": 35, "human_justify": 30,
                            "join_war": 20, "espionage": 10,
                            "recruit": 10, "economy": -10,
                            "diplomacy": -5, "build": 0},
             "economic": {"economy": 30, "build": 15, "recruit": 5,
                          "diplomacy": 10, "campaign": -10,
                          "alliance_war": -5, "join_war": -10,
+                         "human_war": -20, "human_justify": -15,
                          "espionage": 5},
             "diplomatic": {"diplomacy": 30, "join_war": 15,
                            "economy": 10, "recruit": 0, "build": 5,
                            "campaign": -15, "alliance_war": 10,
+                           "human_war": -35, "human_justify": -25,
                            "espionage": 5}}.get(persona, {})
     raw = []
     opportunity = _war_opportunity(agent, civ, ctx, meta, now)
@@ -825,9 +945,31 @@ def candidate_actions(agent, civ, ctx, threat, meta, now):
                     f"{opportunity['own_pact'].get('name')} vs "
                     f"{opportunity['rival_pact'].get('name')} at "
                     f"{opportunity['gate']['ratio']}x power"))
+    human_opp = _human_war_opportunity(agent, civ, ctx, meta, now)
+    if human_opp:
+        kind = ("human_war" if human_opp["action"] == "declare"
+                else "human_justify")
+        raw.append((kind, 120 if kind == "human_war" else 105,
+                    35 if kind == "human_war" else 15,
+                    f"{'declare on' if kind == 'human_war' else 'justify war on'} "
+                    f"HUMAN nation {human_opp['target'].get('name')} "
+                    f"at {human_opp['ratio']}x strength "
+                    f"({human_opp['target'].get('name')} is online, "
+                    "no truce, reachable border)"))
     if wars:
-        raw.append(("campaign", 80, 40,
-                    "press the ongoing war province by province"))
+        human_enemy = next(
+            (ctx["by_id"].get(enemy) for _w, enemy, _p in wars
+             if not is_bot_civ(ctx["by_id"].get(enemy) or {})),
+            None)
+        if human_enemy:
+            raw.append(("campaign", 95, 35,
+                        "press the war against HUMAN nation "
+                        f"{human_enemy.get('name')} province by "
+                        "province"))
+        else:
+            raw.append(("campaign", 80, 40,
+                        "press the ongoing war province by "
+                        "province"))
     raw.append(("join_war", 70, 35,
                 "honour an ally's war as co-belligerent"))
     if threat.get("lock_in"):
@@ -882,6 +1024,8 @@ def build_thinking(agent, civ, ctx, meta, now):
                                               threat)
     candidates, opportunity = candidate_actions(
         agent, civ, ctx, threat, meta, now)
+    human_opportunity = _human_war_opportunity(
+        agent, civ, ctx, meta, now)
     plan = candidates[:3]
     rationale = (
         f"{civ.get('name')} pursues '{goal}' ({progress}%) — "
@@ -895,7 +1039,9 @@ def build_thinking(agent, civ, ctx, meta, now):
     return {"goal": goal, "goal_progress": progress,
             "goal_text": goal_text, "threat": threat,
             "candidates": candidates, "plan_steps": plan,
-            "opportunity": opportunity, "rationale": rationale}
+            "opportunity": opportunity,
+            "human_opportunity": human_opportunity,
+            "rationale": rationale}
 
 
 # ---- optional LLM rephrase (default OFF) --------------------------------
@@ -1025,6 +1171,74 @@ def _try_alliance_war(db, agent, civ, ctx, thinking, meta, now):
                              "targets": targets}}
 
 
+
+def _try_human_war(db, agent, civ, ctx, thinking, meta, now):
+    """Justify / declare a direct war on a human nation.
+
+    Revalidates the opportunity at execution time (truce,
+    offline shield, ally, already-at-war, cooldown) so a stale
+    plan can never declare into a shield or truce."""
+    opp = _human_war_opportunity(agent, civ, ctx, meta, now)
+    if not opp:
+        return None
+    nation_id = _uid(civ)
+    target = opp["target"]
+    target_id = opp["target_id"]
+    if opp["action"] == "justify":
+        from bot import war_goals as _wg
+        justifications = dict(civ.get("war_justifications") or {})
+        justifications[target_id] = _wg.make_justification(
+            "conquest", now=now)
+        if not db.update_civilization(
+                nation_id,
+                {"war_justifications": justifications}):
+            return None
+        return {"kind": "human_justify",
+                "text": (f"📜 **{civ.get('name')}** is justifying "
+                         f"war on HUMAN nation "
+                         f"**{target.get('name')}** "
+                         f"(<@{target_id}>) at {opp['ratio']}x "
+                         "strength — declaration may follow next "
+                         "tick. Recruit or ally up!")}
+    war_id = db.declare_war(nation_id, target_id, "declared")
+    if not war_id:
+        return None
+    try:
+        db.update_document("wars", war_id,
+                           {"war_goal": "conquest"})
+    except Exception:
+        pass
+    # Consume justification (tombstone: dict updates deep-merge).
+    justifications = dict(civ.get("war_justifications") or {})
+    justifications[target_id] = {
+        "goal": "conquest",
+        "expires_at": "1970-01-01T00:00:00+00:00"}
+    db.update_civilization(
+        nation_id, {"war_justifications": justifications})
+    db.update_civilization(
+        target_id, {"bot_war_warning_at": now.isoformat()})
+    cooldowns = dict((meta or {}).get("human_war_cooldowns")
+                     or {})
+    cooldowns[nation_id] = (
+        now + timedelta(
+            hours=HUMAN_WAR_COOLDOWN_HOURS)).isoformat()
+    meta["human_war_cooldowns"] = cooldowns
+    war_doc = {}
+    try:
+        war_doc = db.get_war(war_id) or {}
+    except Exception:
+        pass
+    war_name = war_doc.get("war_name") or "The War"
+    return {"kind": "human_war",
+            "text": (f"🚨⚔️ **{war_name.upper()}!** "
+                     f"**{civ.get('name')}** ({agent.get('persona')} "
+                     f"agent) has declared war on HUMAN nation "
+                     f"**{target.get('name')}** (<@{target_id}>) "
+                     f"at {opp['ratio']}x strength! "
+                     "`.livewar` watches it live — defend your "
+                     "provinces!")}
+
+
 def _try_join_war(db, agent, civ, ctx, thinking, meta, now):
     from bot import coalition as _coal
     joinable = _coal.joinable_wars(db, _uid(civ), civ=civ)
@@ -1072,7 +1286,12 @@ def _try_campaign(db, agent, civ, ctx, thinking, meta, now):
             continue  # no feasible direct strategy: don't fake it
         ratio = _soldiers(civ) / max(1, _soldiers(enemy))
         rng = _seeded_rng(agent, now)
-        won = rng.random() < max(0.2, min(0.85, 0.5 * ratio))
+        # Exact frontal battle odds for the strength ratio
+        # (shared roll_probability; was a made-up 0.5*ratio
+        # clamped 0.2..0.85 that let half-strength campaigns
+        # "win" a quarter of the time).
+        from bot.battle_tactics import roll_probability as _rp
+        won = rng.random() < _rp(ratio, 1.0)
         # Margin capped: agent pressure stalls short of capture;
         # real battles (bot tick / players) take the province.
         result = _pc.record_offensive(
@@ -1103,8 +1322,7 @@ def _try_campaign(db, agent, civ, ctx, thinking, meta, now):
 def _try_recruit(db, agent, civ, ctx, thinking, meta, now):
     gold = _gold(civ)
     lock_in = bool((thinking.get("threat") or {}).get("lock_in"))
-    spend = min(LOCKIN_RECRUIT_GOLD_CAP if lock_in
-                else RECRUIT_GOLD_CAP,
+    spend = min(_recruit_gold_cap(lock_in),
                 int(gold * (0.40 if lock_in else 0.10)))
     count = spend // SOLDIER_COST
     if count < 5:
@@ -1328,6 +1546,8 @@ def _try_espionage(db, agent, civ, ctx, thinking, meta, now):
 _HANDLERS = {
     "alliance_war": _try_alliance_war,
     "justify": _try_alliance_war,
+    "human_war": _try_human_war,
+    "human_justify": _try_human_war,
     "join_war": _try_join_war,
     "campaign": _try_campaign,
     "recruit": _try_recruit,

@@ -24,11 +24,13 @@ Output: looping GIF, height 810, width fitted to the war region
 (585-720), 30fps, 12s, palette-quantized, frames rendered in a
 thread pool; static map supersampled 2x for antialiasing. Full war arc:
 declaration at full strength -> recorded battles (front momentum
-follows the real battles_log) -> decisive sweep across the
-loser's territory -> victory/peace end card. Finished wars use
-the actual result and ended_at; ongoing wars animate recorded
-battles to the current state then a clearly-labelled projection
-to a finish based on war score / army strength.
+follows the real battles_log in both directions). Finished wars
+then sweep across the loser's territory to the actual
+victory/peace end card. Ongoing (live) wars have no winner and
+no projected finish: the front, troop counts, score and both
+sides' win chances (score + forces + provinces) evolve with the
+recorded battles and the animation ends at the current live
+state, either side still able to win.
 """
 import base64
 import colorsys
@@ -1047,33 +1049,71 @@ def _parse_date(value):
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
 
 
+def _side_member_ids(sides):
+    return [[str((s.get("principal") or {}).get("id"))] +
+            [str(m.get("id")) for m in s.get("members") or []]
+            for s in sides]
+
+
+def _battle_winner_side(battle, member_ids):
+    """Side index that won one battles_log entry, or None.
+
+    Both ids are checked: an attacker who belongs to neither side
+    (stale/foreign log entry) must not default to side 1."""
+    battle = battle or {}
+    atk, dfn = (str(battle.get("attacker_id") or ""),
+                str(battle.get("defender_id") or ""))
+    atk_side = (0 if atk in member_ids[0]
+                else 1 if atk in member_ids[1] else None)
+    dfn_side = (0 if dfn in member_ids[0]
+                else 1 if dfn in member_ids[1] else None)
+    outcome = str(battle.get("outcome") or "").lower()
+    if outcome == "attacker":
+        return atk_side if atk_side is not None else (
+            1 - dfn_side if dfn_side is not None else None)
+    if outcome == "defender":
+        return dfn_side if dfn_side is not None else (
+            1 - atk_side if atk_side is not None else None)
+    return None
+
+
 def _momentum_series(data, sides):
     """Front momentum over time in [-1, 1] (positive = side 0
-    advancing). From the real battle sequence when recorded, else a
-    smooth stylised swing toward the current score leader."""
+    advancing, negative = side 1). From the real battle sequence:
+    each win pushes the front toward the winner, captures push
+    harder, and momentum decays between battles so a run by one
+    side can be reversed by the other instead of saturating at
+    +-1 for the rest of the video. With no log, the current score
+    is the only evidence. The final value is nudged toward the
+    score share so the front ends where the war actually stands."""
     log = list(data.get("battles_log") or [])
-    principal_ids = [str((s.get("principal") or {}).get("id"))
-                     for s in sides]
-    member_ids = [[principal_ids[i]] +
-                  [str(m.get("id")) for m in sides[i].get("members")
-                   or []] for i in (0, 1)]
-    if log:
-        values = [0.0]
-        momentum = 0.0
-        for battle in log:
-            winner = battle.get("outcome")
-            atk = str(battle.get("attacker_id"))
-            atk_side = 0 if atk in member_ids[0] else 1
-            if winner == "attacker":
-                momentum += 0.34 if atk_side == 0 else -0.34
-            elif winner == "defender":
-                momentum += -0.34 if atk_side == 0 else 0.34
-            values.append(max(-1.0, min(1.0, momentum)))
-        return values
     points = [int(s.get("points") or 0) for s in sides]
-    total = max(1, points[0] + points[1])
-    final = (points[0] - points[1]) / total if sum(points) else 0.0
-    return [0.0, final * 0.6, final]
+    score_momentum = ((points[0] - points[1])
+                      / max(1, points[0] + points[1])
+                      if sum(points) else 0.0)
+    if not log:
+        return [0.0, score_momentum * 0.6, score_momentum]
+    member_ids = _side_member_ids(sides)
+    values = [0.0]
+    momentum = 0.0
+    for battle in log:
+        winner_side = _battle_winner_side(battle, member_ids)
+        momentum *= 0.78  # decay: old wins fade, comebacks bite
+        if winner_side is not None:
+            step = 0.42
+            if (battle or {}).get("province_captured"):
+                step += 0.16
+            losses = (int((battle or {}).get("attacker_losses")
+                          or 0)
+                      + int((battle or {}).get("defender_losses")
+                            or 0))
+            if losses:
+                step += min(0.10, losses / 2000.0)
+            momentum += step if winner_side == 0 else -step
+        values.append(max(-1.0, min(1.0, momentum)))
+    values[-1] = max(-1.0, min(1.0, values[-1] * 0.75
+                               + score_momentum * 0.45))
+    return values
 
 
 def _sample_series(values, t):
@@ -1098,18 +1138,130 @@ def _glow_sprite(size=72):
     return sprite.filter(ImageFilter.GaussianBlur(3))
 
 
-def war_outcome(data, sides, participants, soldiers_now):
-    """Resolve how the war ends for the animation.
+def _side_forces(participants, soldiers_now):
+    """Effective forces per side: soldiers + ships/planes weight."""
+    forces = []
+    for i in (0, 1):
+        extra = 0
+        for part in participants[i]:
+            extra += int(part.get("navy_ships") or 0) * 250
+            planes = part.get("planes") or part.get("airforce") or 0
+            if isinstance(planes, dict):
+                planes = planes.get("planes") or 0
+            extra += int(planes or 0) * 150
+        forces.append(max(0, int(soldiers_now[i] or 0)) + extra)
+    return forces
 
-    Returns {kind: victory|peace|projected, winner: side index|None,
-    projected: bool}. Finished wars use the stored result when it
-    names a winner (attacker/defender/id/name variants), else fall
-    back to war score then army strength. Ongoing wars project the
-    current leader (score, then strength) — always labelled."""
+
+def _side_provinces(participants):
+    counts = []
+    for i in (0, 1):
+        seen = set()
+        for part in participants[i]:
+            provs = (part.get("end_provinces")
+                     or part.get("provinces") or [])
+            if isinstance(provs, (int, float)):
+                seen.update(range(int(provs)))
+            else:
+                seen.update(str(x) for x in provs)
+            count = part.get("province_count")
+            if count is not None and not provs:
+                seen.update(f"{part.get('id')}:{k}"
+                            for k in range(int(count or 0)))
+        counts.append(len(seen))
+    return counts
+
+
+def win_chances_from(points, forces, provinces):
+    """[side0 %, side1 %] summing to 100, both sides always live.
+
+    Logistic over three normalised edges: war score (smoothed so
+    one early battle is not destiny), effective forces and
+    province count (log-ratio, so 2x matters, 10x is not 10x the
+    certainty). Clamped to 2-98: an ongoing war is never decided."""
+    def _edge(a, b, smooth):
+        return (a - b) / (a + b + smooth)
+    z = (2.4 * _edge(points[0], points[1], 12.0)
+         + 1.5 * math.tanh(math.log((forces[0] + 60.0)
+                                    / (forces[1] + 60.0)) / 1.6)
+         + 1.0 * math.tanh(math.log((provinces[0] + 1.5)
+                                    / (provinces[1] + 1.5)) / 1.6))
+    chance0 = 100.0 / (1.0 + math.exp(-z))
+    chance0 = max(2.0, min(98.0, chance0))
+    chance0 = round(chance0, 1)
+    return [chance0, round(100.0 - chance0, 1)]
+
+
+def war_win_chances(data, sides, participants, soldiers_now):
+    """Win chance % per side from score + forces + provinces."""
+    points = [int(s.get("points") or 0) for s in sides]
+    return win_chances_from(
+        points, _side_forces(participants, soldiers_now),
+        _side_provinces(participants))
+
+
+def _win_chance_series(data, sides, participants, soldiers_now):
+    """Side-0 win chance over the recorded battles, ending at the
+    current chance. Cumulative score is rebuilt from each battle's
+    war_score_delta (falling back to splitting each side's points
+    over its logged wins); forces/provinces are current values, so
+    the swing shown is the score/momentum story of the log."""
+    points = [int(s.get("points") or 0) for s in sides]
+    forces = _side_forces(participants, soldiers_now)
+    provinces = _side_provinces(participants)
+    final = win_chances_from(points, forces, provinces)[0]
+    log = list(data.get("battles_log") or [])
+    if not log:
+        start = win_chances_from([0, 0], forces, provinces)[0]
+        return [start, final]
+    member_ids = _side_member_ids(sides)
+    deltas = []
+    wins = [0, 0]
+    for battle in log:
+        winner_side = _battle_winner_side(battle, member_ids)
+        if winner_side is not None:
+            wins[winner_side] += 1
+        raw = (battle or {}).get("war_score_delta") or {}
+        atk_side = (0 if str((battle or {}).get("attacker_id"))
+                    in member_ids[0] else 1)
+        delta = [0.0, 0.0]
+        if isinstance(raw, dict) and raw:
+            delta[atk_side] = float(raw.get("attacker") or 0)
+            delta[1 - atk_side] = float(raw.get("defender") or 0)
+        deltas.append((winner_side, delta))
+    if not any(d[0] or d[1] for _w, d in deltas):
+        deltas = [(w, [points[0] / wins[0] if w == 0 and wins[0]
+                        else 0.0,
+                        points[1] / wins[1] if w == 1 and wins[1]
+                        else 0.0]) for w, _d in deltas]
+    running = [max(0.0, points[i] - sum(d[i] for _w, d in deltas))
+               for i in (0, 1)]
+    series = [win_chances_from(running, forces, provinces)[0]]
+    for _w, delta in deltas:
+        running = [running[i] + delta[i] for i in (0, 1)]
+        series.append(win_chances_from(running, forces,
+                                       provinces)[0])
+    series[-1] = final
+    return series
+
+
+def war_outcome(data, sides, participants, soldiers_now):
+    """Resolve how the war stands for the animation.
+
+    Returns {kind: victory|peace|live, winner: side index|None,
+    projected: False, live: bool, leader: side|None,
+    win_chances: [%, %]}. Finished wars use the stored result.
+    Ongoing wars have NO winner and no projection: winner is None,
+    both sides keep a win chance, and the animation ends at the
+    current live state — either side can still win."""
     result = str(data.get("result") or "ongoing").strip().lower()
     points = [int(s.get("points") or 0) for s in sides]
+    chances = war_win_chances(data, sides, participants,
+                              soldiers_now)
+    leader = (0 if chances[0] > 50 else
+              1 if chances[1] > 50 else None)
 
-    def leader():
+    def score_leader():
         if points[0] != points[1]:
             return 0 if points[0] > points[1] else 1
         if soldiers_now[0] != soldiers_now[1]:
@@ -1117,33 +1269,79 @@ def war_outcome(data, sides, participants, soldiers_now):
         return 0
 
     if result in ("", "ongoing", "active"):
-        return {"kind": "projected", "winner": leader(),
-                "projected": True}
+        return {"kind": "live", "winner": None, "projected": False,
+                "live": True, "leader": leader,
+                "win_chances": chances}
     if any(token in result for token in
            ("peace", "draw", "stalemate", "white", "ceasefire",
             "armistice", "truce")):
-        return {"kind": "peace", "winner": None, "projected": False}
+        return {"kind": "peace", "winner": None, "projected": False,
+                "live": False, "leader": leader,
+                "win_chances": [50.0, 50.0]}
+    winner = None
     winner_id = str(data.get("winner_id") or "")
     for i in (0, 1):
         ids = [str(p.get("id")) for p in participants[i]]
         names = [str(p.get("name") or "").lower()
                  for p in participants[i]]
-        if winner_id and winner_id in ids:
-            return {"kind": "victory", "winner": i,
-                    "projected": False}
-        if result in ("attacker", "attacker_wins", "attacker_victory",
-                      "attacker_won") and i == 0:
-            return {"kind": "victory", "winner": 0,
-                    "projected": False}
-        if result in ("defender", "defender_wins", "defender_victory",
-                      "defender_won") and i == 1:
-            return {"kind": "victory", "winner": 1,
-                    "projected": False}
-        if any(name and name in result for name in names):
-            return {"kind": "victory", "winner": i,
-                    "projected": False}
-    return {"kind": "victory", "winner": leader(),
-            "projected": False}
+        if ((winner_id and winner_id in ids)
+                or (i == 0 and result in (
+                    "attacker", "attacker_wins", "attacker_victory",
+                    "attacker_won"))
+                or (i == 1 and result in (
+                    "defender", "defender_wins", "defender_victory",
+                    "defender_won"))
+                or any(name and name in result for name in names)):
+            winner = i
+            break
+    if winner is None:
+        winner = score_leader()
+    return {"kind": "victory", "winner": winner,
+            "projected": False, "live": False, "leader": winner,
+            "win_chances": [100.0, 0.0] if winner == 0
+            else [0.0, 100.0]}
+
+
+def war_preview_text(data, sides, participants, soldiers_now):
+    """Headline/subline/footer verdict text for the end card.
+
+    Split out so tests can assert an ongoing war never gets a
+    'WINS' verdict without OCR-ing the GIF."""
+    outcome = war_outcome(data, sides, participants, soldiers_now)
+    names = [str((s.get("principal") or {}).get("name") or "Unknown")
+             for s in sides]
+    points = [int(s.get("points") or 0) for s in sides]
+    winner = outcome["winner"]
+    chances = outcome["win_chances"]
+    if outcome["live"]:
+        if data.get("civil"):
+            headline = "CIVIL WAR ONGOING"
+        else:
+            headline = "WAR ONGOING"
+        subline = (f"{names[0]} {chances[0]:.0f}% · "
+                   f"{names[1]} {chances[1]:.0f}% win chance")
+        verdict = (f"Live: {names[0]} {chances[0]:.0f}% · "
+                   f"{names[1]} {chances[1]:.0f}%")
+    elif data.get("civil") and winner is not None:
+        nation = data.get("nation_name") or names[0]
+        if winner == 0:
+            headline = "REUNIFIED"
+            subline = f"{nation} is whole again"
+        else:
+            headline = f"{names[1]} WIN"
+            subline = f"{names[1]} is born"
+        verdict = f"{names[winner]} wins"
+    elif outcome["kind"] == "peace":
+        headline = "PEACE"
+        subline = f"{data.get('war_name') or 'The War'} ends in peace"
+        verdict = "Peace"
+    else:
+        headline = f"{names[winner]} WINS"
+        subline = data.get("war_name") or "The War"
+        verdict = f"{names[winner]} wins"
+    return {"outcome": outcome, "headline": headline,
+            "subline": subline, "verdict": verdict,
+            "footer": f"{points[0]} - {points[1]}   ·   {verdict}"}
 
 
 def _pacing(t):
@@ -1495,15 +1693,17 @@ def render_war_preview_gif(data, progress=None, frames=None,
     outcome = war_outcome(data, sides, participants, soldiers_now)
     winner = outcome["winner"]
     loser = None if winner is None else 1 - winner
-    # End strength: actual current army for finished/peace wars;
-    # projected collapse for ongoing ones.
+    live = outcome["live"]
+    # End strength is the actual current army for every war. An
+    # ongoing war must not animate a projected collapse of the
+    # trailing side (winner 82% / loser 10%): both armies are
+    # still in the field and either side can still win.
     soldiers_end = list(soldiers_now)
-    if outcome["projected"] and winner is not None:
-        soldiers_end[winner] = int(soldiers_now[winner] * 0.82)
-        soldiers_end[loser] = int(soldiers_now[loser] * 0.10)
     momentum_values = _momentum_series(data, sides)
+    chance_values = _win_chance_series(data, sides, participants,
+                                        soldiers_now)
     declared = _parse_date(data.get("declared_at"))
-    finished = not outcome["projected"]
+    finished = not live
     ended = _parse_date(data.get("ended_at")) if finished else None
     now = datetime.now(timezone.utc)
     if finished:
@@ -1514,9 +1714,8 @@ def render_war_preview_gif(data, progress=None, frames=None,
         if declared and finished else \
         max(7, (now - declared).days) if declared else \
         max(7, int(data.get("battles") or 0) * 3)
-    # Ongoing: projected finish extends the elapsed span by the
-    # same pace (battles phase is the recorded part).
-    projected_days = int(total_days * 1.9) + 3
+    # Ongoing: the date counter runs declaration -> today only.
+    # No projected finish date is invented for a live war.
 
     capture_font = int(max(15, min(
         20, 13 + 2.2 * math.log2(max(1.0, scene["zoom"] / 3.0)))))
@@ -1531,7 +1730,7 @@ def render_war_preview_gif(data, progress=None, frames=None,
             flash_points.append(front_points[
                 rng.randrange(len(front_points))])
     glow_sprite = _glow_sprite()
-    if winner is not None:
+    if winner is not None and finished:
         sweep_overlays, sweep_edges, eff_at = _sweep_steps(
             scene, participants, winner, seed)
         sweep_steps = len(sweep_overlays) - 1
@@ -1541,7 +1740,7 @@ def render_war_preview_gif(data, progress=None, frames=None,
     # Province capture flashes: loser provinces in the order the
     # fluid front reaches them (eff_at of centroid).
     capture_units = []
-    if winner is not None:
+    if winner is not None and finished:
         for unit in scene.get("province_units") or []:
             if unit["side"] != loser:
                 continue
@@ -1622,7 +1821,7 @@ def render_war_preview_gif(data, progress=None, frames=None,
             if pair:
                 sail_sides = []
                 if _expedition:
-                    sail_sides = [winner if winner is not None else 0]
+                    sail_sides = [winner] if winner is not None else [0, 1]
                 else:
                     sail_sides = [i for i in (0, 1)
                                   if _has_navy[i] or _naval_battle]
@@ -1813,34 +2012,18 @@ def render_war_preview_gif(data, progress=None, frames=None,
     side_labels = [" + ".join(str(p.get("name") or "Unknown")
                               for p in participants[i])
                    for i in (0, 1)]
-    if data.get("civil") and winner is not None:
-        nation = data.get("nation_name") or names[0]
-        if winner == 0:
-            headline = "REUNIFIED" + ("?" if outcome["projected"]
-                                      else "")
-            subline = f"{nation} is whole again"
-        else:
-            headline = f"{names[1]} WIN" + (
-                "?" if outcome["projected"] else "")
-            subline = f"{names[1]} is born"
-        if outcome["projected"]:
-            subline += " (projected, war ongoing)"
-    elif outcome["kind"] == "peace":
-        headline = "PEACE"
-        subline = f"{data.get('war_name') or 'The War'} ends in peace"
-    elif outcome["projected"]:
-        headline = f"{names[winner]} WINS?"
-        subline = (f"{data.get('war_name') or 'The War'} - "
-                   f"projected outcome, war ongoing")
-    else:
-        headline = f"{names[winner]} WINS"
-        subline = data.get("war_name") or "The War"
-    duration_days = total_days if finished else projected_days
-    card = Image.new("RGBA", (width, height), (5, 8, 16, 168))
+    _text = war_preview_text(data, sides, participants,
+                             soldiers_now)
+    headline, subline = _text["headline"], _text["subline"]
+    duration_days = total_days
+    # Live status card is translucent: the war map stays visible
+    # behind it (a near-black card read as "video ended/broken").
+    card = Image.new("RGBA", (width, height),
+                     (5, 8, 16, 105 if live else 168))
     cdraw = ImageDraw.Draw(card, "RGBA")
     panel = [width * 0.08, height * 0.30, width * 0.92, height * 0.72]
     cdraw.rounded_rectangle(panel, radius=22,
-                            fill=(10, 16, 28, 225),
+                            fill=(10, 16, 28, 195 if live else 225),
                             outline=GOLD + (255,), width=3)
     if winner is not None:
         big_flag = _flag_chip(participants[winner][0], winner,
@@ -1883,13 +2066,8 @@ def render_war_preview_gif(data, progress=None, frames=None,
                 lambda v, f=k / 6: int(v * f)))
         card_steps.append(step)
 
-    if outcome["kind"] == "peace":
-        verdict = "Peace"
-    elif outcome["projected"]:
-        verdict = f"Projected: {names[winner]} wins"
-    else:
-        verdict = f"{names[winner]} wins"
-    footer_label = f"{points[0]} - {points[1]}   ·   {verdict}"
+    verdict = _text["verdict"]
+    footer_label = _text["footer"]
     no_border_suffix = ""
     try:
         from bot import adjacency as _adj
@@ -1904,9 +2082,12 @@ def render_war_preview_gif(data, progress=None, frames=None,
         pass
 
     def soldiers_value(i, battle_t, sweep_t):
-        """Ticking strength: grind losses in battles, cliff in the
-        collapse for the loser."""
+        """Ticking strength: grind to the current army. Live wars
+        stop there for BOTH sides (no collapse cliff); finished
+        wars keep the loser's cliff in the decisive sweep."""
         start, end = soldiers_start[i], soldiers_end[i]
+        if live:
+            return _lerp(start, end, _pacing(battle_t))
         if winner is not None and i == loser:
             mid = _lerp(start, end, 0.32)
             if sweep_t <= 0:
@@ -1940,13 +2121,23 @@ def render_war_preview_gif(data, progress=None, frames=None,
         parallel without starving the bot event loop — the whole
         render already runs in an executor thread."""
         t = frame_no / (total_frames - 1)
-        # Phases: opening .00-.06, battles .06-.44,
-        # decisive .44-.80, final map .80-.86, end card .86-1.
-        battle_t = min(1.0, max(0.0, (t - 0.06) / 0.38))
-        sweep_t = min(1.0, max(0.0, (t - 0.44) / 0.36))
+        if live:
+            # Live phases: opening .00-.06, recorded battles/front
+            # .06-.86 (momentum + win chance follow the real log
+            # in BOTH directions), live status card .86-1. There
+            # is no decisive sweep and no capitulation: the war
+            # has not been decided.
+            battle_t = min(1.0, max(0.0, (t - 0.06) / 0.80))
+            sweep_t = 0.0
+        else:
+            # Finished phases: opening .00-.06, battles .06-.44,
+            # decisive .44-.80, final map .80-.86, end card .86-1.
+            battle_t = min(1.0, max(0.0, (t - 0.06) / 0.38))
+            sweep_t = min(1.0, max(0.0, (t - 0.44) / 0.36))
         advance = _pacing(sweep_t) if winner is not None else 0.0
         momentum = _sample_series(momentum_values,
                                   _ease(battle_t))
+        chance0 = _sample_series(chance_values, _ease(battle_t))
         if winner is not None and sweep_t > 0:
             target = 1.0 if winner == 0 else -1.0
             momentum = _lerp(momentum, target, _ease(sweep_t))
@@ -1983,7 +2174,8 @@ def render_war_preview_gif(data, progress=None, frames=None,
                     sweep_edges[k].convert("RGBA"),
                     sweep_edges[k + 1].convert("RGBA"), frac)
             img.alpha_composite(edge)
-        elif abs(momentum) > 0.04 and sweep_t == 0 and not timeline_units:
+        elif abs(momentum) > 0.04 and sweep_t == 0 and \
+                (live or not timeline_units):
             creep_winner = 0 if momentum > 0 else 1
             level = min(1.0, abs(momentum) * 1.25) * \
                 (0.3 + 0.7 * battle_t)
@@ -2011,7 +2203,7 @@ def render_war_preview_gif(data, progress=None, frames=None,
             img.alpha_composite(core)
 
         # Battle glows: front early, deeper into loser land later.
-        if flash_points and 0.03 < t < 0.72:
+        if flash_points and 0.03 < t < (0.86 if live else 0.72):
             for k, (fx, fy) in enumerate(flash_points):
                 phase = (t * 7 + k / len(flash_points)) % 1
                 if phase < 0.4:
@@ -2026,7 +2218,7 @@ def render_war_preview_gif(data, progress=None, frames=None,
                                  int(fy - size / 2)))
 
         # Battle particles: deterministic sparks at flash points.
-        if flash_points and 0.03 < t < 0.80:
+        if flash_points and 0.03 < t < (0.86 if live else 0.80):
             pdraw = ImageDraw.Draw(img, "RGBA")
             for k, (fx, fy) in enumerate(flash_points):
                 for j in range(16):
@@ -2103,7 +2295,7 @@ def render_war_preview_gif(data, progress=None, frames=None,
                     sprite = sprite.transpose(
                         Image.Transpose.FLIP_LEFT_RIGHT)
                 fade = 1.0
-                if t > 0.62:
+                if t > 0.62 and not live:
                     fade = max(0.25, 1.0 - (t - 0.62) / 0.18)
                 if fade < 1.0:
                     sprite = sprite.copy()
@@ -2162,7 +2354,7 @@ def render_war_preview_gif(data, progress=None, frames=None,
             for k in range(2):
                 fly = ((t * 2.2 + k * 0.5
                         + plane["side"] * 0.27) % 1.0)
-                if not (0.06 < t < 0.80):
+                if not (0.06 < t < (0.86 if live else 0.80)):
                     continue
                 start = scene["anchors"][plane["side"]]
                 end = scene["anchors"][1 - plane["side"]]
@@ -2254,19 +2446,20 @@ def render_war_preview_gif(data, progress=None, frames=None,
                     footer_strip, (0, height - FOOTER_H))
         draw = ImageDraw.Draw(img, "RGBA")
 
-        # Date counter: pacing curve => ticks faster in collapse.
-        date_t = _pacing(min(1.0, t / 0.82))
-        span_days = total_days if finished else projected_days
+        # Date counter: finished wars tick faster in the collapse;
+        # live wars run declaration -> today with the battles.
+        date_t = (_ease(battle_t) if live
+                  else _pacing(min(1.0, t / 0.82)))
         if declared:
-            current = declared + timedelta(days=span_days * date_t)
+            current = declared + timedelta(days=total_days * date_t)
             date_text = current.strftime("%Y/%m/%d")
         else:
-            date_text = f"DAY {1 + int(span_days * date_t)}"
+            date_text = f"DAY {1 + int(total_days * date_t)}"
         _outlined_text(draw, (width / 2, 38), date_text, _font(40),
                        stroke=5)
-        if outcome["projected"] and t > 0.44:
-            _outlined_text(draw, (width / 2, 60), "projected",
-                           _font(15), fill=GOLD, stroke=2)
+        if live:
+            _outlined_text(draw, (width / 2, 60), "LIVE",
+                           _font(15), fill=(255, 110, 110), stroke=2)
 
         # Troop counts live in HUD corners under each flag/name,
         # upright — never giant rotated numbers over territory.
@@ -2287,8 +2480,17 @@ def render_war_preview_gif(data, progress=None, frames=None,
                 anchor="lm" if side_index == 0 else "rm", stroke=4)
         draw = ImageDraw.Draw(img, "RGBA")
 
-        # Phase label + footer score bar.
-        if data.get("civil"):
+        # Phase label + footer score/win-chance bar.
+        if live:
+            if t < 0.06:
+                phase_label = "Declaration"
+            elif t < 0.86:
+                phase_label = ("Battles - front follows the log"
+                               if momentum >= 0 else
+                               "Battles - the other side pushes")
+            else:
+                phase_label = ""
+        elif data.get("civil"):
             if t < 0.16:
                 phase_label = "Outbreak - the nation splits"
             elif t < 0.44:
@@ -2317,26 +2519,27 @@ def render_war_preview_gif(data, progress=None, frames=None,
         if phase_label:
             _tb = int(data.get("battles") or 0)
             if _tb:
-                _done = int(round(_tb * min(
-                    1.0, battle_t * 0.7 + sweep_t * 0.3)))
+                _done = int(round(_tb * (battle_t if live else min(
+                    1.0, battle_t * 0.7 + sweep_t * 0.3))))
                 phase_label += f"  ·  battle {_done}/{_tb}"
             _outlined_text(draw, (width / 2, height - FOOTER_H - 24),
                            phase_label, _font(17), fill=GOLD,
                            stroke=3)
         strip_y = height - FOOTER_H
-        # Score ticks up with the animation instead of showing
-        # the final score from frame one.
-        score_t = _pacing(min(1.0, t / 0.82))
+        # Score ticks up with the recorded battles instead of
+        # showing the current score from frame one.
+        score_t = _ease(battle_t) if live else _pacing(
+            min(1.0, t / 0.82))
         live_points = [int(round(points[i] * score_t))
                        for i in (0, 1)]
-        total_battles = int(data.get("battles") or 0)
-        battles_done = int(round(total_battles * min(
-            1.0, battle_t * 0.7 + sweep_t * 0.3))) \
-            if total_battles else 0
         total_points = max(1, points[0] + points[1])
-        share = 0.5 + ((points[0] / total_points if sum(points)
-                        else 0.5) - 0.5) * score_t
-        share = max(0.15, min(0.80, share))
+        if live:
+            # Bar = win chance, swinging with the battle log.
+            share = chance0 / 100.0
+        else:
+            share = 0.5 + ((points[0] / total_points
+                            if sum(points) else 0.5) - 0.5) * score_t
+        share = max(0.08, min(0.92, share))
         bar_w = int(width * share)
         draw.rectangle([0, strip_y, bar_w, strip_y + 6],
                        fill=_participant_color(
@@ -2346,22 +2549,28 @@ def render_war_preview_gif(data, progress=None, frames=None,
                            participants[1][0], 1,
                            other=_participant_color(
                                participants[0][0], 0)) + (255,))
-        live_label = footer_label.replace(
-                f"{points[0]} - {points[1]}",
-                f"{live_points[0]} - {live_points[1]}")
-        if winner is not None and t < 0.86:
+        if live:
+            # Both chances, changing as battles land: either side
+            # can still win, so neither is written off.
+            live_label = (
+                f"{live_points[0]} - {live_points[1]}   ·   "
+                f"{names[0]} {chance0:.0f}% · "
+                f"{names[1]} {100.0 - chance0:.0f}% win chance"
+                + no_border_suffix)
+        elif winner is not None and t < 0.86:
             live_label = (f"{live_points[0]} - {live_points[1]}   ·   "
                           f"{names[winner]} advancing"
                           if sweep_t > 0 else
                           f"{live_points[0]} - {live_points[1]}   ·   "
-                          f"{'Projected: ' if outcome['projected'] else ''}"
                           f"{names[winner]} leads") + no_border_suffix
+        else:
+            live_label = footer_label.replace(
+                f"{points[0]} - {points[1]}",
+                f"{live_points[0]} - {live_points[1]}") \
+                + no_border_suffix
         if no_border_suffix and draw.textlength(
                 live_label, font=_font(19)) > width - 32:
-            live_label = (f"{live_points[0]} - {live_points[1]}   ·   "
-                          f"{names[winner]} leads"
-                          f"{no_border_suffix}"
-                          if winner is not None else live_label)
+            live_label = live_label.replace(no_border_suffix, "")
         label = _fit(draw, live_label, _font(19), width - 32)
         _outlined_text(draw, (width / 2, strip_y + 27), label,
                        _font(19), stroke=3)

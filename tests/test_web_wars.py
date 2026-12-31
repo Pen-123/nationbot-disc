@@ -271,14 +271,14 @@ def test_war_detail_page_live_polling(dash):
     assert b"France" in page.data and b"50%" in page.data  # meter
     assert b"12,345 gold" in page.data               # ticker
     assert b'href="/map"' in page.data
-    assert b"setInterval(poll, 10000)" in page.data  # 10s polling
+    assert b"setInterval(poll, 5000)" in page.data  # 5s polling
     assert b"/api/wars/" in page.data
 
 
 def test_api_war_detail_shape(dash):
     _dashboard, client = dash
     war = client.get("/api/wars/war1").get_json()
-    assert war["live"] is True and war["poll_seconds"] == 10
+    assert war["live"] is True and war["poll_seconds"] == 5
     assert war["map_url"] == "/map"
     assert war["sides"]["attacker"]["label"] == "Test Pact"
     assert [p["name"] for p in
@@ -399,14 +399,17 @@ def test_updates_pages_latest_entry():
     from bot.updates_pages import build_embeds
     for embed in build_embeds():
         assert len(embed.fields) <= 25
-    # Bot ideologies prepended; Bohemia/Free Norge, then balance audit.
+    assert "Stronger army wins" in latest["fields"][0][0]
+    assert "Live war" in latest["fields"][1][0]
     name, value = latest["fields"][0]
-    assert "ideologies" in name
     assert len(value) < 1024 and len(name) <= 256
-    name, value = latest["fields"][1]
+    assert "seize" in latest["fields"][2][0]
+    assert "sneak" in latest["fields"][3][0]
+    assert "ideologies" in latest["fields"][4][0]
+    name, value = latest["fields"][5]
     assert "Bohemia" in name and "Free Norge" in name
     assert "Offline shield" in value
-    name, value = latest["fields"][2]
+    name, value = latest["fields"][6]
     assert "Balance audit" in name
     assert "slippage" in value and "2.2g/food" in value
 
@@ -603,9 +606,11 @@ def test_agent_window_boundaries(dash):
     assert asleep["active_until_gst"] == "2026-12-29 01:00 GST"
     # After the 01:00 close: wake-up later the same GST day.
     assert at(1, 0)["next_tick_gst"] == "2026-12-28 13:00 GST"
-    # Awake: next 10-minute boundary; shift ends 01:00 next day.
+    # Awake: next 2-minute boundary (default agent interval);
+    # shift ends 01:00 next day.
     awake = at(13, 0)
-    assert awake["next_tick_gst"] == "2026-12-28 13:10 GST"
+    assert awake["tick_minutes"] == 2
+    assert awake["next_tick_gst"] == "2026-12-28 13:02 GST"
     assert awake["active_until_gst"] == "2026-12-29 01:00 GST"
     # Tick rolls over midnight instead of stopping there.
     assert at(23, 59)["next_tick_gst"] == "2026-12-29 00:00 GST"

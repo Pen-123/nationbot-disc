@@ -1941,9 +1941,24 @@ def _war_context():
     each part degrades to empty on error."""
     civs, by_id, powers = [], {}, {}
     try:
-        civs = _dict_rows(db.get_all_civilizations(max_stale_age=120))
+        # 15s stale cap (was 120s): live-war forces/win chances and
+        # preview_version must move when armies change, not lag
+        # two minutes behind the battle that changed them. The
+        # wars bundle itself is cached, so this streams at most
+        # once per bundle rebuild while someone is watching.
+        civs = _dict_rows(db.get_all_civilizations(max_stale_age=15))
     except Exception as e:
         _log_db_error("wars civ lookup", e)
+    province_counts = {}
+    try:
+        for _prov, info in _as_dict(
+                db.get_all_territories(max_stale_age=15)).items():
+            owner = str(_as_dict(info).get("owner_id") or "")
+            if owner:
+                province_counts[owner] = \
+                    province_counts.get(owner, 0) + 1
+    except Exception as e:
+        _log_db_error("wars territories lookup", e)
     for civ in civs:
         uid = civ.get("user_id") or civ.get("id")
         if uid:
@@ -1953,7 +1968,8 @@ def _war_context():
             powers = _as_dict(civ_manager.get_powers_for_civs(civs))
         except Exception:
             powers = {}
-    return {"civs": civs, "by_id": by_id, "powers": powers}
+    return {"civs": civs, "by_id": by_id, "powers": powers,
+            "province_counts": province_counts}
 
 
 def _participant(uid, ctx, fallback_name=None):
@@ -1986,6 +2002,11 @@ def _participant(uid, ctx, fallback_name=None):
         "rank_emoji": rank_emoji,
         "gold": int(_nested(civ, "resources", "gold")),
         "soldiers": int(_nested(civ, "military", "soldiers")),
+        "province_count": int(
+            (ctx.get("province_counts") or {}).get(uid)
+            or len(_as_list(civ.get("owned_territories")))),
+        "navy_ships": int(_as_num(civ.get("navy_ships"))),
+        "planes": int(_as_num(civ.get("planes"))),
     }
 
 
@@ -2198,7 +2219,8 @@ def _wars_bundle():
     empty = {"wars": [], "raw_wars": {}, "aw_by_war": {},
              "campaigns": [], "ai_agents": [], "ai_agent_log": [],
              "events": [],
-             "ctx": {"civs": [], "by_id": {}, "powers": {}},
+             "ctx": {"civs": [], "by_id": {}, "powers": {},
+                    "province_counts": {}},
              "available": False}
     if db is None:
         return empty, "Database unavailable — wars will appear " \
@@ -2472,10 +2494,33 @@ def _war_detail(bundle, war_id):
             f"battles"
             + (f", {leader} ahead on points." if leader
                else ", honours even on points."))
+    # Win chances for BOTH sides from score + forces + provinces
+    # (shared formula with the GIF renderer, so page and video
+    # agree). Ongoing wars are never 0/100: either side can win.
+    from bot.war_preview import win_chances_from
+    _points = [summary["score"]["attacker_points"],
+               summary["score"]["defender_points"]]
+    _forces = [sum(p["soldiers"] + p.get("navy_ships", 0) * 250
+                   + p.get("planes", 0) * 150 for p in side)
+               for side in (atk_side, def_side)]
+    _provinces = [sum(p.get("province_count", 0) for p in side)
+                  for side in (atk_side, def_side)]
+    _chances = win_chances_from(_points, _forces, _provinces)
+    if summary["status"] == "ended":
+        _result = str(summary["result"] or "").lower()
+        if any(tok in _result for tok in
+               ("peace", "draw", "stalemate", "white")):
+            _chances = [50.0, 50.0]
+        elif _result.startswith("attacker"):
+            _chances = [100.0, 0.0]
+        elif _result.startswith("defender"):
+            _chances = [0.0, 100.0]
     detail = {
         **summary,
         "live": summary["status"] == "ongoing",
-        "poll_seconds": 10,
+        "poll_seconds": 5,
+        "win_chances": {"attacker": _chances[0],
+                        "defender": _chances[1]},
         "map_url": "/map",
         "sides": {
             "attacker": {
@@ -2483,12 +2528,18 @@ def _war_detail(bundle, war_id):
                 or summary["attacker"]["name"],
                 "participants": atk_side,
                 "points": summary["score"]["attacker_points"],
+                "win_chance": _chances[0],
+                "forces": _forces[0],
+                "province_count": _provinces[0],
             },
             "defender": {
                 "label": alliance.get("defender_pact")
                 or summary["defender"]["name"],
                 "participants": def_side,
                 "points": summary["score"]["defender_points"],
+                "win_chance": _chances[1],
+                "forces": _forces[1],
+                "province_count": _provinces[1],
             },
         },
         "timeline": timeline,
@@ -2500,11 +2551,35 @@ def _war_detail(bundle, war_id):
         "ended_summary": ended_summary,
     }
     detail["frames"] = _war_frames(detail)
-    detail["preview_version"] = (
-        f"{detail['score']['battles']}-"
-        f"{detail['score']['attacker_points']}-"
-        f"{detail['score']['defender_points']}-"
-        f"{sum(c['progress'] for c in detail['campaigns']):.0f}")
+    # preview_version is a content hash of EVERYTHING the GIF
+    # shows. The old battles-points-campaign-sum string did not
+    # move when forces/provinces changed, when a battle landed in
+    # battles_log without changing points, or when campaign
+    # progress moved between provinces (same sum) — so the
+    # template never swapped the video and live looked frozen.
+    _score = _score_parts(raw)
+    _version_payload = {
+        "war_id": str(war_id), "status": summary["status"],
+        "result": summary["result"], "name": summary["name"],
+        "score": detail["score"], "win_chances": detail["win_chances"],
+        "battles_log": _score["battles_log"],
+        "last_battle": _score["last_battle"],
+        "points_by_uid": _score["points"],
+        "losses_by_uid": _score["losses_inflicted"],
+        "territories_by_uid": _score["territories_taken"],
+        "participants": [[
+            {k: person.get(k) for k in (
+                "id", "name", "soldiers", "province_count",
+                "navy_ships", "planes", "power_score")}
+            for person in side] for side in (atk_side, def_side)],
+        "campaigns": [[c["province"], c["progress"], c["wins"],
+                       c["losses"], c["captured"], c["operation"],
+                       len(c.get("history") or [])]
+                      for c in detail["campaigns"]],
+    }
+    detail["preview_version"] = "live2-" + hashlib.md5(json.dumps(
+        _version_payload, sort_keys=True,
+        default=str).encode()).hexdigest()[:16]
     return detail
 
 
@@ -2566,33 +2641,45 @@ def _war_frames(detail):
 
 _PREVIEW_CACHE = {}
 _PREVIEW_LOCK = threading.Lock()
+# Bump when the renderer changes what a given war state looks
+# like, so a cached predetermined-sweep GIF can never be served
+# for the same data hash after the live-war fix.
+_PREVIEW_RENDERER_VERSION = "live2"
+
+
+def _preview_cached(version, render):
+    with _PREVIEW_LOCK:
+        cached = _PREVIEW_CACHE.pop(version, None)
+        if cached is not None:
+            _PREVIEW_CACHE[version] = cached  # LRU touch
+            return cached
+    rendered = render()
+    with _PREVIEW_LOCK:
+        while len(_PREVIEW_CACHE) >= 8:
+            _PREVIEW_CACHE.pop(next(iter(_PREVIEW_CACHE)), None)
+        _PREVIEW_CACHE[version] = rendered
+    return rendered
 
 
 def _war_preview_gif(bundle, war_id):
     """Looping war-preview GIF bytes via bot.war_preview (the same
     Pillow renderer as .warpreview: real-border frontline, flag
-    markers, troop counters, 30fps 12s), cached by data hash so a
-    new battle re-renders and unchanged wars serve instantly.
-    Returns (gif_bytes, version) or (None, None)."""
+    markers, troop counters), cached by a hash of the full
+    assembled data (battles_log, score, forces, provinces, flags)
+    so any state change re-renders and unchanged wars serve
+    instantly. Returns (gif_bytes, version) or (None, None)."""
     raw = bundle["raw_wars"].get(str(war_id))
     if raw is None or db is None:
         return None, None
     from bot import war_preview
     data = war_preview.assemble_preview_data(db, dict(raw))
-    version = "web60-" + hashlib.md5(json.dumps(
-        data, sort_keys=True, default=str).encode()).hexdigest()[:12]
-    with _PREVIEW_LOCK:
-        cached = _PREVIEW_CACHE.get(version)
-    if cached is not None:
-        return cached, version
-    gif = war_preview.render_war_preview_gif(
-        data, frames=60, max_width=420)
-    with _PREVIEW_LOCK:
-        if len(_PREVIEW_CACHE) >= 8:
-            _PREVIEW_CACHE.pop(next(iter(_PREVIEW_CACHE)), None)
-        _PREVIEW_CACHE[version] = gif
+    version = f"{_PREVIEW_RENDERER_VERSION}-web60-" + hashlib.md5(
+        json.dumps(data, sort_keys=True,
+                   default=str).encode()).hexdigest()[:16]
+    gif = _preview_cached(
+        version, lambda: war_preview.render_war_preview_gif(
+            data, frames=60, max_width=420))
     return gif, version
-
 
 
 def _war_preview_poster(bundle, war_id):
@@ -2603,17 +2690,11 @@ def _war_preview_poster(bundle, war_id):
         return None, None
     from bot import war_preview
     data = war_preview.assemble_preview_data(db, dict(raw))
-    version = "poster-" + hashlib.md5(json.dumps(
-        data, sort_keys=True, default=str).encode()).hexdigest()[:12]
-    with _PREVIEW_LOCK:
-        cached = _PREVIEW_CACHE.get(version)
-    if cached is not None:
-        return cached, version
-    poster = war_preview.render_war_preview_poster(data)
-    with _PREVIEW_LOCK:
-        if len(_PREVIEW_CACHE) >= 8:
-            _PREVIEW_CACHE.pop(next(iter(_PREVIEW_CACHE)), None)
-        _PREVIEW_CACHE[version] = poster
+    version = f"{_PREVIEW_RENDERER_VERSION}-poster-" + hashlib.md5(
+        json.dumps(data, sort_keys=True,
+                   default=str).encode()).hexdigest()[:16]
+    poster = _preview_cached(
+        version, lambda: war_preview.render_war_preview_poster(data))
     return poster, version
 
 
@@ -2934,7 +3015,8 @@ def api_war_preview_gif(war_id):
     """Looping war-preview GIF (bot.war_preview renderer, cached
     by data hash; ?v= busts the browser cache on new battles)."""
     bundle, _notice = _wars_bundle()
-    if _war_detail(bundle, war_id) is None:
+    detail = _war_detail(bundle, war_id)
+    if detail is None:
         return jsonify({"error": "war not found"}), 404
     try:
         gif, version = _war_preview_gif(bundle, war_id)
@@ -2945,7 +3027,13 @@ def api_war_preview_gif(war_id):
         return jsonify({"error": "preview unavailable"}), 503
     response = make_response(send_file(
         BytesIO(gif), mimetype='image/gif'))
-    response.headers["Cache-Control"] = "public, max-age=60"
+    # ?v=<preview_version> is a content hash: that URL's bytes
+    # never change, so cache it hard. A stale/missing v gets the
+    # current GIF but must not be cached under the old URL.
+    response.headers["Cache-Control"] = (
+        "public, max-age=31536000, immutable"
+        if request.args.get("v") == detail["preview_version"]
+        else "no-cache")
     response.headers["X-Preview-Version"] = version or ""
     return response
 
@@ -2955,7 +3043,8 @@ def api_war_preview_poster(war_id):
     """Static war-map poster JPEG (instant first paint for the
     livestream player while the animated GIF loads)."""
     bundle, _notice = _wars_bundle()
-    if _war_detail(bundle, war_id) is None:
+    detail = _war_detail(bundle, war_id)
+    if detail is None:
         return jsonify({"error": "war not found"}), 404
     try:
         poster, version = _war_preview_poster(bundle, war_id)
@@ -2966,7 +3055,10 @@ def api_war_preview_poster(war_id):
         return jsonify({"error": "preview unavailable"}), 503
     response = make_response(send_file(
         BytesIO(poster), mimetype='image/jpeg'))
-    response.headers["Cache-Control"] = "public, max-age=60"
+    response.headers["Cache-Control"] = (
+        "public, max-age=31536000, immutable"
+        if request.args.get("v") == detail["preview_version"]
+        else "no-cache")
     response.headers["X-Preview-Version"] = version or ""
     return response
 
@@ -3041,10 +3133,20 @@ def updates_page():
 # next_moves, power and wars) and ai_agent_log (timestamp, agent,
 # action, text). Field-name variants are tolerated defensively so
 # the page works whatever exact keys the bot writes. Agents act
-# every 10 minutes while awake, 13:00-01:00 GST (Asia/Dubai), and
-# sleep 01:00-13:00 GST (token saving).
+# every 2 minutes by default (AI_AGENTS_INTERVAL_MINUTES env
+# override, same as bot/ai_agents.py) while awake, 13:00-01:00
+# GST (Asia/Dubai), and sleep 01:00-13:00 GST (token saving).
 
-_AI_TICK_MINUTES = 10
+def _ai_tick_minutes():
+    import os
+    try:
+        return max(1, min(120, int(os.getenv(
+            "AI_AGENTS_INTERVAL_MINUTES", "2"))))
+    except ValueError:
+        return 2
+
+
+_AI_TICK_MINUTES = _ai_tick_minutes()
 
 
 def _first_str(doc, *keys):
@@ -3096,7 +3198,8 @@ def _agent_value_text(value):
 def _agent_window(now=None):
     """Awake/sleeping state + GST clock + next tick estimate.
     Active 13:00-01:00 GST (Asia/Dubai), sleeping 01:00-13:00 GST,
-    i.e. 09:00-21:00 UTC. Next tick: next 10-minute boundary while
+    i.e. 09:00-21:00 UTC. Next tick: next tick-interval boundary
+    (default 2-minute) while
     awake (rolling to the next 13:00 GST wake-up once the shift
     ends at 01:00 GST), else today's 13:00 GST wake-up."""
     from zoneinfo import ZoneInfo
@@ -3116,9 +3219,9 @@ def _agent_window(now=None):
     is_active = active_window is not None
     if is_active:
         start, end = active_window
-        # Next 10-minute boundary (estimate; bot tick phase unknown).
+        # Next tick boundary (estimate; bot tick phase unknown).
         epoch = now_utc.timestamp()
-        step = _AI_TICK_MINUTES * 60
+        step = _ai_tick_minutes() * 60
         next_tick = datetime.fromtimestamp(
             (int(epoch // step) + 1) * step, tz=timezone.utc)
         if next_tick >= end:
@@ -3144,7 +3247,7 @@ def _agent_window(now=None):
         "next_tick_estimate": next_tick.astimezone(
             timezone.utc).isoformat(),
         "next_tick_gst": _fmt(next_tick),
-        "tick_minutes": _AI_TICK_MINUTES,
+        "tick_minutes": _ai_tick_minutes(),
     }
 
 

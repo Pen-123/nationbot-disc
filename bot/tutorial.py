@@ -78,7 +78,7 @@ STEPS = [
                     "they pay up to 1,000/15min, less if you're rich), "
                     "or liberate their "
                     "conquests. 🏛️ Every nation has a CAPITAL "
-                    "(+25% defence, shown in `.status`): capture "
+                    "(+20% defence, shown in `.status`): capture "
                     "the enemy capital and their nation CRUMBLES "
                     "— winner takes all, big empires split into "
                     "successor states (Soviet→Free Russia). "

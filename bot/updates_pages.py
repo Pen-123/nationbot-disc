@@ -13,6 +13,36 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("⚔️ Stronger army wins + bots buffed + agents hunt you",
+             "• Battle rolls narrowed/centred, modifier stack "
+             "**capped**, underdog spirit proc **gone** (max +10%), "
+             "**ground tech matters** (+15%/level) — equal ~50%, "
+             "1.25x ~97%, 2x ~100%; blitz still gambles\n"
+             "• Bots buffed again (HARD esp.): recruit/caps/"
+             "catch-up/adaptation up + tier **home defence** "
+             "(HARD +32%) in `.attack`, tick battles, `.tactics` "
+             "and `.bots` odds — all exact mirrors\n"
+             "• 🤖 AI agents act every **2 min** and now "
+             "**justify/declare/campaign vs human nations** "
+             "(truce + 6h offline shield respected) — `.aiagents`"),
+            ("📺 Live war fixed — both sides can win",
+             "• Live wars no longer animate a **predetermined "
+             "winner** sweeping to a 'WINS?' card — the front "
+             "follows the real battles **both ways** and ends at "
+             "the current state\n"
+             "• **Win chances for both sides** (score + forces + "
+             "provinces, always summing to 100) on the website "
+             "player, `.livewar` and `.warpreview`, changing as "
+             "battles land\n"
+             "• The video actually **refreshes** when battles, "
+             "score or forces change (it used to stay frozen)"),
+            ("👑 Kill pact leader = seize it + .pact aid + tactics",
+             "• Kill a pact leader (capital fall) and you **seize "
+             "leadership** of their pact\n"
+             "• `.pact aid <pact|nation> <gold> [soldiers]`; "
+             "`.pact aid` alone = buttons\n"
+             "• Tactics: 7 new formations, battle-tactic select, "
+             "levels 1-10"),
             ("🧹 .pact sneak — sway your bot leader",
              "• Bot leader declined your alliance war (cooldown "
              "too long)? `.pact sneak <rival>` — pose as the "
@@ -353,7 +383,7 @@ PAGES = [
              "province count shown); name-miss errors now say "
              "did-you-mean + the exact next command to type"),
             ("🏛️💥 Capital fall = nation crumbles",
-             "Every nation has a **capital** (+25% defence, "
+             "Every nation has a **capital** (+20% defence, "
              "shown in `.status`, captured last). Enemy takes "
              "it = **crumble**: small nations collapse, winner "
              "takes ALL remaining land. **Big empires split "

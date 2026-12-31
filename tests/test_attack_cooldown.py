@@ -33,12 +33,13 @@ def test_attack_family_cooldowns_are_seconds():
 
 
 def test_fatigue_still_punishes_spam():
-    # First 2 attacks/hour free, then -5% each, floored at -25%.
+    # First 2 attacks/hour free, then -3% each, floored at -15%
+    # (softened so fatigue alone cannot flip a stronger army).
     assert fatigue_mult(0) == 1.0
     assert fatigue_mult(2) == 1.0
-    assert fatigue_mult(3) == 0.95
-    assert fatigue_mult(7) == 0.75
-    assert fatigue_mult(100) == 0.75
+    assert fatigue_mult(3) == 0.97
+    assert fatigue_mult(7) == 0.85
+    assert fatigue_mult(100) == 0.85
 
 
 def test_old_long_cooldown_capped_at_new_duration(db):

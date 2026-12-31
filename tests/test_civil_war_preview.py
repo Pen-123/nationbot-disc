@@ -262,5 +262,7 @@ def test_demo_civil_war_renders_full_arc():
         rebel_win, rebel_win["sides"],
         [[s["principal"]] for s in rebel_win["sides"]],
         [68500, 6400])
-    assert outcome == {"kind": "victory", "winner": 1,
-                       "projected": False}
+    assert outcome["kind"] == "victory"
+    assert outcome["winner"] == 1
+    assert outcome["projected"] is False
+    assert outcome["win_chances"] == [0.0, 100.0]

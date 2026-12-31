@@ -309,6 +309,29 @@ def test_coalition_guards_no_war_non_ally_ceasefire():
     _run(scenario2())
 
 
+def test_join_coalition_many_one_batch():
+    # Tick pile-in path: many joins, one transaction. Later joins
+    # in the batch see earlier ones (duplicate + opposite side
+    # reject), and both sides' member lists land complete.
+    client, db, bot = _world()
+    results = coal.join_coalition_many(db, [
+        ("333", "w1", "111"),
+        ("444", "w1", "222"),
+        ("333", "w1", "111"),   # duplicate in same batch
+        ("333", "w1", "222"),   # opposite side in same batch
+        ("555", "w1", "111"),
+    ])
+    assert [r["status"] for r in results] == [
+        "ok", "ok", "error", "error", "ok"]
+    assert results[2]["reason"] == "already_in"
+    assert results[3]["reason"] == "already_in"
+    sides = coal.war_sides(
+        {"id": "w1", "attacker_id": "111", "defender_id": "222"},
+        coal.active_coalitions(db, "w1"))
+    assert sides["111"] == ["111", "333", "555"]
+    assert sides["222"] == ["222", "444"]
+
+
 def test_full_reset_wipes_coalitions():
     client, db, bot = _world()
     coal.join_coalition(db, "333", "w1", "111")
@@ -412,7 +435,8 @@ def test_warpreview_command_picker_direct_and_cooldown():
         await select.callback(interaction)
         sent = ctx.sent[-1]
         assert sent.get("file") is not None
-        assert "projected outcome" in sent["content"]
+        assert "no predetermined winner" in sent["content"]
+        assert "win chance" in sent["content"]
         assert "coalition" in sent["content"]
         # Immediate second view is served from cache instantly.
         ctx2 = FakeCtx(alice)
@@ -619,10 +643,14 @@ def test_war_outcome_resolution():
     sides = data["sides"]
     parts = [[s["principal"]] + s["members"] for s in sides]
     soldiers = [5100, 3100]
-    # Ongoing -> projection to current score leader.
+    # Ongoing -> live, NO winner/projected finish; both sides
+    # keep a win chance summing to 100.
     out = war_preview.war_outcome(data, sides, parts, soldiers)
-    assert out == {"kind": "projected", "winner": 0,
-                   "projected": True}
+    assert out["kind"] == "live" and out["winner"] is None
+    assert out["projected"] is False and out["live"] is True
+    assert out["leader"] == 0
+    assert abs(sum(out["win_chances"]) - 100) < 0.11
+    assert all(0 < c < 100 for c in out["win_chances"])
     # Finished attacker/defender/peace results.
     for result, kind, winner in [
             ("attacker", "victory", 0), ("defender", "victory", 1),
@@ -635,12 +663,14 @@ def test_war_outcome_resolution():
     out = war_preview.war_outcome(
         _preview_data(result="ended"), sides, parts, soldiers)
     assert out["kind"] == "victory" and out["winner"] == 0
-    # Tied score projects by army strength.
+    # Tied score: stronger army leads the win chance, but the
+    # war is still live with no winner.
     tied = _preview_data()
     tied["sides"][0]["points"] = tied["sides"][1]["points"] = 5
     out = war_preview.war_outcome(tied, tied["sides"], parts,
                                   [100, 900])
-    assert out["winner"] == 1 and out["projected"] is True
+    assert out["winner"] is None and out["live"] is True
+    assert out["leader"] == 1 and out["win_chances"][1] > 50
 
 
 def test_warpreview_peace_ending_renders():

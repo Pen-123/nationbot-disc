@@ -391,16 +391,8 @@ def joinable_wars(db, user_id, civ=None):
     return out
 
 
-def join_coalition(db, user_id, war_id, principal_id):
-    """Add user_id as co-belligerent on principal's side of war_id.
-
-    Re-validates inside the transaction (war still ongoing, not
-    already a participant, rejoin cooldown after leaving). Ally
-    relationship is checked by the caller (it needs civ context for
-    the friendly message) and re-checked here against the alliance
-    graph. Returns {status: ok|error, reason, coalition, created}."""
-    user_id, principal_id = str(user_id), str(principal_id)
-    # Border recheck (needs war principals first).
+def _join_border_precheck(db, user_id, war_id, principal_id):
+    """Border/civil precheck for a join; error dict or None."""
     try:
         _pre = db.client.collection("wars").document(
             str(war_id)).get()
@@ -418,104 +410,170 @@ def join_coalition(db, user_id, war_id, principal_id):
                 return {"status": "error", "reason": "no_border"}
     except Exception:
         logger.exception("coalition border check failed")
+    return None
+
+
+def _join_in_txn(db, txn, user_id, war_id, principal_id):
+    """One join inside an open transaction (see join_coalition)."""
     war_ref = db.client.collection("wars").document(str(war_id))
     coal_ref = db.client.collection(COLLECTION).document(
         coalition_id(war_id, principal_id))
-
-    def _txn(txn):
-        war_doc = war_ref.get(transaction=txn)
-        if not war_doc.exists or \
-                (war_doc.to_dict() or {}).get("result") != "ongoing":
-            return {"status": "error", "reason": "war_over"}
-        war = war_doc.to_dict() or {}
-        war["id"] = str(war_id)
-        if war.get("war_type") == "civil" or str(
-                war.get("defender_id") or "").startswith("rebels:"):
-            return {"status": "error", "reason": "civil_war"}
-        principals = {str(war.get("attacker_id")),
-                      str(war.get("defender_id"))}
-        if principal_id not in principals:
-            return {"status": "error", "reason": "not_a_side"}
-        enemy = (principals - {principal_id}).pop()
-        if user_id in principals:
-            return {"status": "error", "reason": "already_principal"}
-        # Already in this war on either side? (Direct doc reads only —
-        # no collection scans or lazy-dissolve writes inside the txn.)
-        for side in principals:
-            other_ref = db.client.collection(COLLECTION).document(
-                coalition_id(war_id, side))
-            other = other_ref.get(transaction=txn)
-            if other.exists:
-                data = other.to_dict() or {}
-                if data.get("status") == "active" and user_id in [
-                        str(m) for m in data.get("members") or []]:
-                    return {"status": "error", "reason": "already_in",
-                            "coalition": dict(data, id=other_ref.id)}
-        coal_doc = coal_ref.get(transaction=txn)
-        now = _now_iso()
-        if coal_doc.exists:
-            coal = coal_doc.to_dict() or {}
-            if coal.get("status") == "active":
-                members = [str(m) for m in coal.get("members") or []]
-                left_at = _parse_iso(
-                    (coal.get("left_at") or {}).get(user_id))
-                if left_at and _now() - left_at < timedelta(
-                        hours=REJOIN_COOLDOWN_HOURS):
-                    return {"status": "error", "reason": "rejoin_cooldown",
-                            "coalition": dict(coal, id=coal_ref.id)}
-                if user_id not in members:
-                    members.append(user_id)
-                events = list(coal.get("events") or []) + [
-                    {"at": now, "kind": "joined", "user_id": user_id}]
-                txn.update(coal_ref, {"members": members,
-                                      "events": events[-50:],
-                                      "updated_at": now})
-                coal.update(members=members, events=events[-50:],
-                            updated_at=now, id=coal_ref.id)
-                return {"status": "ok", "coalition": coal,
-                        "created": False, "enemy_id": enemy}
-            # Dissolved because everyone left: rejoin cooldown still
-            # applies, then start fresh below.
+    war_doc = war_ref.get(transaction=txn)
+    if not war_doc.exists or \
+            (war_doc.to_dict() or {}).get("result") != "ongoing":
+        return {"status": "error", "reason": "war_over"}
+    war = war_doc.to_dict() or {}
+    war["id"] = str(war_id)
+    if war.get("war_type") == "civil" or str(
+            war.get("defender_id") or "").startswith("rebels:"):
+        return {"status": "error", "reason": "civil_war"}
+    principals = {str(war.get("attacker_id")),
+                  str(war.get("defender_id"))}
+    if principal_id not in principals:
+        return {"status": "error", "reason": "not_a_side"}
+    enemy = (principals - {principal_id}).pop()
+    if user_id in principals:
+        return {"status": "error", "reason": "already_principal"}
+    # Already in this war on either side? (Direct doc reads only —
+    # no collection scans or lazy-dissolve writes inside the txn.
+    # In a batched join these reads see earlier joins' pending
+    # writes, so duplicate/opposite-side joins still reject.)
+    for side in principals:
+        other_ref = db.client.collection(COLLECTION).document(
+            coalition_id(war_id, side))
+        other = other_ref.get(transaction=txn)
+        if other.exists:
+            data = other.to_dict() or {}
+            if data.get("status") == "active" and user_id in [
+                    str(m) for m in data.get("members") or []]:
+                return {"status": "error", "reason": "already_in",
+                        "coalition": dict(data, id=other_ref.id)}
+    coal_doc = coal_ref.get(transaction=txn)
+    now = _now_iso()
+    if coal_doc.exists:
+        coal = coal_doc.to_dict() or {}
+        if coal.get("status") == "active":
+            members = [str(m) for m in coal.get("members") or []]
             left_at = _parse_iso(
                 (coal.get("left_at") or {}).get(user_id))
             if left_at and _now() - left_at < timedelta(
                     hours=REJOIN_COOLDOWN_HOURS):
                 return {"status": "error", "reason": "rejoin_cooldown",
                         "coalition": dict(coal, id=coal_ref.id)}
-        coal = {
-            "war_id": str(war_id),
-            "side_principal_id": principal_id,
-            "enemy_principal_id": enemy,
-            "members": [user_id],
-            "formed_by": user_id,
-            "formed_at": now,
-            "updated_at": now,
-            "status": "active",
-            "dissolved_at": None,
-            "dissolve_reason": None,
-            "left_at": {},
-            "events": [{"at": now, "kind": "formed",
-                        "user_id": user_id}],
-        }
-        txn.set(coal_ref, coal)
-        coal["id"] = coal_ref.id
-        return {"status": "ok", "coalition": coal, "created": True,
-                "enemy_id": enemy}
+            if user_id not in members:
+                members.append(user_id)
+            events = list(coal.get("events") or []) + [
+                {"at": now, "kind": "joined", "user_id": user_id}]
+            txn.update(coal_ref, {"members": members,
+                                  "events": events[-50:],
+                                  "updated_at": now})
+            coal.update(members=members, events=events[-50:],
+                        updated_at=now, id=coal_ref.id)
+            return {"status": "ok", "coalition": coal,
+                    "created": False, "enemy_id": enemy}
+        # Dissolved because everyone left: rejoin cooldown still
+        # applies, then start fresh below.
+        left_at = _parse_iso(
+            (coal.get("left_at") or {}).get(user_id))
+        if left_at and _now() - left_at < timedelta(
+                hours=REJOIN_COOLDOWN_HOURS):
+            return {"status": "error", "reason": "rejoin_cooldown",
+                    "coalition": dict(coal, id=coal_ref.id)}
+    coal = {
+        "war_id": str(war_id),
+        "side_principal_id": principal_id,
+        "enemy_principal_id": enemy,
+        "members": [user_id],
+        "formed_by": user_id,
+        "formed_at": now,
+        "updated_at": now,
+        "status": "active",
+        "dissolved_at": None,
+        "dissolve_reason": None,
+        "left_at": {},
+        "events": [{"at": now, "kind": "formed",
+                    "user_id": user_id}],
+    }
+    txn.set(coal_ref, coal)
+    coal["id"] = coal_ref.id
+    return {"status": "ok", "coalition": coal, "created": True,
+            "enemy_id": enemy}
 
+
+def _upgrade_war_names(db, results, war_ids):
+    """War-name upgrade once per distinct war that gained a member."""
+    ok_wars = []
+    for result, war_id in zip(results, war_ids):
+        if result.get("status") == "ok" and \
+                str(war_id) not in ok_wars:
+            ok_wars.append(str(war_id))
+    if not ok_wars:
+        return
     try:
-        result = db._run_transaction(_txn)
+        from bot import war_names
+        names = war_names.maybe_upgrade_many(db, ok_wars)
+    except Exception:
+        logger.exception("war name upgrade on coalition join failed")
+        return
+    for result, war_id in zip(results, war_ids):
+        if result.get("status") == "ok":
+            result["war_name"] = names.get(str(war_id))
+
+
+def join_coalition(db, user_id, war_id, principal_id):
+    """Add user_id as co-belligerent on principal's side of war_id.
+
+    Re-validates inside the transaction (war still ongoing, not
+    already a participant, rejoin cooldown after leaving). Ally
+    relationship is checked by the caller (it needs civ context for
+    the friendly message) and re-checked here against the alliance
+    graph. Returns {status: ok|error, reason, coalition, created}."""
+    user_id, principal_id = str(user_id), str(principal_id)
+    pre = _join_border_precheck(db, user_id, war_id, principal_id)
+    if pre is not None:
+        return pre
+    try:
+        result = db._run_transaction(
+            lambda txn: _join_in_txn(db, txn, user_id, war_id,
+                                     principal_id))
     except Exception:
         logger.exception("join_coalition failed")
         return {"status": "error", "reason": "failed"}
-    if result.get("status") == "ok":
-        try:
-            from bot import war_names
-            result["war_name"] = war_names.maybe_upgrade_for_coalition(
-                db, war_id)
-        except Exception:
-            logger.exception("war name upgrade on coalition join failed")
+    _upgrade_war_names(db, [result], [war_id])
     return result
 
+
+def join_coalition_many(db, joins):
+    """Batched join_coalition for [(user_id, war_id, principal_id)].
+
+    All joins apply sequentially inside ONE transaction, so a tick
+    where dozens of bot allies pile into a few wars pays one batched
+    write pipeline instead of one transaction (plus one war-name
+    rescan) per ally. Same per-join validation and result dicts,
+    aligned with ``joins``; war names upgrade once per war."""
+    joins = [(str(u), w, str(p)) for u, w, p in joins]
+    results = [None] * len(joins)
+    pending = []
+    for i, (user_id, war_id, principal_id) in enumerate(joins):
+        pre = _join_border_precheck(db, user_id, war_id, principal_id)
+        if pre is not None:
+            results[i] = pre
+        else:
+            pending.append(i)
+    if pending:
+        def _txn(txn):
+            return {i: _join_in_txn(db, txn, *joins[i])
+                    for i in pending}
+        try:
+            applied = db._run_transaction(_txn)
+        except Exception:
+            logger.exception("join_coalition_many failed")
+            applied = {i: {"status": "error", "reason": "failed"}
+                       for i in pending}
+        for i, result in applied.items():
+            results[i] = result
+    _upgrade_war_names(db, results, [w for _u, w, _p in joins])
+    return results
 
 def leave_coalition(db, user_id, coalition_doc_id=None):
     """Separate peace: remove user from their coalition.

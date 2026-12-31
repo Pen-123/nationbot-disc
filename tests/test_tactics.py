@@ -26,7 +26,8 @@ def test_domain_strengths_mirror_game_formula():
                          {"destroyer": 2}, {"bomber": 1},
                          {"ground_tech": 3, "naval_tech": 2, "air_tech": 4},
                          {"level": 2})  # training x2 on first 300
-    assert s["ground"] == (100 + 300 * 2) * 10 + 50
+    # Ground tech x1.30 at level 3 (+15%/level, shared helper).
+    assert s["ground"] == (100 + 300 * 2) * 10 * 1.30 + 50
     assert s["sea"] == 2 * 20 * 2
     assert s["air"] == 40 * 4
     assert s["total"] == s["ground"] + s["sea"] + s["air"] + 1
@@ -112,9 +113,22 @@ def _plan(**kw):
 
 
 def test_formation_effects_are_real_and_differ():
-    spear = _plan(domain="land", formation="spearhead")
-    echelon = _plan(domain="land", formation="echelon")
-    attrition = _plan(domain="land", formation="attrition")
+    # Closer forces than _plan's default: at 400 tech-4 vs 200
+    # tech-1 every formation now saturates at ~100% (numbers +
+    # tech decide), so use a contested matchup to see effects.
+    def close(formation):
+        return plan_offense(
+            civ(soldiers=220), civ(soldiers=200),
+            atk_tech={"ground_tech": 2, "naval_tech": 1,
+                      "air_tech": 1},
+            def_tech={"ground_tech": 2, "naval_tech": 1,
+                      "air_tech": 1},
+            attacker_provinces=["Spain"],
+            defender_provinces=["France"],
+            domain="land", formation=formation)
+    spear = close("spearhead")
+    echelon = close("echelon")
+    attrition = close("attrition")
     probs = {p["chosen_formation"]["probability"]
              for p in (spear, echelon, attrition)}
     assert len(probs) == 3  # not labels: odds actually move

@@ -255,6 +255,44 @@ def live_war_snapshot(db, war):
         log = list(war.get("log") or [])
     atk_points = sum(int(points.get(u, 0) or 0) for u in atk_ids)
     dfn_points = sum(int(points.get(u, 0) or 0) for u in dfn_ids)
+    # Win chances for both sides (score + forces + provinces),
+    # same formula as the website/GIF. Ongoing = never 0/100.
+    def _forces(uids):
+        total = 0
+        for uid in uids:
+            civ = db.get_civilization(str(uid)) or {}
+            total += int((civ.get("military") or {})
+                         .get("soldiers") or 0)
+            total += int(civ.get("navy_ships") or 0) * 250
+            total += int(civ.get("planes") or 0) * 150
+        return total
+
+    def _provinces(uids):
+        counts = {}
+        try:
+            for _prov, info in (db.get_all_territories(
+                    max_stale_age=15) or {}).items():
+                owner = str((info or {}).get("owner_id") or "")
+                if owner:
+                    counts[owner] = counts.get(owner, 0) + 1
+        except Exception:
+            logger.exception("livewar territories lookup failed")
+        total = 0
+        for uid in uids:
+            if counts.get(str(uid)):
+                total += counts[str(uid)]
+            else:
+                civ = db.get_civilization(str(uid)) or {}
+                total += len(civ.get("owned_territories") or [])
+        return total
+
+    from bot.war_preview import win_chances_from
+    atk_forces, dfn_forces = _forces(atk_ids), _forces(dfn_ids)
+    atk_provinces = _provinces(atk_ids)
+    dfn_provinces = _provinces(dfn_ids)
+    win_chances = win_chances_from(
+        [atk_points, dfn_points], [atk_forces, dfn_forces],
+        [atk_provinces, dfn_provinces])
     participants = set(atk_ids) | set(dfn_ids)
     campaigns = []
     try:
@@ -283,6 +321,10 @@ def live_war_snapshot(db, war):
         "atk_label": atk_label, "dfn_label": dfn_label,
         "atk_names": names(atk_ids), "dfn_names": names(dfn_ids),
         "atk_points": atk_points, "dfn_points": dfn_points,
+        "atk_forces": atk_forces, "dfn_forces": dfn_forces,
+        "atk_provinces": atk_provinces,
+        "dfn_provinces": dfn_provinces,
+        "win_chances": win_chances,
         "battles": int(score.get("battles") or 0),
         "last_battle": last, "meters": meters, "log": log[-3:],
         "ticker": _theatre.ticker_lines(
@@ -317,6 +359,14 @@ def live_war_embed(snap):
               f"{_hoi4.score_bar(snap['atk_points'], snap['dfn_points'])} "
               f"{snap['dfn_points']} · {snap['battles']} battle(s)",
         inline=False)
+    if ongoing and snap.get("win_chances"):
+        atk_chance, dfn_chance = snap["win_chances"]
+        embed.add_field(
+            name="🎲 Win chance — either side can still win",
+            value=(f"**{snap['atk_label']} {atk_chance:.0f}%** · "
+                   f"**{snap['dfn_label']} {dfn_chance:.0f}%**\n"
+                   "from score, forces & provinces"),
+            inline=False)
     last = snap["last_battle"]
     if last:
         winner = {"attacker": last.get("attacker_name"),
@@ -1575,13 +1625,19 @@ class WarDepthCog(commands.Cog):
                     "war, nothing written to the database")
         elif data.get("civil"):
             kind = ("🏴 Civil War — "
-                    + ("projected outcome (war ongoing); fight "
-                       "rebels with `.reclaim`"
-                       if outcome["projected"] else
+                    + (f"live, no winner yet "
+                       f"({outcome['win_chances'][0]:.0f}%–"
+                       f"{outcome['win_chances'][1]:.0f}% win "
+                       f"chance); fight rebels with `.reclaim`"
+                       if outcome["live"] else
                        "full-arc replay"))
-        elif outcome["projected"]:
-            kind = ("🎬 Full-arc projection — recorded battles, "
-                    "then projected outcome (war ongoing)")
+        elif outcome["live"]:
+            kind = (f"🎬 Live war — recorded battles, front "
+                    f"follows the log, no predetermined winner · "
+                    f"{side_labels[0]} "
+                    f"{outcome['win_chances'][0]:.0f}% · "
+                    f"{side_labels[1]} "
+                    f"{outcome['win_chances'][1]:.0f}% win chance")
         elif outcome["kind"] == "peace":
             kind = "🎬 Battle replay — full war, ends in peace"
         else:

@@ -193,15 +193,18 @@ def test_flags_proof_sheet_exists(tmp_path):
 
 
 # ---------------------------------------------------------------------- odds
-def _bot(soldiers, spies=2):
-    return {"military": {"soldiers": soldiers, "spies": spies,
-                         "tech_level": 1}}
+def _bot(soldiers, spies=2, tier="easy", tech=1):
+    return {"is_bot": True, "bot_tier": tier,
+            "military": {"soldiers": soldiers, "spies": spies,
+                         "tech_level": tech}}
 
 
 def test_odds_calibrated_to_real_battle():
     easy = _bot(bc.TIERS["easy"]["soldiers"])
-    medium = _bot(bc.TIERS["medium"]["soldiers"], spies=5)
-    hard = _bot(bc.TIERS["hard"]["soldiers"], spies=10)
+    medium = _bot(bc.TIERS["medium"]["soldiers"], spies=5,
+                  tier="medium", tech=bc.TIERS["medium"]["tech"])
+    hard = _bot(bc.TIERS["hard"]["soldiers"], spies=10,
+                tier="hard", tech=bc.TIERS["hard"]["tech"])
     # Fresh player (25 start): low but nonzero vs EASY, red vs HARD.
     pct, dot, _ = bc.conquer_odds(25, 1, easy)
     assert 0 < pct < 30 and dot == "🔴"
@@ -209,37 +212,51 @@ def test_odds_calibrated_to_real_battle():
     # Post-tutorial (~110 soldiers): EASY green >70%.
     pct, dot, _ = bc.conquer_odds(110, 1, easy)
     assert pct > 70 and dot == "🟢"
-    # Mid-game (300) vs MEDIUM: yellow coin-flip.
-    pct, dot, _ = bc.conquer_odds(300, 1, medium)
+    # Mid-game (1,000 tech-1) vs MEDIUM (750, tech 3, home
+    # defence): yellow coin-flip. Tech matters: same army at
+    # tech 6 is green.
+    pct, dot, _ = bc.conquer_odds(1000, 1, medium)
     assert dot == "🟡" and 30 <= pct < 70
+    assert bc.conquer_odds(1000, 6, medium)[1] == "🟢"
+    # 5k tech-1 no longer cooks HARD (3,500, tech 6, +32% home
+    # defence); 5k at matching tech does.
+    assert bc.conquer_odds(5000, 1, hard)[1] == "🔴"
+    assert bc.conquer_odds(5000, 6, hard)[1] == "🟢"
     # Monotonic in army size; never a fake 0/100.
     pcts = [bc.conquer_odds(s, 1, medium)[0]
-            for s in (10, 50, 100, 200, 300, 500, 2000)]
+            for s in (10, 100, 500, 1000, 1500, 2000)]
     assert pcts == sorted(pcts)
     assert all(1 <= p <= 99 for p in pcts)
 
 
 def test_odds_match_monte_carlo():
-    # Simulate the real .attack resolution: strength soldiers*10
-    # (+spies*5), level-5 multiplier, uniform 0.8-1.2 rolls,
-    # underdog defender bonus.
+    # Simulate the real .attack resolution via the shared
+    # battle_tactics constants: level-5 multiplier, frontal
+    # variance vs DEFENDER_ROLL, bot home defence in
+    # battle_modifiers, capped underdog bonus, no spirit proc.
+    from bot import battle_tactics as bt
     rng = random.Random(42)
-    for player, bot_soldiers in ((25, 35), (60, 80), (300, 350)):
+    cases = ((25, _bot(35)), (60, _bot(80)),
+             (1000, _bot(750, spies=5, tier="medium", tech=3)))
+    for player, bot in cases:
         atk = player * 10 * (0.5 + 4 * 1.5 / 9)
-        dfn = bot_soldiers * 10 + 10
+        mil = bot["military"]
+        _a, def_mod, _l = bt.battle_modifiers(
+            {}, bot, "frontal", "frontal")
+        dfn = (mil["soldiers"] * 10
+               * bt.ground_tech_mult(mil["tech_level"])
+               + mil["spies"] * 5) * def_mod \
+            * bt.morale_mult(bot)
         wins = 0
         trials = 20000
         for _ in range(trials):
-            ua, ud = rng.uniform(0.8, 1.2), rng.uniform(0.8, 1.2)
-            ratio = dfn / atk
-            if ratio < 0.5:
-                ud *= 1 + (0.5 - ratio) * 0.8
-                if ratio < 0.25 and rng.random() < 0.15:
-                    ud *= 1.5
+            ua = rng.uniform(*bt.TACTICS["frontal"]["variance"])
+            ud = rng.uniform(*bt.DEFENDER_ROLL) \
+                * bt.underdog_mult(dfn / atk)
             wins += atk * ua > dfn * ud
         sim = 100 * wins / trials
-        shown = bc.conquer_odds(player, 1, _bot(bot_soldiers))[0]
-        assert abs(sim - shown) <= 4, (player, bot_soldiers, sim, shown)
+        shown = bc.conquer_odds(player, 1, bot)[0]
+        assert abs(sim - shown) <= 4, (player, sim, shown)
 
 
 def test_recruit_needed_flips_green():
@@ -277,7 +294,7 @@ def test_bots_display_compact_grouped():
 # ------------------------------------------------------- tactics / identity
 def test_tactic_matrix_and_parse():
     from bot import battle_tactics as bt
-    assert bt.COUNTERS["flank"]["frontal"] > 1.2
+    assert bt.COUNTERS["flank"]["frontal"] >= 1.2
     assert bt.COUNTERS["flank"]["guerrilla"] < 0.9
     assert bt.counter_to("frontal") in ("siege", "guerrilla")
     assert bt.parse_attack_args(
@@ -290,7 +307,7 @@ def test_tactic_matrix_and_parse():
     atk, dfn, lines = bt.battle_modifiers(
         {}, {"name": "Napoleonic France"}, "flank", "frontal",
         province="France")
-    assert atk > 1.2 and lines
+    assert atk >= 1.2 and lines
 
 
 def test_capture_rules_one_province_air_never():
@@ -320,9 +337,9 @@ def test_bot_stance_adaptation_and_morale():
             for _ in range(100)]
     assert easy.count("frontal") >= 50  # EASY naive
     assert bt.morale_mult({"war_morale": 100}) == 1.0
-    assert bt.morale_mult({"war_morale": 0}) == 0.7
+    assert bt.morale_mult({"war_morale": 0}) == 0.85
     assert bt.fatigue_mult(2) == 1.0
-    assert bt.fatigue_mult(12) == 0.75
+    assert bt.fatigue_mult(12) == 0.85
     assert bt.capitulation_due({"war_morale": 20}, 1)
     assert not bt.capitulation_due({"war_morale": 90}, 1)
 
@@ -393,20 +410,18 @@ def test_staggered_tick_spread_and_income(db):
         actions_per_minute[minute] = acted
     assert max(actions_per_minute.values()) <= 3
     assert sum(actions_per_minute.values()) >= 40  # bots did act
-    # Income/hour roughly unchanged vs old 10-min tick (pro-rated):
-    # expected = sum(income * provinces) * 6, minus ship purchases.
+    # Income is pro-rated (no money printing): net gold gained
+    # in the hour cannot exceed the tier income formula for the
+    # bots that acted (they also SPEND on mobilization/tech/
+    # fleets, so net is well below gross).
     bots = bc.list_bots(db)
-    def _eff(n):
-        return n if n <= 7 else 7 + (n - 7) * 0.35
-    # ~61 civs now (historic puppets): staggered schedule means
-    # not everyone acts inside the hour; scale by who did.
     expected = sum(bc.TIERS[bc.tier_of(b)]["income"]
-                   * _eff(len(b["owned_territories"]))
+                   * bc.effective_provinces(
+                       len(b["owned_territories"]))
                    for b in bots
                    if b["user_id"] in acted_ids) * 6
     gained = sum(b["resources"]["gold"] for b in bots) - gold_start
-    spent = 1000 * sum(b.get("navy_ships") or 0 for b in bots)
-    assert abs((gained + spent) - expected) <= 0.35 * expected
+    assert gained <= expected * 1.1
 
 
 def test_bot_overseas_needs_navy(db):

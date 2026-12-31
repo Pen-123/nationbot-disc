@@ -102,10 +102,10 @@ def test_empire_spread_diminishing():
     assert bc.effective_provinces(15) == pytest.approx(10.6)
     assert bc.effective_provinces(29) == pytest.approx(14.1)
     assert bc.effective_provinces(41) == pytest.approx(17.1)
-    # Army cap near pre-merge levels (Soviet was 6564).
-    assert bc.army_cap(5000, 29) == 6110
-    assert bc.army_cap(5000, 41) == 6290
-    assert bc.army_cap(5000, 10) == 5600
+    # Army cap +90/region to 15, then +25 (buffed 2026-12-31).
+    assert bc.army_cap(5000, 29) == 6700
+    assert bc.army_cap(5000, 41) == 7000
+    assert bc.army_cap(5000, 10) == 5900
     assert bc.recruit_factor(29) == pytest.approx(0.72, abs=0.01)
     assert bc.recruit_factor(10) == 1.0
     assert bc.expand_factor(29) == pytest.approx(0.52, abs=0.01)

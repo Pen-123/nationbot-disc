@@ -326,26 +326,55 @@ def war_display_name(db, war):
     return war.get("war_name") or "The War"
 
 
+def maybe_upgrade_many(db, war_ids):
+    """maybe_upgrade_for_coalition for several wars in one pass.
+
+    One wars scan, one coalitions scan, one territories read and
+    one batched write for every upgrade — the per-join version
+    rescanned all three per ally because each name write
+    invalidated the wars scan cache. Returns {war_id: name}."""
+    wanted = [str(w) for w in dict.fromkeys(war_ids)]
+    wars = ensure_war_names(db)
+    by_id = {str(w.get("id")): w for w in wars}
+    names = {wid: (by_id.get(wid) or {}).get("war_name")
+             for wid in wanted}
+    todo = [by_id[wid] for wid in wanted
+            if wid in by_id
+            and by_id[wid].get("war_name_auto", True)
+            and by_id[wid].get("war_name_kind")
+            not in ("civil", "regional")]
+    if not todo:
+        return names
+    try:
+        from bot import coalition as coal
+        coalitions = coal._all_coalitions(db)
+    except Exception:
+        coalitions = []
+    provinces_by_owner = _provinces_by_owner(db)
+    name_cache = {}
+    batch = db.client.batch()
+    upgraded = 0
+    for war in todo:
+        prior = [w for w in wars
+                 if str(w.get("id")) != str(war.get("id"))]
+        fields = _name_fields(db, war, prior, name_cache,
+                              provinces_by_owner, coalitions)
+        if fields["war_name_kind"] != "regional":
+            continue
+        batch.update(db.client.collection("wars").document(
+            str(war.get("id"))), fields)
+        war.update(fields)
+        names[str(war.get("id"))] = war["war_name"]
+        upgraded += 1
+    if upgraded:
+        try:
+            batch.commit()
+        except Exception:
+            logger.exception("war name upgrade persist failed")
+    return names
+
+
 def maybe_upgrade_for_coalition(db, war_id):
     """Coalition joined: upgrade an auto pair name to the grand
     regional style. Returns the (possibly new) war name."""
-    wars = ensure_war_names(db)
-    war = next((w for w in wars if str(w.get("id")) == str(war_id)),
-               None)
-    if not war or not war.get("war_name_auto", True):
-        return (war or {}).get("war_name")
-    if war.get("war_name_kind") == "civil":
-        return war.get("war_name")
-    if war.get("war_name_kind") == "regional":
-        return war.get("war_name")
-    prior = [w for w in wars if str(w.get("id")) != str(war_id)]
-    fields = _name_fields(db, war, prior, {}, _provinces_by_owner(db))
-    if fields["war_name_kind"] != "regional":
-        return war.get("war_name")
-    try:
-        db.client.collection("wars").document(
-            str(war_id)).update(fields)
-    except Exception:
-        logger.exception("war name upgrade persist failed")
-    war.update(fields)
-    return war["war_name"]
+    return maybe_upgrade_many(db, [war_id]).get(str(war_id))

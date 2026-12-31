@@ -4,18 +4,22 @@ This is a real simulation of the game's own combat models, not
 flavour text. Every probability mirrors the resolution code in
 bot/commands/military.py:
 
-* Land (.attack): total strength = trained soldiers x10 + spies x5
+* Land (.attack): total strength = trained soldiers x10 x
+  ground-tech multiplier (+15%/level) + spies x5
   + ships/planes (strength x branch tech) + land/10000, scaled by
-  the level multiplier 0.5..2.0; rolls U(0.8,1.2) both sides;
-  land attacks require a shared border (adjacency); ideology modifiers;
-  underdog defender bonus. Losses mirror _process_attack_*.
+  the level multiplier 0.5..2.0; attacker roll = frontal variance
+  U(0.85,1.15), defender U(0.85,1.15) (battle_tactics constants,
+  shared verbatim with resolution); capped battle modifiers
+  (counter/terrain/trait/capital/bot home defence), morale,
+  ideology modifiers, capped underdog defender bonus.
+  Losses mirror _process_attack_*.
 * Sea (.navalattack): naval strength = sum(count x strength x
-  naval_tech), rolls U(0.8,1.2), loss fractions from the command.
+  naval_tech), rolls U(0.85,1.15), loss fractions from the command.
   Ship counter-matchups (SHIP_TYPES counters/weak_against) are
   modelled as an effectiveness modifier and labelled as such —
   the game itself does not apply them.
 * Air (.airattack): air strength vs defender air + 0.1 x defender
-  soldiers, rolls U(0.8,1.2), loss fractions from the command.
+  soldiers, rolls U(0.85,1.15), loss fractions from the command.
   Plane range (fighter 0 / attacker 1 / bomber 2 subregions) is
   checked against the subregion-graph distance; the game does not
   enforce range, so out-of-range air power is reported separately
@@ -72,6 +76,15 @@ FORMATIONS = {
     "attrition": ("land", "🛡️ Attrition screen",
                   "Screen and drain them; low losses, low assault "
                   "odds until the ratio flips", "10+ soldiers"),
+    "shock": ("land", "💥 Shock assault",
+              "All-out first wave; biggest punch, heaviest losses",
+              "100+ soldiers"),
+    "infiltration": ("land", "🥷 Infiltration",
+                     "Spy-guided weak-point attack; low losses",
+                     "3+ spies, 30+ soldiers"),
+    "guerrilla_war": ("land", "🌲 Guerrilla war",
+                      "Punch up when outnumbered; terrain fighting",
+                      "20+ soldiers"),
     "defensive": ("land", "🧱 Defensive counterattack",
                   "Absorb, then counter; safest land option, "
                   "weakest breakthrough", "10+ soldiers"),
@@ -89,6 +102,18 @@ FORMATIONS = {
                    "Fleet covers a beachhead landing; naval "
                    "superiority decides the landing penalty",
                    "3+ ships, 50+ soldiers, within 2 subregion hops"),
+    "wolfpack": ("sea", "🐺 Submarine wolfpack",
+                 "Subs hunt capital ships; weak vs screens",
+                 "2+ submarines"),
+    "minefield": ("sea", "💣 Minefield / coastal denial",
+                  "Deny their coast; safest sea option",
+                  "2+ ships"),
+    "carpet": ("air", "🧨 Carpet bombing",
+               "Maximum destruction, maximum plane losses",
+               "2+ bombers"),
+    "interdiction": ("air", "🚧 Interdiction",
+                     "Cut supply lines; balanced kills, low losses",
+                     "1+ attacker or bomber"),
     "superiority": ("air", "✈️ Air superiority first",
                     "Fighters sweep air/AA, then ground support",
                     "1+ fighter"),
@@ -147,7 +172,8 @@ def parse_tactics_options(text):
     launch/list_formations/error keys."""
     out = {"level": 0, "domain": None, "formation": None,
            "launch": False, "list_formations": False, "error": None,
-           "strategy": None, "province": None}
+           "strategy": None, "province": None,
+           "battle_tactic": None}
     rest = f" {(text or '').strip().lower()} "
     for phrase, key in sorted(_PHRASES.items(),
                               key=lambda kv: -len(kv[0])):
@@ -167,6 +193,13 @@ def parse_tactics_options(text):
                 return out
             elif name == "level":
                 token = value
+            elif name in ("battle", "battle_tactic", "bt"):
+                from bot.battle_tactics import normalize_tactic
+                out["battle_tactic"] = normalize_tactic(value)
+                if not out["battle_tactic"]:
+                    out["error"] = f"Unknown battle tactic `{value}`"
+                    return out
+                continue
             elif name in ("strategy", "strat"):
                 from bot.province_campaign import normalize_strategy
                 out["strategy"] = normalize_strategy(value)
@@ -210,28 +243,30 @@ def attack_cost(level):
             int(200 * (1 + (level - 1) * 0.15)))
 
 
-def _roll_probability(attacker, defender, defender_scale=1.0):
-    """Exact P(A*U(0.8,1.2) > D*scale*U(0.8,1.2)) by integration."""
-    a, d = max(1e-9, float(attacker)), max(1e-9, float(defender))
-    t = d * defender_scale / a
-    lo, hi = 0.8, 1.2
-
-    def p_above(cut):
-        return 1.0 if cut <= 0.8 else 0.0 if cut >= 1.2 else (1.2 - cut) / 0.4
-
-    n, h = 200, (hi - lo) / 200
-    total = sum((1 if i in (0, n) else 4 if i % 2 else 2)
-                * p_above(t * (lo + i * h)) for i in range(n + 1))
-    return max(0.0, min(1.0, total * h / 3 / (hi - lo)))
+def _roll_probability(attacker, defender, defender_scale=1.0,
+                      tactic="frontal"):
+    """Exact P(attacker wins) — delegates to
+    battle_tactics.roll_probability, the same constants the
+    resolution code rolls, so sim and game cannot drift."""
+    from bot.battle_tactics import roll_probability
+    return roll_probability(attacker, defender, tactic=tactic,
+                            defender_scale=defender_scale)
 
 
 def win_probability(attacker_strength, defender_strength, level,
-                    shares_border=True):
+                    shares_border=True, tactic="frontal"):
+    """P(one .attack wins) for pre-modifier strengths at `level`,
+    frontal baseline: level multiplier + capped underdog bonus,
+    exact shared rolls. (plan_offense layers ideology / battle
+    modifiers / morale on top via the same helpers.)"""
     if not shares_border:
         return 0.0  # land warfare requires a border
+    from bot.battle_tactics import underdog_mult
+    atk = attacker_strength * level_multiplier(level)
+    ratio = defender_strength / max(1.0, atk)
     return _roll_probability(
-        attacker_strength * level_multiplier(level), defender_strength,
-        defender_scale=1.0)
+        atk, defender_strength,
+        defender_scale=underdog_mult(ratio), tactic=tactic)
 
 
 # ---------------------------------------------------------------- forces
@@ -243,7 +278,10 @@ def domain_strengths(civ, navy, air, tech, training):
     lvl = (training or {}).get("level", 0)
     mult = TRAINING_LEVELS[lvl] if lvl < len(TRAINING_LEVELS) else 1.0
     boosted = min(soldiers, MAX_BOOSTED_SOLDIERS)
-    ground = ((soldiers - boosted) + boosted * mult) * 10 + spies * 5
+    from bot.battle_tactics import ground_tech_mult
+    ground = ((soldiers - boosted) + boosted * mult) * 10 \
+        * ground_tech_mult((tech or {}).get("ground_tech", 1)) \
+        + spies * 5
     sea = sum((navy or {}).get(k, 0) * v * (tech or {}).get("naval_tech", 1)
               for k, v in SHIP_STRENGTH.items())
     air_p = sum((air or {}).get(k, 0) * v * (tech or {}).get("air_tech", 1)
@@ -396,27 +434,29 @@ def plan_offense(attacker, defender, *, atk_navy=None, atk_air=None,
         s, g = attack_cost(lv)
         return atk_soldiers >= s and gold >= g
 
-    # Ideology roll modifiers exactly as .attack applies them.
-    atk_roll_mod = def_roll_mod = 1.0
-    if attacker.get("ideology") == "fascism":
-        atk_roll_mod *= 1.1
-    if defender.get("ideology") == "fascism":
-        def_roll_mod *= 1.1
-    if attacker.get("ideology") == "destruction":
-        atk_roll_mod *= 1.15
-        def_roll_mod *= 0.9
-    if defender.get("ideology") == "pacifist":
-        def_roll_mod *= 0.85
+    # Ideology + battle modifiers + morale exactly as .attack
+    # applies them (shared battle_tactics helpers; frontal vs
+    # the defender's stored stance, no province terrain/capital
+    # since the plan does not pick a province).
+    from bot import battle_tactics as _bt
+    atk_roll_mod, def_roll_mod = _bt.ideology_roll_mults(
+        attacker, defender)
+    _stance = _bt.normalize_tactic(
+        defender.get("defense_stance")) or "frontal"
+    _mod_atk, _mod_def, _mod_lines = _bt.battle_modifiers(
+        attacker, defender, "frontal", _stance,
+        strength_ratio=atk["total"] / max(1.0, dfn["total"]))
+    atk_roll_mod *= _mod_atk
+    def_roll_mod *= _mod_def * _bt.morale_mult(defender)
 
     def land_prob(lv, atk_total=None, def_total=None):
         a = (atk["total"] if atk_total is None else atk_total) * atk_roll_mod
         d = (dfn["total"] if def_total is None else def_total) * def_roll_mod
-        # Underdog bonus: defender roll grows when heavily outmatched.
+        # Capped underdog bonus (shared helper, no spirit proc).
         ratio = d / max(1.0, a * level_multiplier(lv))
-        scale = 1.0
-        if ratio < 0.5:
-            scale *= 1 + (0.5 - ratio) * 0.8
-        return _roll_probability(a * level_multiplier(lv), d, scale)
+        return _roll_probability(
+            a * level_multiplier(lv), d,
+            defender_scale=_bt.underdog_mult(ratio))
 
     recommended = next(
         (lv for lv in range(1, 11)
@@ -661,6 +701,43 @@ def plan_offense(attacker, defender, *, atk_navy=None, atk_air=None,
                         f"{int(s*.6):,} dug in / {int(s*.4):,} "
                         f"counterattack reserve",
                         "attack x0.85, own losses x0.50")
+        elif key == "shock":
+            if s < 100:
+                return impossible(f"Shock assault needs 100+ soldiers (you have {s}).")
+            land_result(1.25, 1.60, 1.30, f"{int(s*.9):,} first wave",
+                        "attack x1.25, own losses x1.60")
+        elif key == "infiltration":
+            if spies < 3 or s < 30:
+                return impossible(f"Infiltration needs 3+ spies + 30+ soldiers (you have {spies} spies, {s} soldiers).")
+            land_result(1.12, 0.60, 1.05, f"{spies} spies mark weak points, {int(s*.5):,} infiltrate",
+                        "attack x1.12, own losses x0.60")
+        elif key == "guerrilla_war":
+            if s < 20:
+                return impossible("Guerrilla war needs 20+ soldiers.")
+            mult = 1.20 if ground_ratio < 0.8 else 0.95
+            land_result(mult, 0.55, 0.90, f"{int(s*.7):,} dispersed cells",
+                        f"attack x{mult:.2f} ({'outnumbered bonus' if mult>1 else 'no bonus: you are stronger'}), own losses x0.55")
+        elif key == "wolfpack":
+            subs = navy.get("submarine", 0)
+            if subs < 2:
+                return impossible(f"Wolfpack needs 2+ submarines (you have {subs}).")
+            sea_result(1.18, 0.80, 1.35, f"{subs} submarines hunt capital ships",
+                       "sea attack x1.18, enemy ship losses x1.35")
+        elif key == "minefield":
+            if ships < 2:
+                return impossible(f"Minefield needs 2+ ships (you have {ships}).")
+            sea_result(0.90, 0.40, 0.70, f"{ships} ships lay mines",
+                       "sea attack x0.90, own losses x0.40")
+        elif key == "carpet":
+            if air_f.get("bomber", 0) < 2:
+                return impossible("Carpet bombing needs 2+ bombers.")
+            air_result(1.18, 1.45, 1.70, f"{air_f['bomber']} bombers saturate",
+                       "air attack x1.18, kills x1.70, own losses x1.45")
+        elif key == "interdiction":
+            if not (air_f.get("attacker") or air_f.get("bomber")):
+                return impossible("Interdiction needs 1+ attacker or bomber.")
+            air_result(1.02, 0.70, 1.10, "strike supply lines",
+                       "air attack x1.02, own losses x0.70")
         elif key == "blockade":
             if ships < 5:
                 return impossible(f"Blockade needs 5+ ships (game "
@@ -806,11 +883,14 @@ def plan_offense(attacker, defender, *, atk_navy=None, atk_air=None,
     # Exact build-up to flip land odds to ~65% at recommended level.
     build = []
     if land_p < 0.65:
-        # Soldiers needed: each adds ~10 strength (trained cap aside).
+        # Soldiers needed: each adds 10 x ground-tech strength.
         lo_s, hi_s = 0, 100000
         for _ in range(40):
             mid = (lo_s + hi_s) // 2
-            if land_prob(chosen, atk_total=atk["total"] + mid * 10) >= 0.65:
+            if land_prob(chosen, atk_total=atk["total"] + mid * 10
+                         * _bt.ground_tech_mult(
+                             (atk_tech or {}).get(
+                                 "ground_tech", 1))) >= 0.65:
                 hi_s = mid
             else:
                 lo_s = mid + 1
@@ -868,8 +948,9 @@ def plan_offense(attacker, defender, *, atk_navy=None, atk_air=None,
             + "; morale/weather/terrain not modelled — no such "
               "data in game"),
         "defender_advantage": (
-            "shared border: no defender roll bonus" if shares else
-            "no shared border: defender roll x1.5 (game rule)"),
+            "battle modifiers x%.2f atk / x%.2f def (counter, "
+            "capital/bot home defence, morale, ideology; capped)"
+            % (atk_roll_mod, def_roll_mod)),
         "intensity": f"level {chosen} = attack x"
                      f"{level_multiplier(chosen):.2f}, cost "
                      f"{s_cost} soldiers/{g_cost:,} gold",

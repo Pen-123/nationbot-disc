@@ -53,6 +53,41 @@ ICONS = {"gold": "🪙", "food": "🌾", "wood": "🪵", "stone": "🪨"}
 NO_CIV = "❌ You need a civilization first! Use `.start <name>`."
 
 
+class _PactAidView(discord.ui.View):
+    """Buttons: send preset aid to pact leader / weakest member."""
+    def __init__(self, cog, author_id, pact):
+        super().__init__(timeout=180)
+        self.cog, self.author_id, self.pact = cog, str(author_id), pact
+        for label, gold, soldiers in (
+                ("💰 500 gold to leader", 500, 0),
+                ("💰 1,000 gold to leader", 1000, 0),
+                ("🪖 200 soldiers to leader", 0, 200),
+                ("🤝 1,000g + 200🪖 to leader", 1000, 200)):
+            btn = discord.ui.Button(
+                label=label, style=discord.ButtonStyle.primary)
+            btn.callback = self._make(gold, soldiers)
+            self.add_item(btn)
+
+    def _make(self, gold, soldiers):
+        async def _cb(interaction):
+            if str(interaction.user.id) != self.author_id:
+                await interaction.response.send_message(
+                    "Not your aid menu.", ephemeral=True)
+                return
+            from bot import pacts as _pacts
+            leader = str(self.pact.get("leader_id"))
+            if leader == self.author_id:
+                await interaction.response.send_message(
+                    "You lead this pact — `.pact aid <member> "
+                    "<gold> [soldiers]`", ephemeral=True)
+                return
+            ok, text = await asyncio.to_thread(
+                _pacts.send_aid, self.cog.db, self.author_id,
+                leader, gold, soldiers)
+            await interaction.response.send_message(text)
+        return _cb
+
+
 class DiplomacyCommands(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -804,6 +839,11 @@ class DiplomacyCommands(commands.Cog):
         "(leader) "
         "offers coalition peace priced from the shared score; "
         "enemy leader answers `.pact peace accept|decline`\n"
+        "💰 **Aid:** `.pact aid <pact|member nation> <gold> "
+        "[soldiers]` — e.g. `.pact aid NATO 1000 200` sends to "
+        "that pact's leader; `.pact aid` alone opens buttons. "
+        "Kill a pact leader and you 👑 seize leadership of "
+        "their pact.\n"
         "Members are allies: `.coalition call` works on them.")
 
     async def _my_pact(self, ctx, need_leader=False):
@@ -887,7 +927,7 @@ class DiplomacyCommands(commands.Cog):
     @commands.cooldown(1, 5, commands.BucketType.user)
     @app_commands.describe(
         action="create/invite/join/decline/leave/kick/list/info/"
-               "color/flag/union/unionaccept/uniondecline/war/sneak/peace",
+               "color/flag/union/unionaccept/uniondecline/war/sneak/peace/aid",
         arg="Name / nation / colour, depending on the action")
     async def pact_cmd(self, ctx, action: str = None, *, arg: str = None):
         from bot import pacts as _pacts
@@ -1243,6 +1283,49 @@ class DiplomacyCommands(commands.Cog):
             await self._respond(
                 ctx, content=await self._pact_union_vote(
                     ctx, pact, action == "unionaccept"))
+            return
+
+        if action == "aid":
+            target_name, gold, soldiers = _pacts.parse_aid_args(arg)
+            if not target_name:
+                # Button menu: aid your pact leader / members.
+                pact = await asyncio.to_thread(
+                    _pacts.pact_for, self.db, user_id)
+                if not pact:
+                    await self._respond(ctx, content=(
+                        "🤝 **Send aid:** `.pact aid <pact name> "
+                        "<gold> [soldiers]` sends to that pact's "
+                        "leader — e.g. `.pact aid NATO 1000 200`. "
+                        "Or `.pact aid <nation> 500` to any nation. "
+                        "You're not in a pact yet: `.pact list` / "
+                        "`.pact create <name>`."))
+                    return
+                view = _PactAidView(self, ctx.author.id, pact)
+                await self._respond(ctx, content=(
+                    f"🤝 **Aid {pact.get('name')}** — pick who + "
+                    "amount (or `.pact aid <nation> <gold> "
+                    "[soldiers]`):"), view=view)
+                return
+            # Pact name -> its leader; else nation name.
+            pact, _cand = await asyncio.to_thread(
+                _pacts.find_pact, self.db, target_name)
+            if pact:
+                target_id = str(pact.get("leader_id"))
+                if target_id == user_id:
+                    await self._respond(ctx, content=(
+                        "❌ You lead that pact — aid a member: "
+                        "`.pact aid <member nation> <gold> "
+                        "[soldiers]`"))
+                    return
+            else:
+                pair = await self._pair_civs(ctx, target_name, "aid")
+                if not pair:
+                    return
+                _, _, target_id, _tc = pair
+            ok, text = await asyncio.to_thread(
+                _pacts.send_aid, self.db, user_id, target_id,
+                gold, soldiers)
+            await self._respond(ctx, content=text)
             return
 
         if action == "war":

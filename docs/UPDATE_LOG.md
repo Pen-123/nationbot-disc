@@ -6,6 +6,102 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-31 — Pact leader seizure, .pact aid, more tactics
+
+- **Kill a pact leader, steal his place:** capital-fall kill of
+  a pact leader (human or bot) makes the killer leader of that
+  pact, announced; killer leaves their old pact first.
+- **Send aid:** `.pact aid <pact|nation> <gold> [soldiers]`
+  (pact name = its leader), `.pact aid` alone = button menu.
+- **Tactics:** 7 new formations (shock/infiltration/guerrilla
+  war/wolfpack/minefield/carpet/interdiction), battle-tactic
+  select (frontal/flank/siege/blitz/guerrilla/naval/air, text
+  `battle=flank`), intensity levels 1-10 all selectable.
+- Redeploy/restart; no `.sync` needed (no new top-level command).
+
+## 2026-12-31 — Stronger army wins, bots buffed again, AI agents every 2 min hunt humans
+
+- **Cause:** pure battle rolls were already deterministic at
+  1.5x strength, but stacked modifiers (tactic counter x
+  terrain x trait x capital x island x ideology x fatigue x
+  morale, worst-case swing ~3.7x) plus underdog +40% and a
+  15% x1.5 "spirit" proc flipped clearly stronger armies;
+  ground tech was fetched and then ignored in `.attack`
+  strength; tactic variance means were off-centre (guerrilla
+  averaged x1.075 and won ~66% at equal strength, siege x1.025).
+- **Battle resolution:** rolls narrowed and centred (frontal/
+  defender U(0.85,1.15) was U(0.8,1.2); blitz U(0.70,1.34)
+  was U(0.65,1.45), still the gamble), counter matrix softened
+  (max x1.20 / min x0.80), total modifier stack capped
+  (attacker x0.85–1.30, defender x0.80–1.45, worst swing
+  1.71x), underdog bonus capped +10% with **no spirit proc**,
+  ideology rolls softened (fascism +5%, destruction +8%/-5%,
+  pacifist -8%), fatigue -3%/attack to -15% (was -25%), morale
+  floor x0.85 (was x0.70), capital defence +20% (was +25%).
+  **Ground tech now matters:** +15%/level (tech 6 = x1.75).
+  Exact odds: equal ~50%, 1.1x ~77%, 1.25x ~97%, 1.5x/2x
+  ~100% frontal; weaker upsets still happen (0.9x ~21%,
+  0.75x blitz ~8%). `.tactics` sim and `.bots` conquer odds
+  share the exact `battle_tactics` constants/helpers with
+  resolution (incl. bot home defence, morale, ideology), so
+  they cannot drift. Naval/air/task-force rolls narrowed too.
+- **Bots buffed again (HARD esp.):** recruit 8/50/170 per 10m,
+  caps 450/3,500/18,000 (+90/province), starts 35/750/3,500,
+  HARD tech 6, income up, action intervals faster (HARD
+  150–300s), paid mobilization 40/180/550, catch-up targets
+  20%/60%/115% of strongest human (ceilings
+  1,800/9,000/22,000, recruit multiplier to x7 HARD),
+  adaptation scale up (HARD x2.0), ally aid bigger, and tier
+  **home defence** in every battle surface (EASY +8%,
+  MEDIUM +18%, HARD +32%). MEDIUM/HARD bots also declare on
+  neighbouring humans far more readily (HARD near parity).
+  5k tech-1 no longer cooks HARD; 5k at matching tech does.
+- **AI agents:** tick every **2 minutes** by default
+  (`AI_AGENTS_INTERVAL_MINUTES` overrides; dashboard/.aiagents
+  show it; per-tick recruit caps scaled so hourly recruiting
+  is unchanged). Agents now **attack human nations** directly:
+  candidate actions justify -> declare -> campaign against
+  reachable online humans (aggressive near parity, economic/
+  diplomatic only clear wins), respecting truces, alliances,
+  puppets and the 6h offline shield, with a 6h per-agent
+  declare cooldown and a ping on declaration.
+- Redeploy/restart to go live; no `.sync` needed (one new
+  `.help` entry only).
+## 2026-12-31 — Live war fixed: no predetermined winner, both sides can win
+
+- **Cause (measured):** ongoing wars animated a *projected*
+  winner — decisive sweep across the loser's land, loser army
+  collapsing to 10%, "X WINS?" end card — so every live video
+  ended the same way regardless of the real battles. The page
+  also never swapped the video when forces/provinces changed or
+  a battle landed in `battles_log` without changing points:
+  `preview_version` was only `battles-points-campaign-sum`
+  (stayed `3-30-45-50` after soldiers 4,500→20,000 in repro),
+  civ/territory snapshots were up to 120s stale, and a slow
+  older GIF load could overwrite a newer one. The GIF itself
+  was not black (95% non-black map frames, 60 distinct frames)
+  but took 8.5–10s / 2.9MB to render per version.
+- **Live animation:** ongoing wars have no winner and no sweep/
+  capitulation/collapse. Front momentum follows the real
+  `battles_log` in both directions (decaying, captures push
+  harder, unknown attackers ignored), troop counts end at the
+  current armies, and the card reads **WAR ONGOING** with both
+  win chances. Finished wars keep victory/peace endings.
+- **Win chances:** both sides, always summing to 100 and never
+  0/100 while live, from score + forces (soldiers/ships/planes)
+  + provinces; shown changing in the GIF footer/bar, on the war
+  page (new chance bar), in `/api/wars/<id>` (`win_chances`),
+  `.livewar` embed and `.warpreview` caption.
+- **Freshness:** `preview_version` is now a content hash of
+  battles_log, score, forces, provinces, participants and
+  campaigns; civ/territory stale cap 120s→15s for wars; page
+  polls every 5s and swaps the GIF on version change even while
+  paused, with stale-load guard + retry; versioned GIF/poster
+  URLs are immutable-cached, stale URLs `no-cache`. Removing
+  the live sweep cut web GIF render to ~4.6–5.6s and the
+  translucent live card is 73% non-black (was 37–42%).
+- Redeploy/restart to go live; no `.sync` needed.
+
 ## 2026-12-30 — Bots fight back: growth, fleets, adaptation, 3h truce, puppet civil wars
 
 - **Cause:** a 5k–10k soldier player cooked every bot (caps

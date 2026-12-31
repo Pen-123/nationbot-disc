@@ -206,6 +206,7 @@ def _auto_join(db, war_id, pact, enemy_pact):
     enemy_leader = str(enemy_pact.get("leader_id"))
     enemy_members = {str(m) for m in enemy_pact.get("members") or []}
     joined, skipped = [], []
+    eligible = []
     for member in pact.get("members") or []:
         member = str(member)
         if member == leader:
@@ -219,7 +220,12 @@ def _auto_join(db, war_id, pact, enemy_pact):
         if enemy_leader in _coal.alliance_member_ids(db, member):
             skipped.append((member, "allied_to_enemy"))
             continue
-        result = _coal.join_coalition(db, member, war_id, leader)
+        eligible.append(member)
+    # One batched transaction for the whole pact pile-in instead
+    # of a join transaction + war-name rescan per member.
+    results = _coal.join_coalition_many(
+        db, [(m, war_id, leader) for m in eligible])
+    for member, result in zip(eligible, results):
         if result.get("status") == "ok":
             joined.append(member)
         elif result.get("reason") == "already_in":

@@ -42,6 +42,9 @@ code{color:#9ed0ff}
 .controls input[type=range]{flex:1;min-width:140px}
 .minimeter{height:8px;border-radius:4px;background:#16263f;overflow:hidden;margin:3px 0 8px}
 .minimeter .fill{background:#e0a32e;height:100%;transition:width .5s}
+.chancebar{display:flex;height:26px;border-radius:13px;overflow:hidden;background:#7a2230;margin:8px 0 4px}
+.chancebar .atk{background:#2e7dd6;height:100%;transition:width .6s}
+.chancelabels{display:flex;justify-content:space-between;gap:10px;font-size:15px}
 @media(max-width:640px){.sides{grid-template-columns:1fr}.side.def{text-align:left}.vs{text-align:center;padding:0}}
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏛️%3C/text%3E%3C/svg%3E">
@@ -67,7 +70,7 @@ code{color:#9ed0ff}
 <div class="player" id="player">
 <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
 <strong>📺 War livestream</strong>
-<span class="muted">War-preview map animation, refreshed on new battles · overlay = live score, ticker, capture meters</span>
+<span class="muted">War-preview map animation of the recorded battles — no predetermined winner, either side can still win · refreshed when battles, score or forces change</span>
 </div>
 <div class="stage">
 <img id="preview-gif" alt="Animated war map preview"
@@ -120,7 +123,14 @@ code{color:#9ed0ff}
 <span id="score-meta">{{ war.score.battles }} battles · losses inflicted {{ war.score.attacker_losses_inflicted }}–{{ war.score.defender_losses_inflicted }} · territories taken {{ war.score.attacker_territories_taken }}–{{ war.score.defender_territories_taken }}</span>
 <span><strong id="score-def">{{ war.score.defender_points }}</strong> pts</span>
 </div>
-<p class="muted" id="poll-state">{% if war.live %}Live — refreshing every 10 seconds.{% else %}Final record — no longer updating.{% endif %}</p>
+<h2>{% if war.live %}🎲 Win chance — either side can still win{% else %}🎲 Final win chance{% endif %}</h2>
+<div class="chancebar"><div class="atk" id="chance-atk-bar" style="width:{{ war.win_chances.attacker }}%"></div></div>
+<div class="chancelabels">
+<span><strong id="chance-atk-label">{{ war.sides.attacker.label }}</strong> <strong id="chance-atk">{{ '%.0f'|format(war.win_chances.attacker) }}%</strong></span>
+<span class="muted">from score, forces &amp; provinces</span>
+<span><strong id="chance-def">{{ '%.0f'|format(war.win_chances.defender) }}%</strong> <strong id="chance-def-label">{{ war.sides.defender.label }}</strong></span>
+</div>
+<p class="muted" id="poll-state">{% if war.live %}Live — refreshing every 5 seconds.{% else %}Final record — no longer updating.{% endif %}</p>
 
 <div class="ticker" id="ticker" {% if not war.ticker %}hidden{% endif %}>
 {% for item in war.ticker %}<div>{{ item }}</div>{% endfor %}
@@ -164,19 +174,34 @@ code{color:#9ed0ff}
   var img = document.getElementById('preview-gif');
   var stageLoading = document.getElementById('stage-loading');
   var gifReady = false;
+  var gifToken = 0, gifRetries = 0, gifRetryTimer = null;
   function loadGif() {
+    // Token guards the race where a slow older render finishes
+    // after a newer one and overwrites it (stale video).
+    var token = ++gifToken;
     var probe = new Image();
     probe.onload = function () {
-      gifReady = true;
+      if (token !== gifToken) return;
+      gifReady = true; gifRetries = 0;
       img.src = probe.src;
       if (stageLoading) stageLoading.hidden = true;
     };
     probe.onerror = function () {
+      if (token !== gifToken) return;
       if (stageLoading) {
         stageLoading.hidden = false;
         stageLoading.textContent =
-          '⚠️ Map animation failed to load — showing static map. ' +
-          'Refresh to retry.';
+          '⚠️ Map animation failed to load — showing static map, ' +
+          'retrying…';
+      }
+      // A render can 503/timeout through the tunnel; retry the
+      // same version instead of staying broken until the next
+      // battle changes the version.
+      if (gifRetries < 6 && !gifRetryTimer) {
+        gifRetries++;
+        gifRetryTimer = setTimeout(function () {
+          gifRetryTimer = null; loadGif();
+        }, 5000);
       }
     };
     probe.src = gifUrl + '?v=' + version;
@@ -236,7 +261,7 @@ code{color:#9ed0ff}
       freeze.hidden = false; img.hidden = true;
     } else if (on) {
       freeze.hidden = true; img.hidden = false;
-      if (gifReady) img.src = gifUrl + '?v=' + version + '&t=' + Date.now(); else loadGif();
+      if (gifReady) img.src = gifUrl + '?v=' + version; else loadGif();
     }
   }
   btnPlay.addEventListener('click', function () {
@@ -255,7 +280,10 @@ code{color:#9ed0ff}
     document.getElementById('ov-score').textContent =
       w.sides.attacker.label + ' ' + w.score.attacker_points +
       ' — ' + w.score.defender_points + ' ' +
-      w.sides.defender.label;
+      w.sides.defender.label +
+      (w.win_chances ? ' · ' +
+        Math.round(w.win_chances.attacker) + '%–' +
+        Math.round(w.win_chances.defender) + '% win chance' : '');
     document.getElementById('ov-ticker').textContent =
       (w.ticker || [])[0] || '';
     if (w.frames && w.frames.length) {
@@ -265,7 +293,10 @@ code{color:#9ed0ff}
     }
     if (w.preview_version && w.preview_version !== version) {
       version = w.preview_version;
-      if (playing) loadGif();
+      gifRetries = 0;
+      // Swap even while paused (the freeze canvas stays on top
+      // until resume) so resuming never shows the old video.
+      loadGif();
     }
     if (!w.live) {
       live = false; follow = false;
@@ -276,7 +307,10 @@ code{color:#9ed0ff}
   document.getElementById('ov-score').textContent =
     {{ (war.sides.attacker.label ~ ' ' ~ war.score.attacker_points
         ~ ' — ' ~ war.score.defender_points ~ ' '
-        ~ war.sides.defender.label) | tojson }};
+        ~ war.sides.defender.label ~ ' · '
+        ~ ('%.0f'|format(war.win_chances.attacker)) ~ '%–'
+        ~ ('%.0f'|format(war.win_chances.defender))
+        ~ '% win chance') | tojson }};
   document.getElementById('ov-ticker').textContent =
     {{ (war.ticker[0] if war.ticker else '') | tojson }};
   draw(); arm(); loadGif();
@@ -284,7 +318,7 @@ code{color:#9ed0ff}
 </script>
 
 <script>
-// Live action viewing: poll the JSON endpoint every 10s and patch
+// Live action viewing: poll the JSON endpoint every 5s and patch
 // the DOM in place (no websockets — see dashboard.py note). All
 // server strings go through textContent, never innerHTML.
 (function () {
@@ -331,6 +365,18 @@ code{color:#9ed0ff}
       w.score.attacker_points;
     document.getElementById('score-def').textContent =
       w.score.defender_points;
+    if (w.win_chances) {
+      document.getElementById('chance-atk-bar').style.width =
+        w.win_chances.attacker + '%';
+      document.getElementById('chance-atk').textContent =
+        Math.round(w.win_chances.attacker) + '%';
+      document.getElementById('chance-def').textContent =
+        Math.round(w.win_chances.defender) + '%';
+      document.getElementById('chance-atk-label').textContent =
+        w.sides.attacker.label;
+      document.getElementById('chance-def-label').textContent =
+        w.sides.defender.label;
+    }
     document.getElementById('score-meta').textContent =
       w.score.battles + ' battles · losses inflicted ' +
       w.score.attacker_losses_inflicted + '–' +
@@ -406,7 +452,7 @@ code{color:#9ed0ff}
       state.textContent = 'Final record — no longer updating.';
       if (timer) clearInterval(timer);
     } else {
-      state.textContent = 'Live — refreshing every 10 seconds · ' +
+      state.textContent = 'Live — refreshing every 5 seconds · ' +
         'updated ' + new Date().toLocaleTimeString();
     }
   }
@@ -417,7 +463,7 @@ code{color:#9ed0ff}
       .then(function (w) { if (w) render(w); })
       .catch(function () { /* keep last good frame; retry next tick */ });
   }
-  timer = setInterval(poll, 10000);
+  timer = setInterval(poll, 5000);
 })();
 </script>
 {% endif %}

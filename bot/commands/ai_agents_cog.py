@@ -1,4 +1,5 @@
-"""AI agents cog: .aiagents menu + the 10-minute council tick.
+"""AI agents cog: .aiagents menu + the council tick
+(default every 2 minutes, AI_AGENTS_INTERVAL_MINUTES).
 
 Agents act 13:00-01:00 GST and sleep 01:00-13:00 GST (see
 bot/ai_agents.py). Announcements go to AI_AGENTS_CHANNEL_ID when

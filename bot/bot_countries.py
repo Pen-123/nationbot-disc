@@ -29,8 +29,8 @@ TICK_SECONDS = 600  # balance baseline: income/recruit per 10 min
 LOOP_SECONDS = 45   # cog wake-up; only due bots act (staggered)
 # Per-bot action intervals (seconds, randomized each cycle) so bot
 # wars/expansions spread out instead of firing in one 10-min burst.
-ACTION_INTERVALS = {"easy": (360, 720), "medium": (300, 600),
-                    "hard": (240, 480)}
+ACTION_INTERVALS = {"easy": (300, 600), "medium": (210, 420),
+                    "hard": (150, 300)}
 
 
 def _next_action_delay(tier, rng):
@@ -39,26 +39,29 @@ def _next_action_delay(tier, rng):
 RESPAWN_DELAY_HOURS = 6
 
 TIERS = {
+    # 2026-12-31 buff round 2 (HARD esp.): recruit/caps/income/
+    # starts/aggression up again; live bots gain via tick rates,
+    # catch-up targets and tier home defence immediately.
     "easy": {
         "dot": "🟢", "label": "EASY", "color": 0x2ECC71,
-        "provinces": 2, "soldiers": 35, "army_cap": 350,
-        "gold": 800, "income": 140, "recruit": 6,
-        "expand_chance": 0.10, "aggression": 0.0,
+        "provinces": 2, "soldiers": 35, "army_cap": 450,
+        "gold": 1000, "income": 170, "recruit": 8,
+        "expand_chance": 0.12, "aggression": 0.0,
         "loot_mult": 0.6, "ally_accept": 0.85, "tech": 1,
     },
     "medium": {
         "dot": "🟡", "label": "MEDIUM", "color": 0xF1C40F,
-        "provinces": 4, "soldiers": 600, "army_cap": 2500,
-        "gold": 5000, "income": 500, "recruit": 35,
-        "expand_chance": 0.25, "aggression": 0.05,
+        "provinces": 4, "soldiers": 750, "army_cap": 3500,
+        "gold": 7000, "income": 650, "recruit": 50,
+        "expand_chance": 0.30, "aggression": 0.08,
         "loot_mult": 1.0, "ally_accept": 0.5, "tech": 3,
     },
     "hard": {
         "dot": "🔴", "label": "HARD", "color": 0xE74C3C,
-        "provinces": 7, "soldiers": 2500, "army_cap": 12000,
-        "gold": 20000, "income": 1600, "recruit": 110,
-        "expand_chance": 0.45, "aggression": 0.12,
-        "loot_mult": 1.8, "ally_accept": 0.2, "tech": 5,
+        "provinces": 7, "soldiers": 3500, "army_cap": 18000,
+        "gold": 30000, "income": 2400, "recruit": 170,
+        "expand_chance": 0.50, "aggression": 0.18,
+        "loot_mult": 1.8, "ally_accept": 0.2, "tech": 6,
     },
 }
 
@@ -1423,56 +1426,66 @@ def bot_id(name):
     return f"bot:{slug(name)}"
 
 
-# .attack resolution (bot/commands/military.py): strength =
-# soldiers*10 + spies*5 (+navy/air, ignored here), attacker scaled by
-# level multiplier 0.5+(level-1)*1.5/9, both sides roll uniform
-# 0.8-1.2, defender gets an underdog bonus when outmatched 2:1+.
-# military.tech_level does NOT affect ground strength. Odds assume
-# the recommended level-5 attack (multiplier ~1.167).
+# .attack resolution (bot/commands/military.py), mirrored
+# EXACTLY via bot.battle_tactics shared helpers: strength =
+# soldiers*10*ground_tech_mult (+spies*5, navy/air typed
+# strength x branch tech), attacker scaled by level multiplier
+# 0.5+(level-1)*1.5/9, frontal roll U(0.85,1.15) vs defender
+# U(0.85,1.15), capped battle modifiers incl. bot home defence,
+# morale, defender ideology, capped underdog bonus (no spirit
+# proc). Odds assume the recommended level-5 frontal attack
+# (multiplier ~1.167) into a non-capital province.
 ATTACK_LEVEL = 5
 _LEVEL_MULT = 0.5 + (ATTACK_LEVEL - 1) * (1.5 / 9)
+_SHIP_STRENGTH = {"frigate": 10, "destroyer": 20,
+                  "battleship": 40, "aircraft_carrier": 50,
+                  "submarine": 15}
+_PLANE_STRENGTH = {"fighter": 15, "attacker": 25, "bomber": 40}
 
 
 def _win_probability(attacker_strength, defender_strength):
-    """Exact P(attacker wins one .attack) under the real rolls."""
+    """Exact P(attacker wins one frontal .attack) under the
+    real rolls + capped underdog bonus (shared helper)."""
+    from bot.battle_tactics import roll_probability, underdog_mult
     if attacker_strength <= 0:
         return 0.0
     if defender_strength <= 0:
         return 1.0
     ratio = defender_strength / attacker_strength
-    # Underdog defender bonus (deterministic part + 15% spirit proc).
-    mult = 1.0
-    if ratio < 0.5:
-        mult = 1 + (0.5 - ratio) * 0.8
-    branches = [(1.0, mult)]
-    if ratio < 0.25:
-        branches = [(0.85, mult), (0.15, mult * 1.5)]
-    total = 0.0
-    steps = 400
-    for weight, m in branches:
-        t = ratio * m  # need attacker_roll/defender_roll > t
-        acc = 0.0
-        for i in range(steps):
-            u_def = 0.8 + 0.4 * (i + 0.5) / steps
-            acc += min(1.0, max(0.0, (1.2 - t * u_def) / 0.4))
-        total += weight * acc / steps
-    return total
+    return roll_probability(
+        attacker_strength, defender_strength, tactic="frontal",
+        defender_scale=underdog_mult(ratio))
 
 
 def conquer_odds(player_soldiers, player_tech, bot_civ):
-    """(win_pct, dot, text): can YOU take them in one level-5 attack?
-
-    Calibrated to the real battle math (Monte Carlo checked):
-    fresh player (25 soldiers) vs EASY (35) ~15%, after tutorial
-    recruit (~110) >99% green, 300 vs MEDIUM (350) ~50% yellow,
-    fresh vs HARD (1500) ~1% red. Display clamped 1-99: never a
-    fake "~0%" or "~100%". player_tech kept for API compatibility;
-    ground strength ignores tech_level in .attack.
-    """
-    military = (bot_civ or {}).get("military") or {}
-    bot_strength = ((military.get("soldiers", 0) or 0) * 10
-                    + (military.get("spies", 0) or 0) * 5)
-    player_strength = (player_soldiers or 0) * 10 * _LEVEL_MULT
+    """(win_pct, dot, text): can YOU take them in one level-5
+    frontal attack? Prices in BOTH sides' ground tech, the
+    bot's fleet/airforce, tier home defence, morale and
+    defender ideology — the same numbers resolution uses.
+    Display clamped 1-99: never a fake "~0%" or "~100%"."""
+    from bot import battle_tactics as _bt
+    bot_civ = bot_civ or {}
+    military = bot_civ.get("military") or {}
+    tech = bot_military_tech(bot_civ)
+    bot_strength = (
+        (military.get("soldiers", 0) or 0) * 10
+        * _bt.ground_tech_mult(tech["ground_tech"])
+        + (military.get("spies", 0) or 0) * 5
+        + sum(count * _SHIP_STRENGTH.get(kind, 0)
+              * tech["naval_tech"]
+              for kind, count in bot_navy(bot_civ).items())
+        + sum(count * _PLANE_STRENGTH.get(kind, 0)
+              * tech["air_tech"]
+              for kind, count in bot_airforce(bot_civ).items()))
+    stance = _bt.normalize_tactic(
+        bot_civ.get("defense_stance")) or "frontal"
+    _atk_mod, def_mod, _lines = _bt.battle_modifiers(
+        {}, bot_civ, "frontal", stance)
+    bot_strength *= def_mod * _bt.morale_mult(bot_civ) \
+        * _bt.ideology_roll_mults({}, bot_civ)[1]
+    player_strength = ((player_soldiers or 0) * 10
+                       * _bt.ground_tech_mult(player_tech)
+                       * _LEVEL_MULT)
     pct = int(round(100 * _win_probability(player_strength,
                                            bot_strength)))
     pct = max(1, min(99, pct))
@@ -1793,8 +1806,8 @@ def make_flag_b64(color, tier, name=""):
         return None
 
 
-_START_CAPS = {"easy": (180, 4000), "medium": (1400, 15000),
-               "hard": (5000, 40000)}
+_START_CAPS = {"easy": (220, 5000), "medium": (1800, 20000),
+               "hard": (7000, 60000)}
 
 
 def _scaled_start(tier, province_count):
@@ -1804,12 +1817,11 @@ def _scaled_start(tier, province_count):
     EASY historic bots stay beatable."""
     t = TIERS[tier]
     baseline = {"easy": 3, "medium": 5, "hard": 7}[tier]
-    per = {"easy": 15, "medium": 60, "hard": 120}[tier]
+    per = {"easy": 15, "medium": 80, "hard": 180}[tier]
     extra = max(0, province_count - baseline)
     soldiers = min(t["soldiers"] + per * extra,
-                   {"easy": 180, "medium": 1400, "hard": 5000}[tier])
-    gold = min(t["gold"] + 500 * extra,
-               {"easy": 4000, "medium": 15000, "hard": 40000}[tier])
+                   _START_CAPS[tier][0])
+    gold = min(t["gold"] + 500 * extra, _START_CAPS[tier][1])
     return soldiers, gold
 
 
@@ -1850,22 +1862,22 @@ def _bot_doc(name, tier, color, provinces, now, era=DEFAULT_ERA,
         "identity_version": IDENTITY_VERSION,
         "flag_format": "png",
         "war_morale": 100,
-        "navy": {"frigate": {"easy": 0, "medium": 2,
-                             "hard": 4}[tier],
-                 "destroyer": {"easy": 0, "medium": 0,
-                               "hard": 2}[tier],
+        "navy": {"frigate": {"easy": 0, "medium": 3,
+                             "hard": 6}[tier],
+                 "destroyer": {"easy": 0, "medium": 1,
+                               "hard": 3}[tier],
                  "battleship": 0, "aircraft_carrier": 0,
                  "submarine": 0},
-        "airforce": {"fighter": {"easy": 0, "medium": 1,
-                                 "hard": 4}[tier],
+        "airforce": {"fighter": {"easy": 0, "medium": 2,
+                                 "hard": 6}[tier],
                      "attacker": {"easy": 0, "medium": 0,
-                                  "hard": 2}[tier],
+                                  "hard": 3}[tier],
                      "bomber": 0},
         "military_tech": {"ground_tech": t["tech"],
                           "naval_tech": t["tech"],
                           "air_tech": t["tech"]},
-        "navy_ships": {"easy": 0, "medium": 2, "hard": 6}[tier],
-        "planes": {"easy": 0, "medium": 1, "hard": 6}[tier],
+        "navy_ships": {"easy": 0, "medium": 4, "hard": 9}[tier],
+        "planes": {"easy": 0, "medium": 2, "hard": 9}[tier],
         "last_action_at": now,
         "next_action_at": iso_utc(
             (parse_iso_utc(now) or utcnow())
@@ -2189,10 +2201,10 @@ def effective_provinces(n_prov):
 
 
 def army_cap(tier_cap, n_prov):
-    """Army cap: +60/region to 15, then +15 — Soviet cap ~6.1k,
-    British ~6.3k, near pre-merge levels."""
-    return tier_cap + 60 * min(n_prov, MEGA_PROVINCES) \
-        + 15 * max(0, n_prov - MEGA_PROVINCES)
+    """Army cap: +90/region to 15, then +25 (buffed 2026-12-31;
+    was +60/+15)."""
+    return tier_cap + 90 * min(n_prov, MEGA_PROVINCES) \
+        + 25 * max(0, n_prov - MEGA_PROVINCES)
 
 
 
@@ -2202,20 +2214,24 @@ def army_cap(tier_cap, n_prov):
 # planes/tech progression). Bots now mobilize paid soldiers, buy
 # tech/ships/planes, and rubber-band toward the strongest human.
 MILITARY_BUILD = {
-    "easy": {"reserve": 500, "paid_cap": 25, "spend_frac": 0.10,
-             "tech_target": 3, "ship_cap": 4, "plane_cap": 3,
-             "build_rate": 0.20, "garrison_frac": 0.15,
-             "catchup_ceiling": 1200, "catchup_max_mult": 2.0},
-    "medium": {"reserve": 1500, "paid_cap": 100,
-               "spend_frac": 0.20, "tech_target": 5,
-               "ship_cap": 12, "plane_cap": 10,
-               "build_rate": 0.45, "garrison_frac": 0.45,
-               "catchup_ceiling": 6000, "catchup_max_mult": 3.5},
-    "hard": {"reserve": 4000, "paid_cap": 300,
-             "spend_frac": 0.30, "tech_target": 8,
-             "ship_cap": 30, "plane_cap": 25,
-             "build_rate": 0.90, "garrison_frac": 0.95,
-             "catchup_ceiling": 14000, "catchup_max_mult": 5.0},
+    # 2026-12-31 buff round 2: paid mobilization, spend share,
+    # tech/fleet caps, build cadence, catch-up fraction/ceiling/
+    # multiplier all up (HARD most). HARD now targets 115% of
+    # the strongest human (was 95%) up to 22,000.
+    "easy": {"reserve": 400, "paid_cap": 40, "spend_frac": 0.15,
+             "tech_target": 4, "ship_cap": 6, "plane_cap": 5,
+             "build_rate": 0.30, "garrison_frac": 0.20,
+             "catchup_ceiling": 1800, "catchup_max_mult": 2.5},
+    "medium": {"reserve": 1200, "paid_cap": 180,
+               "spend_frac": 0.30, "tech_target": 6,
+               "ship_cap": 16, "plane_cap": 14,
+               "build_rate": 0.65, "garrison_frac": 0.60,
+               "catchup_ceiling": 9000, "catchup_max_mult": 4.5},
+    "hard": {"reserve": 3000, "paid_cap": 550,
+             "spend_frac": 0.45, "tech_target": 9,
+             "ship_cap": 40, "plane_cap": 35,
+             "build_rate": 1.0, "garrison_frac": 1.15,
+             "catchup_ceiling": 22000, "catchup_max_mult": 7.0},
 }
 SHIP_COSTS = {
     "frigate": {"gold": 1000, "wood": 200, "stone": 100},
@@ -2304,7 +2320,7 @@ def adaptation_profile(bot, rival):
     repeated tactic -> counter stance. HARD adapts hardest,
     capped (weights/multipliers bounded, ceilings in build)."""
     tier_key = tier_of(bot)
-    scale = {"easy": 0.6, "medium": 1.0, "hard": 1.5}[tier_key]
+    scale = {"easy": 0.8, "medium": 1.25, "hard": 2.0}[tier_key]
     rival = rival or {}
     r_mil = rival.get("military") or {}
     b_mil = (bot or {}).get("military") or {}
@@ -2631,14 +2647,19 @@ def ensure_british_puppets(*args, **kwargs):
 
 # ------------------------------------------------------------------ tick
 def _strength(civ):
+    """Tick-battle strength: soldiers x shared ground-tech
+    multiplier (+15%/level, same as .attack/.tactics; was a
+    private +25%/level) + spies + fleet/airforce weights."""
+    from bot.battle_tactics import ground_tech_mult
     military = (civ or {}).get("military") or {}
     tech = bot_military_tech(civ)
     ships = sum(bot_navy(civ).values())
     planes = sum(bot_airforce(civ).values())
     return max(1.0, (military.get("soldiers", 0) or 0)
-               * (1 + 0.25 * ((military.get("tech_level", 1) or 1) - 1))
-               + ships * 120 * (0.7 + 0.1 * tech["naval_tech"])
-               + planes * 180 * (0.7 + 0.1 * tech["air_tech"]))
+               * ground_tech_mult(tech["ground_tech"])
+               + (military.get("spies", 0) or 0) * 0.5
+               + ships * 140 * (0.7 + 0.1 * tech["naval_tech"])
+               + planes * 210 * (0.7 + 0.1 * tech["air_tech"]))
 
 
 def _neighbours_of(civ, civs_by_province):
@@ -2958,7 +2979,7 @@ def tick(db, rng=None, now=None, force=False):
             tier_of(bot), len(provinces), _strongest_human, _at_war)
         if soldiers < cap:
             # Fractional recruit carry keeps the hourly rate exact.
-            # Catch-up: outgunned bots recruit up to 5x (HARD).
+            # Catch-up: outgunned bots recruit up to 7x (HARD).
             _adapt_mult = adaptation_profile(
                 bot, _strongest_civ)["recruit_mult"] \
                 if _strongest_civ else 1.0
@@ -2968,7 +2989,7 @@ def tick(db, rng=None, now=None, force=False):
                 * recruit_factor(len(provinces)) \
                 * catchup_multiplier(tier_of(bot), soldiers,
                                      _target) \
-                * (1.5 if _at_war else 1.0) * _adapt_mult
+                * (1.75 if _at_war else 1.0) * _adapt_mult
             gained = int(carry)
             bot["recruit_carry"] = carry - gained
             military["soldiers"] = min(cap, soldiers + gained)
@@ -3126,10 +3147,10 @@ def tick(db, rng=None, now=None, force=False):
                 len(ally.get("owned_territories") or []),
                 _strongest_human)
             surplus = a_soldiers - int(a_target * 0.8)
-            send = min(int(a_soldiers * 0.05), surplus, 500)
+            send = min(int(a_soldiers * 0.08), surplus, 900)
             if send < 20:
                 continue
-            gold_send = min(2000, max(0, ((ally.get("resources")
+            gold_send = min(3500, max(0, ((ally.get("resources")
                                            or {}).get("gold", 0)
                                           or 0)
                                       - MILITARY_BUILD[
@@ -3153,7 +3174,13 @@ def tick(db, rng=None, now=None, force=False):
                 + f" to defend **{defender.get('name')}**.")
 
     # --- defensive auto-join: bot allies of a defender may pile
-    # in unprompted, rolled once per (war, ally) ------------------
+    # in unprompted, rolled once per (war, ally). Decisions are
+    # collected first and applied in ONE batched transaction:
+    # dozens of allies joining a few wars used to pay a separate
+    # join transaction + war-name rescan per ally (the tick's
+    # dominant DB cost). Tentative participants keep later allies'
+    # combined-strength odds identical to sequential joins. -------
+    _join_candidates = []  # (ally_id, war, defender_id, attacker_id)
     for war in ongoing:
         if war.get("war_type") == "civil":
             continue
@@ -3176,7 +3203,6 @@ def tick(db, rng=None, now=None, force=False):
             war["ally_auto_join_tried"] = tried
             dirty_wars[war["id"]] = war
             from bot import ally_calls as _ac
-            from bot import coalition as _coal
             war_ctx = dict(war, _caller_principal=defender_id)
             chance, _factors = _ac.call_accept_chance(
                 db, defender_id, by_id.get(defender_id) or {},
@@ -3185,22 +3211,33 @@ def tick(db, rng=None, now=None, force=False):
                 [by_id[u] for u in participants
                  if u in by_id and u != attacker_id],
                 [by_id[attacker_id]] if attacker_id in by_id
-                else [])
+                else [], ongoing_wars=ongoing)
             if rng.random() < chance:
-                result = _coal.join_coalition(
-                    db, ally_id, war.get("id"), defender_id)
-                if result.get("status") == "ok":
-                    coalition_members.setdefault(
-                        str(war.get("id")), {}).setdefault(
-                        defender_id, []).append(ally_id)
-                    defender = by_id.get(defender_id) or {}
-                    events.append(
-                        f"📯 {bot_label(ally)} honours its "
-                        f"alliance and joins **"
-                        f"{defender.get('name', 'its ally')}** "
-                        f"against **"
-                        f"{(by_id.get(attacker_id) or {}).get('name', 'the attacker')}**"
-                        f" in {war.get('war_name') or 'the war'}!")
+                participants.add(ally_id)
+                _join_candidates.append(
+                    (ally_id, war, defender_id, attacker_id))
+    if _join_candidates:
+        from bot import coalition as _coal
+        _join_results = _coal.join_coalition_many(db, [
+            (ally_id, war.get("id"), defender_id)
+            for ally_id, war, defender_id, _atk
+            in _join_candidates])
+        for (ally_id, war, defender_id, attacker_id), result in zip(
+                _join_candidates, _join_results):
+            if result.get("status") != "ok":
+                continue
+            coalition_members.setdefault(
+                str(war.get("id")), {}).setdefault(
+                defender_id, []).append(ally_id)
+            ally = by_id.get(ally_id) or {}
+            defender = by_id.get(defender_id) or {}
+            events.append(
+                f"📯 {bot_label(ally)} honours its "
+                f"alliance and joins **"
+                f"{defender.get('name', 'its ally')}** "
+                f"against **"
+                f"{(by_id.get(attacker_id) or {}).get('name', 'the attacker')}**"
+                f" in {war.get('war_name') or 'the war'}!")
 
     # --- wars: declare + resolve bot battles -----------------------
     for bot in bots:
@@ -3274,10 +3311,20 @@ def tick(db, rng=None, now=None, force=False):
             if is_bot(other):
                 if _strength(bot) > _strength(other) * 0.8:
                     candidates.append(other)
-            elif tier_of(bot) == "hard":
+            elif tier_of(bot) in ("medium", "hard"):
+                # Bots hunt humans too (buffed): MEDIUM needs a
+                # clear edge, HARD attacks near parity; rich or
+                # land-heavy humans are worth it. EASY never
+                # declares on a human first (grudge excepted).
+                # Offline shield still blocks captures in
+                # _resolve_bot_battle; truce checked above.
                 gold = (other.get("resources") or {}).get("gold", 0) or 0
-                if gold >= 5000 and _strength(bot) \
-                        > _strength(other) * 1.5:
+                edge = 0.95 if tier_of(bot) == "hard" else 1.25
+                if (gold >= 2500
+                        or len(other.get("owned_territories")
+                               or []) >= 4) \
+                        and _strength(bot) \
+                        > _strength(other) * edge:
                     candidates.append(other)
         _grudge = bot.get("grudge_target")
         _grudge_civ = by_id.get(str(_grudge)) if _grudge else None
@@ -3619,10 +3666,21 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
     _mine[tactic] = _mine.get(tactic, 0) + 1
     _tc[str(bot["user_id"])] = _mine
     defender["tactic_counts"] = _tc
-    a_str = _strength(bot) * rng.uniform(
-        *_bt.TACTICS[tactic]["variance"]) * _atk_mult
-    d_str = _strength(defender) * rng.uniform(0.85, 1.15) * 1.1 \
-        * _def_mult * _bt.morale_mult(defender)
+    # Same resolution shape as .attack: tactic variance vs
+    # DEFENDER_ROLL, capped battle modifiers (incl. tier bot
+    # home defence when the defender is a bot; a human defender
+    # keeps a flat 1.10 home edge instead of the old universal
+    # 1.1 that double-counted with capital/trait stacking),
+    # morale, ideology, capped underdog bonus. No spirit proc.
+    _ideo_atk, _ideo_def = _bt.ideology_roll_mults(bot, defender)
+    _home = 1.0 if is_bot(defender) else 1.10
+    _a_eff = _strength(bot) * _atk_mult * _ideo_atk
+    _d_eff = (_strength(defender) * _def_mult * _home
+              * _bt.morale_mult(defender) * _ideo_def)
+    a_str = _a_eff * rng.uniform(
+        *_bt.TACTICS[tactic]["variance"])
+    d_str = _d_eff * rng.uniform(*_bt.DEFENDER_ROLL) \
+        * _bt.underdog_mult(_d_eff / max(1.0, _a_eff))
     attacker_won = a_str > d_str
     a_mil = bot.setdefault("military", {})
     d_mil = defender.setdefault("military", {})

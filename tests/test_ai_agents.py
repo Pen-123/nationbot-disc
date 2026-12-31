@@ -68,6 +68,7 @@ def test_schedule_boundaries_gst():
     assert not aa.is_active(at(6, 30))
     assert aa.next_active_at(at(1, 0)).astimezone(DUBAI) == at(13, 0)
     # Next tick rolls over midnight, then to wake-up at close.
+    assert aa.interval_minutes() == 2  # default (env override)
     assert aa.next_tick_at(at(23, 59), interval=10) \
         .astimezone(DUBAI) == datetime(2026, 12, 29, 0, 0,
                                        tzinfo=DUBAI)
