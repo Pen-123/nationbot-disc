@@ -13,6 +13,13 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("📜 Terms + Privacy pages",
+             "• **`.tos`** / **`.pp`** (slash `/info tos|pp`) link "
+             "the stable **nationbot.multibots.workers.dev/tos** "
+             "and **/pp** pages, footer-linked in `/app`\n"
+             "• Plain English: virtual gold only, fair play/bans, "
+             "Discord ID + game data in Turso, essential cookies, "
+             "never sold, deletion via support"),
             ("🗺️ App polish — closable windows, better map",
              "• Every `/app` panel closes: **× button, Esc**, "
              "top-bar Nation/Wars/Commands toggles to reopen\n"

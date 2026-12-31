@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}" dir="{{ lang_dir }}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>{{ title }} — NationBot</title>
+<style>body{background:#0b1626;color:#eaf2ff;font-family:Inter,system-ui,sans-serif;margin:0}main{max-width:820px;margin:0 auto;padding:24px 20px 48px;line-height:1.65}h1{font-size:32px}h2{margin-top:28px;font-size:20px;color:#9ed0ff}a{color:#9ed0ff}.muted{color:#8fb8dd}footer{border-top:1px solid #20334d;padding-top:16px;margin-top:36px}</style>
+</head><body><main>
+{% include '_nav.html' %}
+<h1>{{ heading }}</h1>
+<p class="muted">Last updated: 31 December 2026. NationBot is a free Discord civilization game run by its owner ("we"). Plain-English summary first, details after — this page is the full text.</p>
+{% for h, paras in sections %}
+<h2>{{ h }}</h2>
+{% for p in paras %}<p>{{ p }}</p>{% endfor %}
+{% endfor %}
+<footer><a href="/tos">Terms of Service</a> · <a href="/pp">Privacy Policy</a> · <a href="/app">Play NationBot</a></footer>
+</main></body></html>

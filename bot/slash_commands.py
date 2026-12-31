@@ -88,7 +88,7 @@ SLASH_GROUPS = {
         "research", "refugees", "crisis", "spectate", "livewar",
         # loop round 3
         "language", "corp", "link", "aiagents", "dashboard",
-        "notifications"]),
+        "notifications", "tos", "pp"]),
     "admin": ("Bot-admin only", [
         "sync", "exportdb", "rust", "py",
         "alliancecheck", "revokefakevictory", "dbping",

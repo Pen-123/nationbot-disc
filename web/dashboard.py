@@ -3720,6 +3720,26 @@ def api_war_preview_poster(war_id):
     return response
 
 
+@app.route('/tos')
+@app.route('/terms', strict_slashes=False)
+def tos_page():
+    """Terms of Service (bot/legal.py, linked by .tos)."""
+    from bot.legal import TOS_SECTIONS
+    return render_template('legal.html', title='Terms of Service',
+                           heading='📜 Terms of Service',
+                           sections=TOS_SECTIONS)
+
+
+@app.route('/pp')
+@app.route('/privacy', strict_slashes=False)
+def pp_page():
+    """Privacy Policy (bot/legal.py, linked by .pp)."""
+    from bot.legal import PP_SECTIONS
+    return render_template('legal.html', title='Privacy Policy',
+                           heading='🔒 Privacy Policy',
+                           sections=PP_SECTIONS)
+
+
 @app.route('/roadmap')
 def roadmap_page():
     """Roadmap from bot/roadmap.py (single source of truth)."""

@@ -1464,6 +1464,51 @@ class BasicCommands(commands.Cog):
             f"same link forever. Log in with `.link`.",
             view=view)
 
+    # TOS / PP — legal pages on the stable website
+    @commands.hybrid_command(name='tos', aliases=['terms'])
+    @commands.cooldown(1, 5, commands.BucketType.user)
+    async def tos_link(self, ctx):
+        """Terms of Service for NationBot."""
+        from bot.tunnel import public_dashboard_url
+        base = public_dashboard_url()
+        url = f"{base}/tos" if base else None
+        view = discord.ui.View(timeout=None)
+        if url:
+            view.add_item(discord.ui.Button(
+                label="Terms of Service", emoji="📜",
+                style=discord.ButtonStyle.link, url=url))
+            view.add_item(discord.ui.Button(
+                label="Privacy Policy", emoji="🔒",
+                style=discord.ButtonStyle.link, url=f"{base}/pp"))
+        await ctx.send(
+            "📜 **NationBot Terms of Service:** "
+            + (url or "ask an admin for the website link")
+            + "\nFree game, virtual gold only (no real money), "
+              "fair play, Discord's rules apply.",
+            view=view if url else None)
+
+    @commands.hybrid_command(name='pp', aliases=['privacy'])
+    @commands.cooldown(1, 5, commands.BucketType.user)
+    async def pp_link(self, ctx):
+        """Privacy Policy for NationBot."""
+        from bot.tunnel import public_dashboard_url
+        base = public_dashboard_url()
+        url = f"{base}/pp" if base else None
+        view = discord.ui.View(timeout=None)
+        if url:
+            view.add_item(discord.ui.Button(
+                label="Privacy Policy", emoji="🔒",
+                style=discord.ButtonStyle.link, url=url))
+            view.add_item(discord.ui.Button(
+                label="Terms of Service", emoji="📜",
+                style=discord.ButtonStyle.link, url=f"{base}/tos"))
+        await ctx.send(
+            "🔒 **NationBot Privacy Policy:** "
+            + (url or "ask an admin for the website link")
+            + "\nDiscord ID + game data only, essential cookies, "
+              "never sold.",
+            view=view if url else None)
+
     # NOTIFICATIONS — per-user pings / per-server announcement mutes
     @commands.hybrid_command(name='notifications', aliases=['notify'])
     @commands.cooldown(1, 3, commands.BucketType.user)
