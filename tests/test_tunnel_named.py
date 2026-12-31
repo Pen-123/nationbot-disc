@@ -2,6 +2,7 @@
 supervision, and token secrecy. Subprocess/threading are mocked —
 no cloudflared is downloaded or run."""
 import logging
+from unittest import mock
 from types import SimpleNamespace
 
 import pytest
@@ -679,3 +680,34 @@ def test_monitor_dns_registered_still_inconclusive(caplog):
             sleep=lambda s: None)
     assert not proc.killed and failures == 0
     assert "inconclusive" in caplog.text
+
+
+def test_render_startup_pushes_render_url_to_worker(monkeypatch):
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv(
+        "RENDER_EXTERNAL_URL", "https://nationbot.onrender.com")
+    # Even with DASHBOARD_URL wrongly set to the Worker front door,
+    # the backend pushed is the real Render URL, never workers.dev.
+    monkeypatch.setenv(
+        "DASHBOARD_URL",
+        "https://nationbot.multibots.workers.dev")
+    assert tunnel.backend_url_for_worker() == \
+        "https://nationbot.onrender.com"
+    with mock.patch(
+            "bot.cf_worker.push_startup_backend_url",
+            return_value=True) as push:
+        assert tunnel.start_tunnel_async(10000) is False
+    push.assert_called_once_with(
+        "https://nationbot.onrender.com",
+        source="RENDER_EXTERNAL_URL")
+
+
+def test_configured_startup_pushes_dashboard_url(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_URL", "https://map.example.com")
+    with mock.patch(
+            "bot.cf_worker.push_startup_backend_url",
+            return_value=True) as push:
+        assert tunnel.start_tunnel_async(5000) is False
+    push.assert_called_once_with(
+        "https://map.example.com",
+        source="DASHBOARD_URL/WEBSITE_URL")

@@ -13,6 +13,20 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("⚡ /app optimized — faster load + map",
+             "• Map geometry + command catalogue **lazy/cached** "
+             "instead of inlined every load; polls are **slim + "
+             "ETag** and skip unchanged re-renders\n"
+             "• Canvas fills **batched by nation colour**, "
+             "viewport/label culling, rAF pan/zoom — smoother "
+             "on phones"),
+            ("☁️ Website Error 1016 fixed (Worker backend)",
+             "• On **Render** the bot now pushes its "
+             "`*.onrender.com` URL to the Cloudflare Worker at "
+             "**startup** — workers.dev no longer proxies to a "
+             "dead tunnel\n"
+             "• Host must set **CF_API_TOKEN/CF_ACCOUNT_ID on "
+             "Render**; startup log names any missing var"),
             ("📜 Terms + Privacy pages",
              "• **`.tos`** / **`.pp`** (slash `/info tos|pp`) link "
              "the stable **nationbot.multibots.workers.dev/tos** "

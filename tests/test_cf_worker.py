@@ -133,6 +133,58 @@ class CfWorkerTests(unittest.TestCase):
             started[0]()  # run the worker body
             push.assert_called_once()
 
+    def test_missing_env_warning_names_vars(self):
+        import logging
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                self.assertLogs("bot.cf_worker",
+                                level="WARNING") as logs:
+            self.assertEqual(
+                cf_worker.missing_config_vars(),
+                ["CF_API_TOKEN (or CLOUDFLARE_API_TOKEN)",
+                 "CF_ACCOUNT_ID"])
+            self.assertFalse(cf_worker.push_startup_backend_url(
+                "https://nationbot.onrender.com",
+                source="RENDER_EXTERNAL_URL"))
+        text = "\n".join(logs.output)
+        self.assertIn("CF_API_TOKEN", text)
+        self.assertIn("CF_ACCOUNT_ID", text)
+        self.assertIn("Error 1016", text)
+        # Only one missing var -> only that one named as missing.
+        cf_worker._reset_state_for_tests()
+        with mock.patch.dict(
+                os.environ, {"CF_API_TOKEN": "t"}, clear=True), \
+                self.assertLogs("bot.cf_worker",
+                                level="WARNING") as logs:
+            self.assertEqual(cf_worker.missing_config_vars(),
+                             ["CF_ACCOUNT_ID"])
+            self.assertFalse(cf_worker.notify_backend_url(
+                "https://nationbot.onrender.com"))
+        self.assertIn("missing env var(s) CF_ACCOUNT_ID",
+                      "\n".join(logs.output))
+
+    def test_worker_public_url_never_pushed_as_backend(self):
+        with mock.patch.dict(os.environ, ENV, clear=True):
+            self.assertTrue(cf_worker.is_worker_public_url(
+                "https://nationbot.multibots.workers.dev"))
+            self.assertFalse(cf_worker.is_worker_public_url(
+                "https://nationbot.onrender.com"))
+            with mock.patch.object(
+                    cf_worker, "_push_with_retry") as push:
+                self.assertFalse(cf_worker.notify_backend_url(
+                    "https://nationbot.multibots.workers.dev"))
+            push.assert_not_called()
+
+    def test_startup_push_render_url(self):
+        with mock.patch.dict(os.environ, ENV, clear=True), \
+                mock.patch.object(
+                    cf_worker, "notify_backend_url",
+                    return_value=True) as notify:
+            self.assertTrue(cf_worker.push_startup_backend_url(
+                "https://nationbot.onrender.com",
+                source="RENDER_EXTERNAL_URL"))
+            notify.assert_called_once_with(
+                "https://nationbot.onrender.com")
+
     def test_tunnel_url_change_notifies(self):
         from bot import tunnel
         with mock.patch("bot.cf_worker.notify_backend_url") as notify:

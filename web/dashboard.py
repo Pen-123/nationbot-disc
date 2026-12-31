@@ -350,6 +350,13 @@ _HOME_CACHE = {"value": None, "ts": 0.0, "db_id": None}
 HOME_CACHE_TTL = _env_ttl("HOME_CACHE_TTL", 120)
 _HOME_LOCK = threading.Lock()
 
+# /api/ownership poll cache: /app polls every 10s per viewer and
+# the payload rebuild renders every owner's flag data-URI. 5s
+# single-flight cache + ETag/304 keeps it live but cheap.
+_OWNERSHIP_CACHE = {"value": None, "ts": 0.0, "db_id": None}
+OWNERSHIP_CACHE_TTL = _env_ttl("OWNERSHIP_CACHE_TTL", 5)
+_OWNERSHIP_LOCK = threading.Lock()
+
 # Market/auctions pages: 60s cache, stale on quota.
 _LIST_CACHE = {}
 _LIST_LOCK = threading.Lock()
@@ -1228,6 +1235,104 @@ def _ownership_payload():
             "database_available": db is not None}
 
 
+def _ownership_payload_cached():
+    """_ownership_payload() behind the 5s single-flight cache."""
+    now = time.monotonic()
+    entry = _OWNERSHIP_CACHE
+    if (entry["value"] is not None and entry["db_id"] == id(db)
+            and now - entry["ts"] < OWNERSHIP_CACHE_TTL):
+        return entry["value"]
+    with _OWNERSHIP_LOCK:
+        now = time.monotonic()
+        if (entry["value"] is not None
+                and entry["db_id"] == id(db)
+                and now - entry["ts"] < OWNERSHIP_CACHE_TTL):
+            return entry["value"]
+        value = _ownership_payload()
+        entry.update(value=value, ts=time.monotonic(),
+                     db_id=id(db))
+        return value
+
+
+def _slim_ownership(payload, keep_flags=False):
+    """Poll-sized ownership for /app (?slim=1).
+
+    Drops per-province username/slug/pact duplicates, owner
+    slug/usernames, the duplicated per-owner marker lists and
+    flag data-URIs (the client keeps the flags it got with the
+    page load and merges them back by owner id). Adds a content
+    ``version`` so the client can skip re-rendering unchanged
+    polls entirely.
+    """
+    owners = [{
+        "id": o.get("id"), "name": o.get("name"),
+        "color": o.get("color"), "pact": o.get("pact"),
+        "province_count": o.get("province_count"),
+        "provinces": o.get("provinces") or [],
+        "stats": o.get("stats") or {},
+        **({"flag": o.get("flag")} if keep_flags else {}),
+    } for o in payload.get("owners") or []]
+    provinces = {
+        name: {"owner_id": info.get("owner_id"),
+               "owner_name": info.get("owner_name"),
+               "color": info.get("color"),
+               "rebel": bool(info.get("rebel"))}
+        for name, info in (payload.get("provinces") or {}).items()}
+    markers = [{
+        "owner_id": m.get("owner_id"), "kind": m.get("kind"),
+        "count": m.get("count"), "x": m.get("x"), "y": m.get("y"),
+        "coastal": bool(m.get("coastal")),
+    } for m in payload.get("markers") or []]
+    slim = {"owners": owners, "provinces": provinces,
+            "markers": markers,
+            "unowned_color": payload.get("unowned_color"),
+            "database_available": payload.get("database_available")}
+    slim["version"] = hashlib.md5(json.dumps(
+        slim, sort_keys=True, default=str).encode()).hexdigest()
+    return slim
+
+
+def _slim_wars(wars):
+    """Poll-sized war rows for /app: only what the fronts panel,
+    ticker and war rings render (no alliance member lists,
+    loss/territory totals or display timestamps)."""
+    out = []
+    for w in wars or []:
+        score = w.get("score") or {}
+        out.append({
+            "id": w.get("id"), "name": w.get("name"),
+            "status": w.get("status"),
+            "attacker": {"id": (w.get("attacker") or {}).get("id"),
+                         "name": (w.get("attacker") or {}).get("name")},
+            "defender": {"id": (w.get("defender") or {}).get("id"),
+                         "name": (w.get("defender") or {}).get("name")},
+            "score": {
+                "attacker_points": score.get("attacker_points"),
+                "defender_points": score.get("defender_points"),
+                "attacker_pct": score.get("attacker_pct"),
+                "battles": score.get("battles"),
+            },
+        })
+    return out
+
+
+def _etag_json(payload, cache_control=None):
+    """jsonify + strong ETag; If-None-Match hits return 304 with
+    no body (the 10s /app poll is usually unchanged)."""
+    body = json.dumps(payload, separators=(",", ":"),
+                      default=str).encode()
+    etag = '"' + hashlib.md5(body).hexdigest() + '"'
+    if request.headers.get("If-None-Match") == etag:
+        response = make_response("", 304)
+    else:
+        response = make_response(body)
+        response.mimetype = "application/json"
+    response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = (cache_control or
+        "private, max-age=0, must-revalidate")
+    return response
+
+
 # Interactive-map geometry: data/map_polygons.json projected
 # server-side to SVG path strings in a 1600x1032 viewBox
 # (lon -180..180, lat 85..-60, matching bot/map_render.py).
@@ -1373,7 +1478,7 @@ def interactive_map():
     """Interactive world map: countries coloured by owner, click a country
     to open the owner's /<slug> overview. Renders grey/unowned with a
     notice when the DB is unavailable."""
-    payload = _ownership_payload()
+    payload = _ownership_payload_cached()
     return render_template(
         'map.html', countries=_map_countries(), owners=payload["owners"],
         provinces=payload["provinces"],
@@ -1626,14 +1731,16 @@ def activity_app(_subpath=None):
     Discord Activity iframe and normal web; SDK/auth only engage
     when Discord supplies frame_id (see activity.html). Website
     visitors log in via /auth/discord or a .link code."""
-    payload = _ownership_payload()
+    payload = _slim_ownership(_ownership_payload_cached(),
+                              keep_flags=True)
     user = _current_web_user()
     mine = _my_owner(payload["owners"], user)
     csrf = _csrf_token() or secrets.token_urlsafe(32)
     response = make_response(render_template(
-        'activity.html', countries=_map_countries(),
+        'activity.html', countries=[],
         owners=payload["owners"], provinces=payload["provinces"],
         markers=payload.get("markers") or [],
+        ownership_version=payload.get("version"),
         unowned_color=payload["unowned_color"],
         discord_client_id=os.getenv("DISCORD_CLIENT_ID") or "",
         web_user=user,
@@ -1643,7 +1750,7 @@ def activity_app(_subpath=None):
         csrf_token=csrf,
         login_notice=_LOGIN_NOTICES.get(
             request.args.get("login") or ""),
-        command_catalogue=_command_catalogue(),
+        command_catalogue=[],
         map_width=_MAP_W, map_height=_MAP_H))
     if not _csrf_token():
         # Same value the form just rendered with.
@@ -1961,10 +2068,14 @@ def api_app_attack_action():
 
 @app.route('/api/app/commands')
 def api_app_commands():
-    """Command-centre catalogue (palette/search data)."""
+    """Command-centre catalogue (palette/search data), lazy-
+    loaded by /app on first open instead of inlining ~51KB into
+    every page. ETag + 5min cache: it only changes on deploy."""
     from bot import web_commands
-    return jsonify({"commands": web_commands.catalogue(),
-                    "coverage": web_commands.coverage()})
+    return _etag_json(
+        {"commands": web_commands.catalogue(),
+         "coverage": web_commands.coverage()},
+        cache_control="private, max-age=300, stale-while-revalidate=3600")
 
 
 @app.route('/api/app/command', methods=["POST"])
@@ -2054,8 +2165,28 @@ def auctions_page():
 
 @app.route('/api/ownership')
 def api_ownership():
-    """Ownership JSON: owners (legend) + province -> owner. No geometry."""
-    return jsonify(_ownership_payload())
+    """Ownership JSON: owners (legend) + province -> owner. No
+    geometry. ?slim=1 is the /app poll shape (no flag data-URIs
+    or duplicated fields, content version included); both
+    shapes are 5s-cached and ETag/304-aware."""
+    payload = _ownership_payload_cached()
+    if request.args.get("slim") in ("1", "true", "yes"):
+        payload = _slim_ownership(payload)
+    return _etag_json(payload)
+
+
+@app.route('/api/map/geometry')
+def api_map_geometry():
+    """Province geometry for /app, split out of the HTML so the
+    browser/CDN caches it across loads (160KB JSON / ~64KB gzip
+    was inlined into every /app response). Geometry only changes
+    on deploy: day-long cache + ETag revalidation."""
+    return _etag_json(
+        {"countries": _map_countries(),
+         "map_width": _MAP_W, "map_height": _MAP_H},
+        cache_control="public, max-age=86400, stale-while-revalidate=604800")
+
+
 
 
 @app.route('/map.png')
@@ -3598,6 +3729,16 @@ def api_wars():
     bundle, notice = _wars_bundle()
     status, alliance_only, q = _war_filter_args()
     wars = _filter_wars(bundle["wars"], status, alliance_only, q)
+    if request.args.get("slim") in ("1", "true", "yes"):
+        slim = _slim_wars(wars)
+        return _etag_json({
+            "wars": slim,
+            "version": hashlib.md5(json.dumps(
+                slim, sort_keys=True, default=str).encode()
+            ).hexdigest(),
+            "database_available": bundle["available"],
+            "notice": notice,
+        })
     return jsonify({
         "wars": wars,
         "alliance_wars": [w for w in wars if w["is_alliance_war"]],

@@ -6,6 +6,44 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-31 — Whole /app optimization (load, polls, rendering)
+
+- Load: province geometry (~160KB JSON / ~64KB gzip) and the
+  command catalogue (~51KB) are no longer inlined into every
+  `/app` HTML response (now ~16KB gzip). Geometry is
+  `/api/map/geometry` (public, day cache + ETag), catalogue is
+  lazy-loaded from `/api/app/commands` on first Command Centre
+  open (5min cache + ETag).
+- Polls: `/api/ownership?slim=1` + `/api/wars?slim=1` drop flag
+  data-URIs/duplicated fields/alliance member lists, carry a
+  content `version`, are 5s server-cached and ETag/304-aware.
+  Client skips re-rendering unchanged polls and does not poll
+  in background tabs.
+- Rendering: canvas fills batched by owner colour (one fill per
+  nation + one border stroke, was 296 fill+stroke/frame),
+  viewport/label/marker culling, O(1) province/owner lookups,
+  bbox-culled picking, rAF-coalesced pan/zoom/hover, debounced
+  resize, pulse only with wars + visible tab. Command Centre
+  DOM capped (60 rows + Show more), search debounced, no DOM
+  work while closed.
+- Host step: redeploy/restart only, no `.sync`.
+
+## 2026-12-31 — Worker BACKEND_URL startup push (Render Error 1016 fix)
+
+- Render auto-disables the tunnel, so no rotation ever pushed
+  the `*.onrender.com` backend and workers.dev kept proxying
+  to a dead trycloudflare hostname (Error 1016). Startup now
+  pushes `RENDER_EXTERNAL_URL` (or configured `DASHBOARD_URL`)
+  as `BACKEND_URL`, with retry/backoff.
+- Missing `CF_API_TOKEN`/`CF_ACCOUNT_ID` now logs a clear
+  warning naming the missing var(s) — they must be set on the
+  Render service, not the old host. A workers.dev
+  `DASHBOARD_URL` is refused as backend (self-proxy); Render
+  URL wins.
+- Host step: set CF vars on Render + redeploy/restart; log
+  should show `BACKEND_URL updated -> https://….onrender.com`.
+  No `.sync`.
+
 ## 2026-12-31 — Slash sync preserves Activity Entry Point (50240)
 
 - Enabling Activities made Discord auto-create a type-4

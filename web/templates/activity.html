@@ -50,10 +50,10 @@ button:disabled{opacity:.45;cursor:not-allowed}button:focus-visible,input:focus-
 <footer id="ticker">Live world feed loading…</footer><div style="text-align:center;padding:4px;font-size:12px"><a href="../../tos" style="color:#8fb8dd">Terms of Service</a> · <a href="../../pp" style="color:#8fb8dd">Privacy Policy</a></div></div>
 <script>
 "use strict";
-const COUNTRIES={{countries|tojson}}, MAP_W={{map_width}}, MAP_H={{map_height}}, UNOWNED={{unowned_color|tojson}};
+let COUNTRIES=[], MAP_W={{map_width}}, MAP_H={{map_height}}, UNOWNED={{unowned_color|tojson}};
 let CLIENT_ID={{discord_client_id|tojson}}, WEB_USER={{web_user|tojson}}, MY_OWNER_ID={{my_owner_id|tojson}}; let CSRF_TOKEN={{csrf_token|tojson}};
-const COMMANDS={{command_catalogue|tojson}};
-let OWNERS={{owners|tojson}}, PROVINCES={{provinces|tojson}}, MARKERS={{markers|tojson}}, WARS=[];
+let COMMANDS=[], commandsLoaded=false, commandsLoading=null;
+let OWNERS={{owners|tojson}}, PROVINCES={{provinces|tojson}}, MARKERS={{markers|tojson}}, WARS=[], ownVersion={{ownership_version|tojson}}, warsVersion=null;
 {% raw %}
 let selectedProvince=null,selectedOwner=null,activeTab="diplomacy",view={x:0,y:0,w:MAP_W},hoverProvince=null,warsLoaded=false,warsError=false;
 const canvas=document.getElementById("map"),ctx=canvas.getContext("2d"),stage=document.getElementById("stage"),tip=document.getElementById("tooltip");
@@ -62,44 +62,90 @@ const battleLabel=n=>`${fmt(n)} battle${Number(n)===1?"":"s"}`;
 function hideTip(){tip.style.display="none";hoverProvince=null}
 function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
 function parseRing(d){const m=d.match(/^M(-?[\d.]+),(-?[\d.]+)l(.*)Z$/);if(!m)return[];let x=Math.round(parseFloat(m[1])*10),y=Math.round(parseFloat(m[2])*10);const p=[[x/10,y/10]];for(const pair of m[3].trim().split(/\s+/).filter(Boolean)){const mm=pair.match(/^(-?\d+)(?:,|(?=-))(-?\d+)$/);if(mm){x+=+mm[1];y+=+mm[2];p.push([x/10,y/10])}}return p}
-const provinces=[];
-for(const c of COUNTRIES){const path=new Path2D();let n=0,sx=0,sy=0;for(const d of c.paths){const ring=parseRing(d);ring.forEach(([x,y],i)=>{i?path.lineTo(x,y):path.moveTo(x,y);sx+=x;sy+=y;n++});path.closePath()}if(n)provinces.push({name:c.name,path,cx:sx/n,cy:sy/n})}
-const ownerFor=name=>PROVINCES[name]||PROVINCES[Object.keys(PROVINCES).find(k=>k.toLowerCase()===name.toLowerCase())];
-const byId=id=>OWNERS.find(o=>String(o.id)===String(id));
-function resize(){const r=stage.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);canvas.width=r.width*d;canvas.height=r.height*d;draw()}
+const provinces=[],provinceByName=new Map();
+function buildProvinces(countries){provinces.length=0;provinceByName.clear();
+ for(const c of countries||[]){const path=new Path2D();let n=0,sx=0,sy=0,x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  for(const d of c.paths){const ring=parseRing(d);ring.forEach(([x,y],i)=>{i?path.lineTo(x,y):path.moveTo(x,y);sx+=x;sy+=y;n++;if(x<x0)x0=x;if(y<y0)y0=y;if(x>x1)x1=x;if(y>y1)y1=y});path.closePath()}
+  if(n){const prov={name:c.name,path,cx:sx/n,cy:sy/n,x0,y0,x1,y1};provinces.push(prov);provinceByName.set(c.name.toLowerCase(),prov)}}}
+// O(1) lookups (were linear scans inside every draw/hover).
+let ownersById=new Map(),provinceOwner=new Map(),colorPaths=new Map(),borderPath=null,warRings=[];
+function rebuildIndexes(){ownersById=new Map(OWNERS.map(o=>[String(o.id),o]));
+ provinceOwner=new Map(Object.entries(PROVINCES).map(([k,v])=>[k.toLowerCase(),v]));
+ // Batch fills by owner colour: ~1 fill per nation instead of
+ // 296 fill+stroke pairs per frame. Rebuilt only when the
+ // ownership version changes (poll), never per frame.
+ colorPaths=new Map();borderPath=new Path2D();
+ for(const p of provinces){const info=provinceOwner.get(p.name.toLowerCase());
+  const color=info?info.color:UNOWNED;
+  if(!colorPaths.has(color))colorPaths.set(color,new Path2D());
+  colorPaths.get(color).addPath(p.path);borderPath.addPath(p.path)}
+ warRings=[];for(const w of WARS)for(const side of [w.attacker,w.defender]){
+  const o=ownersById.get(String(side&&side.id));if(!o)continue;
+  const cap=o.stats&&o.stats.capital_province;
+  const p=provinceByName.get(String(cap||"").toLowerCase())||provinceByName.get(String((o.provinces||[])[0]||"").toLowerCase());
+  if(p)warRings.push(p)}}
+const ownerFor=name=>provinceOwner.get(String(name).toLowerCase());
+const byId=id=>ownersById.get(String(id));
+let drawQueued=false,lastPulse=0;
+function requestDraw(){if(drawQueued)return;drawQueued=true;requestAnimationFrame(()=>{drawQueued=false;draw()})}
+function resize(){const r=stage.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);
+ const w=Math.round(r.width*d),h=Math.round(r.height*d);
+ if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}requestDraw()}
+let resizeTimer=null;
+function resizeDebounced(){clearTimeout(resizeTimer);resizeTimer=setTimeout(resize,120)}
 function scale(){return canvas.width/view.w}
-function draw(){if(!canvas.width)return;const s=scale(),h=canvas.height/s;ctx.setTransform(1,0,0,1,0,0);const og=ctx.createLinearGradient(0,0,0,canvas.height);og.addColorStop(0,"#3d6a82");og.addColorStop(1,"#23465c");ctx.fillStyle=og;ctx.fillRect(0,0,canvas.width,canvas.height);ctx.setTransform(s,0,0,s,-view.x*s,-view.y*s);
- ctx.strokeStyle="rgba(255,255,255,.07)";ctx.lineWidth=1/s;for(let gx=0;gx<=MAP_W;gx+=100){ctx.beginPath();ctx.moveTo(gx,0);ctx.lineTo(gx,MAP_H);ctx.stroke()}for(let gy=0;gy<=MAP_H;gy+=100){ctx.beginPath();ctx.moveTo(0,gy);ctx.lineTo(MAP_W,gy);ctx.stroke()}
- for(const p of provinces){const info=ownerFor(p.name);ctx.fillStyle=info?info.color:UNOWNED;ctx.strokeStyle="rgba(20,25,18,.65)";ctx.lineWidth=1.1/s;ctx.fill(p.path);ctx.stroke(p.path);
-  if(hoverProvince===p.name){ctx.fillStyle="rgba(255,255,255,.18)";ctx.fill(p.path)}
-  if(selectedProvince===p.name){ctx.strokeStyle="#ffe27a";ctx.lineWidth=3/s;ctx.stroke(p.path)}}
+function draw(){if(!canvas.width||!provinces.length)return;const s=scale(),vh=canvas.height/s,vx1=view.x+view.w,vy1=view.y+vh;
+ ctx.setTransform(1,0,0,1,0,0);const og=ctx.createLinearGradient(0,0,0,canvas.height);og.addColorStop(0,"#3d6a82");og.addColorStop(1,"#23465c");ctx.fillStyle=og;ctx.fillRect(0,0,canvas.width,canvas.height);ctx.setTransform(s,0,0,s,-view.x*s,-view.y*s);
+ ctx.strokeStyle="rgba(255,255,255,.07)";ctx.lineWidth=1/s;
+ for(let gx=Math.max(0,Math.floor(view.x/100)*100);gx<=Math.min(MAP_W,vx1);gx+=100){ctx.beginPath();ctx.moveTo(gx,Math.max(0,view.y));ctx.lineTo(gx,Math.min(MAP_H,vy1));ctx.stroke()}
+ for(let gy=Math.max(0,Math.floor(view.y/100)*100);gy<=Math.min(MAP_H,vy1);gy+=100){ctx.beginPath();ctx.moveTo(Math.max(0,view.x),gy);ctx.lineTo(Math.min(MAP_W,vx1),gy);ctx.stroke()}
+ // Batched colour fills + one border stroke for the whole map.
+ for(const [color,path] of colorPaths){ctx.fillStyle=color;ctx.fill(path)}
+ if(borderPath){ctx.strokeStyle="rgba(20,25,18,.65)";ctx.lineWidth=1.1/s;ctx.stroke(borderPath)}
+ const hoverP=hoverProvince?provinceByName.get(hoverProvince.toLowerCase()):null;
+ if(hoverP){ctx.fillStyle="rgba(255,255,255,.18)";ctx.fill(hoverP.path)}
+ const selP=selectedProvince?provinceByName.get(selectedProvince.toLowerCase()):null;
+ if(selP){ctx.strokeStyle="#ffe27a";ctx.lineWidth=3/s;ctx.stroke(selP.path)}
  if(view.w<620){ctx.textAlign="center";ctx.font=`${Math.max(9,13*view.w/620)/s*(devicePixelRatio||1)}px Georgia,serif`;
-  for(const p of provinces){if(p.cx<view.x||p.cx>view.x+view.w||p.cy<view.y||p.cy>view.y+canvas.height/s)continue;
+  const seen=new Set(),cells=new Set();
+  for(const p of provinces){if(p.cx<view.x||p.cx>vx1||p.cy<view.y||p.cy>vy1)continue;
    const label=view.w<330?p.name:((ownerFor(p.name)||{}).owner_name||p.name);
+   if(view.w>=330&&seen.has(label))continue; // one label per nation
+   const cell=Math.round(p.cx/70)+":"+Math.round(p.cy/26);
+   if(cells.has(cell))continue;cells.add(cell);seen.add(label);
    ctx.lineWidth=3/s;ctx.strokeStyle="rgba(10,16,12,.75)";ctx.strokeText(label,p.cx,p.cy);ctx.fillStyle="rgba(255,248,220,.92)";ctx.fillText(label,p.cx,p.cy)}ctx.textAlign="left"}
- // war fronts: pulsing markers on capitals/provinces of belligerents + fleet/air anchors
  const pulse=4+Math.sin(Date.now()/350)*1.5;
- for(const m of MARKERS||[]){if(m.kind==="fleet"&&!m.coastal)continue;ctx.fillStyle="#fff3b0";ctx.strokeStyle="rgba(10,16,12,.8)";ctx.lineWidth=3/s;ctx.font=`${13/s*2}px sans-serif`;const icon=m.kind==="fleet"?"⚓":"✈",dx=m.kind==="fleet"?-16/s:8/s;ctx.strokeText(icon,m.x+dx,m.y-8/s);ctx.fillText(icon,m.x+dx,m.y-8/s)}
- for(const w of WARS){for(const side of [w.attacker,w.defender]){const o=byId(side&&side.id);if(!o)continue;const p=provinces.find(x=>x.name===(o.stats&&o.stats.capital_province))||provinces.find(x=>o.provinces.includes(x.name));if(p){ctx.beginPath();ctx.arc(p.cx,p.cy,pulse/s*2,0,7);ctx.strokeStyle="#ff5147";ctx.lineWidth=2.5/s;ctx.stroke()}}}
+ ctx.fillStyle="#fff3b0";ctx.strokeStyle="rgba(10,16,12,.8)";ctx.lineWidth=3/s;ctx.font=`${13/s*2}px sans-serif`;
+ for(const m of MARKERS||[]){if(m.kind==="fleet"&&!m.coastal)continue;
+  if(m.x<view.x-30||m.x>vx1+30||m.y<view.y-30||m.y>vy1+30)continue;
+  const icon=m.kind==="fleet"?"⚓":"✈",dx=m.kind==="fleet"?-16/s:8/s;ctx.strokeText(icon,m.x+dx,m.y-8/s);ctx.fillText(icon,m.x+dx,m.y-8/s)}
+ ctx.strokeStyle="#ff5147";ctx.lineWidth=2.5/s;
+ for(const p of warRings){if(p.cx<view.x||p.cx>vx1||p.cy<view.y||p.cy>vy1)continue;
+  ctx.beginPath();ctx.arc(p.cx,p.cy,pulse/s*2,0,7);ctx.stroke()}
  ctx.setTransform(1,0,0,1,0,0)}
-setInterval(draw,700);
+// Pulse only while war rings exist and the tab is visible.
+setInterval(()=>{if(WARS.length&&!document.hidden)requestDraw()},700);
 function screenToMap(e){const r=canvas.getBoundingClientRect(),s=scale()/(devicePixelRatio||1);return{x:view.x+(e.clientX-r.left)/s,y:view.y+(e.clientY-r.top)/s}}
 function pick(e){const p=screenToMap(e),s=scale();ctx.setTransform(s,0,0,s,-view.x*s,-view.y*s);const r=canvas.getBoundingClientRect(),d=devicePixelRatio||1;
- for(let i=provinces.length-1;i>=0;i--)if(ctx.isPointInPath(provinces[i].path,(e.clientX-r.left)*d,(e.clientY-r.top)*d))return provinces[i];return null}
+ for(let i=provinces.length-1;i>=0;i--){const prov=provinces[i];
+  if(p.x<prov.x0||p.x>prov.x1||p.y<prov.y0||p.y>prov.y1)continue; // bbox cull
+  if(ctx.isPointInPath(prov.path,(e.clientX-r.left)*d,(e.clientY-r.top)*d))return prov}return null}
 let drag=null,moved=false;const pointers=new Map();let pinchDist=0;
 canvas.addEventListener("pointerdown",e=>{hideTip();pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});drag={x:e.clientX,y:e.clientY,vx:view.x,vy:view.y};moved=pointers.size>1;canvas.setPointerCapture(e.pointerId);canvas.style.cursor="grabbing"});
 canvas.addEventListener("pointermove",e=>{if(pointers.has(e.pointerId))pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
  if(pointers.size===2){const [a,b]=[...pointers.values()],d=Math.hypot(a.x-b.x,a.y-b.y);
   if(pinchDist)zoom(pinchDist/d,screenToMap({clientX:(a.x+b.x)/2,clientY:(a.y+b.y)/2}));pinchDist=d;moved=true;return}
- if(drag&&pointers.size===1){const s=scale()/(devicePixelRatio||1),dx=(e.clientX-drag.x)/s,dy=(e.clientY-drag.y)/s;if(Math.abs(dx)+Math.abs(dy)>3)moved=true;view.x=drag.vx-dx;view.y=drag.vy-dy;clamp();draw()}
- else if(e.pointerType==="mouse"){const p=pick(e);hoverProvince=p?p.name:null;tip.style.display=p?"block":"none";
+ if(drag&&pointers.size===1){const s=scale()/(devicePixelRatio||1),dx=(e.clientX-drag.x)/s,dy=(e.clientY-drag.y)/s;if(Math.abs(dx)+Math.abs(dy)>3)moved=true;view.x=drag.vx-dx;view.y=drag.vy-dy;clamp();requestDraw()}
+ else if(e.pointerType==="mouse"){const p=pick(e),name=p?p.name:null;
+  if(name!==hoverProvince){hoverProvince=name;requestDraw()} // redraw only on change
+  tip.style.display=p?"block":"none";
   if(p){const i=ownerFor(p.name);tip.textContent=p.name+(i?" — "+i.owner_name:" — Unowned");
-   tip.style.left=Math.min(e.offsetX+14,stage.clientWidth-170)+"px";tip.style.top=Math.min(e.offsetY+12,stage.clientHeight-44)+"px"}draw()}});
+   tip.style.left=Math.min(e.offsetX+14,stage.clientWidth-170)+"px";tip.style.top=Math.min(e.offsetY+12,stage.clientHeight-44)+"px"}}});
 function endPointer(e){pointers.delete(e.pointerId);if(pointers.size<2)pinchDist=0;
  if(e.type==="pointerup"&&!moved&&pointers.size===0){const p=pick(e);if(p)selectProvince(p.name);else deselectProvince()}
  if(pointers.size===0){drag=null;canvas.style.cursor="grab"}}
 canvas.addEventListener("pointerup",endPointer);canvas.addEventListener("pointercancel",endPointer);
-canvas.addEventListener("pointerleave",()=>{hideTip();draw()});
+canvas.addEventListener("pointerleave",()=>{hideTip();requestDraw()});
 canvas.addEventListener("wheel",e=>{e.preventDefault();zoom(e.deltaY<0?0.82:1.22,screenToMap(e))},{passive:false});
 function clamp(){view.w=Math.max(90,Math.min(MAP_W*1.6,view.w));view.x=Math.max(-MAP_W*.7,Math.min(MAP_W-50,view.x));view.y=Math.max(-MAP_H*.7,Math.min(MAP_H-50,view.y))}
 function resetView(){const r=stage.getBoundingClientRect();let left=12,right=12;
@@ -107,8 +153,8 @@ function resetView(){const r=stage.getBoundingClientRect();let left=12,right=12;
  if(innerWidth>900){if(!nation.classList.contains("hidden"))left=nation.offsetWidth+24;if(!wars.classList.contains("hidden"))right=wars.offsetWidth+24}
  const availW=Math.max(240,r.width-left-right),availH=Math.max(240,r.height-76);
  const scaleCss=Math.min(availW/MAP_W,availH/MAP_H);view.w=r.width/scaleCss;
- view.x=-(left+(availW-MAP_W*scaleCss)/2)/scaleCss;view.y=-(12+(availH-MAP_H*scaleCss)/2)/scaleCss;clamp();draw()}
-function zoom(f,c){c=c||{x:view.x+view.w/2,y:view.y+view.w/3};const nw=Math.max(90,Math.min(MAP_W,view.w*f)),r=nw/view.w;view.x=c.x-(c.x-view.x)*r;view.y=c.y-(c.y-view.y)*r;view.w=nw;clamp();draw()}
+ view.x=-(left+(availW-MAP_W*scaleCss)/2)/scaleCss;view.y=-(12+(availH-MAP_H*scaleCss)/2)/scaleCss;clamp();requestDraw()}
+function zoom(f,c){c=c||{x:view.x+view.w/2,y:view.y+view.w/3};const nw=Math.max(90,Math.min(MAP_W,view.w*f)),r=nw/view.w;view.x=c.x-(c.x-view.x)*r;view.y=c.y-(c.y-view.y)*r;view.w=nw;clamp();requestDraw()}
 document.getElementById("zin").onclick=()=>zoom(.75);document.getElementById("zout").onclick=()=>zoom(1.33);
 document.getElementById("zhome").onclick=resetView;
 function stat(label,value){const d=el("div",undefined,"stat");d.append(el("b",fmt(value)),el("span",label));return d}
@@ -129,20 +175,20 @@ addEventListener("keydown",e=>{const tag=(document.activeElement||{}).tagName;
  else if(e.key==="0")document.getElementById("zhome").click();
  else if(e.key.toLowerCase()==="c")document.getElementById("cmd-toggle").click()});
 function setTab(name){activeTab=name;document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("active",x.dataset.tab===name));renderTab()}
-function selectProvince(name){hideTip();openPanel("nation");selectedProvince=name;const info=ownerFor(name);selectedOwner=info?byId(info.owner_id):null;renderNation();draw()}
-function deselectProvince(){hideTip();selectedProvince=null;selectedOwner=null;attackKey=null;closePanel("commands-panel");renderNation();updateTop();draw()}
+function selectProvince(name){hideTip();openPanel("nation");selectedProvince=name;const info=ownerFor(name);selectedOwner=info?byId(info.owner_id):null;renderNation();requestDraw()}
+function deselectProvince(){hideTip();selectedProvince=null;selectedOwner=null;attackKey=null;closePanel("commands-panel");renderNation();updateTop();requestDraw()}
 function viewWarSide(side){const o=byId(side&&side.id);if(!o){toast("Nation is not on the map.");return}
  const cap=(o.stats||{}).capital_province,prov=(cap&&o.provinces.includes(cap))?cap:o.provinces[0];
  if(!prov){toast(o.name+" has no provinces on the map.");return}
- setTab("wars");selectProvince(prov);const p=provinces.find(x=>x.name===prov);
- if(p){view.w=Math.min(view.w,620);view.x=p.cx-view.w/2;view.y=p.cy-view.w/3;clamp();draw()}}
+ setTab("wars");selectProvince(prov);const p=provinceByName.get(prov.toLowerCase());
+ if(p){view.w=Math.min(view.w,620);view.x=p.cx-view.w/2;view.y=p.cy-view.w/3;clamp();requestDraw()}}
 function renderNation(){const name=document.getElementById("n-name"),body=document.getElementById("n-body");body.replaceChildren();
  if(!selectedOwner){name.textContent=selectedProvince||"Select a province";body.textContent=selectedProvince?"Unowned territory. Claim it in Discord.":"Click any province. Drag to pan, scroll or pinch to zoom. Click ocean to deselect.";renderTab();updateTop();return}
  const o=selectedOwner,s=o.stats||{};name.textContent=o.name;
  if(o.flag){const img=el("img",undefined,"flag");img.src=o.flag;img.alt="";img.onerror=()=>img.remove();body.append(img)}
  body.append(el("p",`${selectedProvince} · ${o.province_count} provinces${s.ideology?" · "+s.ideology:""}${s.is_bot?" · 🤖 "+(s.bot_tier||"BOT"):""}`,"muted"));
  const g=el("div",undefined,"grid");g.append(stat("Soldiers",s.soldiers),stat("Gold",s.gold),stat("Population",s.population),stat("Tech",s.tech_level));body.append(g);renderTab();updateTop()}
-function openCommand(name,args){openPanel("commands-panel");cmdSelected=name;const box=document.getElementById("cmd-body");box._args=args||"";box._q="";renderCommands()}
+function openCommand(name,args){openPanel("commands-panel");cmdSelected=name;const box=document.getElementById("cmd-body");box._args=args||"";box._q="";renderCommands();ensureCommands()}
 function tabActions(items){const d=el("div",undefined,"tab-actions");
  for(const [label,name,args] of items){const b=el("button",label);b.onclick=()=>openCommand(name,args);d.append(b)}return d}
 function lines(items){const d=document.createElement("div");if(!items.length)d.append(el("p","None recorded.","muted"));for(const x of items)d.append(el("p",x));return d}
@@ -258,56 +304,90 @@ function renderWars(){const box=document.getElementById("war-list");box.replaceC
 const QUICK=[["status",""],["gather",""],["farm",""],["mine",""],["tax",""],["buysoldiers","100"],["train","soldiers 10"],["buytech",""],["dropship","collect"],["corp",""],["market",""],["bank",""],["loans",""],["research",""],["techtree",""],["pact",""],["allies",""],["wars",""],["daily","claim"],["quests",""],["inventory",""],["store",""],["territories",""],["leaderboard",""]];
 let cmdSelected=null,cmdLog=[],cmdBusy=false;
 function cmdPanel(){return document.getElementById("commands-panel")}
-document.getElementById("cmd-toggle").onclick=()=>{togglePanel("commands-panel");if(!cmdPanel().classList.contains("hidden"))renderCommands()};
+let cmdByName=new Map();
+async function ensureCommands(){if(commandsLoaded)return;
+ if(!commandsLoading)commandsLoading=fetch("../../api/app/commands").then(r=>r.json()).then(d=>{
+  COMMANDS=d.commands||[];cmdByName=new Map(COMMANDS.map(c=>[c.name,c]));commandsLoaded=true})
+  .catch(()=>{commandsLoading=null});
+ await commandsLoading;if(!cmdPanel().classList.contains("hidden"))renderCommands()}
+document.getElementById("cmd-toggle").onclick=()=>{togglePanel("commands-panel");
+ if(!cmdPanel().classList.contains("hidden")){renderCommands();ensureCommands()}};
 async function runCommand(name,args){if(cmdBusy)return;if(!WEB_USER){toast("Log in first (top bar / Discord Activity auth) to run commands.");return}
  cmdBusy=true;try{const r=await fetch("../../api/app/command",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":CSRF_TOKEN},body:JSON.stringify({command:name,args:args||""})});
  const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||("HTTP "+r.status));
  cmdLog.unshift(`[${new Date().toLocaleTimeString()}] .${name} ${args||""}\n${data.text||""}`+(data.notes&&data.notes.length?"\n"+data.notes.join("\n"):""));toast((data.text||"Done").slice(0,400))}
  catch(e){cmdLog.unshift(`.${name} failed: ${e.message}`);toast("⛔ "+e.message)}
  cmdBusy=false;renderCommands();poll()}
-function renderCommands(){const box=document.getElementById("cmd-body");if(!box)return;const q=(box._q||"").toLowerCase(),cat=box._cat||"";
+function renderCommands(){const box=document.getElementById("cmd-body");
+ if(!box||cmdPanel().classList.contains("hidden"))return; // no DOM work while closed
+ const q=(box._q||"").toLowerCase(),cat=box._cat||"";
  box.replaceChildren();
+ if(!commandsLoaded){box.append(el("p","Loading command catalogue…","muted"));return}
  const runnable=COMMANDS.filter(c=>c.runnable).length;
  box.append(el("p",`${runnable}/${COMMANDS.length} commands runnable here. Same guards, costs and cooldowns as Discord. Admin/destructive ones stay in Discord (listed with reasons).`,"muted"));
  if(!WEB_USER)box.append(el("p","Log in first to run commands.","muted"));
  box.append(el("h2","Quick actions"));const grid=el("div",undefined,"cmd-grid");
- for(const [n,a] of QUICK){const c=COMMANDS.find(x=>x.name===n);if(!c||!c.runnable)continue;
+ for(const [n,a] of QUICK){const c=cmdByName.get(n);if(!c||!c.runnable)continue;
   const b=el("button",`.${n}${a?" "+a:""}`);b.disabled=cmdBusy||!WEB_USER;b.title=WEB_USER?c.usage:"Log in to run commands";b.onclick=()=>runCommand(n,a);grid.append(b)}
  box.append(grid);
  const search=document.createElement("input");search.id="cmd-search";search.placeholder="Search commands… (economy, corp, pact, market)";search.value=box._q||"";
- search.oninput=()=>{box._q=search.value;renderCommands();const s2=document.getElementById("cmd-search");s2.focus();s2.setSelectionRange(s2.value.length,s2.value.length)};box.append(search);
+ search.oninput=()=>{box._q=search.value;box._shown=60;clearTimeout(box._searchTimer);
+  box._searchTimer=setTimeout(()=>{renderCommands();const s2=document.getElementById("cmd-search");
+   if(s2){s2.focus();s2.setSelectionRange(s2.value.length,s2.value.length)}},120)};box.append(search);
  const cats=[...new Set(COMMANDS.map(c=>c.category))];
  const chips=el("div",undefined,"chips");
- for(const c of ["",...cats]){const b=el("button",c||"All",c===cat?"active":"");b.onclick=()=>{box._cat=c;renderCommands()};chips.append(b)}
+ for(const c of ["",...cats]){const b=el("button",c||"All",c===cat?"active":"");b.onclick=()=>{box._cat=c;box._shown=60;renderCommands()};chips.append(b)}
  box.append(chips);
  const sel=document.createElement("select");sel.id="cmd-cat";
  for(const c of ["",...cats]){const o=document.createElement("option");o.value=c;o.textContent=c||"All categories";if(c===cat)o.selected=true;sel.append(o)}
- sel.onchange=()=>{box._cat=sel.value;renderCommands()};box.append(sel);
- if(cmdSelected){const c=COMMANDS.find(x=>x.name===cmdSelected);
+ sel.onchange=()=>{box._cat=sel.value;box._shown=60;renderCommands()};box.append(sel);
+ if(cmdSelected){const c=cmdByName.get(cmdSelected);
   if(c){box.append(el("h2","."+c.name));box.append(el("p",c.usage,"muted"));
    if(c.runnable){const inp=document.createElement("input");inp.id="cmd-args";inp.placeholder="Arguments (e.g. nation name, amount, subcommand…)";inp.value=box._args||"";
     inp.oninput=()=>box._args=inp.value;
     inp.onkeydown=e=>{if(e.key==="Enter")runCommand(c.name,inp.value)};box.append(inp);
     const run=el("button",cmdBusy?"Running…":"▶ Run ."+c.name);run.disabled=cmdBusy;run.onclick=()=>runCommand(c.name,inp.value);box.append(run)}
    else box.append(el("p","⛔ "+c.excluded_reason))}}
- const list=el("div");let matches=0;
+ const list=el("div");let matches=0;const shown=box._shown||60;
  for(const c of COMMANDS){if(cat&&c.category!==cat)continue;
   if(q&&!(c.name+" "+c.usage+" "+c.category).toLowerCase().includes(q))continue;matches++;
+  if(matches>shown)continue; // cap DOM rows; Show more below
   const row=el("div",undefined,"cmd-row");const b=el("button","."+c.name);b.onclick=()=>{cmdSelected=c.name;box._args="";renderCommands()};
   row.append(b,el("small",c.runnable?c.category:"⛔ "+c.excluded_reason));list.append(row)}
+ if(matches>shown){const more=el("button",`Show more (${matches-shown} more)`);more.onclick=()=>{box._shown=shown+120;renderCommands()};list.append(more)}
  if(!matches){const empty=el("div");empty.append(el("p",`No commands match “${box._q||""}”${cat?" in "+cat:""}.`,"muted"));
   const clear=el("button","Clear search/filter");clear.onclick=()=>{box._q="";box._cat="";renderCommands()};empty.append(clear);list.append(empty)}
  box.append(list);
  if(cmdLog.length){box.append(el("h2","Output"));box.append(el("div",cmdLog.join("\n\n"),"log"))}}
-async function poll(){try{const [own,wars]=await Promise.all([fetch("../../api/ownership").then(r=>r.json()),fetch("../../api/wars?status=ongoing").then(r=>r.json())]);
- OWNERS=own.owners||[];PROVINCES=own.provinces||{};MARKERS=own.markers||[];WARS=wars.wars||[];warsLoaded=true;warsError=false;
- const ae=document.activeElement,editing=ae&&["INPUT","SELECT","TEXTAREA"].includes(ae.tagName)&&ae.closest(".panel");
- if(selectedProvince){const i=ownerFor(selectedProvince);selectedOwner=i?byId(i.owner_id):null;if(!editing)renderNation()}
- renderWars();updateTop();draw();const ld=document.getElementById("loading");if(ld)ld.remove()}
+async function poll(){if(document.hidden)return; // no polls in background tabs
+ try{const [own,wars]=await Promise.all([
+   fetch("../../api/ownership?slim=1").then(r=>r.json()),
+   fetch("../../api/wars?status=ongoing&slim=1").then(r=>r.json())]);
+  const ownChanged=own.version!==ownVersion, warsChanged=wars.version!==warsVersion;
+  if(ownChanged){ // merge flags kept from page load (slim poll omits them)
+   const flags=new Map(OWNERS.map(o=>[String(o.id),o.flag]));
+   OWNERS=(own.owners||[]).map(o=>({...o,flag:o.flag||flags.get(String(o.id))}));
+   PROVINCES=own.provinces||{};MARKERS=own.markers||[];ownVersion=own.version}
+  if(warsChanged){WARS=wars.wars||[];warsVersion=wars.version}
+  const wasLoaded=warsLoaded;warsLoaded=true;warsError=false;
+  if(ownChanged||warsChanged)rebuildIndexes();
+  if(ownChanged||warsChanged||!wasLoaded){
+   const ae=document.activeElement,editing=ae&&["INPUT","SELECT","TEXTAREA"].includes(ae.tagName)&&ae.closest(".panel");
+   if(selectedProvince){const i=ownerFor(selectedProvince);selectedOwner=i?byId(i.owner_id):null;if(!editing)renderNation()}
+   if(warsChanged||!wasLoaded)renderWars();
+   updateTop();requestDraw()}
+  const ld=document.getElementById("loading");if(ld&&provinces.length)ld.remove()}
  catch(e){warsError=true;if(!warsLoaded)renderWars();const ld=document.getElementById("loading");if(ld)ld.textContent="Live feed reconnecting…";
   document.getElementById("ticker").textContent="⚠ Live feed reconnecting — retrying every 10s"}}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()});
 function clock(){document.getElementById("clock").textContent=new Date().toLocaleString([],{dateStyle:"medium",timeStyle:"short"})}
-addEventListener("resize",resize);resize();resetView();renderNation();renderWars();updateTop();clock();if(MY_OWNER_ID){const mine=byId(MY_OWNER_ID);if(mine&&mine.provinces[0])selectProvince(mine.provinces[0])}setInterval(clock,1000);poll();setInterval(poll,10000);
+addEventListener("resize",resizeDebounced);rebuildIndexes();resize();resetView();renderNation();renderWars();updateTop();clock();setInterval(clock,30000);poll();setInterval(poll,10000);
+// Geometry is a separate cacheable payload (not inlined in HTML).
+(async()=>{try{const geo=await fetch("../../api/map/geometry").then(r=>r.json());
+  COUNTRIES=geo.countries||[];buildProvinces(COUNTRIES);rebuildIndexes();resetView();
+  if(MY_OWNER_ID){const mine=byId(MY_OWNER_ID);if(mine&&mine.provinces[0])selectProvince(mine.provinces[0])}
+  const ld=document.getElementById("loading");if(ld)ld.remove();requestDraw()}
+ catch(e){const ld=document.getElementById("loading");if(ld)ld.textContent="Map geometry failed to load — refresh"}})();
 // Discord Activity: SDK loads ONLY inside Discord (frame_id present).
 (async()=>{const q=new URLSearchParams(location.search);if(!q.has("frame_id"))return;
  const status=document.getElementById("discord-status");status.textContent="Discord connecting…";

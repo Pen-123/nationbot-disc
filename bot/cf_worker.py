@@ -6,7 +6,11 @@ proxies to the Flask dashboard on X Systems. That backend is only
 reachable through the quick tunnel, whose trycloudflare hostname
 changes on every restart/respawn — so on every tunnel URL discovery
 the bot pushes the fresh URL into the Worker's BACKEND_URL secret
-via the Cloudflare API. Nobody re-pastes anything by hand.
+via the Cloudflare API. Nobody re-pastes anything by hand. On a
+host with a permanent public URL (Render's RENDER_EXTERNAL_URL or
+DASHBOARD_URL) there is no tunnel rotation, so startup pushes that
+configured URL instead — otherwise the Worker keeps proxying to a
+dead trycloudflare hostname (Cloudflare Error 1016).
 
 Env (host env vars only, never commit / paste in chat):
   CF_API_TOKEN   API token with Workers Scripts Edit permission
@@ -82,6 +86,17 @@ def _config():
 def configured():
     token, account, _ = _config()
     return bool(token and account)
+
+
+def missing_config_vars():
+    """Env var names still needed for BACKEND_URL pushes."""
+    token, account, _ = _config()
+    missing = []
+    if not token:
+        missing.append("CF_API_TOKEN (or CLOUDFLARE_API_TOKEN)")
+    if not account:
+        missing.append("CF_ACCOUNT_ID")
+    return missing
 
 
 def _valid_label(value):
@@ -208,6 +223,25 @@ def _valid_backend_url(url):
             and not parsed.query and not parsed.fragment)
 
 
+def is_worker_public_url(url):
+    """True if `url` is the Worker's own public hostname.
+
+    Pushing that as BACKEND_URL makes the Worker proxy to itself
+    (Error 1016 / loop) — the classic DASHBOARD_URL=
+    https://….workers.dev mistake. The backend must be the real
+    host URL (Render / tunnel / named-tunnel hostname)."""
+    if not _valid_backend_url(url):
+        return False
+    host = (urllib.parse.urlparse(url.strip()).hostname or "").lower()
+    if host.endswith(".workers.dev"):
+        return True
+    for known in (_env_public_url(),
+                  _derived_public_url(os.getenv("CF_WORKERS_SUBDOMAIN"))):
+        if known and (urllib.parse.urlparse(known).hostname or "").lower() == host:
+            return True
+    return False
+
+
 def _push_once(url, opener=None):
     """One PATCH attempt. Returns (ok, detail); detail never
     contains the API token."""
@@ -297,17 +331,32 @@ def notify_backend_url(url, _opener=None, _sleep=None,
         if not _valid_backend_url(url):
             return False
         url = url.strip().rstrip("/")
+        if is_worker_public_url(url):
+            logger.warning(
+                "Refusing to push %s as Cloudflare Worker "
+                "BACKEND_URL: that is the Worker's own public "
+                "hostname (self-proxy / Error 1016). Point "
+                "DASHBOARD_URL at the real backend host "
+                "(e.g. the *.onrender.com URL) or unset it on "
+                "Render so RENDER_EXTERNAL_URL is used; never "
+                "set DASHBOARD_URL to the workers.dev address.",
+                url)
+            return False
         if not configured():
             with _lock:
                 warned = _state["warned_off"]
                 _state["warned_off"] = True
             if not warned:
-                logger.info(
-                    "Cloudflare Worker auto-update off "
-                    "(CF_API_TOKEN/CF_ACCOUNT_ID unset) — Worker "
-                    "BACKEND_URL must be updated by hand when the "
-                    "tunnel URL changes; see "
-                    "docs/CLOUDFLARE_WORKER.md")
+                logger.warning(
+                    "Cloudflare Worker BACKEND_URL NOT updated: "
+                    "missing env var(s) %s on THIS host — set "
+                    "them in the host env (on Render: the Render "
+                    "service's Environment page, not the old "
+                    "host) and restart, or nationbot."
+                    "multibots.workers.dev keeps proxying to the "
+                    "stale/dead backend (Error 1016). See "
+                    "docs/CLOUDFLARE_WORKER.md",
+                    ", ".join(missing_config_vars()))
             return False
         with _lock:
             if _state["last_pushed"] == url:
@@ -337,7 +386,33 @@ def notify_backend_url(url, _opener=None, _sleep=None,
         return False
 
 
+def push_startup_backend_url(url, source="configured dashboard URL"):
+    """Startup push for permanent-URL hosts (Render/named/configured).
+
+    Tunnel hosts push on rotation via notify_backend_url; Render
+    auto-disables the tunnel, so without this the Worker never
+    learns the *.onrender.com backend. Retry/backoff and the
+    missing-env warning live in notify_backend_url."""
+    if not url:
+        if not (configured() or _env_public_url()
+                or os.getenv("RENDER_EXTERNAL_URL")
+                or os.getenv("RENDER")):
+            return False  # no Worker front door in use at all
+        logger.warning(
+            "Cloudflare Worker BACKEND_URL not pushed at startup: "
+            "no %s known (set DASHBOARD_URL, or on Render check "
+            "RENDER_EXTERNAL_URL) — workers.dev may proxy to a "
+            "dead backend (Error 1016)", source)
+        return False
+    logger.info(
+        "Cloudflare Worker BACKEND_URL startup push: %s (%s)",
+        url, source)
+    return notify_backend_url(url)
+
+
 def _reset_state_for_tests():
     with _lock:
         _state.update(last_pushed=None, in_flight=None,
-                      warned_off=False)
+                      warned_off=False, subdomain=None,
+                      subdomain_in_flight=False,
+                      subdomain_next_try=0.0)

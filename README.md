@@ -54,7 +54,7 @@ Environment variables (see `.env.example`):
 | `AUTO_SYNC_COMMANDS` / `TEST_GUILD_ID` | no | Sync slash commands at startup |
 | `WEBSITE_URL` | no | Public dashboard base URL for `.overview` + `.map` links (else tunnel URL) |
 | `DASHBOARD_URL` | no | Public dashboard base URL for the `.map` 🌐 button. With `CLOUDFLARE_TUNNEL_TOKEN` set, this is the named tunnel's stable hostname (e.g. `https://map.example.com`) and the bot runs the tunnel to serve it. Without a token it wins over the quick tunnel (host serves it itself). On Render it defaults to `RENDER_EXTERNAL_URL` and the tunnel auto-disables; X Systems example: `DASHBOARD_URL=http://195.123.189.238:25638` with `PORT=25638` (or the injected `SERVER_PORT`) |
-| `CF_API_TOKEN` / `CLOUDFLARE_API_TOKEN` | no | Cloudflare API token (Workers Scripts Edit) so the bot auto-updates the Worker `BACKEND_URL` on tunnel rotation + discovers its workers.dev hostname for player links. **Secret** — host env only. See `docs/CLOUDFLARE_WORKER.md` |
+| `CF_API_TOKEN` / `CLOUDFLARE_API_TOKEN` | no | Cloudflare API token (Workers Scripts Edit) so the bot auto-updates the Worker `BACKEND_URL` on tunnel rotation and at startup on Render (`RENDER_EXTERNAL_URL`) + discovers its workers.dev hostname for player links. **Secret** — host env only. See `docs/CLOUDFLARE_WORKER.md` |
 | `CF_ACCOUNT_ID` | no | Cloudflare account id for the Worker auto-updater |
 | `CF_WORKER_NAME` | no (nationbot) | Worker script name for the auto-updater / public URL |
 | `CF_WORKERS_SUBDOMAIN` | no | workers.dev account subdomain; derives `https://<CF_WORKER_NAME>.<subdomain>.workers.dev` for player links (else auto-discovered via API) |

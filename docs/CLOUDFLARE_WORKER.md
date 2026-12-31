@@ -12,8 +12,9 @@ the Cloudflare API every time a tunnel URL is discovered
 
 ```
 Discord Activity -> nationbot.multibots.workers.dev (Worker, stable)
-                 -> BACKEND_URL (current trycloudflare tunnel)
-                 -> Flask dashboard on X Systems
+                 -> BACKEND_URL (Render *.onrender.com, or current
+                    trycloudflare tunnel on a tunnel host)
+                 -> Flask dashboard
 ```
 
 ## 1. Worker code (one paste, website only)
@@ -49,10 +50,14 @@ also the long hex segment in dashboard URLs. It is an
 identifier, not a secret, but there is no reason to post it
 publicly either.
 
-## 4. X Systems env vars
+## 4. Host env vars (the host the bot actually runs on!)
 
-In the X Systems panel for the bot server → **Startup /
-Environment Variables**, add:
+In the panel for the bot server → **Startup / Environment
+Variables**, add. **On Render that means the Render service's
+Environment page** — vars left behind on an old host do nothing,
+and the symptom is exactly workers.dev **Error 1016** (Worker
+proxying to a dead trycloudflare backend) while the bot itself
+looks healthy:
 
 ```
 CF_API_TOKEN=<the token from step 2>
@@ -63,16 +68,22 @@ CF_WORKER_NAME=nationbot
 Then **restart the bot once**. In the console log look for:
 
 ```
-☁️ Cloudflare Worker nationbot BACKEND_URL updated -> https://….trycloudflare.com
+Cloudflare Worker BACKEND_URL startup push: https://….onrender.com (RENDER_EXTERNAL_URL)
+☁️ Cloudflare Worker nationbot BACKEND_URL updated -> https://….onrender.com
 ```
 
-That line = done forever. Every future restart/respawn pushes
-the fresh tunnel URL automatically (with retries). If instead
-you see `BACKEND_URL update failed`, the log line says why
-(403 = token permissions/account wrong; 404 = worker name
-wrong). If you see `Cloudflare Worker auto-update off`, the env
-vars did not reach the process — check they are on the right
-server and restart.
+(On a tunnel host the URL is the fresh `….trycloudflare.com`.)
+That second line = done. Tunnel hosts push on every rotation;
+**Render/permanent-URL hosts push at every startup** (the tunnel
+is auto-disabled there, so there is no rotation to trigger it),
+with retries. If instead you see `BACKEND_URL update failed`,
+the log line says why (403 = token permissions/account wrong;
+404 = worker name wrong). If you see `BACKEND_URL NOT updated:
+missing env var(s) CF_API_TOKEN … / CF_ACCOUNT_ID`, those vars
+are not set **on this host** — add them there and restart.
+Never set `DASHBOARD_URL` to the workers.dev address: that is
+the front door, not the backend (the bot now refuses to push it
+as BACKEND_URL and prefers `RENDER_EXTERNAL_URL` on Render).
 
 ## 5. Discord Developer Portal
 

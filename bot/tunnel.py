@@ -211,6 +211,47 @@ def configured_dashboard_url():
     return render_dashboard_url()
 
 
+def backend_url_for_worker():
+    """Real backend URL to push as Worker BACKEND_URL, or None.
+
+    On Render prefer RENDER_EXTERNAL_URL even if DASHBOARD_URL
+    was (wrongly) set to the workers.dev front door; a
+    workers.dev URL is never a backend (self-proxy, Error 1016).
+    Quick-tunnel hosts return None here — rotation pushes."""
+    render = render_dashboard_url()
+    if on_render() and render:
+        return render
+    url = configured_dashboard_url()
+    if not url:
+        return None
+    try:
+        from bot.cf_worker import is_worker_public_url
+        if is_worker_public_url(url):
+            return render  # may be None off Render
+    except Exception:
+        pass
+    return url
+
+
+def _push_worker_backend_at_startup():
+    """Push permanent backend URL to the Worker on startup.
+
+    Render auto-disables the tunnel, so no rotation ever fires
+    notify_backend_url there; without this push workers.dev
+    keeps proxying to the last dead trycloudflare hostname."""
+    try:
+        from bot.cf_worker import push_startup_backend_url
+        source = ("RENDER_EXTERNAL_URL" if on_render()
+                  and render_dashboard_url()
+                  else "DASHBOARD_URL/WEBSITE_URL")
+        return push_startup_backend_url(
+            backend_url_for_worker(), source=source)
+    except Exception as exc:
+        logger.warning("Worker BACKEND_URL startup push failed (%s)",
+                       type(exc).__name__)
+        return False
+
+
 def tunnel_disabled():
     return (os.getenv("NATIONBOT_TUNNEL") or "").strip().lower() in (
         "0", "false", "no", "off")
@@ -910,6 +951,11 @@ def start_tunnel_async(port=None):
     and never logs the tunnel token."""
     try:
         mode = tunnel_mode()
+        if mode != "quick":
+            # Permanent-URL hosts (Render/configured/named/off
+            # with a dashboard URL): no tunnel rotation will
+            # ever repoint the Worker, so push at startup.
+            _push_worker_backend_at_startup()
         if mode == "off":
             if on_render() and not tunnel_forced():
                 logger.info(
@@ -929,11 +975,6 @@ def start_tunnel_async(port=None):
             else:
                 logger.info("Dashboard URL from env: %s",
                             configured_dashboard_url())
-            try:
-                from bot.cf_worker import notify_backend_url
-                notify_backend_url(configured_dashboard_url())
-            except Exception:
-                pass
             return False
         with _lock:
             _state["fallback_quick"] = False
