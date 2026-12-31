@@ -56,7 +56,7 @@ def _real_bot(tmp_path):
 def test_slash_grouped_dot_primary(tmp_path):
     bot = _real_bot(tmp_path)
     # Already grouped by the per-cog organize in _real_bot.
-    assert len(COMMAND_GROUPS) == 268  # +dashboard/notifications
+    assert len(COMMAND_GROUPS) == 270  # +dashboard/notifications/tos/pp
     groups, moved = organize_app_commands(bot.tree)
     assert moved == []  # idempotent on the grouped tree
     top = bot.tree.get_commands()
@@ -223,3 +223,84 @@ def test_organize_clamps_overlong_descriptions():
     assert 1 <= len(grouped.description) <= 100
     assert sanitize_description("") == "NationBot command"
     assert len(sanitize_description("word " * 40)) <= 100
+
+
+def test_sync_preserves_entry_point_command():
+    # Regression 2026-12-31: Activities enabled -> Discord made a
+    # type-4 "launch" Entry Point; plain tree.sync() bulk
+    # overwrite omitted it -> 400/50240, whole sync rejected.
+    from bot.slash_commands import entry_point_payload, sync_app_commands
+
+    entry = {"id": "123", "application_id": "999", "version": "7",
+              "name": "launch", "description": "Launch NationBot",
+              "type": 4, "handler": 2, "integration_types": [0],
+              "contexts": [0, 1, 2], "options": []}
+    assert entry_point_payload([{"name": "war", "type": 1}]) is None
+    payload = entry_point_payload([entry])
+    assert payload["id"] == "123" and payload["type"] == 4
+    assert payload["handler"] == 2
+    assert "application_id" not in payload
+    assert "version" not in payload and "options" not in payload
+
+    class FakeHTTP:
+        def __init__(self, existing):
+            self.existing = existing
+            self.bulk_payload = None
+
+        async def get_global_commands(self, application_id):
+            assert application_id == 999
+            return self.existing
+
+        async def bulk_upsert_global_commands(self, application_id,
+                                              payload):
+            self.bulk_payload = payload
+            return payload
+
+    class FakeCmd:
+        name = "war"
+
+        def to_dict(self, tree):
+            return {"name": "war", "description": "War",
+                    "type": 1, "options": []}
+
+    class FakeTree:
+        translator = None
+
+        def __init__(self, existing):
+            self._http = FakeHTTP(existing)
+            self.client = type("C", (), {"application_id": 999})()
+            self.plain_syncs = []
+
+        def get_commands(self):
+            return [FakeCmd()]
+
+        async def sync(self, guild=None):
+            self.plain_syncs.append(guild)
+            return ["plain"]
+
+    # Entry Point exists: raw bulk upsert re-includes it.
+    tree = FakeTree([{"name": "war", "type": 1}, entry])
+    synced = asyncio.run(sync_app_commands(tree))
+    assert tree.plain_syncs == []
+    names = [(c["name"], c["type"]) for c in tree._http.bulk_payload]
+    assert names == [("war", 1), ("launch", 4)]
+    kept = tree._http.bulk_payload[-1]
+    assert kept["id"] == "123" and kept["handler"] == 2
+    assert len(synced) == 2
+
+    # No Entry Point: plain tree.sync(), no raw bulk call.
+    tree = FakeTree([{"name": "war", "type": 1}])
+    assert asyncio.run(sync_app_commands(tree)) == ["plain"]
+    assert tree._http.bulk_payload is None
+
+    # Guild sync never touches the global Entry Point.
+    tree = FakeTree([entry])
+    guild = discord.Object(id=42)
+    assert asyncio.run(sync_app_commands(tree, guild=guild)) == ["plain"]
+    assert tree.plain_syncs == [guild]
+    assert tree._http.bulk_payload is None
+
+    class Fake50240(Exception):
+        code = 50240
+
+    assert "50240" in describe_sync_error(Fake50240("bulk update"))

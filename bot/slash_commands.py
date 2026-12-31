@@ -308,6 +308,91 @@ def prune_app_commands(tree, max_commands=MAX_SLASH_COMMANDS):
     return [c.name for c in keep], pruned_names
 
 
+# Discord auto-creates a PRIMARY_ENTRY_POINT command (type 4,
+# usually "launch", handler=2 DISCORD_LAUNCH_ACTIVITY) when
+# Activities are enabled. It is global-only, discord.py has no
+# type for it, and it never appears in our tree -- so a plain
+# tree.sync() bulk-overwrite omits it and Discord rejects the
+# WHOLE sync: 400 / 50240 "You cannot remove this app's Entry
+# Point command in a bulk update operation."
+ENTRY_POINT_COMMAND_TYPE = 4
+_ENTRY_POINT_FIELDS = (
+    "id", "name", "name_localizations", "description",
+    "description_localizations", "default_member_permissions",
+    "default_permission", "dm_permission", "integration_types",
+    "contexts", "nsfw", "handler")
+
+
+def entry_point_payload(existing_commands):
+    """Payload preserving Discord's Entry Point command, or None.
+
+    ``existing_commands`` is the raw list from Get Global
+    Application Commands. Only writable fields are carried over
+    (application_id/guild_id/version/options dropped); id, type
+    and handler are kept so Discord updates it in place instead
+    of treating the bulk overwrite as a removal.
+    """
+    for cmd in existing_commands or []:
+        if not isinstance(cmd, dict):
+            continue
+        if cmd.get("type") != ENTRY_POINT_COMMAND_TYPE:
+            continue
+        payload = {field: cmd[field] for field in _ENTRY_POINT_FIELDS
+                   if field in cmd}
+        payload["type"] = ENTRY_POINT_COMMAND_TYPE
+        payload.setdefault("name", "launch")
+        payload.setdefault("description", "Launch the activity")
+        payload.setdefault("handler", 2)
+        return payload
+    return None
+
+
+async def sync_app_commands(tree, guild=None):
+    """tree.sync() that cannot drop the Activity Entry Point.
+
+    Guild syncs are unaffected (Entry Point is global-only) and
+    go straight through tree.sync. Global syncs first fetch the
+    existing global commands; if a type-4 Entry Point exists,
+    the bulk overwrite is sent raw with that command re-included
+    untouched. Without one, plain tree.sync() as before.
+    Returns the synced command list (raw dicts on the raw path;
+    callers only use len()).
+    """
+    if guild is not None:
+        return await tree.sync(guild=guild)
+    client = getattr(tree, "client", None)
+    application_id = getattr(client, "application_id", None)
+    http = getattr(tree, "_http", None) or getattr(client, "http", None)
+    if application_id is None or http is None:
+        return await tree.sync()
+    try:
+        existing = await http.get_global_commands(application_id)
+    except Exception:
+        # Fetch failed: a plain sync either works (no Entry
+        # Point) or is rejected 50240 without deleting anything.
+        logger.warning(
+            "Could not fetch existing global commands before "
+            "sync; falling back to plain tree.sync()",
+            exc_info=True)
+        return await tree.sync()
+    entry = entry_point_payload(existing)
+    if entry is None:
+        return await tree.sync()
+    commands = tree.get_commands()
+    translator = getattr(tree, "translator", None)
+    if translator:
+        payload = [await cmd.get_translated_payload(tree, translator)
+                   for cmd in commands]
+    else:
+        payload = [cmd.to_dict(tree) for cmd in commands]
+    payload.append(entry)
+    logger.info(
+        "Preserving Entry Point command /%s (type 4) in global "
+        "bulk sync", entry["name"])
+    return await http.bulk_upsert_global_commands(
+        application_id, payload=payload)
+
+
 def describe_sync_error(exc):
     """Human-readable sync failure, calling out the 100-command limit.
 
@@ -316,6 +401,14 @@ def describe_sync_error(exc):
     """
     code = getattr(exc, "code", None)
     text = str(exc)
+    if code == 50240 or "50240" in text:
+        return (
+            "Discord rejected the bulk sync because it would "
+            "remove the Activity Entry Point command (error "
+            "50240). sync_app_commands() preserves it; if this "
+            "still appears the running code predates that fix -- "
+            "redeploy/restart, then .sync again. Prefix '.' "
+            f"commands are unaffected. Original error: {exc}")
     if code == 30032 or "30032" in text or (
             "maximum" in text.lower() and "command" in text.lower()):
         return (

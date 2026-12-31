@@ -10,7 +10,8 @@ from datetime import datetime, timezone
 
 from bot.slash_commands import (MAX_SLASH_COMMANDS, describe_sync_error,
                                 organize_app_commands,
-                                prune_app_commands)
+                                prune_app_commands,
+                                sync_app_commands)
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +124,7 @@ class AdminCommands(commands.Cog):
                f"prefix): {', '.join(pruned)}." if pruned else ""))
         try:
             if scope == "global":
-                synced = await self.bot.tree.sync()
+                synced = await sync_app_commands(self.bot.tree)
                 await _send(f"✅ Synced {len(synced)} global slash "
                             f"commands.{budget_note}")
                 return
@@ -131,7 +132,7 @@ class AdminCommands(commands.Cog):
             if scope == "copy_global_to_guild":
                 self.bot.tree.copy_global_to(guild=target_guild)
 
-            synced = await self.bot.tree.sync(guild=target_guild)
+            synced = await sync_app_commands(self.bot.tree, guild=target_guild)
             await _send(f"✅ Synced {len(synced)} slash commands to guild `{target_guild.id}` (scope: `{scope}`).{budget_note}")
         except Exception as e:
             logger.exception("Slash command sync failed")

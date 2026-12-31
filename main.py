@@ -66,7 +66,8 @@ from bot.utils import (conversational_non_command,
                        describe_command_error)
 from bot.slash_commands import (MAX_SLASH_COMMANDS, describe_sync_error,
                                 organize_app_commands,
-                                prune_app_commands)
+                                prune_app_commands,
+                                sync_app_commands)
 from bot import config
 
 # Configure logging
@@ -172,7 +173,7 @@ class WarBot(commands.Bot):
             try:
                 guild_obj = discord.Object(id=int(test_guild_id))
                 self.tree.copy_global_to(guild=guild_obj)
-                synced_guild = await self.tree.sync(guild=guild_obj)
+                synced_guild = await sync_app_commands(self.tree, guild=guild_obj)
                 logger.info(f"Auto-synced {len(synced_guild)} commands to test guild {test_guild_id}")
             except Exception as e:
                 logger.error("Failed guild auto-sync for "
@@ -180,7 +181,7 @@ class WarBot(commands.Bot):
                              describe_sync_error(e), exc_info=True)
 
         try:
-            synced_global = await self.tree.sync()
+            synced_global = await sync_app_commands(self.tree)
             logger.info(f"Auto-synced {len(synced_global)} global app commands")
         except Exception as e:
             logger.error("Failed global auto-sync: %s",

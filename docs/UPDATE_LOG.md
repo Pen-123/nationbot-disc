@@ -6,6 +6,15 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-31 — Slash sync preserves Activity Entry Point (50240)
+
+- Enabling Activities made Discord auto-create a type-4
+  Entry Point ("launch") command; plain `tree.sync()` bulk
+  overwrite omitted it and Discord rejected the whole sync
+  (400/50240). Auto-sync and `.sync` now fetch existing global
+  commands and re-include the Entry Point untouched.
+- Redeploy/restart, then `.sync` once (or auto-sync on start).
+
 ## 2026-12-31 — App nav/diplomacy/economy + campaign 100% capture fix
 
 - `/app` nav back to dashboard/map/wars/agents/logs/market/
