@@ -181,8 +181,7 @@ class RoadmapRoundCog(commands.Cog):
     @commands.hybrid_command(
         name="buildings",
         description="Capital buildings: list, or build <id> "
-                    "(treasury/granary/barracks/walls/market_hall/"
-                    "observatory/mint)")
+                    "(treasury/granary/barracks/walls/market hall)")
     @app_commands.describe(
         query="blank = list · build <id> to build/upgrade")
     async def buildings(self, ctx, *, query: Optional[str] = None):

@@ -149,6 +149,63 @@ COMMAND_GROUPS = {cmd: group
                   for cmd in cmds}
 FALLBACK_GROUP = "info"
 
+# Discord rejects the WHOLE sync (400 / 50035) if any command,
+# group or parameter description is outside 1-100 chars -- one
+# 101-char description (customize buildings, 2026-12-31) took
+# down auto-sync for every slash command.
+MAX_DESCRIPTION_LENGTH = 100
+
+
+def sanitize_description(text, fallback="NationBot command"):
+    """Clamp a slash description into Discord's 1-100 window."""
+    cleaned = " ".join(str(text or "").split())
+    if not cleaned:
+        cleaned = " ".join(str(fallback or "Command").split()) \
+            or "Command"
+    if len(cleaned) <= MAX_DESCRIPTION_LENGTH:
+        return cleaned
+    cut = cleaned[:MAX_DESCRIPTION_LENGTH - 1].rsplit(" ", 1)[0]
+    return (cut or cleaned[:MAX_DESCRIPTION_LENGTH - 1]) + "…"
+
+
+def sanitize_app_command(cmd):
+    """Recursively clamp command/group/param/choice descriptions.
+
+    Returns names of commands whose description was changed.
+    Mutates in place; safe to run on every organize pass.
+    """
+    changed = []
+    desc = sanitize_description(
+        getattr(cmd, "description", None),
+        fallback=getattr(cmd, "name", "Command"))
+    if desc != getattr(cmd, "description", None):
+        try:
+            cmd.description = desc
+            changed.append(cmd.name)
+        except Exception:
+            logger.warning("Could not clamp description of /%s",
+                           getattr(cmd, "name", "?"))
+    for param in getattr(cmd, "parameters", None) or []:
+        pdesc = sanitize_description(
+            getattr(param, "description", None),
+            fallback=getattr(param, "name", "option"))
+        if pdesc != getattr(param, "description", None):
+            try:
+                param.description = pdesc
+            except Exception:
+                logger.warning(
+                    "Could not clamp parameter %s of /%s",
+                    getattr(param, "name", "?"), cmd.name)
+        for choice in getattr(param, "choices", None) or []:
+            if len(choice.name) > MAX_DESCRIPTION_LENGTH:
+                try:
+                    choice.name = sanitize_description(choice.name)
+                except Exception:
+                    pass
+    for sub in getattr(cmd, "commands", None) or []:
+        changed.extend(sanitize_app_command(sub))
+    return changed
+
 
 def organize_app_commands(tree):
     """Re-home top-level hybrid app commands under group commands.
@@ -158,6 +215,15 @@ def organize_app_commands(tree):
     '.' prefix commands are unaffected.
     """
     top = list(tree.get_commands())
+    # Guard every pass, grouped or not: one >100-char description
+    # rejects the entire Discord sync.
+    for cmd in top:
+        clamped = sanitize_app_command(cmd)
+        if clamped:
+            logger.warning(
+                "Clamped over-long slash description(s) to %d "
+                "chars: %s", MAX_DESCRIPTION_LENGTH,
+                ", ".join(clamped))
     if top and all(c.name in SLASH_GROUPS for c in top):
         return [c.name for c in top], []
     groups = {}
@@ -174,7 +240,8 @@ def organize_app_commands(tree):
                 cmd.name, FALLBACK_GROUP)
             group_name = FALLBACK_GROUP
         if group_name not in groups:
-            desc = SLASH_GROUPS[group_name][0]
+            desc = sanitize_description(
+                SLASH_GROUPS[group_name][0], fallback=group_name)
             groups[group_name] = app_commands.Group(
                 name=group_name, description=desc)
         tree.remove_command(cmd.name)

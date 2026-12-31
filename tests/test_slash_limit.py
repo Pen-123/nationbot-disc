@@ -14,10 +14,12 @@ from discord.ext import commands
 
 from conftest import FakeFirestoreClient
 from bot.database import Database
-from bot.slash_commands import (COMMAND_GROUPS, MAX_SLASH_COMMANDS,
-                                SLASH_GROUPS, describe_sync_error,
+from bot.slash_commands import (COMMAND_GROUPS, MAX_DESCRIPTION_LENGTH,
+                                MAX_SLASH_COMMANDS, SLASH_GROUPS,
+                                describe_sync_error,
                                 organize_app_commands,
-                                prune_app_commands)
+                                prune_app_commands,
+                                sanitize_description)
 from test_command_smoke import COG_IMPORTS
 from test_integration_local import FakeBot
 
@@ -180,3 +182,44 @@ def test_organize_per_cog_is_not_info_log_spam(caplog):
             and "Slash groups:" in r.getMessage()]
     assert info == []
     assert "Slash groups:" in caplog.text  # still at DEBUG
+
+
+def test_all_slash_descriptions_within_discord_limit(tmp_path):
+    # Regression 2026-12-31: /customize buildings description was
+    # 101 chars; Discord 400/50035 rejected the WHOLE auto-sync.
+    bot = _real_bot(tmp_path)
+
+    def walk(cmd, path):
+        assert 1 <= len(cmd.description) <= MAX_DESCRIPTION_LENGTH, \
+            (path, len(cmd.description), cmd.description)
+        for param in getattr(cmd, "parameters", []) or []:
+            assert 1 <= len(param.description) \
+                <= MAX_DESCRIPTION_LENGTH, \
+                (path, param.name, len(param.description))
+            for choice in param.choices or []:
+                assert len(choice.name) <= MAX_DESCRIPTION_LENGTH
+        for sub in getattr(cmd, "commands", []) or []:
+            walk(sub, f"{path} {sub.name}")
+
+    for top in bot.tree.get_commands():
+        walk(top, top.name)
+    buildings = bot.tree.get_command("customize").get_command(
+        "buildings")
+    assert len(buildings.description) <= 100
+
+
+def test_organize_clamps_overlong_descriptions():
+    bot = commands.Bot(command_prefix=".",
+                       intents=discord.Intents.default())
+
+    async def _noop(ctx, query: str = ""):
+        pass
+
+    cmd = commands.HybridCommand(
+        _noop, name="ping", description="x " * 80)
+    bot.add_command(cmd)
+    organize_app_commands(bot.tree)
+    grouped = bot.tree.get_command("info").get_command("ping")
+    assert 1 <= len(grouped.description) <= 100
+    assert sanitize_description("") == "NationBot command"
+    assert len(sanitize_description("word " * 40)) <= 100

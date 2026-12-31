@@ -6,6 +6,16 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-31 — Slash auto-sync 400 fixed (description limit)
+
+- `/customize buildings` description was 101 chars; Discord
+  rejects the whole sync (400 / 50035) for any description
+  outside 1–100. Shortened it and added a guard in
+  `bot/slash_commands.py`: every organize pass clamps command,
+  group, parameter and choice descriptions to 100 chars.
+- Test harness audits every slash description in the real tree.
+- Redeploy/restart; auto-sync should pass (or `.sync` once).
+
 ## 2026-12-31 — Render: permanent URL, no quick tunnel
 
 - On Render (`RENDER` / `RENDER_EXTERNAL_URL` / hostname /
