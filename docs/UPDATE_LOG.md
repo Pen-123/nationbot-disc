@@ -6,48 +6,36 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
-## 2026-12-31 — Tablet Activity UI fix
+## 2026-12-31 — App nav/diplomacy/economy + campaign 100% capture fix
 
-- `/app` header wraps (was nowrap + horizontal scroll with a
-  fixed 52px row, clipping Login with Discord off-screen on
-  tablet). Safe-area insets (viewport-fit=cover), clock/wars
-  panel hide <=1180px, nation panel is a bottom sheet <=900px,
-  status/provinces/wars hide <=640px. Redeploy only.
+- `/app` nav back to dashboard/map/wars/agents/logs/market/
+  auctions/roadmap/updates; live defects fixed (zoom overlap,
+  tooltip bleed, overflow, HUD label, false empty wars, score
+  mismatch, flags, coastal anchors + legend, ocean deselect).
+- Diplomacy + Economy tabs are action panels: ally/pact aid/
+  send/trade/peace/ceasefire and gather/tax/bank/loans/
+  dropship/corp/market forms run the real commands.
+- Campaign at 100% always transfers the province
+  (conquer_territory, unconditional retry); stuck 100%
+  campaigns capture on next win, AI agents included.
+- Redeploy/restart; no `.sync` needed.
 
-## 2026-12-31 — .notifications command
+## 2026-12-31 — App polish: closable windows, map + commands UI
 
-- `.notifications [wars|rebels|economy|all] on/off/status`
-  (alias `.notify`, slash `/info notifications`): per-user
-  announcement ping preferences, default on, persisted in the
-  `notification_prefs` collection (Turso). Muted users are
-  de-pinged (mention replaced with nation name); the post still
-  shows for everyone else.
-- Admins: `.notifications server [category] on/off` mutes a
-  category for the whole server (guild_settings).
-- Applied in the bot-tick and AI-agents announcement loops.
-  Critical capital-fall/war warnings are never suppressed;
-  direct command replies, proposals, mail, espionage and market
-  pings are not routed through the filter.
-- Redeploy/restart + `.sync` once.
-
-## 2026-12-31 — Every player link uses the stable Workers URL
-
-- `.map` Interactive Map button, new `.dashboard` (aliases
-  `.site`/`.website`), `.link`, `.overview`, live-war button and
-  the guild welcome now resolve through
-  `bot.tunnel.public_dashboard_url()`: configured stable URL >
-  Cloudflare Worker hostname > quick tunnel (only when no Worker
-  front door is configured). `.map`/`.dashboard` point at `/app`.
-- Zero extra setup: with `CF_API_TOKEN`/`CF_ACCOUNT_ID` set the
-  bot discovers its workers.dev subdomain via the Cloudflare API
-  (`GET /accounts/{id}/workers/subdomain`) and caches it; links
-  stay hidden (never the trycloudflare backend) until discovery
-  lands. Optional overrides: `CF_PUBLIC_URL` /
-  `PUBLIC_DASHBOARD_URL`, or `CF_WORKERS_SUBDOMAIN=multibots`
-  (derives `https://<CF_WORKER_NAME>.multibots.workers.dev`).
-  Still do NOT set `DASHBOARD_URL` to the workers.dev hostname.
-- OAuth redirect URI now also uses the stable hostname.
-- Redeploy/restart + `.sync` once (new `/info dashboard`).
+- Every `/app` window/panel (nation, wars, command centre,
+  toast, login notice) has an × close button; Esc closes the
+  topmost; top-bar Nation/Wars/Commands toggles reopen them;
+  clicking empty map closes the command centre.
+- Map: labels when zoomed (owner, then province), hover
+  highlight + clamped tooltip, pinch-to-zoom, pointer-cancel
+  handling, ocean gradient/graticule, loading overlay and
+  reconnect state instead of silent stale data.
+- Command Centre: category chips, quick actions verified
+  runnable + disabled when logged out/busy, tab quick-action
+  buttons into economy/military/diplomacy/wars commands,
+  argument text preserved, live polls no longer re-render a
+  panel while the player is typing in it.
+- Redeploy/restart; no `.sync` needed.
 
 ## 2026-12-31 — Advisor nerfed + passive hourly tax
 

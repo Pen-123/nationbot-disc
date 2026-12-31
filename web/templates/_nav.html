@@ -3,6 +3,10 @@
 img,canvas,svg{max-width:100%;height:auto}
 table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
 .nb-nav a{padding:10px 2px}
+.nb-nav a[aria-current="page"]{color:#fff;font-weight:700;text-decoration:underline}
+.nb-back{background:#132238;color:#eaf2ff;border:1px solid #20334d;border-radius:8px;padding:8px 10px;cursor:pointer}
+.nb-crumbs{flex-basis:100%;color:#8fb8dd;font-size:13px}
+.nb-crumbs a{padding:2px}
 @media (max-width:768px){
   body{font-size:15px}
   main{padding:18px 12px !important}
@@ -13,7 +17,8 @@ table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
   select,input,button{min-height:40px}
 }
 </style>
-<nav class="nb-nav" style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;padding:12px 0;margin-bottom:8px;border-bottom:1px solid #20334d;font-family:Inter,system-ui,sans-serif">
+<nav class="nb-nav" aria-label="Dashboard navigation" style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;padding:12px 0;margin-bottom:8px;border-bottom:1px solid #20334d;font-family:Inter,system-ui,sans-serif">
+<button type="button" class="nb-back" id="nb-back" title="Back">← Back</button>
 <a href="/" style="color:#eaf2ff;text-decoration:none;font-weight:700">🏛️ NationBot</a>
 <a href="/" style="color:#9ed0ff;text-decoration:none">{{ t('dashboard') }}</a>
 <a href="/map" style="color:#9ed0ff;text-decoration:none">{{ t('world_map') }}</a>
@@ -33,3 +38,19 @@ table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
 <noscript><button type="submit" style="min-height:40px">OK</button></noscript>
 </form>
 </nav>
+
+<div class="nb-crumbs" id="nb-crumbs" aria-label="Breadcrumb"></div>
+<script>
+(function(){var back=document.getElementById('nb-back');
+back.onclick=function(){if(history.length>1)history.back();else location.href='/'};
+var labels={'':'Dashboard',map:'World map',app:'App',activity:'App',market:'Marketplace',auctions:'Auctions',wars:'Wars',logs:'Logs',updates:'Updates',agents:'AI agents',roadmap:'Roadmap',country:'Country',live:'Live war'};
+var parts=location.pathname.split('/').filter(Boolean);
+document.querySelectorAll('.nb-nav a[href]').forEach(function(a){
+ var href=a.getAttribute('href');if(href==='/'?parts.length===0:location.pathname===href||location.pathname.indexOf(href+'/')===0)a.setAttribute('aria-current','page')});
+var crumbs=document.getElementById('nb-crumbs'),trail=[['Dashboard','/']],path='';
+parts.forEach(function(part){path+='/'+part;trail.push([labels[part]||decodeURIComponent(part),path])});
+trail.forEach(function(item,i){if(i)crumbs.appendChild(document.createTextNode(' › '));
+ if(i===trail.length-1){var span=document.createElement('span');span.textContent=item[0];span.setAttribute('aria-current','page');crumbs.appendChild(span)}
+ else{var a=document.createElement('a');a.href=item[1];a.textContent=item[0];a.style.color='#9ed0ff';a.style.textDecoration='none';crumbs.appendChild(a)}});
+})();
+</script>

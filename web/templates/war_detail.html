@@ -120,7 +120,7 @@ code{color:#9ed0ff}
 <div class="scorebar"><div class="atk" id="score-atk-bar" style="width:{{ war.score.attacker_pct }}%"></div></div>
 <div class="scorelabels">
 <span><strong id="score-atk">{{ war.score.attacker_points }}</strong> pts</span>
-<span id="score-meta">{{ war.score.battles }} battles · losses inflicted {{ war.score.attacker_losses_inflicted }}–{{ war.score.defender_losses_inflicted }} · territories taken {{ war.score.attacker_territories_taken }}–{{ war.score.defender_territories_taken }}</span>
+<span id="score-meta">{{ war.score.battles }} battle{% if war.score.battles != 1 %}s{% endif %} · losses inflicted {{ war.score.attacker_losses_inflicted }}–{{ war.score.defender_losses_inflicted }} · territories taken {{ war.score.attacker_territories_taken }}–{{ war.score.defender_territories_taken }}</span>
 <span><strong id="score-def">{{ war.score.defender_points }}</strong> pts</span>
 </div>
 <h2>{% if war.live %}🎲 Win chance — either side can still win{% else %}🎲 Final win chance{% endif %}</h2>
@@ -378,7 +378,7 @@ code{color:#9ed0ff}
         w.sides.defender.label;
     }
     document.getElementById('score-meta').textContent =
-      w.score.battles + ' battles · losses inflicted ' +
+      w.score.battles + (w.score.battles===1?' battle ·':' battles ·') + ' losses inflicted ' +
       w.score.attacker_losses_inflicted + '–' +
       w.score.defender_losses_inflicted +
       ' · territories taken ' +

@@ -1303,6 +1303,8 @@ def _try_campaign(db, agent, civ, ctx, thinking, meta, now):
                             else 0.8),
             attacker_name=civ.get("name") or "Agent",
             defender_name=enemy.get("name") or "Enemy")
+        captured = bool(result.get("captured")) and _pc.resolve_capture(
+            db, _uid(civ), enemy_id, province)
         losses = max(1, int(_soldiers(civ) * 0.02))
 
         def _mutate(doc, losses=losses):
@@ -1312,10 +1314,15 @@ def _try_campaign(db, agent, civ, ctx, thinking, meta, now):
             return {"military": military}
         db.mutate_civilization(_uid(civ), _mutate)
         return {"kind": "campaign",
-                "text": (f"⚔️ **{civ.get('name')}** pushes the "
-                         f"campaign in **{province}** "
-                         f"({result['meter']}, lost {losses} "
-                         f"soldiers). {result['story']}")}
+                "text": ((f"🏴 **{civ.get('name')} captured "
+                          f"{province}!** Campaign 100% complete "
+                          f"(lost {losses} soldiers). "
+                          f"{result['story']}")
+                         if captured else
+                         (f"⚔️ **{civ.get('name')}** pushes the "
+                          f"campaign in **{province}** "
+                          f"({result['meter']}, lost {losses} "
+                          f"soldiers). {result['story']}"))}
     return None
 
 

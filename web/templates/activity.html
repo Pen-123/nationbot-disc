@@ -1,47 +1,52 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>NationBot — Operation D-T-A</title>
 <style>{% raw %}
 *{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#0a1410;color:#e8e2cf;font-family:Georgia,'Times New Roman',serif}
-#app{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
-#top{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;padding:8px max(14px,env(safe-area-inset-right)) 8px max(14px,env(safe-area-inset-left));padding-top:max(8px,env(safe-area-inset-top));background:linear-gradient(#2b3327,#171d15);border-bottom:2px solid #8a7a45;z-index:5}
-#top b{letter-spacing:.12em;color:#f0d98c;white-space:nowrap}.res{font-size:14px;white-space:nowrap}.res span{color:#b7ad8d;font-size:11px;text-transform:uppercase}
-#clock{margin-left:auto;color:#f0d98c;white-space:nowrap}#discord-status{color:#9fc49a;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
-.auth{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:13px;min-width:0}.auth a,.auth button{background:#5865f2;color:#fff;border:0;padding:7px 10px;min-height:34px;cursor:pointer;text-decoration:none;font-family:inherit;font-size:13px;white-space:nowrap}
-.auth button.ghost{background:#252d20;border:1px solid #665c38}.auth input{background:#10160f;color:#e8e2cf;border:1px solid #665c38;padding:7px;width:104px;min-width:76px;text-transform:uppercase;font-family:inherit}
-#top>.auth:last-of-type{margin-left:auto}
+#app{height:100dvh;display:grid;grid-template-rows:52px 1fr 30px}
+#top{display:flex;align-items:center;gap:10px;padding:0 12px;background:linear-gradient(#2b3327,#171d15);border-bottom:2px solid #8a7a45;z-index:9;overflow:hidden;white-space:nowrap;min-width:0}
+#top>*{flex:0 1 auto;min-width:0}.site-nav{display:flex;gap:5px;align-items:center}.site-nav a,.site-nav summary{background:#252d20;color:#f0d98c;border:1px solid #665c38;padding:6px 8px;text-decoration:none;cursor:pointer;font-size:13px}.site-nav details{position:relative}.site-nav .menu{position:absolute;top:calc(100% + 6px);left:0;z-index:20;display:grid;min-width:190px;background:#171d15;border:1px solid #8a7a45;padding:6px;box-shadow:0 10px 30px #000a}.site-nav .menu a{border:0}.crumbs{color:#b7ad8d;font-size:12px;overflow:hidden;text-overflow:ellipsis}
+#top b{letter-spacing:.12em;color:#f0d98c}.res{font-size:14px}.res span{color:#b7ad8d;font-size:11px;text-transform:uppercase}
+#clock{margin-left:auto;color:#f0d98c}#discord-status{color:#9fc49a;font-size:13px}
+.auth{display:flex;align-items:center;gap:6px;font-size:13px}.auth a,.auth button{background:#5865f2;color:#fff;border:0;padding:6px 10px;cursor:pointer;text-decoration:none;font-family:inherit;font-size:13px}
+.auth button.ghost{background:#252d20;border:1px solid #665c38}.auth input{background:#10160f;color:#e8e2cf;border:1px solid #665c38;padding:6px;width:104px;text-transform:uppercase;font-family:inherit}
 #login-notice{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:7;background:rgba(20,26,19,.95);border:1px solid #c9a227;padding:9px 14px;max-width:92vw;text-align:center}
 #stage{position:relative;min-height:0;background:#31566b}
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
 .panel{position:absolute;top:12px;width:320px;max-width:calc(100vw - 24px);max-height:calc(100% - 24px);overflow:auto;background:rgba(20,26,19,.94);border:1px solid #8a7a45;box-shadow:0 10px 35px #000a;padding:14px;z-index:4}
-#nation{left:12px}#wars-panel{right:12px;width:300px}#commands-panel{left:344px;width:560px;max-width:calc(100vw - 356px);display:none;z-index:6}.cmd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}.cmd-grid button,.cmd-row button{background:#252d20;color:#e8e2cf;border:1px solid #665c38;padding:7px;cursor:pointer;font-family:inherit;text-align:left}.cmd-row{display:flex;gap:6px;align-items:center;margin:5px 0}.cmd-row small{color:#b7ad8d}#cmd-search,#cmd-args,#cmd-cat{width:100%;background:#10160f;color:#e8e2cf;border:1px solid #665c38;padding:8px;font-family:inherit;margin:5px 0}
-.panel h1{font-size:24px;margin:4px 0}.panel h2{font-size:15px;letter-spacing:.1em;text-transform:uppercase;color:#f0d98c;border-bottom:1px solid #665c38;padding-bottom:5px}
-.flag{width:100%;height:92px;object-fit:cover;border:1px solid #8a7a45}.muted{color:#b7ad8d}.grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+#nation{left:12px}#wars-panel{right:12px;width:300px}#commands-panel{left:344px;width:560px;z-index:6}.cmd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}.cmd-grid button,.cmd-row button{background:#252d20;color:#e8e2cf;border:1px solid #665c38;padding:7px;cursor:pointer;font-family:inherit;text-align:left}.cmd-row{display:flex;gap:6px;align-items:center;margin:5px 0}.cmd-row small{color:#b7ad8d}#cmd-search,#cmd-args,#cmd-cat{width:100%;background:#10160f;color:#e8e2cf;border:1px solid #665c38;padding:8px;font-family:inherit;margin:5px 0}@media(max-width:900px){#commands-panel{left:8px;right:8px;width:auto}}
+.panel h1{font-size:24px;margin:4px 0;overflow-wrap:anywhere;line-height:1.15}.war strong,.war div,.cmd-row small{overflow-wrap:anywhere}.panel h2{font-size:15px;letter-spacing:.1em;text-transform:uppercase;color:#f0d98c;border-bottom:1px solid #665c38;padding-bottom:5px}
+.flag{display:block;width:100%;height:auto;max-height:120px;object-fit:contain;background:#10160f;border:1px solid #8a7a45}.muted{color:#b7ad8d}.grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}
 .stat{background:#10160f;border:1px solid #45452f;padding:8px}.stat b{display:block;font-size:18px}.stat span{font-size:11px;text-transform:uppercase;color:#b7ad8d}
-.tabs{display:flex;gap:4px;margin:12px 0;flex-wrap:wrap}.atk{display:grid;gap:8px}.atk label{font-size:11px;text-transform:uppercase;color:#b7ad8d}.atk select,.atk input{width:100%;background:#10160f;color:#e8e2cf;border:1px solid #665c38;padding:7px;font-family:inherit}.atk button{background:#6d2b23;color:#fff;border:1px solid #c9a227;padding:9px;cursor:pointer;font-family:inherit}.atk button.alt{background:#252d20}.atk button:disabled{opacity:.45;cursor:not-allowed}.atk .row{display:grid;grid-template-columns:1fr 1fr;gap:7px}.meter{height:12px;background:#3a2d20;border:1px solid #665c38}.meter i{display:block;height:100%;background:#b74134}#toast{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:8;background:rgba(20,26,19,.97);border:1px solid #c9a227;padding:10px 14px;max-width:92vw;display:none;white-space:pre-wrap}.log{font-size:12px;white-space:pre-wrap;max-height:180px;overflow:auto;background:#10160f;border:1px solid #45452f;padding:8px}.tabs button,.war{flex:1;background:#252d20;color:#e8e2cf;border:1px solid #665c38;padding:7px 4px;cursor:pointer;font-family:inherit}
+.tabs{display:flex;gap:4px;margin:12px 0;flex-wrap:wrap}.atk{display:grid;gap:8px}.atk label{font-size:11px;text-transform:uppercase;color:#b7ad8d}.atk select,.atk input{width:100%;background:#10160f;color:#e8e2cf;border:1px solid #665c38;padding:7px;font-family:inherit}.atk button{background:#6d2b23;color:#fff;border:1px solid #c9a227;padding:9px;cursor:pointer;font-family:inherit}.atk button.alt{background:#252d20}.atk button:disabled{opacity:.45;cursor:not-allowed}.atk .row{display:grid;grid-template-columns:1fr 1fr;gap:7px}.meter{height:12px;background:#3a2d20;border:1px solid #665c38}.meter i{display:block;height:100%;background:#b74134}#toast{position:absolute;top:64px;left:50%;transform:translateX(-50%);z-index:8;background:rgba(20,26,19,.97);border:1px solid #c9a227;padding:10px 14px;max-width:92vw;display:none;white-space:pre-wrap}.log{font-size:12px;white-space:pre-wrap;max-height:180px;overflow:auto;background:#10160f;border:1px solid #45452f;padding:8px}.tabs button,.war{flex:1;background:#252d20;color:#e8e2cf;border:1px solid #665c38;padding:7px 4px;cursor:pointer;font-family:inherit}
 .tabs button.active{background:#6d5b26}.war{display:block;width:100%;text-align:left;margin:8px 0;padding:10px}
 .bar{height:9px;background:#7a2d25;margin:7px 0;overflow:hidden}.bar i{display:block;height:100%;background:#4d7c4a}
-#ticker{display:flex;align-items:center;min-height:30px;padding:4px max(12px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));background:#171d15;border-top:2px solid #8a7a45;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#d8cfae;font-size:13px}
-#tooltip{position:absolute;display:none;pointer-events:none;background:#10160fee;border:1px solid #8a7a45;padding:5px 8px;z-index:6}
-.zoom{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:12px;z-index:5;display:flex;gap:5px}.zoom button{width:40px;height:40px;font-size:20px;background:#20291d;color:#fff;border:1px solid #8a7a45;cursor:pointer}
-/* Tablet: header wraps instead of scrolling login off-screen;
-   side panels shrink/hide so the map stays visible. */
-@media(max-width:1180px){#clock{display:none}#wars-panel{display:none}#nation{width:280px}#commands-panel{left:8px;right:8px;width:auto;max-width:none;max-height:calc(100% - 16px)}}
-@media(max-width:900px){#nation{top:auto;bottom:56px;left:8px;right:8px;width:auto;max-height:38dvh}.flag{height:56px}}
-@media(max-width:640px){#discord-status{display:none}.res-prov,.res-wars{display:none}#top{gap:6px 10px}.auth input{width:84px}.panel h1{font-size:20px}}
+#ticker{display:flex;align-items:center;padding:0 12px;background:#171d15;border-top:2px solid #8a7a45;overflow:hidden;white-space:nowrap;color:#d8cfae;font-size:13px}
+#tooltip{position:absolute;display:none;pointer-events:none;background:#10160fee;border:1px solid #8a7a45;padding:5px 8px;z-index:3;max-width:240px;overflow-wrap:anywhere}
+.zoom{position:absolute;left:50%;transform:translateX(-50%);bottom:12px;z-index:5;display:flex;gap:5px}
+#legend{position:absolute;left:50%;transform:translateX(-50%);bottom:58px;z-index:3;background:rgba(16,22,15,.88);border:1px solid #665c38;padding:5px 9px;font-size:12px;pointer-events:none;white-space:nowrap}.zoom button{width:38px;height:38px;font-size:20px;background:#20291d;color:#fff;border:1px solid #8a7a45;cursor:pointer}
+.panel.hidden{display:none!important}.close{position:absolute;top:8px;right:8px;width:32px;height:32px;background:#252d20;color:#f0d98c;border:1px solid #8a7a45;cursor:pointer;font-size:18px;line-height:1;z-index:2}.close:hover{background:#6d2b23;color:#fff}.panel-head{padding-right:38px}
+#loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(10,20,16,.55);z-index:3;font-size:18px;letter-spacing:.08em}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin:7px 0}.chips button{background:#10160f;color:#e8e2cf;border:1px solid #665c38;padding:5px 8px;cursor:pointer;font-family:inherit}.chips button.active{background:#6d5b26}
+.tab-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.tab-actions button{background:#252d20;color:#f0d98c;border:1px solid #665c38;padding:7px 9px;cursor:pointer;font-family:inherit}
+button:disabled{opacity:.45;cursor:not-allowed}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #ffe27a;outline-offset:1px}
+#toast{padding-right:42px}#toast .close{top:5px;right:5px;width:28px;height:28px}
+@media(max-width:1180px){.res{display:none}#clock{display:none}.crumbs{display:none}}
+@media(max-width:1024px){#top{gap:6px;padding:0 8px}#discord-status{max-width:150px;overflow:hidden;text-overflow:ellipsis}.auth input{display:none}.site-nav a{padding:6px}}
+@media(max-width:900px){#wars-panel{top:auto;bottom:58px;right:8px;left:8px;width:auto;max-height:42%}#nation{top:auto;bottom:58px;left:8px;right:8px;width:auto;max-height:46%}#commands-panel{top:8px;bottom:8px;max-height:none}#legend{display:none}#discord-status{display:none}}
 {% endraw %}</style></head><body>
 <div id="app">
-<header id="top"><b>⚔ NATIONBOT</b><div class="auth"><button id="cmd-toggle" type="button">⌨ Commands</button></div><div class="res"><span>Gold</span> <strong id="r-gold">—</strong></div><div class="res"><span>Manpower</span> <strong id="r-man">—</strong></div><div class="res res-prov"><span>Provinces</span> <strong id="r-prov">—</strong></div><div class="res res-wars"><span>Wars</span> <strong id="r-wars">—</strong></div><div id="discord-status">{% if web_user %}Discord: {{web_user.display_name or web_user.username}}{% if my_nation %} · {{my_nation}}{% endif %}{% else %}Web mode{% endif %}</div>
-{% if web_user %}<form class="auth" method="post" action="../auth/logout"><input type="hidden" name="csrf_token" value="{{csrf_token}}"><button class="ghost" type="submit">Logout</button></form>
-{% else %}<div class="auth">{% if oauth_enabled %}<a href="../auth/discord">Login with Discord</a>{% endif %}<form class="auth" method="post" action="../auth/code"><input type="hidden" name="csrf_token" value="{{csrf_token}}"><input name="code" placeholder=".link code" aria-label="One-time login code from .link in Discord" autocomplete="one-time-code" maxlength="9"><button type="submit">Use code</button></form></div>{% endif %}
+<header id="top"><nav class="site-nav" aria-label="Site navigation"><a href="../../" title="Back to dashboard">← 🏛 Dashboard</a><a href="../../map">🗺 Map</a><a href="../../wars">🔴 Wars</a><details><summary>More ▾</summary><div class="menu"><a href="../../">🏠 Home / Dashboard</a><a href="../../app">⚔ App</a><a href="../../map">🗺 World map</a><a href="../../wars">🔴 Wars</a><a href="../../agents">🤖 AI agents</a><a href="../../logs">📜 Logs</a><a href="../../market">🛒 Marketplace</a><a href="../../auctions">🔨 Auctions</a><a href="../../roadmap">🧭 Roadmap</a><a href="../../updates">🆕 Updates</a></div></details></nav><span class="crumbs" aria-label="Breadcrumb">Dashboard › App</span><b>⚔ NATIONBOT</b><div class="auth"><button id="nation-toggle" type="button" aria-controls="nation">🗺 Nation</button><button id="wars-toggle" type="button" aria-controls="wars-panel">🔴 Wars</button><button id="cmd-toggle" type="button" aria-controls="commands-panel">⌨ Commands</button></div><div class="res"><span id="r-gold-label">World gold</span> <strong id="r-gold">—</strong></div><div class="res"><span id="r-man-label">World manpower</span> <strong id="r-man">—</strong></div><div class="res"><span id="r-prov-label">World provinces</span> <strong id="r-prov">—</strong></div><div class="res"><span>Wars</span> <strong id="r-wars">—</strong></div><div id="discord-status">{% if web_user %}Discord: {{web_user.display_name or web_user.username}}{% if my_nation %} · {{my_nation}}{% endif %}{% else %}Web mode{% endif %}</div>
+{% if web_user %}<form class="auth" method="post" action="../../auth/logout"><input type="hidden" name="csrf_token" value="{{csrf_token}}"><button class="ghost" type="submit">Logout</button></form>
+{% else %}<div class="auth">{% if oauth_enabled %}<a href="../../auth/discord">Login with Discord</a>{% endif %}<form class="auth" method="post" action="../../auth/code"><input type="hidden" name="csrf_token" value="{{csrf_token}}"><input name="code" placeholder=".link code" aria-label="One-time login code from .link in Discord" autocomplete="one-time-code" maxlength="9"><button type="submit">Use code</button></form></div>{% endif %}
 <div id="clock"></div></header>
-<main id="stage"><div id="toast" role="status"></div>{% if login_notice %}<div id="login-notice" role="alert">{{login_notice}}</div>{% endif %}<canvas id="map" aria-label="Interactive NationBot world map"></canvas><div id="tooltip"></div>
-<aside class="panel" id="nation"><div class="muted">OPERATION D-T-A</div><h1 id="n-name">Select a province</h1><div id="n-body" class="muted">Click any province. Drag to pan, scroll or pinch to zoom. Live data refreshes automatically.</div>
-<div class="tabs" role="tablist"><button data-tab="diplomacy" class="active">Diplomacy</button><button data-tab="economy">Economy</button><button data-tab="military">Military</button><button data-tab="wars">Wars</button><button data-tab="attack">⚔ Attack</button></div><div id="tab-body"></div></aside>
-<aside class="panel" id="commands-panel"><h2>⌨ Command Centre</h2><div id="cmd-body"></div></aside>
-<aside class="panel" id="wars-panel"><h2>Active fronts</h2><div id="war-list" class="muted">Loading wars…</div></aside>
-<div class="zoom"><button id="zin">+</button><button id="zout">−</button><button id="zhome">⌂</button></div></main>
+<main id="stage"><div id="loading">Loading world map…</div><div id="toast" role="status"><span id="toast-text"></span><button class="close" id="toast-close" aria-label="Close notification">×</button></div>{% if login_notice %}<div id="login-notice" role="alert">{{login_notice}} <button id="login-close" aria-label="Dismiss">×</button></div>{% endif %}<canvas id="map" aria-label="Interactive NationBot world map"></canvas><div id="tooltip"></div>
+<aside class="panel" id="nation"><button class="close" data-close="nation" aria-label="Close nation panel">×</button><div class="panel-head"><div class="muted">OPERATION D-T-A</div><h1 id="n-name">Select a province</h1><div id="n-body" class="muted">Click any province. Drag to pan, scroll or pinch to zoom. Live data refreshes automatically.</div>
+</div><div class="tabs" role="tablist"><button data-tab="diplomacy" class="active">Diplomacy</button><button data-tab="economy">Economy</button><button data-tab="military">Military</button><button data-tab="wars">Wars</button><button data-tab="attack">⚔ Attack</button></div><div id="tab-body"></div></aside>
+<aside class="panel hidden" id="commands-panel"><button class="close" data-close="commands-panel" aria-label="Close command centre">×</button><h2 class="panel-head">⌨ Command Centre</h2><div id="cmd-body"></div></aside>
+<aside class="panel" id="wars-panel"><button class="close" data-close="wars-panel" aria-label="Close wars panel">×</button><h2 class="panel-head">Active fronts</h2><div id="war-list" class="muted">Loading wars…</div></aside>
+<div id="legend" aria-label="Map legend">⚓ fleet (coastal anchor) · ✈ air base · <span style="color:#ff5147">◎</span> war front</div><div class="zoom"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="zhome" aria-label="Reset map view">⌂</button></div></main>
 <footer id="ticker">Live world feed loading…</footer></div>
 <script>
 "use strict";
@@ -50,9 +55,11 @@ let CLIENT_ID={{discord_client_id|tojson}}, WEB_USER={{web_user|tojson}}, MY_OWN
 const COMMANDS={{command_catalogue|tojson}};
 let OWNERS={{owners|tojson}}, PROVINCES={{provinces|tojson}}, MARKERS={{markers|tojson}}, WARS=[];
 {% raw %}
-let selectedProvince=null,selectedOwner=null,activeTab="diplomacy",view={x:0,y:0,w:MAP_W};
+let selectedProvince=null,selectedOwner=null,activeTab="diplomacy",view={x:0,y:0,w:MAP_W},hoverProvince=null,warsLoaded=false,warsError=false;
 const canvas=document.getElementById("map"),ctx=canvas.getContext("2d"),stage=document.getElementById("stage"),tip=document.getElementById("tooltip");
 const fmt=n=>Number(n||0).toLocaleString(), esc=s=>String(s??"");
+const battleLabel=n=>`${fmt(n)} battle${Number(n)===1?"":"s"}`;
+function hideTip(){tip.style.display="none";hoverProvince=null}
 function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
 function parseRing(d){const m=d.match(/^M(-?[\d.]+),(-?[\d.]+)l(.*)Z$/);if(!m)return[];let x=Math.round(parseFloat(m[1])*10),y=Math.round(parseFloat(m[2])*10);const p=[[x/10,y/10]];for(const pair of m[3].trim().split(/\s+/).filter(Boolean)){const mm=pair.match(/^(-?\d+)(?:,|(?=-))(-?\d+)$/);if(mm){x+=+mm[1];y+=+mm[2];p.push([x/10,y/10])}}return p}
 const provinces=[];
@@ -61,49 +68,130 @@ const ownerFor=name=>PROVINCES[name]||PROVINCES[Object.keys(PROVINCES).find(k=>k
 const byId=id=>OWNERS.find(o=>String(o.id)===String(id));
 function resize(){const r=stage.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);canvas.width=r.width*d;canvas.height=r.height*d;draw()}
 function scale(){return canvas.width/view.w}
-function draw(){if(!canvas.width)return;const s=scale(),h=canvas.height/s;ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle="#31566b";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.setTransform(s,0,0,s,-view.x*s,-view.y*s);
+function draw(){if(!canvas.width)return;const s=scale(),h=canvas.height/s;ctx.setTransform(1,0,0,1,0,0);const og=ctx.createLinearGradient(0,0,0,canvas.height);og.addColorStop(0,"#3d6a82");og.addColorStop(1,"#23465c");ctx.fillStyle=og;ctx.fillRect(0,0,canvas.width,canvas.height);ctx.setTransform(s,0,0,s,-view.x*s,-view.y*s);
+ ctx.strokeStyle="rgba(255,255,255,.07)";ctx.lineWidth=1/s;for(let gx=0;gx<=MAP_W;gx+=100){ctx.beginPath();ctx.moveTo(gx,0);ctx.lineTo(gx,MAP_H);ctx.stroke()}for(let gy=0;gy<=MAP_H;gy+=100){ctx.beginPath();ctx.moveTo(0,gy);ctx.lineTo(MAP_W,gy);ctx.stroke()}
  for(const p of provinces){const info=ownerFor(p.name);ctx.fillStyle=info?info.color:UNOWNED;ctx.strokeStyle="rgba(20,25,18,.65)";ctx.lineWidth=1.1/s;ctx.fill(p.path);ctx.stroke(p.path);
+  if(hoverProvince===p.name){ctx.fillStyle="rgba(255,255,255,.18)";ctx.fill(p.path)}
   if(selectedProvince===p.name){ctx.strokeStyle="#ffe27a";ctx.lineWidth=3/s;ctx.stroke(p.path)}}
+ if(view.w<620){ctx.textAlign="center";ctx.font=`${Math.max(9,13*view.w/620)/s*(devicePixelRatio||1)}px Georgia,serif`;
+  for(const p of provinces){if(p.cx<view.x||p.cx>view.x+view.w||p.cy<view.y||p.cy>view.y+canvas.height/s)continue;
+   const label=view.w<330?p.name:((ownerFor(p.name)||{}).owner_name||p.name);
+   ctx.lineWidth=3/s;ctx.strokeStyle="rgba(10,16,12,.75)";ctx.strokeText(label,p.cx,p.cy);ctx.fillStyle="rgba(255,248,220,.92)";ctx.fillText(label,p.cx,p.cy)}ctx.textAlign="left"}
  // war fronts: pulsing markers on capitals/provinces of belligerents + fleet/air anchors
  const pulse=4+Math.sin(Date.now()/350)*1.5;
- for(const m of MARKERS||[]){ctx.fillStyle="#fff3b0";ctx.font=`${13/s*2}px sans-serif`;ctx.fillText(m.kind==="fleet"?"⚓":"✈",m.x,m.y)}
+ for(const m of MARKERS||[]){if(m.kind==="fleet"&&!m.coastal)continue;ctx.fillStyle="#fff3b0";ctx.strokeStyle="rgba(10,16,12,.8)";ctx.lineWidth=3/s;ctx.font=`${13/s*2}px sans-serif`;const icon=m.kind==="fleet"?"⚓":"✈",dx=m.kind==="fleet"?-16/s:8/s;ctx.strokeText(icon,m.x+dx,m.y-8/s);ctx.fillText(icon,m.x+dx,m.y-8/s)}
  for(const w of WARS){for(const side of [w.attacker,w.defender]){const o=byId(side&&side.id);if(!o)continue;const p=provinces.find(x=>x.name===(o.stats&&o.stats.capital_province))||provinces.find(x=>o.provinces.includes(x.name));if(p){ctx.beginPath();ctx.arc(p.cx,p.cy,pulse/s*2,0,7);ctx.strokeStyle="#ff5147";ctx.lineWidth=2.5/s;ctx.stroke()}}}
  ctx.setTransform(1,0,0,1,0,0)}
 setInterval(draw,700);
 function screenToMap(e){const r=canvas.getBoundingClientRect(),s=scale()/(devicePixelRatio||1);return{x:view.x+(e.clientX-r.left)/s,y:view.y+(e.clientY-r.top)/s}}
 function pick(e){const p=screenToMap(e),s=scale();ctx.setTransform(s,0,0,s,-view.x*s,-view.y*s);const r=canvas.getBoundingClientRect(),d=devicePixelRatio||1;
  for(let i=provinces.length-1;i>=0;i--)if(ctx.isPointInPath(provinces[i].path,(e.clientX-r.left)*d,(e.clientY-r.top)*d))return provinces[i];return null}
-let drag=null,moved=false;
-canvas.addEventListener("pointerdown",e=>{drag={x:e.clientX,y:e.clientY,vx:view.x,vy:view.y};moved=false;canvas.setPointerCapture(e.pointerId)});
-canvas.addEventListener("pointermove",e=>{if(drag){const s=scale()/(devicePixelRatio||1),dx=(e.clientX-drag.x)/s,dy=(e.clientY-drag.y)/s;if(Math.abs(dx)+Math.abs(dy)>3)moved=true;view.x=drag.vx-dx;view.y=drag.vy-dy;clamp();draw()}else{const p=pick(e);tip.style.display=p?"block":"none";if(p){const i=ownerFor(p.name);tip.textContent=p.name+(i?" — "+i.owner_name:" — Unowned");tip.style.left=(e.offsetX+14)+"px";tip.style.top=(e.offsetY+12)+"px"}}});
-canvas.addEventListener("pointerup",e=>{if(!moved){const p=pick(e);if(p)selectProvince(p.name)}drag=null});
+let drag=null,moved=false;const pointers=new Map();let pinchDist=0;
+canvas.addEventListener("pointerdown",e=>{hideTip();pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});drag={x:e.clientX,y:e.clientY,vx:view.x,vy:view.y};moved=pointers.size>1;canvas.setPointerCapture(e.pointerId);canvas.style.cursor="grabbing"});
+canvas.addEventListener("pointermove",e=>{if(pointers.has(e.pointerId))pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pointers.size===2){const [a,b]=[...pointers.values()],d=Math.hypot(a.x-b.x,a.y-b.y);
+  if(pinchDist)zoom(pinchDist/d,screenToMap({clientX:(a.x+b.x)/2,clientY:(a.y+b.y)/2}));pinchDist=d;moved=true;return}
+ if(drag&&pointers.size===1){const s=scale()/(devicePixelRatio||1),dx=(e.clientX-drag.x)/s,dy=(e.clientY-drag.y)/s;if(Math.abs(dx)+Math.abs(dy)>3)moved=true;view.x=drag.vx-dx;view.y=drag.vy-dy;clamp();draw()}
+ else if(e.pointerType==="mouse"){const p=pick(e);hoverProvince=p?p.name:null;tip.style.display=p?"block":"none";
+  if(p){const i=ownerFor(p.name);tip.textContent=p.name+(i?" — "+i.owner_name:" — Unowned");
+   tip.style.left=Math.min(e.offsetX+14,stage.clientWidth-170)+"px";tip.style.top=Math.min(e.offsetY+12,stage.clientHeight-44)+"px"}draw()}});
+function endPointer(e){pointers.delete(e.pointerId);if(pointers.size<2)pinchDist=0;
+ if(e.type==="pointerup"&&!moved&&pointers.size===0){const p=pick(e);if(p)selectProvince(p.name);else deselectProvince()}
+ if(pointers.size===0){drag=null;canvas.style.cursor="grab"}}
+canvas.addEventListener("pointerup",endPointer);canvas.addEventListener("pointercancel",endPointer);
+canvas.addEventListener("pointerleave",()=>{hideTip();draw()});
 canvas.addEventListener("wheel",e=>{e.preventDefault();zoom(e.deltaY<0?0.82:1.22,screenToMap(e))},{passive:false});
-function clamp(){view.w=Math.max(90,Math.min(MAP_W,view.w));view.x=Math.max(-100,Math.min(MAP_W-50,view.x));view.y=Math.max(-80,Math.min(MAP_H-50,view.y))}
+function clamp(){view.w=Math.max(90,Math.min(MAP_W*1.6,view.w));view.x=Math.max(-MAP_W*.7,Math.min(MAP_W-50,view.x));view.y=Math.max(-MAP_H*.7,Math.min(MAP_H-50,view.y))}
+function resetView(){const r=stage.getBoundingClientRect();let left=12,right=12;
+ const nation=document.getElementById("nation"),wars=document.getElementById("wars-panel");
+ if(innerWidth>900){if(!nation.classList.contains("hidden"))left=nation.offsetWidth+24;if(!wars.classList.contains("hidden"))right=wars.offsetWidth+24}
+ const availW=Math.max(240,r.width-left-right),availH=Math.max(240,r.height-76);
+ const scaleCss=Math.min(availW/MAP_W,availH/MAP_H);view.w=r.width/scaleCss;
+ view.x=-(left+(availW-MAP_W*scaleCss)/2)/scaleCss;view.y=-(12+(availH-MAP_H*scaleCss)/2)/scaleCss;clamp();draw()}
 function zoom(f,c){c=c||{x:view.x+view.w/2,y:view.y+view.w/3};const nw=Math.max(90,Math.min(MAP_W,view.w*f)),r=nw/view.w;view.x=c.x-(c.x-view.x)*r;view.y=c.y-(c.y-view.y)*r;view.w=nw;clamp();draw()}
 document.getElementById("zin").onclick=()=>zoom(.75);document.getElementById("zout").onclick=()=>zoom(1.33);
-document.getElementById("zhome").onclick=()=>{view={x:0,y:0,w:MAP_W};draw()};
+document.getElementById("zhome").onclick=resetView;
 function stat(label,value){const d=el("div",undefined,"stat");d.append(el("b",fmt(value)),el("span",label));return d}
-function selectProvince(name){selectedProvince=name;const info=ownerFor(name);selectedOwner=info?byId(info.owner_id):null;renderNation();draw()}
+function closePanel(id){document.getElementById(id).classList.add("hidden")}
+function openPanel(id){document.getElementById(id).classList.remove("hidden")}
+function togglePanel(id){document.getElementById(id).classList.toggle("hidden")}
+document.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>closePanel(b.dataset.close));
+document.getElementById("nation-toggle").onclick=()=>togglePanel("nation");
+document.getElementById("wars-toggle").onclick=()=>togglePanel("wars-panel");
+document.getElementById("toast-close").onclick=()=>document.getElementById("toast").style.display="none";
+const loginClose=document.getElementById("login-close");if(loginClose)loginClose.onclick=()=>document.getElementById("login-notice").remove();
+addEventListener("keydown",e=>{const tag=(document.activeElement||{}).tagName;
+ if(e.key==="Escape"){const t=document.getElementById("toast");
+  if(t.style.display==="block"){t.style.display="none";return}
+  for(const id of ["commands-panel","wars-panel","nation"])if(!document.getElementById(id).classList.contains("hidden")){closePanel(id);return}}
+ if(tag==="INPUT"||tag==="SELECT"||tag==="TEXTAREA")return;
+ if(e.key==="+"||e.key==="=")zoom(.75);else if(e.key==="-")zoom(1.33);
+ else if(e.key==="0")document.getElementById("zhome").click();
+ else if(e.key.toLowerCase()==="c")document.getElementById("cmd-toggle").click()});
+function setTab(name){activeTab=name;document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("active",x.dataset.tab===name));renderTab()}
+function selectProvince(name){hideTip();openPanel("nation");selectedProvince=name;const info=ownerFor(name);selectedOwner=info?byId(info.owner_id):null;renderNation();draw()}
+function deselectProvince(){hideTip();selectedProvince=null;selectedOwner=null;attackKey=null;closePanel("commands-panel");renderNation();updateTop();draw()}
+function viewWarSide(side){const o=byId(side&&side.id);if(!o){toast("Nation is not on the map.");return}
+ const cap=(o.stats||{}).capital_province,prov=(cap&&o.provinces.includes(cap))?cap:o.provinces[0];
+ if(!prov){toast(o.name+" has no provinces on the map.");return}
+ setTab("wars");selectProvince(prov);const p=provinces.find(x=>x.name===prov);
+ if(p){view.w=Math.min(view.w,620);view.x=p.cx-view.w/2;view.y=p.cy-view.w/3;clamp();draw()}}
 function renderNation(){const name=document.getElementById("n-name"),body=document.getElementById("n-body");body.replaceChildren();
- if(!selectedOwner){name.textContent=selectedProvince||"Select a province";body.textContent=selectedProvince?"Unowned territory. Claim it in Discord.":"Click any province.";renderTab();return}
+ if(!selectedOwner){name.textContent=selectedProvince||"Select a province";body.textContent=selectedProvince?"Unowned territory. Claim it in Discord.":"Click any province. Drag to pan, scroll or pinch to zoom. Click ocean to deselect.";renderTab();updateTop();return}
  const o=selectedOwner,s=o.stats||{};name.textContent=o.name;
- if(o.flag){const img=el("img",undefined,"flag");img.src=o.flag;img.alt="";body.append(img)}
+ if(o.flag){const img=el("img",undefined,"flag");img.src=o.flag;img.alt="";img.onerror=()=>img.remove();body.append(img)}
  body.append(el("p",`${selectedProvince} · ${o.province_count} provinces${s.ideology?" · "+s.ideology:""}${s.is_bot?" · 🤖 "+(s.bot_tier||"BOT"):""}`,"muted"));
  const g=el("div",undefined,"grid");g.append(stat("Soldiers",s.soldiers),stat("Gold",s.gold),stat("Population",s.population),stat("Tech",s.tech_level));body.append(g);renderTab();updateTop()}
+function openCommand(name,args){openPanel("commands-panel");cmdSelected=name;const box=document.getElementById("cmd-body");box._args=args||"";box._q="";renderCommands()}
+function tabActions(items){const d=el("div",undefined,"tab-actions");
+ for(const [label,name,args] of items){const b=el("button",label);b.onclick=()=>openCommand(name,args);d.append(b)}return d}
 function lines(items){const d=document.createElement("div");if(!items.length)d.append(el("p","None recorded.","muted"));for(const x of items)d.append(el("p",x));return d}
+
+function actionForm(title,fields,buttons){const w=el("div",undefined,"atk");w.append(el("h2",title));
+ const inputs={};for(const [key,label,ph] of fields){const wrap=el("div");wrap.append(el("label",label));
+  const inp=document.createElement("input");inp.placeholder=ph;inp.value=(key==="target"&&selectedOwner)?selectedOwner.name:"";inputs[key]=inp;wrap.append(inp);w.append(wrap)}
+ const row=el("div",undefined,"tab-actions");
+ for(const [label,cmd,build] of buttons){const b=el("button",label);b.disabled=!WEB_USER||cmdBusy;
+  b.title=WEB_USER?("Run ."+cmd):"Log in to run commands";
+  b.onclick=()=>runCommand(cmd,build(inputs));row.append(b)}
+ w.append(row);if(!WEB_USER)w.append(el("p","Log in (top bar) to run these.","muted"));return w}
+function diplomacyPanel(){const f=document.createDocumentFragment();
+ f.append(actionForm("🤝 Diplomacy actions",[["target","Nation / pact","e.g. France or NATO"],["amount","Gold (aid/send)","1000"],["extra","Extra (soldiers / trade terms)","200 or gold 500 food 300"]],[
+  ["🤝 Ally","ally",i=>i.target.value],["👥 Allies","allies",()=>""],
+  ["💰 Pact aid","pact",i=>`aid ${i.target.value} ${i.amount.value||0} ${i.extra.value||""}`.trim()],
+  ["📦 Send gold","send",i=>`${i.target.value} ${i.amount.value||0}`],
+  ["🔁 Trade","trade",i=>`${i.target.value} ${i.extra.value}`],
+  ["✅ Accept ally","acceptally",i=>i.target.value],["🕊 Peace","simplepeace",i=>i.target.value],
+  ["⏸ Ceasefire","ceasefire",i=>i.target.value],["📬 Inbox","inbox",()=>""]]));
+ f.append(tabActions([["🤝 Pact menu","pact",""],["🎭 Advisor","advisor",""],["🌐 Global trade","globaltrade",""]]));return f}
+function economyPanel(){const f=document.createDocumentFragment();
+ f.append(actionForm("💰 Economy actions",[["amount","Amount / rate","1000 or tax rate 0-30"],["item","Product / niche / ticker","Sunset Lamp | cozy lamp · tech · TICKER"]],[
+  ["🌾 Gather","gather",()=>"gold"],["⛏ Mine","mine",()=>""],
+  ["💰 Tax","tax",i=>i.amount.value],["🏦 Bank","bank",()=>""],
+  ["💳 Loans","loans",()=>""],
+  ["🛒 Dropship collect","dropship",()=>"collect"],
+  ["🆕 Source product","dropship",i=>`source ${i.item.value}`],
+  ["🏢 Companies","corp",()=>""],
+  ["🏭 Register corp","corp",i=>`register ${i.item.value||"tech"} llc`],
+  ["📈 Market","market",()=>""]]));
+ f.append(tabActions([["🌾 Farm","farm",""],["🎉 Festival","festival",""],["📣 Advertise","advertise",""],["🛍 Store","store",""],["🎒 Inventory","inventory",""]]));return f}
 function renderTab(){const box=document.getElementById("tab-body");box.replaceChildren();const o=selectedOwner,s=(o&&o.stats)||{};
  if(!o){box.append(el("p","Select an owned province for nation panels.","muted"));return}
  if(activeTab==="diplomacy")box.append(lines([o.pact?"Pact: "+o.pact.name:"No pact",...(s.alliances||[]).map(x=>"Alliance: "+x),...(s.union_members||[]).map(x=>"Union: "+x)]));
- if(activeTab==="economy")box.append(lines([`Gold: ${fmt(s.gold)}`,`Happiness: ${s.happiness??"—"}%`,`Provinces: ${o.province_count}`,"Manage economy in Discord commands for now."]));
+ if(activeTab==="economy")box.append(lines([`Gold: ${fmt(s.gold)}`,`Happiness: ${s.happiness??"—"}%`,`Provinces: ${o.province_count}`,"Run economy commands right here:"]));
  if(activeTab==="military")box.append(lines([`Soldiers: ${fmt(s.soldiers)}`,`Ships: ${fmt(s.navy)}`,`Planes: ${fmt(s.airforce)}`,`Tech level: ${s.tech_level||1}`,`Capital: ${s.capital_province||"—"}`]));
- if(activeTab==="wars")box.append(lines((s.wars||[]).map(w=>`${w.name} vs ${w.enemy} · score ${w.score??"—"}`)));
+ if(activeTab==="economy")box.append(economyPanel());
+ if(activeTab==="military")box.append(tabActions([["🪖 Buy soldiers","buysoldiers","100"],["🎯 Train","train","soldiers 10"],["🔬 Buy tech","buytech",""],["🧭 Formations","formations",""]]));
+ if(activeTab==="diplomacy")box.append(diplomacyPanel());
+ if(activeTab==="wars"){box.append(lines((s.wars||[]).map(w=>`${w.name} vs ${w.enemy} · score ${w.score_points??w.score??"—"}–${w.enemy_points??"—"} · ${battleLabel(w.battles||0)}`)));
+  box.append(tabActions([["🔴 Live war","livewar",""],["⚔ Wars","wars",""],["🗺 Campaign","campaign",""]]))}
  if(activeTab==="attack")renderAttack(box)}
 
 let attackState={domain:"land",formation:null,strategy:null,level:5,goal:"conquest",confirming:false},attackPreview=null,attackLog=[],attackBusy=false,attackKey=null;
-function toast(msg){const t=document.getElementById("toast");t.textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",7000)}
+function toast(msg){const t=document.getElementById("toast");document.getElementById("toast-text").textContent=msg;t.style.display="block";clearTimeout(t._h);t._h=setTimeout(()=>t.style.display="none",7000)}
 function attackPayload(){return{province:selectedProvince,target_id:selectedOwner?selectedOwner.id:null,target_name:selectedOwner?selectedOwner.name:null,domain:attackState.domain,formation:attackState.formation,strategy:attackState.strategy,level:attackState.level,goal:attackState.goal}}
 async function attackFetch(path,body){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":CSRF_TOKEN},body:JSON.stringify(body)});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||("HTTP "+r.status));return data}
-async function loadPreview(){if(!WEB_USER||!selectedOwner||attackBusy)return;attackBusy=true;try{attackPreview=await attackFetch("../api/app/attack/preview",attackPayload());attackState.domain=attackPreview.domain||attackState.domain;attackState.formation=attackPreview.formation;attackState.strategy=attackPreview.strategy;attackState.level=attackPreview.level;attackKey=selectedProvince+"|"+(selectedOwner&&selectedOwner.id)}catch(e){attackPreview={error:e.message}}attackBusy=false;if(activeTab==="attack")renderTab()}
+async function loadPreview(){if(!WEB_USER||!selectedOwner||attackBusy)return;attackBusy=true;try{attackPreview=await attackFetch("../../api/app/attack/preview",attackPayload());attackState.domain=attackPreview.domain||attackState.domain;attackState.formation=attackPreview.formation;attackState.strategy=attackPreview.strategy;attackState.level=attackPreview.level;attackKey=selectedProvince+"|"+(selectedOwner&&selectedOwner.id)}catch(e){attackPreview={error:e.message}}attackBusy=false;if(activeTab==="attack")renderTab()}
 function selectField(label,value,options,onchange){const wrap=el("div");wrap.append(el("label",label));const sel=document.createElement("select");for(const [v,t] of options){const o=document.createElement("option");o.value=v;o.textContent=t;if(String(v)===String(value))o.selected=true;sel.append(o)}sel.onchange=()=>onchange(sel.value);wrap.append(sel);return wrap}
 function renderAttack(box){const wrap=el("div",undefined,"atk");
  if(!WEB_USER){wrap.append(el("p","Log in first (top bar) to attack from the website. Same guards, costs and cooldowns as Discord.","muted"));box.append(wrap);return}
@@ -144,28 +232,35 @@ function renderAttack(box){const wrap=el("div",undefined,"atk");
  if(attackLog.length){wrap.append(el("h2","Battle log"));wrap.append(el("div",attackLog.join("\n\n"),"log"))}
  box.append(wrap)}
 async function runAttackAction(action){if(attackBusy)return;attackBusy=true;attackState.confirming=false;renderTab();
- try{const data=await attackFetch("../api/app/attack/action",{action,...attackPayload()});const msg=data.text||(data.ok?"Done":"Blocked");attackLog.unshift(`[${new Date().toLocaleTimeString()}] ${action.toUpperCase()} vs ${data.target?data.target.name:""}\n${msg}`+(data.campaign?`\nCampaign ${data.campaign.province}: ${data.campaign.meter}`:""));toast(msg.slice(0,500))}
+ try{const data=await attackFetch("../../api/app/attack/action",{action,...attackPayload()});const msg=data.text||(data.ok?"Done":"Blocked");attackLog.unshift(`[${new Date().toLocaleTimeString()}] ${action.toUpperCase()} vs ${data.target?data.target.name:""}\n${msg}`+(data.campaign?`\nCampaign ${data.campaign.province}: ${data.campaign.meter}`:""));toast(msg.slice(0,500))}
  catch(e){attackLog.unshift(action.toUpperCase()+" failed: "+e.message);toast("⛔ "+e.message)}
  attackBusy=false;attackKey=null;await poll();if(activeTab==="attack")renderTab()}
-document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{activeTab=b.dataset.tab;
-document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("active",x===b));renderTab()});
-function updateTop(){const o=selectedOwner,s=(o&&o.stats)||{};document.getElementById("r-gold").textContent=o?fmt(s.gold):fmt(OWNERS.reduce((a,x)=>a+((x.stats||{}).gold||0),0));
+document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
+function updateTop(){const mine=MY_OWNER_ID?byId(MY_OWNER_ID):null,o=mine,s=(o&&o.stats)||{};
+ const scope=mine?"Your":"World";
+ document.getElementById("r-gold-label").textContent=scope+" gold";
+ document.getElementById("r-man-label").textContent=scope+" manpower";
+ document.getElementById("r-prov-label").textContent=scope+" provinces";
+ document.getElementById("r-gold").textContent=o?fmt(s.gold):fmt(OWNERS.reduce((a,x)=>a+((x.stats||{}).gold||0),0));
  document.getElementById("r-man").textContent=o?fmt(s.soldiers):fmt(OWNERS.reduce((a,x)=>a+((x.stats||{}).soldiers||0),0));
- document.getElementById("r-prov").textContent=o?o.province_count:OWNERS.reduce((a,x)=>a+x.province_count,0);document.getElementById("r-wars").textContent=WARS.length}
-function renderWars(){const box=document.getElementById("war-list");box.replaceChildren();if(!WARS.length){box.textContent="No active wars. Peace… for now.";return}
- for(const w of WARS.slice(0,12)){const b=el("button",undefined,"war"),a=w.score.attacker_pct??50;
+ document.getElementById("r-prov").textContent=o?o.province_count:OWNERS.reduce((a,x)=>a+x.province_count,0);
+ document.getElementById("r-wars").textContent=warsLoaded?WARS.length:"…"}
+function renderWars(){const box=document.getElementById("war-list");box.replaceChildren();if(!warsLoaded){box.textContent=warsError?"Wars feed reconnecting…":"Loading wars…";return}if(!WARS.length){box.textContent="No active wars. Peace… for now.";return}
+ for(const w of WARS.slice(0,12)){const b=el("div",undefined,"war"),a=w.score.attacker_pct??50;
   b.append(el("strong",w.name),el("div",`${w.attacker.name} ${w.score.attacker_points} — ${w.score.defender_points} ${w.defender.name}`,"muted"));
-  const bar=el("div",undefined,"bar"),fill=document.createElement("i");fill.style.width=a+"%";bar.append(fill);b.append(bar,el("small",`Momentum ${a}% attacker · ${w.score.battles} battles`));
-  b.onclick=()=>{const o=byId(w.attacker.id);if(o&&o.provinces[0])selectProvince(o.provinces[0])};box.append(b)}
+  const bar=el("div",undefined,"bar"),fill=document.createElement("i");fill.style.width=a+"%";bar.append(fill);b.append(bar,el("small",`Momentum ${a}% attacker · ${battleLabel(w.score.battles)}`));
+  const sides=el("div",undefined,"tab-actions");
+  for(const side of [w.attacker,w.defender]){const sb=el("button","View "+side.name);sb.onclick=()=>viewWarSide(side);sides.append(sb)}
+  b.append(sides);box.append(b)}
  document.getElementById("ticker").textContent="🔴 LIVE  "+WARS.slice(0,5).map(w=>`${w.name}: ${w.score.attacker_points}–${w.score.defender_points}`).join("   •   ")}
 
 // ---- Command centre: every playable command, real callbacks ----
 const QUICK=[["status",""],["gather",""],["farm",""],["mine",""],["tax",""],["buysoldiers","100"],["train","soldiers 10"],["buytech",""],["dropship","collect"],["corp",""],["market",""],["bank",""],["loans",""],["research",""],["techtree",""],["pact",""],["allies",""],["wars",""],["daily","claim"],["quests",""],["inventory",""],["store",""],["territories",""],["leaderboard",""]];
 let cmdSelected=null,cmdLog=[],cmdBusy=false;
 function cmdPanel(){return document.getElementById("commands-panel")}
-document.getElementById("cmd-toggle").onclick=()=>{const p=cmdPanel();p.style.display=p.style.display==="block"?"none":"block";if(p.style.display==="block")renderCommands()};
+document.getElementById("cmd-toggle").onclick=()=>{togglePanel("commands-panel");if(!cmdPanel().classList.contains("hidden"))renderCommands()};
 async function runCommand(name,args){if(cmdBusy)return;if(!WEB_USER){toast("Log in first (top bar / Discord Activity auth) to run commands.");return}
- cmdBusy=true;try{const r=await fetch("../api/app/command",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":CSRF_TOKEN},body:JSON.stringify({command:name,args:args||""})});
+ cmdBusy=true;try{const r=await fetch("../../api/app/command",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":CSRF_TOKEN},body:JSON.stringify({command:name,args:args||""})});
  const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||("HTTP "+r.status));
  cmdLog.unshift(`[${new Date().toLocaleTimeString()}] .${name} ${args||""}\n${data.text||""}`+(data.notes&&data.notes.length?"\n"+data.notes.join("\n"):""));toast((data.text||"Done").slice(0,400))}
  catch(e){cmdLog.unshift(`.${name} failed: ${e.message}`);toast("⛔ "+e.message)}
@@ -176,40 +271,51 @@ function renderCommands(){const box=document.getElementById("cmd-body");if(!box)
  box.append(el("p",`${runnable}/${COMMANDS.length} commands runnable here. Same guards, costs and cooldowns as Discord. Admin/destructive ones stay in Discord (listed with reasons).`,"muted"));
  if(!WEB_USER)box.append(el("p","Log in first to run commands.","muted"));
  box.append(el("h2","Quick actions"));const grid=el("div",undefined,"cmd-grid");
- for(const [n,a] of QUICK){const b=el("button",`.${n}${a?" "+a:""}`);b.onclick=()=>runCommand(n,a);grid.append(b)}
+ for(const [n,a] of QUICK){const c=COMMANDS.find(x=>x.name===n);if(!c||!c.runnable)continue;
+  const b=el("button",`.${n}${a?" "+a:""}`);b.disabled=cmdBusy||!WEB_USER;b.title=WEB_USER?c.usage:"Log in to run commands";b.onclick=()=>runCommand(n,a);grid.append(b)}
  box.append(grid);
  const search=document.createElement("input");search.id="cmd-search";search.placeholder="Search commands… (economy, corp, pact, market)";search.value=box._q||"";
  search.oninput=()=>{box._q=search.value;renderCommands();const s2=document.getElementById("cmd-search");s2.focus();s2.setSelectionRange(s2.value.length,s2.value.length)};box.append(search);
  const cats=[...new Set(COMMANDS.map(c=>c.category))];
+ const chips=el("div",undefined,"chips");
+ for(const c of ["",...cats]){const b=el("button",c||"All",c===cat?"active":"");b.onclick=()=>{box._cat=c;renderCommands()};chips.append(b)}
+ box.append(chips);
  const sel=document.createElement("select");sel.id="cmd-cat";
  for(const c of ["",...cats]){const o=document.createElement("option");o.value=c;o.textContent=c||"All categories";if(c===cat)o.selected=true;sel.append(o)}
  sel.onchange=()=>{box._cat=sel.value;renderCommands()};box.append(sel);
  if(cmdSelected){const c=COMMANDS.find(x=>x.name===cmdSelected);
   if(c){box.append(el("h2","."+c.name));box.append(el("p",c.usage,"muted"));
    if(c.runnable){const inp=document.createElement("input");inp.id="cmd-args";inp.placeholder="Arguments (e.g. nation name, amount, subcommand…)";inp.value=box._args||"";
+    inp.oninput=()=>box._args=inp.value;
     inp.onkeydown=e=>{if(e.key==="Enter")runCommand(c.name,inp.value)};box.append(inp);
     const run=el("button",cmdBusy?"Running…":"▶ Run ."+c.name);run.disabled=cmdBusy;run.onclick=()=>runCommand(c.name,inp.value);box.append(run)}
    else box.append(el("p","⛔ "+c.excluded_reason))}}
- const list=el("div");
+ const list=el("div");let matches=0;
  for(const c of COMMANDS){if(cat&&c.category!==cat)continue;
-  if(q&&!(c.name+" "+c.usage+" "+c.category).toLowerCase().includes(q))continue;
+  if(q&&!(c.name+" "+c.usage+" "+c.category).toLowerCase().includes(q))continue;matches++;
   const row=el("div",undefined,"cmd-row");const b=el("button","."+c.name);b.onclick=()=>{cmdSelected=c.name;box._args="";renderCommands()};
   row.append(b,el("small",c.runnable?c.category:"⛔ "+c.excluded_reason));list.append(row)}
+ if(!matches){const empty=el("div");empty.append(el("p",`No commands match “${box._q||""}”${cat?" in "+cat:""}.`,"muted"));
+  const clear=el("button","Clear search/filter");clear.onclick=()=>{box._q="";box._cat="";renderCommands()};empty.append(clear);list.append(empty)}
  box.append(list);
  if(cmdLog.length){box.append(el("h2","Output"));box.append(el("div",cmdLog.join("\n\n"),"log"))}}
-async function poll(){try{const [own,wars]=await Promise.all([fetch("../api/ownership").then(r=>r.json()),fetch("../api/wars?status=ongoing").then(r=>r.json())]);
- OWNERS=own.owners||[];PROVINCES=own.provinces||{};MARKERS=own.markers||[];WARS=wars.wars||[];
- if(selectedProvince){const i=ownerFor(selectedProvince);selectedOwner=i?byId(i.owner_id):null;renderNation()}renderWars();updateTop();draw()}catch(e){document.getElementById("ticker").textContent="Live feed reconnecting…"}}
+async function poll(){try{const [own,wars]=await Promise.all([fetch("../../api/ownership").then(r=>r.json()),fetch("../../api/wars?status=ongoing").then(r=>r.json())]);
+ OWNERS=own.owners||[];PROVINCES=own.provinces||{};MARKERS=own.markers||[];WARS=wars.wars||[];warsLoaded=true;warsError=false;
+ const ae=document.activeElement,editing=ae&&["INPUT","SELECT","TEXTAREA"].includes(ae.tagName)&&ae.closest(".panel");
+ if(selectedProvince){const i=ownerFor(selectedProvince);selectedOwner=i?byId(i.owner_id):null;if(!editing)renderNation()}
+ renderWars();updateTop();draw();const ld=document.getElementById("loading");if(ld)ld.remove()}
+ catch(e){warsError=true;if(!warsLoaded)renderWars();const ld=document.getElementById("loading");if(ld)ld.textContent="Live feed reconnecting…";
+  document.getElementById("ticker").textContent="⚠ Live feed reconnecting — retrying every 10s"}}
 function clock(){document.getElementById("clock").textContent=new Date().toLocaleString([],{dateStyle:"medium",timeStyle:"short"})}
-addEventListener("resize",resize);resize();renderWars();updateTop();clock();if(MY_OWNER_ID){const mine=byId(MY_OWNER_ID);if(mine&&mine.provinces[0])selectProvince(mine.provinces[0])}setInterval(clock,1000);poll();setInterval(poll,10000);
+addEventListener("resize",resize);resize();resetView();renderNation();renderWars();updateTop();clock();if(MY_OWNER_ID){const mine=byId(MY_OWNER_ID);if(mine&&mine.provinces[0])selectProvince(mine.provinces[0])}setInterval(clock,1000);poll();setInterval(poll,10000);
 // Discord Activity: SDK loads ONLY inside Discord (frame_id present).
 (async()=>{const q=new URLSearchParams(location.search);if(!q.has("frame_id"))return;
  const status=document.getElementById("discord-status");status.textContent="Discord connecting…";
  try{const clientId=q.get("client_id")||CLIENT_ID;if(!clientId)throw new Error("DISCORD_CLIENT_ID not set");
-  const {DiscordSDK}=await import("../sdk")  // URL-mapped to the Embedded App SDK CDN bundle (docs/OPERATION_DTA.md);
+  const {DiscordSDK}=await import("../../sdk")  // URL-mapped to the Embedded App SDK CDN bundle (docs/OPERATION_DTA.md);
   const sdk=new DiscordSDK(clientId);await sdk.ready();
   const {code}=await sdk.commands.authorize({client_id:clientId,response_type:"code",state:"",prompt:"none",scope:["identify"]});
-  const r=await fetch("../api/activity/token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})});
+  const r=await fetch("../../api/activity/token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})});
   if(!r.ok)throw new Error("token exchange "+r.status);const data=await r.json();
   const auth=await sdk.commands.authenticate({access_token:data.access_token});
   if(data.user){WEB_USER=data.user;if(data.csrf_token)CSRF_TOKEN=data.csrf_token}

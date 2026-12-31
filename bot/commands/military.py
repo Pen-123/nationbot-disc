@@ -1284,7 +1284,8 @@ class MilitaryCommands(commands.Cog):
                             "name", "Defender"))
                     tactic_ctx["campaign"] = _camp_result
                     if _camp_result["captured"]:
-                        if await self.bot.adb.conquer_territory(
+                        if await asyncio.to_thread(
+                                _pc2.resolve_capture, self.db,
                                 user_id, target_id, _province):
                             captured.append(_province)
                             _area = (

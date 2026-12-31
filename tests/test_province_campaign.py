@@ -175,3 +175,27 @@ def test_final_stage_note_explains_requirements():
     assert result["note"] and "1.12" in result["note"]
     assert "level 7" in result["note"]
     assert result["note"] in result["story"]
+
+
+def test_stuck_100_campaign_resolves_capture():
+    # Regression: 100% stage-100, 100 -> 100, province not taken
+    # (AI-agent campaigns never called conquer_territory).
+    class DB(FakeDB):
+        def __init__(self):
+            super().__init__(); self.calls = []
+        def conquer_territory(self, victor, loser, prov,
+                              expected_owner_id="__loser__"):
+            self.calls.append((victor, loser, prov, expected_owner_id))
+            return expected_owner_id == "__any__"  # owner check fails
+    db = DB()
+    camp = pc.load_campaign(db, "1", "2", "Norway")
+    camp["progress"] = 100.0; camp["captured"] = True
+    pc.save_campaign(db, camp)
+    result = pc.record_offensive(
+        db, "1", "2", "Norway", won=True, margin=1.01, level=3,
+        strategy="direct_assault", attacker_name="Soviet Union",
+        defender_name="Free Norge")
+    assert result["before"] == 100 and result["after"] == 100
+    assert result["captured"] and "Norway captured" in result["story"]
+    assert pc.resolve_capture(db, "1", "2", "Norway") is True
+    assert db.calls[-1][3] == "__any__"

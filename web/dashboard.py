@@ -907,12 +907,21 @@ def _owner_stats(ownership):
             if atk in member_set or dfn in member_set:
                 enemy_id = dfn if atk in member_set else atk
                 enemy = civ_by_id.get(enemy_id) or {}
+                raw_score = _as_dict(war.get("war_score"))
+                points = _as_dict(raw_score.get("points"))
+                def _pts(uid):
+                    return int(_as_num(points.get(str(uid)), 0) or 0)
                 war_rows.append({
                     "name": _as_str(war.get("war_name"), "War"),
                     "enemy": _as_str(enemy.get("name")) or (
                         "Rebels" if enemy_id.startswith("rebels:")
                         else "Unknown"),
-                    "score": _as_num(war.get("war_score"), None),
+                    # Same shared points the Active Fronts panel
+                    # shows, from this nation's side.
+                    "score_points": sum(_pts(m) for m in member_ids),
+                    "enemy_points": _pts(enemy_id),
+                    "battles": int(_as_num(
+                        raw_score.get("battles"), 0) or 0),
                 })
         ally_names = []
         for alliance in alliances:
@@ -1028,6 +1037,7 @@ def _marker_province(provinces, capital, coastal_only=False):
         for province in provinces:
             if coastal(province):
                 return province
+        return None  # never anchor a fleet inland
     if capital in provinces:
         return capital
     return provinces[0]
@@ -1073,6 +1083,7 @@ def _fleet_air_markers(owners):
                 "province": province,
                 "x": point[0], "y": point[1],
                 "has_port": bool(stats.get("has_port")),
+                "coastal": kind == "fleet",
             })
     return markers
 
@@ -1475,8 +1486,8 @@ def _cookie_secure():
     if (request.headers.get("X-Forwarded-Proto") or "") \
             .split(",")[0].strip().lower() == "https":
         return True
-    from bot.tunnel import stable_dashboard_url
-    base = stable_dashboard_url() or ""
+    from bot.tunnel import configured_dashboard_url
+    base = configured_dashboard_url() or ""
     return base.startswith("https://")
 
 
@@ -1575,14 +1586,13 @@ def _oauth_configured():
 
 
 def _oauth_redirect_uri():
-    """Registered redirect: stable URL wins (DASHBOARD_URL, else
-    the Cloudflare Worker hostname — register
-    https://nationbot.multibots.workers.dev/auth/discord/callback
-    in the portal); the current origin is only a local-dev
-    fallback, since Discord rejects any URI not registered
-    verbatim and a trycloudflare hostname changes per restart."""
-    from bot.tunnel import stable_dashboard_url
-    base = stable_dashboard_url() or request.host_url.rstrip("/")
+    """Registered redirect: DASHBOARD_URL (stable) wins; the
+    current origin is only a local-dev fallback — Discord
+    rejects any URI not registered verbatim in the portal, so
+    a changed trycloudflare hostname breaks OAuth until the
+    portal is updated (use .link codes meanwhile)."""
+    from bot.tunnel import configured_dashboard_url
+    base = configured_dashboard_url() or request.host_url.rstrip("/")
     return base + "/auth/discord/callback"
 
 
@@ -3039,7 +3049,8 @@ def _war_timeline(war, summary, aw, ctx):
             "text": f"🏳️ War ended ({summary['result']}): "
                     f"{summary['score']['attacker_points']}–"
                     f"{summary['score']['defender_points']} after "
-                    f"{summary['score']['battles']} battles",
+                    f"{summary['score']['battles']} battle"
+                    f"{'' if summary['score']['battles'] == 1 else 's'}",
             "outcome": None})
     entries.sort(key=lambda e: _neg_ts(e["at"]))
     for entry in entries:
@@ -3137,7 +3148,7 @@ def _war_detail(bundle, war_id):
             f"This war has ended ({summary['result']}). Final "
             f"score {score['attacker_points']}–"
             f"{score['defender_points']} over {score['battles']} "
-            f"battles"
+            f"battle{'' if score['battles'] == 1 else 's'}"
             + (f", {leader} ahead on points." if leader
                else ", honours even on points."))
     # Win chances for BOTH sides from score + forces + provinces

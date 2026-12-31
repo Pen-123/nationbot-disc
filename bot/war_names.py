@@ -97,7 +97,11 @@ ORDINALS = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth",
 
 def ordinal(n):
     n = max(1, int(n))
-    return ORDINALS[n - 1] if n <= len(ORDINALS) else f"{n}th"
+    if n <= len(ORDINALS):
+        return ORDINALS[n - 1]
+    suffix = ("th" if 10 <= n % 100 <= 20 else
+              {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th"))
+    return f"{n}{suffix}"
 
 
 def short_name(name):

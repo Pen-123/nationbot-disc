@@ -66,8 +66,8 @@ def test_activity_proxy_paths_render_app(dash):
     assert client.get("/app/api/app/commands").status_code == 200
     # Relative URLs resolve from /, /app and /app/ alike.
     page = client.get("/app")
-    for marker in (b"../api/ownership", b"../auth/code",
-                   b"../api/app/command", b"../sdk"):
+    for marker in (b"../../api/ownership", b"../../auth/code",
+                   b"../../api/app/command", b"../../sdk"):
         assert marker in page.data, marker
     # Normal dashboard still at / without frame_id.
     assert b"OPERATION D-T-A" not in client.get("/").data
@@ -183,3 +183,85 @@ def test_economy_action_charges_and_cooldown(dash, fake_client):
         json={"command": "buysoldiers", "args": "lots"},
         headers={"X-CSRF-Token": csrf})
     assert resp.status_code in (200, 400)
+
+
+def test_app_polish_windows_map_and_quick_actions(dash):
+    _d, client = dash
+    html = client.get("/app").data.decode()
+    # Every window/panel is closable and reopenable.
+    for marker in ('data-close="nation"',
+                   'data-close="commands-panel"',
+                   'data-close="wars-panel"',
+                   'id="toast-close"', 'id="nation-toggle"',
+                   'id="wars-toggle"', 'id="cmd-toggle"',
+                   'e.key==="Escape"', "closePanel", "openPanel"):
+        assert marker in html, marker
+    # Map polish: labels, hover, pinch, loading/error states.
+    for marker in ("hoverProvince", "pinchDist", "pointers",
+                   'id="loading"', "Live feed reconnecting",
+                   "tabActions", "openCommand", "chips"):
+        assert marker in html, marker
+    # No dead quick actions: every QUICK entry is runnable.
+    import re as _re
+    quick = _re.search(r"const QUICK=\[(.*?)\];", html, _re.S).group(1)
+    names = _re.findall(r'\["(\w+)"', quick)
+    assert len(names) >= 20
+    catalogue = {c["name"]: c for c in
+                 client.get("/api/app/commands").get_json()["commands"]}
+    for name in names:
+        assert catalogue[name]["runnable"], name
+
+
+def test_app_navigation_and_live_defect_fixes(dash):
+    _d, client = dash
+    html = client.get("/app").data.decode()
+    # Back-to-dashboard + full site nav, proxy-relative.
+    for href in ("../../", "../../map", "../../wars",
+                 "../../agents", "../../logs", "../../market",
+                 "../../auctions", "../../roadmap",
+                 "../../updates", "../../app"):
+        assert f'href="{href}"' in html, href
+    assert "Dashboard › App" in html
+    # Layout defects: zoom centred (not under Active Fronts),
+    # tooltip below panels, top bar cannot scroll sideways.
+    assert ".zoom{position:absolute;left:50%" in html
+    assert "z-index:3;max-width:240px" in html
+    assert "overflow:hidden;white-space:nowrap" in html
+    assert "@media(max-width:1024px)" in html
+    # HUD is labelled world/your, never the clicked nation.
+    assert 'id="r-gold-label">World gold' in html
+    assert 'const scope=mine?"Your":"World"' in html
+    assert "const o=selectedOwner" not in html.split(
+        "function updateTop()")[1].split("function renderWars")[0]
+    # Wars loading state, ocean deselect, war-card view, legend,
+    # flag contain, command no-results, singular battles.
+    for marker in ("warsLoaded=false", "Loading wars…",
+                   "deselectProvince()", "viewWarSide(side)",
+                   'setTab("wars")', 'id="legend"',
+                   "object-fit:contain", "No commands match",
+                   "battleLabel", "resetView()",
+                   "score_points", "enemy_points"):
+        assert marker in html, marker
+    # Dashboard nav: back button + breadcrumbs + app link.
+    wars = client.get("/wars").data.decode()
+    assert 'id="nb-back"' in wars and 'id="nb-crumbs"' in wars
+    assert 'href="/app"' in wars
+    # Diplomacy + economy inline action panels (real commands).
+    for marker in ("diplomacyPanel", "economyPanel", "actionForm",
+                   "Pact aid", "Source product", "Register corp",
+                   '"ally"', '"trade"', '"dropship"', '"corp"',
+                   '"loans"', '"bank"'):
+        assert marker in html, marker
+
+
+def test_ordinal_suffixes_and_fleet_anchor_coastal():
+    from bot.war_names import ordinal
+    assert [ordinal(n) for n in (21, 22, 23, 61, 62, 63, 111, 112)]
+    assert ordinal(61) == "61st" and ordinal(62) == "62nd"
+    assert ordinal(63) == "63rd" and ordinal(111) == "111th"
+    import web.dashboard as dashboard
+    owners = [{"id": "1", "name": "Landlocked", "color": "#fff",
+               "provinces": ["Mongolia"],
+               "stats": {"navy": 5, "airforce": 0,
+                         "capital_province": "Mongolia"}}]
+    assert dashboard._fleet_air_markers(owners) == []

@@ -477,6 +477,8 @@ def record_offensive(db, attacker_id, defender_id, province, *,
                 f"{max(1, int((100 - after + FINAL_STAGE_GRIND_STEP - 1) // FINAL_STAGE_GRIND_STEP))} "
                 f"more win(s).")
         story = story + "\n" + note
+    if after >= 100 and won:
+        story = story + f"\n🏴 **{province} captured!** Campaign complete (100%)."
     camp.setdefault("history", []).append({
         "ts": time.time(), "won": bool(won), "before": before,
         "after": after, "strategy": strategy, "level": level,
@@ -487,6 +489,28 @@ def record_offensive(db, attacker_id, defender_id, province, *,
             "stage_after": stage_of(after), "story": story,
             "captured": after >= 100, "saved": saved,
             "note": note, "meter": meter_bar(after)}
+
+
+def resolve_capture(db, attacker_id, defender_id, province):
+    """Transfer a 100% campaign province. Always attempts
+    conquer_territory; if the expected-owner check fails (province
+    changed hands / stuck legacy campaign), retry unconditional so
+    a completed campaign can never sit at 100% untaken."""
+    conquer = getattr(db, "conquer_territory", None)
+    if conquer is None:
+        return False
+    try:
+        if conquer(str(attacker_id), str(defender_id), province):
+            return True
+    except Exception:
+        pass
+    try:
+        return bool(conquer(str(attacker_id), str(defender_id),
+                            province, expected_owner_id="__any__"))
+    except TypeError:
+        return False
+    except Exception:
+        return False
 
 
 # ---------------- renders + war film ----------------

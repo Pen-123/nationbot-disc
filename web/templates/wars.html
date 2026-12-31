@@ -59,7 +59,7 @@ code{color:#9ed0ff}
 <div class="scorebar"><div class="atk" style="width:{{ w.score.attacker_pct }}%"></div></div>
 <div class="scorelabels">
 <span>{{ w.score.attacker_points }} pts</span>
-<span>{{ w.score.battles }} battles · declared {{ w.declared_display }}{% if w.ended_display %} · ended {{ w.ended_display }}{% endif %}</span>
+<span>{{ w.score.battles }} battle{% if w.score.battles != 1 %}s{% endif %} · declared {{ w.declared_display }}{% if w.ended_display %} · ended {{ w.ended_display }}{% endif %}</span>
 <span>{{ w.score.defender_points }} pts</span>
 </div>
 {% if w.alliance %}
