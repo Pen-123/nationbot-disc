@@ -1,0 +1,206 @@
+"""Keep the Cloudflare Worker's BACKEND_URL pointed at the live tunnel.
+
+The Discord Activity front door is a Cloudflare Worker on a stable
+workers.dev hostname (nationbot.multibots.workers.dev); it reverse-
+proxies to the Flask dashboard on X Systems. That backend is only
+reachable through the quick tunnel, whose trycloudflare hostname
+changes on every restart/respawn — so on every tunnel URL discovery
+the bot pushes the fresh URL into the Worker's BACKEND_URL secret
+via the Cloudflare API. Nobody re-pastes anything by hand.
+
+Env (host env vars only, never commit / paste in chat):
+  CF_API_TOKEN   API token with Workers Scripts Edit permission
+                 (fallback name: CLOUDFLARE_API_TOKEN)
+  CF_ACCOUNT_ID  Cloudflare account id (dashboard sidebar / URL)
+  CF_WORKER_NAME Worker script name (default "nationbot")
+
+All three token+account unset = feature off, one info log, bot
+unaffected. Updates run in a daemon thread with retry/backoff and
+never block the tunnel supervisor or the bot. The token is only
+ever sent in the Authorization header and is never logged; API
+error bodies are logged without it (they cannot contain it).
+
+Uses PATCH .../secrets-bulk (JSON Merge Patch): only BACKEND_URL
+is touched, other Worker secrets (e.g. BACKEND_SECRET) survive.
+The single-secret PUT endpoint must NOT be used here — it can
+replace the whole secret set.
+"""
+import json
+import logging
+import os
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+logger = logging.getLogger(__name__)
+
+API_BASE = "https://api.cloudflare.com/client/v4"
+SECRET_NAME = "BACKEND_URL"
+DEFAULT_WORKER_NAME = "nationbot"
+MAX_ATTEMPTS = 5
+RETRY_DELAYS = (2, 5, 15, 30)  # seconds between attempts
+REQUEST_TIMEOUT = 15
+
+_lock = threading.Lock()
+_state = {"last_pushed": None, "in_flight": None, "warned_off": False}
+
+
+def _config():
+    """(token, account_id, worker_name); token/account may be None."""
+    token = (os.getenv("CF_API_TOKEN")
+             or os.getenv("CLOUDFLARE_API_TOKEN") or "").strip()
+    account = (os.getenv("CF_ACCOUNT_ID") or "").strip()
+    worker = (os.getenv("CF_WORKER_NAME")
+              or DEFAULT_WORKER_NAME).strip() or DEFAULT_WORKER_NAME
+    return token or None, account or None, worker
+
+
+def configured():
+    token, account, _ = _config()
+    return bool(token and account)
+
+
+def _valid_backend_url(url):
+    if not url or not isinstance(url, str):
+        return False
+    parsed = urllib.parse.urlparse(url.strip())
+    return (parsed.scheme in ("http", "https")
+            and bool(parsed.netloc)
+            and not parsed.username and not parsed.password
+            and not parsed.query and not parsed.fragment)
+
+
+def _push_once(url, opener=None):
+    """One PATCH attempt. Returns (ok, detail); detail never
+    contains the API token."""
+    token, account, worker = _config()
+    if not token or not account:
+        return False, "CF_API_TOKEN/CF_ACCOUNT_ID unset"
+    endpoint = (
+        f"{API_BASE}/accounts/{urllib.parse.quote(account, safe='')}"
+        f"/workers/scripts/{urllib.parse.quote(worker, safe='')}"
+        "/secrets-bulk")
+    body = json.dumps({"secrets": {SECRET_NAME: {
+        "name": SECRET_NAME, "type": "secret_text",
+        "text": url.rstrip("/"),
+    }}}).encode("utf-8")
+    request = urllib.request.Request(
+        endpoint, data=body, method="PATCH",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "User-Agent": "nationbot-cf-worker-updater",
+        })
+    open_fn = opener or urllib.request.urlopen
+    try:
+        with open_fn(request, timeout=REQUEST_TIMEOUT) as response:
+            status = int(getattr(response, "status", 200))
+            payload = response.read()
+    except urllib.error.HTTPError as exc:
+        status = int(exc.code)
+        try:
+            payload = exc.read()
+        except Exception:
+            payload = b""
+    except Exception as exc:  # DNS, timeout, TLS, refused...
+        return False, f"{type(exc).__name__}: {exc}"[:200]
+    success = None
+    errors = ""
+    try:
+        data = json.loads(payload.decode("utf-8", "replace"))
+        success = data.get("success")
+        errs = data.get("errors") or []
+        errors = "; ".join(
+            f"{e.get('code')}: {e.get('message')}"
+            for e in errs if isinstance(e, dict))[:300]
+    except Exception:
+        pass
+    if 200 <= status < 300 and success is not False:
+        return True, f"HTTP {status}"
+    return False, f"HTTP {status}" + (f" {errors}" if errors else "")
+
+
+def _push_with_retry(url, opener=None, sleep=None):
+    sleep = sleep or time.sleep
+    detail = ""
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        ok, detail = _push_once(url, opener=opener)
+        if ok:
+            _, _, worker = _config()
+            logger.info(
+                "☁️ Cloudflare Worker %s BACKEND_URL updated -> %s "
+                "(attempt %s)", worker, url, attempt)
+            with _lock:
+                _state["last_pushed"] = url
+            return True
+        logger.warning(
+            "Cloudflare Worker BACKEND_URL update failed "
+            "(attempt %s/%s): %s", attempt, MAX_ATTEMPTS, detail)
+        if attempt < MAX_ATTEMPTS:
+            sleep(RETRY_DELAYS[min(attempt - 1,
+                                   len(RETRY_DELAYS) - 1)])
+    logger.warning(
+        "Cloudflare Worker BACKEND_URL still stale after %s "
+        "attempts (%s) — Activity may 502 until the next tunnel "
+        "respawn/restart retries; check CF_API_TOKEN permissions "
+        "(Workers Scripts Edit) and CF_ACCOUNT_ID/CF_WORKER_NAME",
+        MAX_ATTEMPTS, detail)
+    return False
+
+
+def notify_backend_url(url, _opener=None, _sleep=None,
+                       _thread_factory=None):
+    """Fire-and-forget: point the Worker at `url` if configured.
+
+    Returns True if an update was started (or already current),
+    False if the feature is off / url invalid. Never raises,
+    never blocks the caller on the network."""
+    try:
+        if not _valid_backend_url(url):
+            return False
+        url = url.strip().rstrip("/")
+        if not configured():
+            with _lock:
+                warned = _state["warned_off"]
+                _state["warned_off"] = True
+            if not warned:
+                logger.info(
+                    "Cloudflare Worker auto-update off "
+                    "(CF_API_TOKEN/CF_ACCOUNT_ID unset) — Worker "
+                    "BACKEND_URL must be updated by hand when the "
+                    "tunnel URL changes; see "
+                    "docs/CLOUDFLARE_WORKER.md")
+            return False
+        with _lock:
+            if _state["last_pushed"] == url:
+                return True
+            if _state["in_flight"] == url:
+                return True
+            _state["in_flight"] = url
+
+        def _run():
+            try:
+                _push_with_retry(url, opener=_opener, sleep=_sleep)
+            finally:
+                with _lock:
+                    if _state["in_flight"] == url:
+                        _state["in_flight"] = None
+
+        factory = _thread_factory or (
+            lambda target: threading.Thread(
+                target=target, name="cf-worker-updater",
+                daemon=True))
+        factory(_run).start()
+        return True
+    except Exception as exc:  # belt and braces: never break tunnel
+        logger.warning("Cloudflare Worker updater error (%s)",
+                       type(exc).__name__)
+        return False
+
+
+def _reset_state_for_tests():
+    with _lock:
+        _state.update(last_pushed=None, in_flight=None,
+                      warned_off=False)

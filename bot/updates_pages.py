@@ -13,6 +13,15 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("☁️ Cloudflare Worker front door — auto-updating",
+             "• Activity lives at stable "
+             "**nationbot.multibots.workers.dev**; Worker proxies "
+             "to the X Systems dashboard\n"
+             "• Bot **auto-updates BACKEND_URL** on every tunnel "
+             "rotation (CF_API_TOKEN/CF_ACCOUNT_ID env) — no "
+             "manual re-paste after restarts\n"
+             "• Website-only setup, no terminal: "
+             "`docs/CLOUDFLARE_WORKER.md`"),
             ("🚀 Render = permanent website URL",
              "• On Render the site uses the permanent "
              "`*.onrender.com` URL automatically and the "

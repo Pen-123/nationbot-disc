@@ -249,7 +249,17 @@ def get_tunnel_url():
 
 def _set_tunnel_url(url):
     with _lock:
+        changed = _state["url"] != url
         _state["url"] = url
+    if url and changed:
+        # Point the Cloudflare Worker (Discord Activity front
+        # door) at the fresh backend URL. Fire-and-forget,
+        # no-op unless CF_API_TOKEN/CF_ACCOUNT_ID are set.
+        try:
+            from bot.cf_worker import notify_backend_url
+            notify_backend_url(url)
+        except Exception:
+            pass
 
 
 def _set_registered(value, pending_url=None):
@@ -875,6 +885,11 @@ def start_tunnel_async(port=None):
             else:
                 logger.info("Dashboard URL from env: %s",
                             configured_dashboard_url())
+            try:
+                from bot.cf_worker import notify_backend_url
+                notify_backend_url(configured_dashboard_url())
+            except Exception:
+                pass
             return False
         with _lock:
             _state["fallback_quick"] = False

@@ -1,0 +1,12 @@
+# NationBot Activity Worker — deployed via the Cloudflare dashboard
+# (Workers & Pages -> nationbot -> Edit code -> paste src/worker.js).
+# This file is only for anyone who prefers wrangler; not required.
+name = "nationbot"
+main = "src/worker.js"
+compatibility_date = "2026-12-31"
+workers_dev = true
+
+# BACKEND_URL is a SECRET, auto-updated by the bot on every tunnel
+# rotation (bot/cf_worker.py). Do not hardcode it here: the
+# trycloudflare hostname changes on every restart.
+# See docs/CLOUDFLARE_WORKER.md for the website-only setup.
