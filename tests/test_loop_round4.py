@@ -36,15 +36,12 @@ def test_credit_gain_daily_gate():
     assert loans.credit_score(c) > first
 
 
-def test_advisor_tax_capped(db, fake_client):
+def test_advisor_cannot_tax(db, fake_client):
     make_civ(fake_client, 111, "Richland", gold=0, happiness=100)
-    c = civ(fake_client, 111)
-    c["population"]["citizens"] = 1_000_000
-    fake_client.data["civilizations"]["111"] = c
     r = agent.execute(db, 111, "rich", now=NOW,
-                      plan=[{"action": "tax"}])
-    assert r["status"] == "ok"
-    assert civ(fake_client, 111)["resources"]["gold"] <= 5_000
+                      confirmed_action="tax")
+    assert r["status"] == "error"
+    assert civ(fake_client, 111)["resources"]["gold"] == 0
 
 
 def test_forge_blocked_with_fraud_debt(db, fake_client):

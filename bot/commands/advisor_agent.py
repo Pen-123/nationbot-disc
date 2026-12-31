@@ -1,38 +1,60 @@
-"""Advisor Agent cog: .advisor do/loop/log + loop tick."""
+"""Advisor cog: advice + one confirmed action. No loop."""
 import asyncio
 from typing import Optional
 
 import discord
 from discord import app_commands
-from discord.ext import commands, tasks
+from discord.ext import commands
 
 from bot import advisor_agent as _agent
 from bot.utils import create_embed
 from bot.views import AuthorOnlyView
 
-HELP = ("`.advisor rich/expand/defend/happy` do it now · "
-        "`.advisor loop on [goal]` / `loop off` · `.advisor log` · "
-        "or mention: @NationBot make me rich")
+HELP = ("`.advisor rich/expand/defend/happy` advice only · "
+        "`.advisor confirm <action>` ONE action · `.advisor log`")
 
 
 class AdvisorView(AuthorOnlyView):
-    def __init__(self, cog, author_id):
+    def __init__(self, cog, author_id, goal="rich", plan=None):
         super().__init__(author_id, timeout=180)
         self.cog = cog
+        self.goal = goal
+        self.plan = plan or []
 
     async def _run(self, interaction, goal):
         if not await self.begin(interaction):
             return
         try:
             r = await asyncio.to_thread(
-                _agent.execute, self.cog.db,
+                _agent.advise, self.cog.db,
                 str(interaction.user.id), goal)
+            self.goal, self.plan = goal, r.get("plan") or []
             await interaction.response.send_message(
                 self.cog._text(r), ephemeral=True)
         finally:
             self.end()
 
-    @discord.ui.button(label="💰 Make me rich",
+    @discord.ui.button(label="✅ Confirm first suggestion",
+                       style=discord.ButtonStyle.green)
+    async def confirm(self, interaction, button):
+        if not await self.begin(interaction):
+            return
+        try:
+            if not self.plan:
+                await interaction.response.send_message(
+                    "No suggestion to confirm — pick a goal first.",
+                    ephemeral=True)
+                return
+            r = await asyncio.to_thread(
+                _agent.execute, self.cog.db,
+                str(interaction.user.id), self.goal,
+                confirmed_action=self.plan[0]["action"])
+            await interaction.response.send_message(
+                self.cog._text(r), ephemeral=True)
+        finally:
+            self.end()
+
+    @discord.ui.button(label="💰 Rich advice",
                        style=discord.ButtonStyle.green)
     async def rich(self, interaction, button):
         await self._run(interaction, "rich")
@@ -45,13 +67,6 @@ class AdvisorView(AuthorOnlyView):
     async def defend(self, interaction, button):
         await self._run(interaction, "defend")
 
-    @discord.ui.button(label="🛑 Loop off", style=discord.ButtonStyle.red)
-    async def stop(self, interaction, button):
-        await asyncio.to_thread(
-            _agent.set_loop, self.cog.db,
-            str(interaction.user.id), False)
-        await interaction.response.send_message(
-            "🛑 Advisor loop OFF.", ephemeral=True)
 
 
 class AdvisorAgentCog(commands.Cog):
@@ -59,35 +74,20 @@ class AdvisorAgentCog(commands.Cog):
         self.bot = bot
         self.db = bot.db
 
-    async def cog_load(self):
-        if not self.loop_task.is_running():
-            self.loop_task.start()
-
-    def cog_unload(self):
-        self.loop_task.cancel()
-
-    @tasks.loop(minutes=10)
-    async def loop_task(self):
-        try:
-            await asyncio.to_thread(_agent.loop_tick, self.db)
-        except Exception:
-            pass
-
-    @loop_task.before_loop
-    async def _before(self):
-        await self.bot.wait_until_ready()
-
     def _text(self, r):
-        if r.get("status") != "ok":
+        if r.get("status") not in ("ok", "advice"):
             return f"❌ Advisor: {r.get('reason')}"
         lines = "\n".join(f"• {x}" for x in r["log"]) or "• nothing to do"
-        return (f"🤖 **Advisor ({r['goal']})** spent {r['spent']:,}g\n"
-                f"{lines}")
+        head = ("🤖 **Advisor advice** (nothing executed)"
+                if r.get("status") == "advice" else
+                f"🤖 **Advisor ({r['goal']})** spent {r['spent']:,}g")
+        hint = ("\n" + r["confirm_hint"]) if r.get("confirm_hint") else ""
+        return f"{head}\n{lines}{hint}"
 
     @commands.hybrid_command(
         name="advisor",
-        description="Advisor agent: does stuff (rich/expand/loop)")
-    @app_commands.describe(query="rich/expand/defend/happy · loop on [goal]/off · log")
+        description="Advisor: advice, one confirmed action")
+    @app_commands.describe(query="rich/expand/defend/happy · confirm <action> · log")
     async def advisor_cmd(self, ctx, *, query: Optional[str] = None):
         uid = str(ctx.author.id)
         text = (query or "").strip().lower()
@@ -98,10 +98,8 @@ class AdvisorAgentCog(commands.Cog):
             r = await asyncio.to_thread(
                 _agent.set_loop, self.db, uid, on, goal)
             await ctx.send(
-                f"🤖 Advisor loop **{'ON' if on else 'OFF'}**"
-                + (f" goal={r.get('goal')}, acts every ~10 min, "
-                   f"caps/cooldowns apply, `.advisor loop off` stops"
-                   if on else ""))
+                "🛑 Advisor loop removed — advisor only advises, "
+                "you confirm one action at a time.")
             return
         if text == "log":
             civ = await asyncio.to_thread(
@@ -114,10 +112,18 @@ class AdvisorAgentCog(commands.Cog):
             ) or "No advisor actions yet — `.advisor rich`"
             await ctx.send(embed=create_embed(
                 "🤖 Advisor log",
-                f"Loop: **{'ON '+str(state.get('goal')) if state.get('loop') else 'OFF'}**\n{body}"))
+                f"Loop: **OFF (removed)**\n{body}"))
+            return
+        if text.startswith("confirm"):
+            parts = text.split()
+            action = parts[1] if len(parts) > 1 else ""
+            r = await asyncio.to_thread(
+                _agent.execute, self.db, uid, "rich",
+                confirmed_action=action)
+            await ctx.send(self._text(r))
             return
         goal = _agent.parse_goal(text) if text else "rich"
-        r = await asyncio.to_thread(_agent.execute, self.db, uid, goal)
-        view = AdvisorView(self, ctx.author.id)
+        r = await asyncio.to_thread(_agent.advise, self.db, uid, goal)
+        view = AdvisorView(self, ctx.author.id, goal, r.get("plan"))
         msg = await ctx.send(self._text(r), view=view)
         view.message = msg

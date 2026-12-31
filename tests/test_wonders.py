@@ -423,6 +423,14 @@ def test_tax_hook_applies_lighthouse_buff(world, fake_client, monkeypatch):
 
     make_civ(fake_client, 555, wonders=["lighthouse"])  # +20% tax
     make_civ(fake_client, 666)
+    # Passive hourly tax: one hour already due for both.
+    from datetime import datetime, timedelta, timezone
+    due = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    for uid in ("555", "666"):
+        c = fake_client.data["civilizations"][uid]
+        c["resources"]["gold"] = 0
+        c["tax_policy"] = {"rate_pct": 10, "last_collected_at": due}
+        fake_client.data["civilizations"][uid] = c
 
     class StubRandom:
         @staticmethod
@@ -436,7 +444,7 @@ def test_tax_hook_applies_lighthouse_buff(world, fake_client, monkeypatch):
         for uid in (666, 555):
             ctx = FakeCtx(FakeUser(uid))
             await cog.collect_taxes.callback(cog, ctx)
-            assert "Tax Collection" in ctx.sent[0]["embed"].title
+            assert "Passive Tax" in ctx.sent[0]["embed"].title
 
     run(scenario())
     plain = resources_of(fake_client, 666)["gold"]

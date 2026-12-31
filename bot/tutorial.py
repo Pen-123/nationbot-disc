@@ -47,9 +47,9 @@ STEPS = [
      "instruction": "Run `.gather` (or `.work` / `.farm` / `.mine`) to "
                     "bring in resources.",
      "reward_gold": 100},
-    {"id": "tax", "title": "Collect taxes",
-     "instruction": "Run `.tax` to collect gold from your citizens "
-                    "(`.work` counts too).",
+    {"id": "tax", "title": "Passive tax",
+     "instruction": "Run `.tax` — citizens pay hourly into your "
+                    "treasury; `.tax <0-30>` sets the rate.",
      "reward_gold": 100},
     {"id": "build_buy", "title": "Build or buy something",
      "instruction": "Visit `.store` and buy an upgrade, or train "

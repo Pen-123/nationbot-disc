@@ -172,7 +172,7 @@ HELP_CATEGORIES = {
         "mine": "Mine stone and wood",
         "raidcaravan": "Raid NPC merchant caravans",
         "sell": "Sell a hyper item by name (see .inventory)",
-        "tax": "Collect taxes (happiness risk; capped)",
+        "tax": "🧾 Passive hourly tax: .tax summary/settle, .tax <0-30> rate",
         "work": "Employ citizens for immediate gold",
     }},
     "empire": {"name": "🏗️ Empire Building", "description": "Corporations, megaprojects, policies", "commands": {
@@ -310,7 +310,7 @@ HELP_CATEGORIES = {
         "loan": "🏦 .loan offer <nation> <amt> [days] [interest%] / .loan un <amt> [days≤3, max 500k] / .loan repay [amt]",
         "loans": "🏦 .loans — loan ledger, credit score, due-soon warnings",
         "bank": "🏦 .bank — Nationsbank account + credit cards Normal→Black, gold-back cashback",
-        "advisor": "🤖 .advisor rich/expand/defend — agent does it; .advisor loop on/off, log",
+        "advisor": "🤖 .advisor rich/expand/defend — advice only; confirm ONE action, no loop",
         "dynasty": "👑 .dynasty — ruler/heir, succession; .dynasty marry <nation> alliance",
         "company": "🏢 .company charter <province> — trade company gold/day; .company claim",
     }},
@@ -754,13 +754,13 @@ class BasicCommands(commands.Cog):
                 import asyncio as _aio
                 goal = _agent.parse_goal(content)
                 r = await _aio.to_thread(
-                    _agent.execute, self.bot.db, str(user_id), goal)
-                if r.get("status") == "ok":
+                    _agent.advise, self.bot.db, str(user_id), goal)
+                if r.get("status") == "advice":
                     lines = "\n".join(f"• {x}" for x in r["log"])
                     await message.reply(
-                        f"🤖 **Advisor on it ({goal})** — spent "
-                        f"{r['spent']:,}g\n{lines}\n"
-                        f"Loop mode: `.advisor loop on {goal}`",
+                        f"🤖 **Advisor advice ({goal})** — nothing "
+                        f"executed, you run your country:\n{lines}\n"
+                        f"{r.get('confirm_hint', '')}",
                         mention_author=False)
                     return
         except Exception:

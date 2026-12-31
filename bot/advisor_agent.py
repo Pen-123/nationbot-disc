@@ -1,23 +1,22 @@
-"""Advisor Agent (2026-12-29): advisor that DOES stuff, safely.
+"""Advisor (nerfed): advice first, ONE confirmed action max.
 
-"@NationBot make me rich" -> structured plan from an ALLOWLIST
-only (no arbitrary commands), validated, executed transactionally
-with spend caps + cooldowns + action log. Loop mode: tick-based
-autonomous management toward a goal (rich/expand/defend/happy),
-stop anytime. War: advisor justifies vs weakest sensible bot
-(never ally/pact-mate/puppet/own puppet) and prepares; declaring
-stays a player-confirmed exact command (confirm-before-war).
-State: civ["advisor_agent"] {loop, goal, cooldowns, log[]}.
+"make me rich" no longer auto-taxes/gathers/manages the country:
+the advisor returns a plan and executes nothing until the player
+confirms exactly one allowlisted action (button or
+`.advisor confirm <action>`), with cooldowns + a low spend cap.
+No autonomous loop. Tax is passive hourly (bot/passive_tax.py);
+the advisor cannot tax or gather at all.
+State: civ["advisor_agent"] {goal, cooldowns, log[]}.
 """
 from datetime import datetime, timedelta, timezone
 
 from bot.war_goals import make_justification
 
-ALLOWLIST = {"tax", "cheer", "festival", "advertise", "deposit",
-             "recruit", "justify"}
+ALLOWLIST = {"cheer", "festival", "advertise", "deposit",
+             "recruit", "justify"}  # no tax/gather: passive/manual
 GOALS = ("rich", "expand", "defend", "happy")
-MAX_SPEND_PER_RUN = 5_000
-COOLDOWNS_H = {"tax": 4, "cheer": 1, "festival": 4,
+MAX_SPEND_PER_RUN = 1_000
+COOLDOWNS_H = {"cheer": 1, "festival": 4,
                "advertise": 4, "deposit": 1, "recruit": 1,
                "justify": 6}
 COSTS = {"cheer": 50, "festival": 500, "advertise": 200}
@@ -59,7 +58,9 @@ def is_action_request(text):
 def validate_plan(plan):
     """Structured plan -> (ok, cleaned, errors). Allowlist only."""
     cleaned, errors = [], []
-    for step in plan or []:
+    if len(plan or []) > 1:
+        errors.append("advisor executes ONE confirmed action only")
+    for step in (plan or [])[:1]:
         action = str((step or {}).get("action") or "").lower()
         if action not in ALLOWLIST:
             errors.append(f"not allowlisted: {action or '?'}")
@@ -78,8 +79,6 @@ def plan_for(civ, goal):
     happy = int(_num((civ.get("population") or {}).get("happiness"), 50))
     soldiers = int(_num((civ.get("military") or {}).get("soldiers")))
     plan = []
-    if goal in ("rich", "expand", "defend"):
-        plan.append({"action": "tax"})
     if happy < 70 and gold >= 500:
         plan.append({"action": "festival"})
     elif happy < 85 and gold >= 50:
@@ -91,7 +90,7 @@ def plan_for(civ, goal):
                          "amount": min(gold // 4, MAX_SPEND_PER_RUN)})
     if goal in ("expand", "defend") and gold > 1000:
         plan.append({"action": "recruit",
-                     "amount": min(1000, gold // 4)})
+                     "amount": min(MAX_SPEND_PER_RUN, gold // 4)})
     if goal == "expand":
         plan.append({"action": "justify"})
     if goal == "happy" and not any(
@@ -122,12 +121,50 @@ def weakest_target(civ, civs, uid):
     return best[1] if best else None
 
 
-def execute(db, uid, goal="rich", plan=None, now=None):
+ADVICE_TEXT = {
+    "cheer": "🎉 Cheer (+5 happiness, 50g)",
+    "festival": "🎪 Festival (+15 happiness, 500g)",
+    "advertise": "📣 Advertise (+50 citizens, 200g)",
+    "deposit": "🏦 Deposit spare gold to Nationsbank (≤1,000g)",
+    "recruit": "⚔️ Recruit soldiers (≤1,000g)",
+    "justify": "📜 Justify vs weakest safe bot (you still declare)",
+}
+
+
+def advise(db, uid, goal="rich", now=None):
+    """Advice only: executes NOTHING, spends nothing."""
+    civ0 = db.get_civilization(str(uid)) or {}
+    if not civ0:
+        return {"status": "error", "reason": "no_civ", "log": []}
+    from bot import passive_tax
+    tax = passive_tax.summary(civ0, now=now)
+    steps = plan_for(civ0, goal)
+    log = [f"🧾 Passive tax: {tax['rate_pct']}% = "
+           f"~{tax['hourly']:,g}/hour into your treasury "
+           f"(`.tax` / `.tax <0-30>` to change rate)"]
+    log += [ADVICE_TEXT[s["action"]] for s in steps]
+    if goal == "rich":
+        log.append("💡 You run the economy: `.gather`, `.work`, "
+                   "`.market`, `.dropship` — I only advise.")
+    return {"status": "advice", "goal": goal, "log": log,
+            "plan": steps, "spent": 0, "tax": tax,
+            "confirm_hint": "Confirm ONE: `.advisor confirm "
+                            "<action>` or the button below."}
+
+
+def execute(db, uid, goal="rich", plan=None, now=None,
+            confirmed_action=None):
+    """No confirm = advice only. Confirm = exactly one action."""
     now, uid = _now(now), str(uid)
     civ0 = db.get_civilization(uid) or {}
     if not civ0:
         return {"status": "error", "reason": "no_civ", "log": []}
-    plan = plan if plan is not None else plan_for(civ0, goal)
+    if not confirmed_action and plan is None:
+        return advise(db, uid, goal, now=now)
+    if confirmed_action:
+        action = str(confirmed_action).lower()
+        suggested = {s["action"]: s for s in plan_for(civ0, goal)}
+        plan = [suggested.get(action, {"action": action})]
     ok, plan, errors = validate_plan(plan)
     if errors:
         return {"status": "error", "reason": "invalid_plan",
@@ -159,24 +196,7 @@ def execute(db, uid, goal="rich", plan=None, now=None):
                 except ValueError:
                     pass
             gold = int(_num(res.get("gold")))
-            if a == "tax":
-                # Advisor tax is convenience, not a second tax
-                # system: capped well under manual .tax (which
-                # has its own daily cap the advisor must not
-                # bypass hourly at full citizen scale).
-                gain = min(5_000, int(
-                    _num(pop.get("citizens"), 1000)
-                    * max(0.0, _num(pop.get("happiness"), 50)) / 100))
-                debt = max(0, int(_num(civ.get("fraud_debt"))))
-                garnished = min(debt, gain)
-                if garnished:
-                    civ = {**civ, "fraud_debt": debt - garnished}
-                    gain -= garnished
-                res["gold"] = gold + gain
-                pop["happiness"] = max(0, int(_num(
-                    pop.get("happiness"), 50)) - 3)
-                log.append(f"🧾 Tax collected +{gain:,}g (-3 happiness)")
-            elif a in COSTS:
+            if a in COSTS:
                 cost = COSTS[a]
                 if gold < cost or spent + cost > MAX_SPEND_PER_RUN:
                     log.append(f"⏭️ {a} skipped (gold/cap)")
@@ -230,6 +250,7 @@ def execute(db, uid, goal="rich", plan=None, now=None):
                     f"(weakest safe bot) — ready in 1 min, then "
                     f"YOU confirm: `.declare {target.get('name')}`")
             cds[a] = now.isoformat()
+        state["loop"] = False
         state["cooldowns"] = cds
         entries = list(state.get("log") or [])[-19:]
         entries.append({"at": now.isoformat(), "goal": goal,
@@ -239,8 +260,6 @@ def execute(db, uid, goal="rich", plan=None, now=None):
                    "military": mil, "advisor_agent": state}
         if civ.get("bank") is not None:
             updates["bank"] = civ["bank"]
-        if civ.get("fraud_debt") is not None:
-            updates["fraud_debt"] = civ["fraud_debt"]
         if civ.get("war_justifications") is not None:
             updates["war_justifications"] = civ["war_justifications"]
         return ({"status": "ok", "goal": goal, "log": log,
@@ -253,37 +272,23 @@ def execute(db, uid, goal="rich", plan=None, now=None):
 
 
 def set_loop(db, uid, on, goal="rich", now=None):
+    """Autonomous loop removed: always off."""
     now, uid = _now(now), str(uid)
-
     def mut(docs):
         civ = docs[("civilizations", uid)]
         if not civ:
             return {"status": "error", "reason": "no_civ"}, []
         state = dict(civ.get("advisor_agent") or {})
-        state["loop"] = bool(on)
+        state["loop"] = False
         state["goal"] = goal if goal in GOALS else "rich"
-        return ({"status": "ok", "loop": bool(on),
-                 "goal": state["goal"]},
+        return ({"status": "ok", "loop": False,
+                 "goal": state["goal"], "reason": "loop_removed"},
                 [("update", "civilizations", uid,
                   {"advisor_agent": state})])
-
     ok, r = db.transact_documents([("civilizations", uid)], mut)
     return r if ok and r else {"status": "error", "reason": "failed"}
 
 
 def loop_tick(db, now=None, limit=50):
-    """One autonomous pass over loop-enabled nations."""
-    now = _now(now)
-    done = []
-    for civ in (db.get_all_civilizations() or [])[:500]:
-        state = civ.get("advisor_agent") or {}
-        if not state.get("loop") or civ.get("is_bot"):
-            continue
-        uid = str(civ.get("user_id") or "")
-        if not uid:
-            continue
-        r = execute(db, uid, state.get("goal") or "rich", now=now)
-        done.append((uid, r))
-        if len(done) >= limit:
-            break
-    return done
+    """No autonomous advisor actions, ever."""
+    return []

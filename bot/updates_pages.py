@@ -13,6 +13,15 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🤖 Advisor nerfed + 🧾 passive hourly tax",
+             "• Advisor **only advises** now: 'make me rich' "
+             "executes nothing, no auto tax/gather, **loop removed**\n"
+             "• Confirm **ONE** action (button or "
+             "`.advisor confirm <action>`), ≤1,000g, cooldowns\n"
+             "• **Passive tax:** citizens pay hourly into treasury "
+             "like a president — `.tax` summary/settle, "
+             "`.tax <0-30>` sets rate, bots pay too, high rates "
+             "hurt happiness"),
             ("☁️ Cloudflare Worker front door — auto-updating",
              "• Activity lives at stable "
              "**nationbot.multibots.workers.dev**; Worker proxies "

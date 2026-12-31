@@ -6,6 +6,16 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2026-12-31 — Advisor nerfed + passive hourly tax
+
+- Advisor only advises: "make me rich" executes nothing, loop
+  removed, one confirmed action max (≤1,000g, cooldowns), cannot
+  tax/gather.
+- Citizens pay passive tax every hour into treasury (`.tax`
+  summary/settle, `.tax <0-30>` rate, 6h change cooldown, bots
+  included, 24h catch-up cap, happiness drift at high rates).
+- Redeploy/restart; no `.sync` needed.
+
 ## 2026-12-31 — Slash auto-sync 400 fixed (description limit)
 
 - `/customize buildings` description was 101 chars; Discord

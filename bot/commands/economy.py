@@ -169,6 +169,9 @@ class EconomyCommands(commands.Cog):
 
     def _passive_economy_tick(self):
         civs = self.db.get_all_civilizations(max_stale_age=900)
+        # President model: citizens pay hourly tax to treasury.
+        from bot import passive_tax
+        passive_tax.collect_all(self.db, civs=civs)
         self._corporation_tick(civs)
         self._investment_bank_tick(civs)
 
@@ -1305,120 +1308,48 @@ Return ONLY valid JSON."""
     # =================================================================
 
     @commands.hybrid_command(name='tax')
-    @check_cooldown_decorator("tax")
-    @daily_limit_decorator("tax")
-    async def collect_taxes(self, ctx):
+    @app_commands.describe(rate="Optional new tax rate 0-30 (%)")
+    async def collect_taxes(self, ctx, rate: Optional[int] = None):
+        """Passive hourly tax: summary, settle due hours, set rate."""
+        from bot import passive_tax
         user_id = str(ctx.author.id)
-        if not await self.check_civil_war_and_proceed(ctx, user_id):
-            return False
-        civ = (await self.bot.aciv.get_civilization(user_id))
+        civ = await self.bot.aciv.get_civilization(user_id)
         if not civ:
             return await self._no_civ(ctx)
-
-        population = civ['population']
-        tech = civ['military']['tech_level']
-        happiness = population['happiness']
-
-        base_tax = population['citizens'] * (1 + tech * 0.25)
-        happiness_modifier = max(0.0, happiness / 100)
-        employment_rate = (await self.bot.aciv.get_employment_rate(user_id)) / 100
-        employment_factor = 1 + employment_rate * 0.2
-
-        land = civ['territory']['land_size']
-        if land <= 0:
-            territory_factor = 1.0
-        else:
-            territory_factor = min(1.0 + 0.15 * math.log10(land / 1000 + 1), 1.5)
-
-        total_tax = int(base_tax * happiness_modifier * employment_factor * territory_factor)
-        # HOI4 cities: victory points pay tax (25 gold/VP).
-        from bot import cities as _cities
-        city_bonus = _cities.city_tax_bonus(
-            civ.get("owned_territories"))
-        total_tax += city_bonus
-        # Wonder tax buff applies before the hard cap, so the cap binds.
-        total_tax = _wonder_scale(total_tax, wonder_buffs(civ)["tax_pct"])
-
-        TAX_CAP = 150_000
-        capped = total_tax > TAX_CAP
-        total_tax = min(total_tax, TAX_CAP)
-
-        ideology = civ.get('ideology', '')
-        # Tech branches + refugee workforce + crisis effect.
-        from bot.era_crises import combined_income_mult
-        total_tax = int(total_tax * combined_income_mult(civ))
-        if ideology == 'democracy':
-            total_tax = int(total_tax * 1.05)
-        elif ideology == 'fascism':
-            total_tax = int(total_tax * 1.1)
-        elif ideology == 'communism':
-            total_tax = int(total_tax * 0.8)
-
-        if total_tax >= 120_000:
-            happiness_cost = -30
-        elif total_tax >= 80_000:
-            happiness_cost = -20
-        elif total_tax >= 40_000:
-            happiness_cost = -12
-        elif total_tax >= 10_000:
-            happiness_cost = -7
-        else:
-            happiness_cost = -3
-
-        if ideology == 'fascism':
-            happiness_cost -= 5
-
-        (await self.bot.aciv.update_resources(user_id, {"gold": total_tax}))
-
-        population_loss = 0
-        soldier_loss = 0
-        riot = False
-
-        if total_tax >= 40_000:
-            loss_chance = min(0.75, 0.15 + (total_tax / 300_000))
-            if random.random() < loss_chance:
-                population_loss = max(1, int(population['citizens'] * random.uniform(0.02, 0.07)))
-                riot = True
-
-        if happiness + happiness_cost < 30:
-            extra = max(1, int(population['citizens'] * 0.04))
-            population_loss += extra
-            riot = True
-
-        if total_tax >= 80_000 and happiness + happiness_cost < 50:
-            if random.random() < 0.5:
-                soldier_loss = max(1, int(civ['military']['soldiers'] * random.uniform(0.05, 0.12)))
-
-        (await self.bot.aciv.update_population(user_id, {
-            "happiness": happiness_cost,
-            "citizens": -population_loss,
-        }))
-        if soldier_loss > 0:
-            (await self.bot.aciv.update_military(user_id, {"soldiers": -soldier_loss}))
-
-        embed = create_embed("💰 Tax Collection",
-                             f"Collected {format_number(total_tax)} gold in taxes.",
-                             guilded.Color.gold())
-        embed.add_field(name="Social Cost", value=f"😡 Happiness: {happiness_cost}", inline=True)
-        if city_bonus:
-            embed.add_field(
-                name="🏙️ Cities",
-                value=f"+{city_bonus:,} gold from victory points "
-                      f"(`.cities`)", inline=True)
-        embed.add_field(name="Stockpile", value=self._res_ba(civ, {"gold": total_tax}), inline=False)
-        embed.add_field(name="😊 Happiness", value=self._ba("Happiness", happiness, max(-100, min(100, happiness + happiness_cost))), inline=True)
-        if population_loss:
-            embed.add_field(name="👥 Citizens", value=self._ba("Citizens", population['citizens'], max(0, population['citizens'] - population_loss)), inline=True)
-        if capped:
-            embed.add_field(name="⚠️ Hard Cap", value=f"Tax capped at {format_number(TAX_CAP)} per collection.", inline=False)
-        if population_loss > 0:
-            embed.add_field(name="💀 Population Loss", value=f"{population_loss:,} citizens emigrated!", inline=False)
-        if soldier_loss > 0:
-            embed.add_field(name="⚔️ Desertion", value=f"{soldier_loss:,} soldiers deserted!", inline=False)
-        if riot:
-            embed.add_field(name="🔥 Tax Revolt", value="Riots broke out!", inline=False)
-        embed.set_footer(text=f"Cooldown: {config.COOLDOWNS.get('tax', 5)} min.")
+        if rate is not None:
+            r = await asyncio.to_thread(
+                passive_tax.set_rate, self.db, user_id, rate)
+            if r.get("status") != "ok":
+                await ctx.send(
+                    f"⏳ Tax rate change on cooldown until "
+                    f"{str(r.get('ready_at'))[:16]} UTC "
+                    f"(current {r.get('rate_pct')}%).")
+                return False
+            await ctx.send(
+                f"🧾 Tax rate set to **{r['rate_pct']}%** — citizens "
+                f"pay ~**{r['hourly']:,}g/hour** into your treasury. "
+                f"High rates hurt happiness over time.")
+            return True
+        r = await asyncio.to_thread(
+            passive_tax.collect_one, self.db, user_id)
+        civ = await self.bot.aciv.get_civilization(user_id) or civ
+        summ = passive_tax.summary(civ)
+        paid = (f"Settled **{r.get('hours', 0)}h** of citizen tax: "
+                f"**+{r.get('amount', 0):,}g** to treasury."
+                if r.get("hours") else
+                "No hourly tax due yet — citizens pay every hour.")
+        embed = create_embed(
+            "🧾 Passive Tax (hourly)",
+            f"{paid}\nRate **{summ['rate_pct']}%** · "
+            f"~**{summ['hourly']:,}g/hour** · next payout "
+            f"{summ['next_at'][:16]} UTC\n"
+            f"Lifetime collected: {summ['total_collected']:,}g · "
+            f"happiness {summ['happiness_per_day']:+d}/day at this rate\n"
+            f"Change rate: `.tax <0-30>` (6h between changes). "
+            f"Like a president: everyone pays, treasury fills hourly.",
+            guilded.Color.gold())
         await ctx.send(embed=embed)
+        return True
 
     # =================================================================
     # REMAINING ECONOMY COMMANDS

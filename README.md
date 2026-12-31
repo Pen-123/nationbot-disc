@@ -360,8 +360,10 @@ Achievements live in the `achievements` collection, same deal.
   500k/3 days, one active), credit score, default/garnish, debt
   betrayal. `.bank` — Nationsbank deposits (interest) and credit
   cards Normal→Black with gold-back cashback (`.bank spend/pay`).
-  `.advisor rich|expand|defend|happy`, `.advisor loop on/off/log`
-  — allowlisted agent acting for your nation every ~10 min.
+  `.advisor rich|expand|defend|happy` — advice only, confirm ONE
+  action (≤1,000g, cooldowns); no autonomous loop, no auto tax/gather.
+  `.tax` — passive hourly citizen tax into treasury, `.tax <0-30>`
+  sets rate (bots too, catch-up capped 24h).
 - `.research` — branching tech tree (military/economy/naval/air/
   industry, tiers 1–4, exclusive tier-4 doctrines, live effects).
   `.refugees` accept/reject flows; `.crisis` era events, 3 choices.
