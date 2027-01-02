@@ -544,6 +544,21 @@ def record_offensive(db, attacker_id, defender_id, province, *,
     """Advance/regress the meter, persist, return result dict."""
     camp = load_campaign(db, attacker_id, defender_id, province)
     before = float(camp.get("progress") or 0)
+    if before >= 100:
+        # A completed campaign is spent once the province
+        # changed hands: next offensive starts a FRESH meter
+        # (no permanent 100% instant re-capture / ally steal).
+        # Still defender-owned = legacy stuck 100%: this win
+        # resolves the capture as before.
+        try:
+            _owner = db.get_territory_owner(province)
+        except Exception:
+            _owner = None
+        if _owner is not None and str(_owner) != str(defender_id):
+            before = 0.0
+            camp["progress"] = 0.0
+            camp["captured"] = False
+            camp["final_stage_wins"] = 0
     repeat = (int(camp.get("repeat") or 0)
               if camp.get("last_strategy") == strategy else 0)
     final_wins = int(camp.get("final_stage_wins") or 0) \
@@ -597,25 +612,39 @@ def record_offensive(db, attacker_id, defender_id, province, *,
 
 
 def resolve_capture(db, attacker_id, defender_id, province):
-    """Transfer a 100% campaign province. Always attempts
-    conquer_territory; if the expected-owner check fails (province
-    changed hands / stuck legacy campaign), retry unconditional so
-    a completed campaign can never sit at 100% untaken."""
+    """Transfer a 100% campaign province from the DEFENDER.
+
+    Never steals: if the province changed hands meanwhile
+    (ally captured it first, third party, recaptured), the
+    stale campaign resets to 0 instead of taking it from the
+    current owner. On success the meter also resets, so a
+    later recapture needs a fresh campaign."""
     conquer = getattr(db, "conquer_territory", None)
     if conquer is None:
         return False
+    ok = False
     try:
-        if conquer(str(attacker_id), str(defender_id), province):
-            return True
+        ok = bool(conquer(str(attacker_id), str(defender_id),
+                          province))
+    except Exception:
+        ok = False
+    if not ok:
+        # Already ours (double-resolve) counts as captured.
+        try:
+            owner = db.get_territory_owner(province)
+        except Exception:
+            owner = None
+        ok = str(owner or "") == str(attacker_id)
+    try:
+        camp = load_campaign(db, attacker_id, defender_id,
+                             province)
+        camp["progress"] = 0.0
+        camp["captured"] = False
+        camp["final_stage_wins"] = 0
+        save_campaign(db, camp)
     except Exception:
         pass
-    try:
-        return bool(conquer(str(attacker_id), str(defender_id),
-                            province, expected_owner_id="__any__"))
-    except TypeError:
-        return False
-    except Exception:
-        return False
+    return ok
 
 
 # ---------------- renders + war film ----------------

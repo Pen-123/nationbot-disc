@@ -315,10 +315,12 @@ def shared_score(db, aw):
     except Exception:
         logger.exception("alliance war score read failed")
     points = ((war or {}).get("war_score") or {}).get("points") or {}
-    atk = sum(_int(points.get(str(m)))
-              for m in aw.get("attacker_members") or [])
-    dfn = sum(_int(points.get(str(m)))
-              for m in aw.get("defender_members") or [])
+    # sides() = stored members + CURRENT pact members, so a
+    # mid-war joiner's captures/battles count in the shared
+    # score (stored lists alone dropped their points).
+    s = sides(db, aw)
+    atk = sum(_int(points.get(str(m))) for m in s["attacker"])
+    dfn = sum(_int(points.get(str(m))) for m in s["defender"])
     return atk, dfn, war
 
 

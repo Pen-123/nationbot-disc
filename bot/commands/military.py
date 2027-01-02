@@ -235,9 +235,14 @@ class MilitaryCommands(commands.Cog):
             self.db.get_player_territories(str(attacker_id)),
             self.db.get_player_territories(str(defender_id)))
 
-    def _range_check(self, civ, target_civ, user_id, target_id, kind):
-        """(ok, message) adjacency/range gate for hostile actions."""
-        from bot import adjacency
+    def _front_land(self, civ, target_civ, user_id, target_id):
+        """(my_side_land, enemy_side_land) for range + capture.
+
+        Coalition/pact front: the whole side's border counts, so
+        an ally's front is a real front — range, province pick
+        and the campaign strategy gate must all see the same
+        land, or an alliance attack passes range then captures
+        nothing (no bordering province of your own)."""
         mine = self._territories_of(civ, user_id)
         theirs = self._territories_of(target_civ, target_id)
         # Coalition front: a co-belligerent may attack along the
@@ -283,6 +288,13 @@ class MilitaryCommands(commands.Cog):
                                 str(member)) or []))
         except Exception:
             pass
+        return mine, theirs
+
+    def _range_check(self, civ, target_civ, user_id, target_id, kind):
+        """(ok, message) adjacency/range gate for hostile actions."""
+        from bot import adjacency
+        mine, theirs = self._front_land(
+            civ, target_civ, user_id, target_id)
         has_navy = False
         try:
             has_navy = sum((self._get_navy(str(user_id))
@@ -1057,7 +1069,13 @@ class MilitaryCommands(commands.Cog):
                 else:
                     _planes = _count
             _def_land = self._territories_of(target_civ, target_id)
-            _my_land = self._territories_of(civ, user_id)
+            # Alliance front: ally land counts for the capture
+            # province + strategy gate, same as range — else a
+            # pact-war attack through an ally's border captures
+            # nothing (no province of your own borders them).
+            _my_land, _front_theirs = await asyncio.to_thread(
+                self._front_land, civ, target_civ, user_id,
+                target_id)
             from bot import adjacency as _adj_t
             _bordering = [pr for pr in _def_land
                           if (_adj_t.borders(_my_land, [pr])
@@ -1830,6 +1848,14 @@ class MilitaryCommands(commands.Cog):
         from bot import province_campaign as pc
         atk_land = data.get("attacker_provinces") or []
         def_land = data.get("defender_provinces") or []
+        # Alliance front counts in the picker/gate too (ally's
+        # border = a capturable front province).
+        try:
+            _front, _theirs = self._front_land(
+                civ, target_civ, user_id, target_id)
+            atk_land = sorted(set(atk_land) | set(_front))
+        except Exception:
+            pass
         forces = plan.get("forces") or {}
         territory_cog = self.bot.get_cog("TerritoryCog")
         areas = (territory_cog.province_areas

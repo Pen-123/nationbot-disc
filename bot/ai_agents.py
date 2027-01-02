@@ -1340,13 +1340,26 @@ def _try_campaign(db, agent, civ, ctx, thinking, meta, now):
         seen.add(enemy_id)
         enemy = ctx["by_id"].get(enemy_id) or {}
         enemy_land = enemy.get("owned_territories") or []
+        # Alliance front: campaign through a pact ally's border
+        # too, not only the agent's own land.
+        front_land = list(my_land)
+        sides = (ctx.get("alliance_sides") or {}).get(
+            str(war.get("id")))
+        if sides:
+            for principal, members in sides.items():
+                if _uid(civ) in members:
+                    for m in members:
+                        front_land.extend(
+                            (ctx["by_id"].get(m) or {}).get(
+                                "owned_territories") or [])
+                    break
         province = next(
             (p for p in enemy_land
-             if adjacency.land_borders(my_land, [p])), None)
+             if adjacency.land_borders(front_land, [p])), None)
         if not province:
             continue
         profile = _pc.province_profile(
-            province, my_land, enemy_land,
+            province, front_land, enemy_land,
             soldiers=_soldiers(civ),
             defender_soldiers=_soldiers(enemy),
             has_port=bool(civ.get("has_port")))
@@ -1365,11 +1378,12 @@ def _try_campaign(db, agent, civ, ctx, thinking, meta, now):
         # "win" a quarter of the time).
         from bot.battle_tactics import roll_probability as _rp
         won = rng.random() < _rp(ratio, 1.0)
-        # Margin capped: agent pressure stalls short of capture;
-        # real battles (bot tick / players) take the province.
+        # Real margin (capped 1.3): a decisive agent campaign
+        # reaches 100% and captures like any other offensive —
+        # the old 1.05 cap stalled alliance campaigns short.
         result = _pc.record_offensive(
             db, _uid(civ), enemy_id, province, won=won,
-            margin=min(1.05, max(0.8, ratio)), level=5,
+            margin=min(1.3, max(0.8, ratio)), level=5,
             strategy=strategy,
             strategy_score=(profile["strategies"][strategy]["score"]
                             if strategy in profile["strategies"]
@@ -1390,6 +1404,24 @@ def _try_campaign(db, agent, civ, ctx, thinking, meta, now):
                 0, _int(military.get("soldiers")) - losses)
             return {"military": military}
         db.mutate_civilization(_uid(civ), _mutate)
+        # Score: agent battles/captures feed the shared war
+        # score + peace terms like human/bot battles do.
+        try:
+            from bot import war_score as _ws
+            _ws.record_battle(
+                db, _uid(civ), enemy_id,
+                winner_id=_uid(civ) if won else enemy_id,
+                attacker_losses=losses,
+                defender_losses=max(
+                    1, int(_soldiers(enemy) * 0.02)) if won else 0,
+                attacker_name=civ.get("name"),
+                defender_name=enemy.get("name"),
+                territory=province if captured else None,
+                territories_taken=1 if captured else 0,
+                battle_kind="Agent Campaign",
+                province_captured=province if captured else None)
+        except Exception:
+            logger.exception("agent campaign score failed")
         return {"kind": "campaign",
                 "text": ((f"🏴 **{civ.get('name')} captured "
                           f"{province}!** Campaign 100% complete "

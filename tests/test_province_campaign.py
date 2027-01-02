@@ -186,7 +186,7 @@ def test_stuck_100_campaign_resolves_capture():
         def conquer_territory(self, victor, loser, prov,
                               expected_owner_id="__loser__"):
             self.calls.append((victor, loser, prov, expected_owner_id))
-            return expected_owner_id == "__any__"  # owner check fails
+            return True  # defender still owns it
     db = DB()
     camp = pc.load_campaign(db, "1", "2", "Norway")
     camp["progress"] = 100.0; camp["captured"] = True
@@ -198,4 +198,4 @@ def test_stuck_100_campaign_resolves_capture():
     assert result["before"] == 100 and result["after"] == 100
     assert result["captured"] and "Norway captured" in result["story"]
     assert pc.resolve_capture(db, "1", "2", "Norway") is True
-    assert db.calls[-1][3] == "__any__"
+    assert db.calls[-1][3] == "__loser__"  # never steals

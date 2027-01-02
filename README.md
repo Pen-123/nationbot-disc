@@ -663,7 +663,13 @@ auto-join as co-belligerents (nobody is skipped for lacking a
 border, a bilateral alliance with an enemy, or being an enemy's
 puppet; joining a pact mid-war pulls you in too), so `.attack`,
 bots and AI agents can hit any enemy member, no extra justify
-needed. Battles feed
+needed. Alliance battles **capture land**: bot members take a
+border province per won battle from any enemy member (blitz may
+take two), humans/agents advance the province campaign meter
+through an ally's border as well as their own and capture at
+100% — a wiped/capital-fallen member falls, but the alliance
+war fights on until a principal falls, shared-score blowout or
+peace. A player's last territory stays bot-proof. Battles feed
 one **shared war score** (`.pact war` / `.pact info`). `.pact peace`
 (leader) offers coalition peace priced from that score — white
 peace when even, tribute from the losing leader at a ±30 lead —

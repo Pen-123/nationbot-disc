@@ -435,10 +435,20 @@ def crumble_db(db, conqueror_id, defender_id, now=None):
     except Exception:
         _wars = []
     _pair = {str(conqueror_id), str(defender_id)}
-    if not any(w.get("result") == "ongoing" and
-               {str(w.get("attacker_id")),
-                str(w.get("defender_id"))} == _pair
-               for w in _wars):
+    _legit = any(w.get("result") == "ongoing" and
+                 {str(w.get("attacker_id")),
+                  str(w.get("defender_id"))} == _pair
+                 for w in _wars)
+    if not _legit:
+        # Pact/coalition member capturing an enemy member's
+        # capital is a legitimate belligerent too.
+        try:
+            from bot import coalition as _coal
+            _legit = _coal.war_between(
+                db, conqueror_id, defender_id) is not None
+        except Exception:
+            _legit = False
+    if not _legit:
         logger.warning("capital crumble refused: no ongoing "
                        "war %s vs %s", conqueror_id, defender_id)
         return None

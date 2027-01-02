@@ -168,6 +168,18 @@ def _ongoing_war_ids(db, a_id, b_id):
                 ids.append(war["id"])
     except Exception:
         logger.exception("coalition war lookup failed")
+    if ids:
+        return ids
+    # Pact-war fallback: a mid-war joiner (or failed auto-join)
+    # has no coalition row, but is still at war with every enemy
+    # member — their battles/captures must feed the shared score.
+    try:
+        from bot import alliance_wars as _aw
+        rel = _aw.relation(db, a_id, b_id)
+        if rel:
+            ids.append(str(rel[0].get("war_id")))
+    except Exception:
+        logger.exception("alliance war lookup failed")
     return ids
 
 

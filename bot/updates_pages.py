@@ -13,6 +13,13 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🏴 Alliance wars capture land",
+             "• Pact-war battles vs **any enemy member** now "
+             "actually fight + **capture provinces** — member "
+             "fronts were silently doing nothing\n"
+             "• Campaign through an **ally's border**, shared "
+             "score counts everyone; last territory stays "
+             "bot-proof"),
             ("🗺️ Tactics province picker — huge nations",
              "• Enemy owns **everything (200+ provinces)**? "
              "`.tactics` province list now **pages** past "

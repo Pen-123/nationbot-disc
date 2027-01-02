@@ -3334,7 +3334,9 @@ def tick(db, rng=None, now=None, force=False):
             event = _resolve_bot_battle(
                 bot, defender, war, rng, now, dirty_territories,
                 by_province, civs=civs, by_id=by_id, touch=touch,
-                events=events)
+                events=events,
+                alliance_sides=alliance_sides.get(
+                    str(war.get("id"))))
             touch(bot)
             touch(defender)
             dirty_wars[war["id"]] = war
@@ -3670,17 +3672,39 @@ def tick(db, rng=None, now=None, force=False):
 def _resolve_bot_battle(bot, defender, war, rng, now,
                         dirty_territories, by_province,
                         civs=None, by_id=None, touch=None,
-                        events=None):
-    """One tick battle; mutates civs + war doc in memory."""
+                        events=None, alliance_sides=None):
+    """One tick battle; mutates civs + war doc in memory.
+
+    alliance_sides: {principal_id: [member_ids]} for a pact war.
+    Member-vs-member battles are legitimate belligerents of the
+    principal war — without this the guard below silently
+    returned None for every non-leader defender, so alliance
+    wars never captured land except leader-vs-leader."""
     from bot.war_score import battle_points
     from bot import battle_tactics as _bt
+    _atk_id = str(bot.get("user_id"))
+    _def_id = str(defender.get("user_id"))
+    _principals = (str((war or {}).get("attacker_id")),
+                   str((war or {}).get("defender_id")))
+    _sides = []
+    for _principal, _members in (alliance_sides or {}).items():
+        _side = {str(m) for m in _members or []}
+        _side.add(str(_principal))
+        _sides.append(_side)
+    _alliance = len(_sides) >= 2 and any(
+        _atk_id in s for s in _sides) and any(
+        _def_id in s for s in _sides)
+    _opposite = any(
+        _atk_id in _sides[i] and _def_id in _sides[1 - i]
+        for i in (0, 1)) if _alliance else False
     # Legitimate-war guard: battles (and especially capital
-    # fall) only inside an ongoing war naming this defender.
-    if (war or {}).get("result") != "ongoing" or str(
-            defender.get("user_id")) not in (
-            str((war or {}).get("attacker_id")),
-            str((war or {}).get("defender_id"))):
+    # fall) only inside an ongoing war naming this defender —
+    # a principal, or opposite members of a pact war.
+    if (war or {}).get("result") != "ongoing" or not (
+            _def_id in _principals or _opposite):
         return None
+    if _alliance and not _opposite:
+        return None  # same pact side: no friendly fire
     _def_land = defender.get("owned_territories") or []
     _my_land = bot.get("owned_territories") or []
     _land_bordering = [pr for pr in _def_land
@@ -3769,6 +3793,11 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
             defender["fortification_broken"] = _broken
         for _ in range(_n):
             provinces = list(defender.get("owned_territories") or [])
+            # Last-territory shield rechecked per capture: a
+            # blitz double-capture must not wipe a 2-province
+            # PLAYER (shield state was computed pre-loop).
+            if not is_bot(defender) and len(provinces) <= 1:
+                break
             _mine = list(bot.get("owned_territories") or [])
             bordering = [pr for pr in provinces
                          if (adjacency.borders(_mine, [pr])
@@ -3854,6 +3883,12 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
             civs, by_id or {}, by_province, dirty_territories,
             touch or (lambda c: None), _events, bot, defender,
             now=now)
+        if _alliance and _def_id not in _principals:
+            # A pact MEMBER's capital falling crumbles that
+            # member; the alliance war itself fights on against
+            # the rest of the enemy pact.
+            return ((summary["message"] + " ") if summary else "") \
+                + "⚔️ The alliance war continues."
         war["result"] = "capital_fall"
         _civil_war_freedom()
         war["ended_at"] = iso_utc(now)
@@ -3861,18 +3896,35 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
         _until, _hours = _bd2.stamp_truce(bot, defender, now)
         war["truce_until"] = _until
         return summary["message"] if summary else None
-    # War end: defender wiped or score blowout.
+    # War end: defender wiped or score blowout. In a pact war a
+    # wiped MEMBER does not end the alliance war — only a wiped
+    # principal (or a shared-score blowout) does.
     if not (defender.get("owned_territories") or []):
+        if is_bot(defender):
+            defender["bot_wiped_at"] = iso_utc(now)
+        if _alliance and _def_id not in _principals:
+            return (f"🏆 {bot_label(bot)} conquered "
+                    f"{bot_label(defender) if is_bot(defender) else defender.get('name')}! "
+                    f"⚔️ The alliance war continues.")
         war["result"] = "attacker_won"
         _civil_war_freedom()
         war["ended_at"] = iso_utc(now)
-        if is_bot(defender):
-            defender["bot_wiped_at"] = iso_utc(now)
         return (f"🏆 {bot_label(bot)} conquered "
                 f"{bot_label(defender) if is_bot(defender) else defender.get('name')}!")
-    _pa = points.get(str(war.get("attacker_id")), 0)
-    _pd = points.get(str(war.get("defender_id")), 0)
-    if abs(_pa - _pd) >= 60:
+    if _alliance:
+        # Shared score: every member's points count for their
+        # side; blowout bar scales with pact size so a big pact
+        # war isn't ended by one tick of member battles.
+        _side_points = [sum(points.get(m, 0) for m in s)
+                        for s in _sides[:2]]
+        _pa, _pd = _side_points
+        _blowout = 60 + 30 * max(
+            0, (len(_sides[0]) + len(_sides[1])) // 2 - 1)
+    else:
+        _pa = points.get(str(war.get("attacker_id")), 0)
+        _pd = points.get(str(war.get("defender_id")), 0)
+        _blowout = 60
+    if abs(_pa - _pd) >= _blowout:
         war["result"] = "peace"
         if _pa > _pd:
             _civil_war_freedom()
@@ -3888,7 +3940,7 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
         _until, _hours = _bd.stamp_truce(bot, defender, now)
         war["truce_until"] = _until
         return (f"🕊️ Peace in {war.get('war_name') or 'the war'} "
-                f"({points[a_id]}–{points[d_id]}). "
+                f"({_pa}–{_pd}). "
                 f"{_hours}h truce.")
     if captured:
         return (f"⚔️ {bot_label(bot)} ({_bt.TACTICS[tactic]['label']}) "

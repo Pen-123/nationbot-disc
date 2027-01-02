@@ -6,6 +6,27 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2027-01-02 — Alliance wars actually capture land
+
+- Bug: pact-war bot battles vs a non-leader member silently
+  returned nothing — the battle guard required the defender to
+  be a war principal, so member fronts never fought, scored or
+  captured. Only leader-vs-leader took land.
+- Bot members now capture a border province per won battle
+  from **any** enemy member (blitz two, siege/air rules as
+  usual); same-side friendly fire blocked. A wiped or
+  capital-fallen member falls but the alliance war continues;
+  blowout peace uses shared side totals scaled by pact size.
+- Humans + AI agents campaign through an **ally's border**
+  too (range, province pick, strategy gate and agent fronts
+  all see the whole pact front), capturing at meter 100%;
+  agent margin no longer stalls short of capture.
+- Shared score counts mid-war joiners; battle/capture score
+  records for members without a coalition row. Blitz can no
+  longer wipe a 2-province player past the last-territory
+  shield (rechecked per capture).
+- Host step: redeploy/restart only, no `.sync`.
+
 ## 2027-01-02 — Tactics province picker for huge nations
 
 - Bug: `.tactics` province select was `provinces[:25]` — when a
