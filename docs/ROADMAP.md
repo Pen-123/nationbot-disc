@@ -6,6 +6,13 @@ Mirror changes here for contributors reading the repo.
 
 ## ✅ Done
 
+- **Auto-attack + soldier market + faster bot wars** —
+  `.autoattack` capped repeats of the real `.attack`;
+  `.attack <province>` targeting; finite soldier market
+  (+4,000/hour, bots/AI agents buy from the same pool); spoils
+  capped at 2,500g; bot wars ~2x faster with defender
+  counter-attacks; bots trade commodities + company shares.
+
 - **Last territory bot-proof + offline defence** — bots can
   never take a player's final province; multi-territory
   offline defence scales ×1.30–×1.80, campaign gains halved.

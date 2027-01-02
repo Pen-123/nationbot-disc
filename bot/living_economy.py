@@ -1672,21 +1672,27 @@ def claim_dividends(db, uid, now=None, rng=None):
 # ------------------------------------------------------------------
 # Bot trading (parent wires into the tick; bounded, silent)
 # ------------------------------------------------------------------
-def bot_market_tick(db, now=None, rng=None, max_bots=3):
-    """A few bot nations trade: buy what's cheap vs base, sell
-    what's dear. Bounded (<=5 bots, <=500 units), returns the
-    trades made for logging; never announces."""
+def bot_market_tick(db, now=None, rng=None, max_bots=12):
+    """Bot nations keep the market alive: up to 12 traders a
+    tick buy cheap / sell dear commodities (both sides, bigger
+    size) and trade company shares, so prices/liquidity move
+    even with no humans online. Returns trades for logging."""
     now, rng = _now(now), _rng(rng)
-    max_bots = max(0, min(5, _int(max_bots, 3)))
+    max_bots = max(0, min(16, _int(max_bots, 12)))
     market = get_market(db, now=now, rng=rng)["market"]
     prices = market["prices"]
     bots = [c for c in (db.get_all_civilizations() or [])
             if c.get("is_bot")
             or str(c.get("user_id", "")).startswith("bot:")]
     rng.shuffle(bots)
+    try:
+        listings = [l for l in list_listings(db, now=now, rng=rng)
+                    if not l.get("dormant")]
+    except Exception:
+        listings = []
     trades = []
     for bot in bots[:max_bots]:
-        if rng.random() >= 0.6:
+        if rng.random() >= 0.85:
             continue
         uid = str(bot.get("user_id"))
         resources = _resources(bot)
@@ -1694,30 +1700,69 @@ def bot_market_tick(db, now=None, rng=None, max_bots=3):
                     key=lambda r: prices[r] / BASE_PRICES[r])
         dear = max(RESOURCES,
                    key=lambda r: prices[r] / BASE_PRICES[r])
-        result = None
-        if prices[dear] > BASE_PRICES[dear] * 1.15 \
-                and resources[dear] > 300:
+        # Sell dear AND buy cheap in the same tick (liquidity
+        # both ways); thresholds near base so bots trade often.
+        if prices[dear] > BASE_PRICES[dear] * 1.05 \
+                and resources[dear] > 200:
             amount = max(MIN_TRADE,
-                         min(500, resources[dear] // 5))
+                         min(2000, resources[dear] // 4))
             result = sell_commodity(db, uid, dear, amount,
                                     now=now, rng=rng)
-        elif prices[cheap] < BASE_PRICES[cheap] * 0.9 \
-                and resources["gold"] >= 500:
-            spend = min(resources["gold"] // 10, 1000)
+            if result and result.get("status") == "ok":
+                trades.append({
+                    "bot_id": uid, "name": bot.get("name"),
+                    "action": "sell", "resource": dear,
+                    "amount": result["amount"],
+                    "gold": result["gold"],
+                    "price": result["price"]})
+                resources = dict(resources)
+                resources["gold"] += result["gold"]
+        if prices[cheap] < BASE_PRICES[cheap] * 0.98 \
+                and resources["gold"] >= 300:
+            spend = min(resources["gold"] // 6, 4000)
             amount = max(MIN_TRADE, min(
-                500, int(spend / max(prices[cheap], 0.01))))
+                2000, int(spend / max(prices[cheap], 0.01))))
             result = buy_commodity(db, uid, cheap, amount,
                                    now=now, rng=rng)
-        if result and result.get("status") == "ok":
-            trades.append({
-                "bot_id": uid, "name": bot.get("name"),
-                "action": result["action"],
-                "resource": result["resource"],
-                "amount": result["amount"],
-                "gold": result["gold"],
-                "price": result["price"]})
+            if result and result.get("status") == "ok":
+                trades.append({
+                    "bot_id": uid, "name": bot.get("name"),
+                    "action": "buy", "resource": cheap,
+                    "amount": result["amount"],
+                    "gold": result["gold"],
+                    "price": result["price"]})
+        # Company shares: buy undervalued float, sell holdings
+        # that ran up — bots move share prices too.
+        if listings and rng.random() < 0.5:
+            listing = rng.choice(listings)
+            if str(listing.get("owner_id")) != uid:
+                holding = shares_of(bot).get(
+                    str(listing.get("id")), {}).get("shares", 0)
+                price = max(0.01, _num(listing.get("price")))
+                if holding >= 5 and rng.random() < 0.4:
+                    result = sell_shares(
+                        db, uid, listing["id"],
+                        min(holding, 50), now=now, rng=rng)
+                    action = "sell_shares"
+                elif resources["gold"] >= 1000:
+                    amount = max(1, min(
+                        100, int(min(resources["gold"] // 10,
+                                     3000) / price)))
+                    result = buy_shares(
+                        db, uid, listing["id"], amount,
+                        now=now, rng=rng)
+                    action = "buy_shares"
+                else:
+                    result = None
+                if result and result.get("status") == "ok":
+                    trades.append({
+                        "bot_id": uid, "name": bot.get("name"),
+                        "action": action,
+                        "resource": result.get("ticker"),
+                        "amount": result["amount"],
+                        "gold": result["gold"],
+                        "price": result["price"]})
     return trades
-
 
 # ------------------------------------------------------------------
 # Apple-Stocks-style chart PNG (pure PIL, emoji-free)

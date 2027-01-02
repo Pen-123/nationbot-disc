@@ -1454,22 +1454,19 @@ def _try_recruit(db, agent, civ, ctx, thinking, meta, now):
     if _soldiers(civ) >= cap:
         return None
     count = min(count, cap - _soldiers(civ))
-    cost = count * SOLDIER_COST
-    outcome = {}
-
-    def _mutate(doc):
-        resources = dict(doc.get("resources") or {})
-        military = dict(doc.get("military") or {})
-        if _int(resources.get("gold")) < cost:
-            return None
-        resources["gold"] = _int(resources.get("gold")) - cost
-        military["soldiers"] = _int(military.get("soldiers")) + count
-        outcome["soldiers"] = military["soldiers"]
-        return {"resources": resources, "military": military}
-    ok, _before, _updates = db.mutate_civilization(_uid(civ),
-                                                   _mutate)
-    if not ok:
+    # Same finite soldier market humans buy from.
+    from bot import soldier_market as _sm
+    _st = _sm.get_status(db, now=now)
+    count = min(count, _st["supply"],
+                spend // max(1, _st["price"]))
+    if count < 5:
         return None
+    result = _sm.buy(db, _uid(civ), count, now=now,
+                     buyer_name=civ.get("name"))
+    if result.get("status") != "ok":
+        return None
+    count, cost = result["amount"], result["cost"]
+    outcome = {"soldiers": result["soldiers"]}
     return {"kind": "recruit",
             "text": (f"🪖 **{civ.get('name')}** recruits "
                      f"**{count} soldiers** for {cost:,} gold "

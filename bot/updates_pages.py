@@ -13,6 +13,21 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🤖 Auto-attack + soldier market + faster bot wars",
+             "• `.autoattack <nation/province> [level] [tactic]` "
+             "repeats the real `.attack` (max **12**, every 30s, "
+             "stop/status buttons; peace/truce stops it)\n"
+             "• `.attack central mexico 10 naval` targets a "
+             "**specific province**\n"
+             "• **Soldier market**: finite supply, "
+             "**+4,000/hour**, price rises as it drains — bots + "
+             "AI agents buy from the same pool (`.buysoldiers` "
+             "shows supply)\n"
+             "• **Spoils nerfed**: 3% gold/2% goods, capped "
+             "2,500g — no 20k army off one rich bot\n"
+             "• **Bot wars faster**: halved action intervals, "
+             "2 battle rounds, defenders counter-attack; bots "
+             "trade commodities + shares so the market thrives"),
             ("🏴 Alliance wars capture land",
              "• Pact-war battles vs **any enemy member** now "
              "actually fight + **capture provinces** — member "

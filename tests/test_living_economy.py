@@ -187,7 +187,7 @@ def test_bot_market_tick_bounded(db, fake_client):
     trades = le.bot_market_tick(db, now=NOW, rng=SeqRng([0.0]),
                                 max_bots=3)
     assert 0 < len(trades) <= 3
-    assert all(t["amount"] <= 500 for t in trades)
+    assert all(t["amount"] <= 2000 for t in trades)
     assert all(t["action"] == "buy" and t["resource"] == "food"
                for t in trades)
 

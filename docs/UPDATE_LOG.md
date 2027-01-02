@@ -6,6 +6,37 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2027-01-02 — Auto-attack, soldier market, spoils nerf, faster bot wars, bot market
+
+- `.autoattack <nation/province> [level] [tactic] [attacks=N]`
+  repeats the real `.attack` (all war/truce/ally/cooldown/cost
+  guards re-checked every cycle), capped at 12 attacks one
+  every 30s, Stop/Status buttons, `.autoattack stop|status`;
+  stops itself on peace/truce/refusal. No infinite auto-play.
+- `.attack central mexico 10 naval` targets a specific
+  province (exact bare/full name or unique fragment; ambiguous
+  fragments never guess). Nation form unchanged; land/sea/air
+  domain words accepted as tactics.
+- Soldier market (`bot/soldier_market.py`): one finite pool,
+  starts 6,000, restocks +4,000/hour to 20,000, price 20g
+  rising to 45g as supply drains. `.buysoldiers` with no amount
+  shows supply/price/restock/recent buys. Bot paid
+  mobilization and AI-agent recruiting buy from the same pool
+  at the same price — bots can buy soldiers, and compete with
+  humans for supply.
+- Spoils of war nerfed hard: 3% gold / 2% goods with caps
+  (2,500g / 1,000 each) in `battle_tactics.spoils_of_war`;
+  bot tier loot multipliers cut (0.3/0.5/0.8); bot tick battle
+  loot 8% -> 2% capped 1,500g.
+- Bot wars faster: loop 45s -> 20s, action intervals roughly
+  halved (HARD 35-90s), due cap 3 -> 6, two battle rounds per
+  due bot per war, defender bots counter-attack in plain wars.
+- Market thrives with bots: `bot_market_tick` up to 12 bot
+  traders per 5-min tick, sell-dear + buy-cheap both ways up
+  to 2,000 units, plus company-share buying/selling.
+- Host step: redeploy/restart + `.sync` once (new
+  `/autoattack` slash command).
+
 ## 2027-01-02 — Alliance wars actually capture land
 
 - Bug: pact-war bot battles vs a non-leader member silently

@@ -407,6 +407,18 @@ Achievements live in the `achievements` collection, same deal.
   beat (foothold → contested → encirclement → fall); when a nation
   falls — or any time via `.warfilm <nation>` — the whole war
   renders as an mp4 recap (ffmpeg; GIF fallback).
+- Auto-attack + soldier market — `.autoattack <nation/province>
+  [level] [tactic]` repeats the real `.attack` up to 12 times
+  (30s apart, Stop/Status buttons, stops on peace/truce);
+  `.attack central mexico 10 naval` targets a specific
+  province. Soldiers come from one finite market
+  (`bot/soldier_market.py`): +4,000/hour restock to 20,000,
+  price 20–45g by scarcity; humans, bot nations (paid
+  mobilization) and AI agents all buy from the same pool.
+  Spoils of war are capped (3% gold/2% goods, max 2,500g).
+  Bot wars run ~2x faster (20s loop, halved intervals, two
+  battle rounds, defender counter-attacks) and bots trade
+  commodities + company shares every market tick.
 - War depth — `.attack` victories/defeats now attach a Pillow battle
   report image and record war score on the war doc (win +8, losses
   inflicted +1/5 capped +6, province +15). `.wars` shows active wars

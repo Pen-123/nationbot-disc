@@ -64,6 +64,7 @@ EXCLUDED = {
     "bomb": "confirm-button hyperitem — Discord only",
     "fakeflag": "confirm-button hyperitem — Discord only",
     "warhelp": "the command palette below replaces it",
+    "autoattack": "repeat loop reports to a Discord channel — run .autoattack in Discord",
 }
 
 # Help category -> app category label.

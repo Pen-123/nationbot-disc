@@ -1650,25 +1650,64 @@ Return ONLY valid JSON."""
     @commands.hybrid_command(name='buysoldiers')
     @_locked
     async def buy_soldiers(self, ctx, amount: int = None):
-        if amount is None or amount < 1:
-            await ctx.send(f"⚔️ **Buy Soldiers**\nUsage: `.buysoldiers <amount>` (e.g. `.buysoldiers 100`)\nCost: {config.MILITARY['soldier_buy_cost']} gold each · Max: your gold ÷ {config.MILITARY['soldier_buy_cost']}.")
-            return False
+        """Buy from the shared soldier market (finite supply)."""
+        from bot import soldier_market as _sm
         user_id = str(ctx.author.id)
         civ = (await self.bot.aciv.get_civilization(user_id))
         if not civ:
             return await self._no_civ(ctx)
-        cost = amount * config.MILITARY['soldier_buy_cost']
-        if not (await self.bot.aciv.can_afford(user_id, {"gold": cost})):
-            _gold = civ['resources'].get('gold', 0)
-            await ctx.send(f"❌ Need {cost:,} gold (you have {_gold:,}) — max `.buysoldiers {_gold // config.MILITARY['soldier_buy_cost']}`. Nothing was charged.")
+        if amount is None or amount < 1:
+            st = await asyncio.to_thread(
+                _sm.get_status, self.db)
+            trades = "\n".join(
+                f"• {t.get('buyer')}: {t.get('amount'):,} @ "
+                f"{t.get('price')}g" for t in st["trades"]) \
+                or "• none yet"
+            await ctx.send(
+                f"⚔️ **Soldier Market** — supply "
+                f"**{st['supply']:,}** soldiers @ "
+                f"**{st['price']} gold** each\n"
+                f"Restock +{st['hourly_supply']:,}/hour "
+                f"(next in ~{st['next_restock_minutes']}m, "
+                f"max {st['max_supply']:,}). Bots buy from the "
+                f"same pool.\nUsage: `.buysoldiers <amount>`\n"
+                f"Recent buys:\n{trades}")
             return False
-        if not await self._spend(ctx, user_id, {"gold": cost}):
+        result = await asyncio.to_thread(
+            _sm.buy, self.db, user_id, amount,
+            buyer_name=civ.get("name"))
+        if result.get("status") != "ok":
+            if result.get("reason") == "supply":
+                await ctx.send(
+                    f"❌ Only **{result['supply']:,}** soldiers "
+                    f"on the market (you asked {amount:,}) @ "
+                    f"{result['price']}g. Restock "
+                    f"+{result['hourly_supply']:,}/hour, next "
+                    f"in ~{result['next_restock_minutes']}m. "
+                    "Nothing charged.")
+            elif result.get("reason") == "gold":
+                await ctx.send(
+                    f"❌ Need {result['cost']:,} gold "
+                    f"({amount:,} @ {result['price']}g; you "
+                    f"have {result['gold']:,}) — max "
+                    f"`.buysoldiers "
+                    f"{result['max_affordable']}`. "
+                    "Nothing charged.")
+            else:
+                await ctx.send("❌ Soldier market unavailable "
+                               "— nothing charged, try again.")
             return False
-        (await self.bot.aciv.update_military(user_id, {"soldiers": amount}))
-        embed = create_embed("⚔️ Soldiers Bought!", f"Bought {amount:,} soldiers for {cost:,} gold!", guilded.Color.green())
+        embed = create_embed(
+            "⚔️ Soldiers Bought!",
+            f"Bought {amount:,} soldiers for "
+            f"{result['cost']:,} gold @ {result['price']}g "
+            f"each! Market supply left: "
+            f"**{result['supply']:,}** "
+            f"(+{result['hourly_supply']:,}/hour).",
+            guilded.Color.green())
         _sol = civ['military'].get('soldiers', 0)
-        embed.add_field(name="🛡️ Soldiers", value=self._ba("Soldiers", _sol, _sol + amount), inline=True)
-        embed.add_field(name="Stockpile", value=self._res_ba(civ, {"gold": -cost}), inline=False)
+        embed.add_field(name="🛡️ Soldiers", value=self._ba("Soldiers", _sol, result["soldiers"]), inline=True)
+        embed.add_field(name="Stockpile", value=self._res_ba(civ, {"gold": -result["cost"]}), inline=False)
         await ctx.send(embed=embed)
 
     @commands.hybrid_command(name='burn')

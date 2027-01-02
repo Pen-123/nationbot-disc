@@ -10,6 +10,13 @@ progress: 0-100 (honest estimate, shown as a bar)
 
 ROADMAP = [
     {"id": "done", "title": "✅ Done", "items": [
+        {"title": "Auto-attack + soldier market + faster bot wars",
+         "detail": ".autoattack capped repeats of real .attack; "
+                   ".attack <province> targeting; finite soldier "
+                   "market (+4,000/h, bots/agents buy too); spoils "
+                   "capped 2,500g; bot wars ~2x faster with "
+                   "counter-attacks; bots trade market + shares.",
+         "status": "done", "progress": 100},
         {"title": "Last territory bot-proof + offline defence",
          "detail": "Bots can never take a player's final "
                    "province (no AI wipe, meter cap 92%); "

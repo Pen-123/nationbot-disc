@@ -211,7 +211,7 @@ HELP_CATEGORIES = {
     }},
     "military": {"name": "⚔️ Military & War", "description": "Armies, navy, airforce, wars and peace", "commands": {
         "recruit": "Convert citizens into soldiers",
-        "buysoldiers": "Buy soldiers (20 gold each)",
+        "buysoldiers": "Soldier market: finite supply, +4,000/hour, price rises as it drains; bots buy too",
         "buytech": "Buy a general tech level, 2000 gold, max 10 (alias: .buylevel)",
         "tech": "Upgrade branch tech: ground/naval/air (500 gold/level)",
         "train": "Train military units (2min cooldown)",
@@ -225,7 +225,8 @@ HELP_CATEGORIES = {
         "rivalry": "🔥 Head-to-head: .rivalry [nation] — wars, W-L-D, provinces, revenge",
         "cities": "🏙️ Cities & victory points: .cities [province|city|nation] — tax/manpower value",
         "rematch": "🔥 .rematch <nation> — lost last war? Revenge justify in 30s, then declare",
-        "attack": "Attack .attack <nation> 5 flank (5s cooldown) or /app ⚔ Attack tab; numbers+tech decide",
+        "attack": "Attack nation OR province: .attack central mexico 10 naval (5s cooldown)",
+        "autoattack": "🤖 Auto-attack nation/province: capped 12 repeats/30s, stop/status buttons",
         "buildport": "⚓ Build a port: 5,000 gold ONE-TIME, then attack overseas ANY country (alias: .port)",
         "stance": "Your defensive tactic stance (.stance flank)",
         "tactics": "AI tactics MENU + battle tactic matrix: exact battle simulation (same rolls/modifiers as .attack), launch",

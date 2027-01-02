@@ -350,4 +350,4 @@ def test_warhelp_covers_my_commands():
     assert all(len(desc) > 10 for cat in HELP_CATEGORIES.values()
                for desc in cat["commands"].values())
     assert sum(len(cat["commands"])
-               for cat in HELP_CATEGORIES.values()) == 279  # + dashboard/notifications
+               for cat in HELP_CATEGORIES.values()) == 280  # + dashboard/notifications

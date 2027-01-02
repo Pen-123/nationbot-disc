@@ -42,6 +42,8 @@ ALIASES = {"front": "frontal", "charge": "frontal",
            "ambush": "guerrilla", "landing": "naval",
            "naval_landing": "naval", "airstrike": "air",
            "air_support": "air", "fortified": "siege",
+           "land": "frontal", "ground": "frontal",
+           "sea": "naval", "combined": "frontal",
            "defend": "frontal", "auto": None}
 
 # Attacker tactic vs defender stance -> attacker strength multiplier.
@@ -90,6 +92,26 @@ BOT_DEFENSE_MULT = {"easy": 1.12, "medium": 1.25, "hard": 1.42}
 # Bot attacker edge by tier (inside the same capped stack):
 # HARD bots hit harder too, not only defend harder.
 BOT_ATTACK_MULT = {"easy": 1.03, "medium": 1.08, "hard": 1.15}
+
+
+# Spoils nerf (2027-01-02): was 15% gold / 10% goods x level
+# (a rich bot funded a 20k army in a few wins). Now 3%/2% with
+# hard caps whatever the defender hoards.
+SPOILS_RATES = {"gold": 0.03, "food": 0.02, "stone": 0.02,
+                "wood": 0.02}
+SPOILS_CAPS = {"gold": 2500, "food": 1000, "stone": 1000,
+               "wood": 1000}
+
+
+def spoils_of_war(defender_civ, level=5, mult=1.0):
+    resources = (defender_civ or {}).get("resources") or {}
+    damage = 0.5 + (max(1, min(10, int(level or 5))) - 1) * (1.5 / 9)
+    out = {}
+    for res, rate in SPOILS_RATES.items():
+        have = max(0, int(resources.get(res) or 0))
+        out[res] = min(have, SPOILS_CAPS[res],
+                       int(have * rate * damage * mult))
+    return out
 
 
 def ground_tech_mult(tech):

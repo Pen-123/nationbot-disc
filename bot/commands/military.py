@@ -114,6 +114,52 @@ class AttackAgainView(AuthorOnlyView):
             tactic=self.tactic)
 
 
+AUTOATTACK_MAX_ATTACKS = 12
+AUTOATTACK_INTERVAL_SECONDS = 30
+AUTOATTACK_MAX_MINUTES = 30
+
+
+class _AutoAttackCtx:
+    """Ctx shim: auto-attack runs the REAL .attack each cycle
+    (guards/cooldown/costs re-checked), output to the channel."""
+
+    def __init__(self, author, channel, guild=None):
+        self.author = author
+        self.channel = channel
+        self.guild = guild
+        self.messages = []
+
+    async def send(self, content=None, **kwargs):
+        self.messages.append(str(content or ""))
+        if self.channel is not None:
+            return await self.channel.send(content=content,
+                                           **kwargs)
+        return None
+
+
+class AutoAttackView(AuthorOnlyView):
+    def __init__(self, cog, author_id):
+        super().__init__(author_id, timeout=1800,
+                         deny_message="That's not your auto-attack.")
+        self.cog = cog
+
+    @guilded.ui.button(label="Stop auto-attack",
+                       style=guilded.ButtonStyle.danger, emoji="🛑")
+    async def stop_button(self, interaction, button):
+        stopped = self.cog._stop_autoattack(
+            str(interaction.user.id))
+        await interaction.response.send_message(
+            "🛑 Auto-attack stopped." if stopped
+            else "No auto-attack running.", ephemeral=True)
+
+    @guilded.ui.button(label="Status",
+                       style=guilded.ButtonStyle.secondary, emoji="📊")
+    async def status_button(self, interaction, button):
+        await interaction.response.send_message(
+            self.cog._autoattack_status(
+                str(interaction.user.id)), ephemeral=True)
+
+
 class MilitaryCommands(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -121,6 +167,7 @@ class MilitaryCommands(commands.Cog):
         self.civ_manager = bot.civ_manager
         self.cooldowns = {}
         self.blockades = {}
+        self._autoattacks = {}  # uid -> {task,state...}
         self._blockade_cleanup_task = None
 
     async def cog_load(self):
@@ -129,6 +176,9 @@ class MilitaryCommands(commands.Cog):
     async def cog_unload(self):
         if self._blockade_cleanup_task:
             self._blockade_cleanup_task.cancel()
+        for entry in list(self._autoattacks.values()):
+            entry["task"].cancel()
+        self._autoattacks.clear()
 
     async def _cleanup_blockades(self):
         await self.bot.wait_until_ready()
@@ -532,6 +582,40 @@ class MilitaryCommands(commands.Cog):
                 member = bc._BotMember(civ)
         return member, target_id
 
+    def _resolve_province_target(self, query):
+        """'central mexico' -> (province, owner_id) or (None,None).
+        Exact bare/full name wins; unique fragment otherwise —
+        ambiguous fragments never guess a province."""
+        from bot import province_campaign as _pc
+        from bot.regions import ALL_PROVINCES
+        q = _pc.normalize_province_query(query)
+        if not q:
+            return None, None
+        exact = [pr for pr in ALL_PROVINCES
+                 if _pc.normalize_province_query(pr) == q
+                 or _pc.normalize_province_query(
+                     pr.rsplit(" (", 1)[0]) == q]
+        if len(exact) == 1:
+            province = exact[0]
+        else:
+            matches = [pr for pr in ALL_PROVINCES
+                       if _pc.province_matches(pr, q)]
+            if len(matches) != 1:
+                return None, None
+            province = matches[0]
+        owner = None
+        try:
+            owner = self.db.get_territory_owner(province)
+        except Exception:
+            owner = None
+        if not owner:
+            for civ in self.db.get_all_civilizations() or []:
+                if province in (civ.get("owned_territories")
+                                or []):
+                    owner = civ.get("user_id")
+                    break
+        return (province, str(owner)) if owner else (None, None)
+
     async def _hostile_guard(self, ctx, civ, target_civ, user_id,
                              target_id, verb, require_war=True,
                              range_kind="land"):
@@ -810,6 +894,18 @@ class MilitaryCommands(commands.Cog):
             target, _tid = await self._resolve_target(
                 target, for_user_id=str(ctx.author.id))
             if target is None:
+                # Province form: .attack central mexico 10 naval
+                _prov, _owner = await asyncio.to_thread(
+                    self._resolve_province_target, _raw_target)
+                if _prov and _owner:
+                    _kw["campaign_province"] = _prov
+                    target, _tid = await self._resolve_target(
+                        _owner, for_user_id=str(ctx.author.id))
+                    if target is not None:
+                        await ctx.send(
+                            f"🎯 Targeting province **{_prov}** "
+                            f"({tactic}, level {level}).")
+            if target is None:
                 from bot import bot_countries as _bc
                 _hint = await asyncio.to_thread(
                     _bc.did_you_mean, self.db, str(_raw_target))
@@ -964,6 +1060,18 @@ class MilitaryCommands(commands.Cog):
             _raw_target = target
             target, _tid = await self._resolve_target(
                 target, for_user_id=str(ctx.author.id))
+            if target is None:
+                # Province form: .attack central mexico 10 naval
+                _prov, _owner = await asyncio.to_thread(
+                    self._resolve_province_target, _raw_target)
+                if _prov and _owner:
+                    _kw["campaign_province"] = _prov
+                    target, _tid = await self._resolve_target(
+                        _owner, for_user_id=str(ctx.author.id))
+                    if target is not None:
+                        await ctx.send(
+                            f"🎯 Targeting province **{_prov}** "
+                            f"({tactic}, level {level}).")
             if target is None:
                 from bot import bot_countries as _bc
                 _hint = await asyncio.to_thread(
@@ -1499,6 +1607,139 @@ class MilitaryCommands(commands.Cog):
             logger.error(f"Error in attack command: {e}", exc_info=True)
             await ctx.send("❌ Something went wrong — if you were charged, check `.status`; otherwise just try again.")
 
+
+    # ---- auto-attack: capped repeat of the real .attack ----
+    def _stop_autoattack(self, uid):
+        entry = self._autoattacks.pop(str(uid), None)
+        if not entry:
+            return False
+        entry["stopped"] = True
+        task = entry.get("task")
+        if task is not None and not task.done():
+            task.cancel()
+        return True
+
+    def _autoattack_status(self, uid):
+        entry = self._autoattacks.get(str(uid))
+        if not entry:
+            return "🤖 No auto-attack running. Start: `.autoattack <nation/province> [level] [tactic]`"
+        return (f"🤖 Auto-attack vs **{entry['target']}** "
+                f"(level {entry['level']}, {entry['tactic']}): "
+                f"{entry['done']}/{entry['max']} attacks, "
+                f"every {AUTOATTACK_INTERVAL_SECONDS}s. "
+                "Stop: `.autoattack stop`")
+
+    async def _autoattack_loop(self, uid, author, channel, guild,
+                               target, level, tactic, province,
+                               max_attacks):
+        entry = self._autoattacks.get(uid)
+        try:
+            for i in range(max_attacks):
+                if entry is None or entry.get("stopped"):
+                    break
+                ctx = _AutoAttackCtx(author, channel, guild)
+                await self.attack_civilization.callback(
+                    self, ctx, target=target, level=level,
+                    tactic=tactic, campaign_province=province)
+                entry["done"] = i + 1
+                joined = "\n".join(ctx.messages)
+                # Real guards refused (war ended/truce/no soldiers):
+                # stop instead of spamming refusals.
+                if any(k in joined for k in (
+                        "not at war", "ceasefire", "truce",
+                        "at least 10 soldiers", "No civilization",
+                        "cannot attack yourself", "your ally",
+                        "your union")):
+                    if channel is not None:
+                        await channel.send(
+                            "🛑 Auto-attack stopped — target no "
+                            "longer attackable (see above).")
+                    break
+                if i + 1 < max_attacks:
+                    await asyncio.sleep(
+                        AUTOATTACK_INTERVAL_SECONDS)
+            else:
+                if channel is not None:
+                    await channel.send(
+                        f"✅ Auto-attack finished "
+                        f"({max_attacks} attacks vs {target}). "
+                        "Run `.autoattack` again to continue.")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("autoattack loop failed")
+        finally:
+            if self._autoattacks.get(uid) is entry:
+                self._autoattacks.pop(uid, None)
+
+    @commands.hybrid_command(name='autoattack')
+    @app_commands.describe(
+        target="Nation/province, or stop/status",
+        level="Attack intensity (1-10, default 5)",
+        tactic="frontal/flank/siege/blitz/guerrilla/naval/air")
+    async def autoattack(self, ctx, *, target: Optional[str] = None,
+                         level: Optional[int] = None,
+                         tactic: Optional[str] = None):
+        """Auto-attack a nation/province (capped repeats)."""
+        uid = str(ctx.author.id)
+        raw = str(target or "").strip()
+        if raw.lower() in ("stop", "cancel", "off"):
+            await ctx.send("🛑 Auto-attack stopped."
+                           if self._stop_autoattack(uid)
+                           else "No auto-attack running.")
+            return
+        if raw.lower() in ("status", ""):
+            await ctx.send(
+                self._autoattack_status(uid)
+                + ("\nUsage: `.autoattack <nation/province> "
+                   "[level] [tactic] [attacks=N]` — e.g. "
+                   "`.autoattack central mexico 10 naval`. "
+                   f"Max {AUTOATTACK_MAX_ATTACKS} attacks, one "
+                   f"every {AUTOATTACK_INTERVAL_SECONDS}s, real "
+                   "war/truce/cooldown guards every cycle."
+                   if not raw else ""))
+            return
+        if uid in self._autoattacks:
+            await ctx.send("🤖 Auto-attack already running — "
+                           "`.autoattack stop` first.")
+            return
+        from bot import battle_tactics as _bt
+        max_attacks = AUTOATTACK_MAX_ATTACKS
+        m = re.search(r"attacks=(\d+)", raw)
+        if m:
+            max_attacks = max(1, min(AUTOATTACK_MAX_ATTACKS,
+                                     int(m.group(1))))
+            raw = re.sub(r"attacks=\d+", "", raw).strip()
+        province = None
+        m = re.search(r"province=([\w\- ]+)$", raw)
+        if m:
+            province = m.group(1).strip().replace("_", " ")
+            raw = raw[:m.start()].strip()
+        tokens, lvl, tac = _bt.parse_attack_args(raw.split())
+        name = " ".join(tokens)
+        level = lvl or (level if isinstance(level, int) else 5)
+        tactic = tac or _bt.normalize_tactic(tactic) or "frontal"
+        if not name:
+            await ctx.send("Usage: `.autoattack <nation/province> "
+                           "[level] [tactic]`")
+            return
+        entry = {"target": name, "level": level,
+                 "tactic": tactic, "done": 0,
+                 "max": max_attacks, "stopped": False,
+                 "task": None}
+        self._autoattacks[uid] = entry
+        entry["task"] = asyncio.create_task(self._autoattack_loop(
+            uid, ctx.author, getattr(ctx, "channel", None),
+            getattr(ctx, "guild", None), name, level, tactic,
+            province, max_attacks))
+        await ctx.send(
+            f"🤖 **Auto-attack started** vs **{name}** "
+            f"(level {level}, {tactic}) — up to {max_attacks} "
+            f"attacks, one every {AUTOATTACK_INTERVAL_SECONDS}s. "
+            "Stops on peace/truce/refusal. "
+            "`.autoattack stop` anytime.",
+            view=AutoAttackView(self, ctx.author.id))
+
     async def _process_attack_victory(self, ctx, attacker_id, defender_id, attacker_civ, defender_civ, margin, level, tactic_ctx=None):
         try:
             damage_multiplier = 0.5 + (level - 1) * (1.5 / 9)
@@ -1516,22 +1757,17 @@ class MilitaryCommands(commands.Cog):
                            * random.uniform(0.15, 0.35)
                            * min(1.5, margin))))
 
-            spoils = {
-                "gold": min(int(defender_civ['resources']['gold'] * 0.15 * damage_multiplier), defender_civ['resources']['gold']),
-                "food": min(int(defender_civ['resources']['food'] * 0.10 * damage_multiplier), defender_civ['resources']['food']),
-                "stone": min(int(defender_civ['resources']['stone'] * 0.10 * damage_multiplier), defender_civ['resources']['stone']),
-                "wood": min(int(defender_civ['resources']['wood'] * 0.10 * damage_multiplier), defender_civ['resources']['wood'])
-            }
-            # Bot loot by tier (easy low anti-farm, hard juicy),
-            # diminishing on repeat easy kills by the same player.
+            # Spoils nerfed + hard-capped (battle_tactics):
+            # 3% gold / 2% goods, max 2,500g — no more funding
+            # a 20k army off a rich bot. Bot tier anti-farm
+            # multiplier still applies inside the caps.
             from bot import bot_countries as _bc
+            _mult = 1.0
             if _bc.is_bot(defender_civ):
                 _kills = (defender_civ.get("bot_kills_by") or {}).get(
                     str(attacker_id), 0)
                 _mult = _bc.loot_multiplier(defender_civ, _kills)
-                spoils = {r: min(int(a * _mult),
-                                 defender_civ['resources'][r])
-                          for r, a in spoils.items()}
+            spoils = _bt.spoils_of_war(defender_civ, level, _mult)
             territory_gained = min(int(defender_civ['territory']['land_size'] * 0.05 * damage_multiplier), defender_civ['territory']['land_size'])
 
             (await self.bot.aciv.update_military(attacker_id, {"soldiers": -attacker_losses}))

@@ -26,11 +26,12 @@ CONFIG_DOC = "bot_countries"
 DEFAULT_COUNT = 36
 MAX_BOT_COUNT = 48
 TICK_SECONDS = 600  # balance baseline: income/recruit per 10 min
-LOOP_SECONDS = 45   # cog wake-up; only due bots act (staggered)
+LOOP_SECONDS = 20   # cog wake-up; only due bots act (staggered)
 # Per-bot action intervals (seconds, randomized each cycle) so bot
 # wars/expansions spread out instead of firing in one 10-min burst.
-ACTION_INTERVALS = {"easy": (240, 480), "medium": (150, 330),
-                    "hard": (90, 210)}
+# Faster bot wars (2027-01-02): intervals roughly halved.
+ACTION_INTERVALS = {"easy": (120, 240), "medium": (60, 150),
+                    "hard": (35, 90)}
 
 
 def _next_action_delay(tier, rng):
@@ -47,21 +48,21 @@ TIERS = {
         "provinces": 2, "soldiers": 50, "army_cap": 600,
         "gold": 1500, "income": 220, "recruit": 10,
         "expand_chance": 0.15, "aggression": 0.0,
-        "loot_mult": 0.6, "ally_accept": 0.85, "tech": 1,
+        "loot_mult": 0.3, "ally_accept": 0.85, "tech": 1,
     },
     "medium": {
         "dot": "🟡", "label": "MEDIUM", "color": 0xF1C40F,
         "provinces": 4, "soldiers": 1000, "army_cap": 5000,
         "gold": 9000, "income": 850, "recruit": 70,
         "expand_chance": 0.38, "aggression": 0.12,
-        "loot_mult": 1.0, "ally_accept": 0.5, "tech": 4,
+        "loot_mult": 0.5, "ally_accept": 0.5, "tech": 4,
     },
     "hard": {
         "dot": "🔴", "label": "HARD", "color": 0xE74C3C,
         "provinces": 7, "soldiers": 5000, "army_cap": 24000,
         "gold": 45000, "income": 3400, "recruit": 240,
         "expand_chance": 0.62, "aggression": 0.26,
-        "loot_mult": 1.8, "ally_accept": 0.2, "tech": 7,
+        "loot_mult": 0.8, "ally_accept": 0.2, "tech": 7,
     },
 }
 
@@ -2405,7 +2406,8 @@ def _pay(resources, cost):
 
 
 def bot_military_build(bot, *, factor=1.0, strongest_human=0,
-                       at_war=False, rng=None, rival=None):
+                       at_war=False, rng=None, rival=None,
+                       soldier_market=None):
     """One tick of paid mobilization + tech/ship/plane building.
 
     Mutates bot dict; returns (events, extra_docs) where extra_docs
@@ -2448,12 +2450,26 @@ def bot_military_build(bot, *, factor=1.0, strongest_human=0,
         excess = max(0, (resources.get("gold", 0) or 0)
                      - cfg["reserve"])
         budget = int(excess * cfg["spend_frac"] * factor)
+        # Paid mobilization buys from the SAME finite soldier
+        # market as humans (supply + scarcity price); without a
+        # market doc (unit calls) legacy flat price applies.
+        _price = SOLDIER_BUY_COST
+        _supply_cap = 10 ** 9
+        if soldier_market is not None:
+            from bot import soldier_market as _sm
+            _price = _sm.price_for(soldier_market.get("supply"))
+            _supply_cap = int(soldier_market.get("supply") or 0)
         paid = min(int(cfg["paid_cap"] * (adapt["recruit_mult"] if adapt else 1.0)), target - soldiers,
-                   budget // SOLDIER_BUY_COST,
+                   budget // max(1, _price), _supply_cap,
                    (resources.get("food", 0) or 0) // 2)
         if paid > 0:
-            _pay(resources, {"gold": paid * SOLDIER_BUY_COST,
-                             "food": paid * 2})
+            if soldier_market is not None:
+                from bot import soldier_market as _sm
+                paid, _cost, _price = _sm.reserve_in_memory(
+                    soldier_market, paid)
+            else:
+                _cost = paid * _price
+            _pay(resources, {"gold": _cost, "food": paid * 2})
             military["soldiers"] = soldiers = soldiers + paid
 
     # Build progress carry: deterministic cadence by tier.
@@ -2930,7 +2946,7 @@ def tick(db, rng=None, now=None, force=False):
             touch(bot)
             continue
         if nxt <= now:
-            if len(due) >= 3 and not force:
+            if len(due) >= 6 and not force:
                 # Burst cap: defer extras a little so actions
                 # spread instead of firing in one synchronized lump.
                 bot["next_action_at"] = iso_utc(now + timedelta(
@@ -2978,6 +2994,18 @@ def tick(db, rng=None, now=None, force=False):
                         .get("soldiers", 0) or 0) \
         if _strongest_civ else 0
     _war_ids = {uid for pair in war_pairs for uid in pair}
+    _soldier_market = None
+    try:
+        from bot import soldier_market as _sm_tick
+        _sdoc = db.client.collection(
+            _sm_tick.COLLECTION).document(_sm_tick.DOC).get()
+        _soldier_market, _sm_changed = _sm_tick.advance(
+            _sdoc.to_dict() if _sdoc.exists else None, now)
+        if _sm_changed:
+            extra_docs.append((_sm_tick.COLLECTION,
+                               _sm_tick.DOC, _soldier_market))
+    except Exception:
+        logger.exception("soldier market load failed")
     for bot in bots:
         if str(bot["user_id"]) not in due:
             continue
@@ -3032,7 +3060,8 @@ def tick(db, rng=None, now=None, force=False):
             _bev, _bextra = bot_military_build(
                 bot, factor=factor,
                 strongest_human=_strongest_human,
-                at_war=_at_war, rng=rng, rival=_strongest_civ)
+                at_war=_at_war, rng=rng, rival=_strongest_civ,
+                soldier_market=_soldier_market)
             events.extend(_bev)
             # Fleet/tech mirrors live on civ doc; collection
             # mirrors are written by AI-agent builds only, so
@@ -3273,6 +3302,11 @@ def tick(db, rng=None, now=None, force=False):
                 f"{(by_id.get(attacker_id) or {}).get('name', 'the attacker')}**"
                 f" in {war.get('war_name') or 'the war'}!")
 
+    if _soldier_market is not None and due and not any(
+            c == "soldier_market" for c, _d, _v in extra_docs):
+        extra_docs.append(("soldier_market", "global",
+                           _soldier_market))
+
     # --- wars: declare + resolve bot battles -----------------------
     for bot in bots:
         if str(bot["user_id"]) not in due:
@@ -3284,6 +3318,7 @@ def tick(db, rng=None, now=None, force=False):
         at_war_with = {p for pair in war_pairs if str(bot["user_id"])
                        in pair for p in pair
                        if p != str(bot["user_id"])}
+        _battles_this_tick = 0
         # Resolve one battle in each ongoing bot-involved war where
         # this bot is the attacker (bot-vs-bot and bot-vs-player).
         for war in ongoing:
@@ -3304,6 +3339,10 @@ def tick(db, rng=None, now=None, force=False):
                         break
             elif str(war.get("attacker_id")) == bot_uid:
                 enemy_ids = [str(war.get("defender_id"))]
+            elif str(war.get("defender_id")) == bot_uid:
+                # Defender bots counter-attack too (wars used to
+                # only move on the attacker's tick).
+                enemy_ids = [str(war.get("attacker_id"))]
             else:
                 for principal, members in coalition_members.get(
                         str(war.get("id")), {}).items():
@@ -3331,17 +3370,28 @@ def tick(db, rng=None, now=None, force=False):
                     break
             if defender is None:
                 continue  # no bordering enemy member: no battle
-            event = _resolve_bot_battle(
-                bot, defender, war, rng, now, dirty_territories,
-                by_province, civs=civs, by_id=by_id, touch=touch,
-                events=events,
-                alliance_sides=alliance_sides.get(
-                    str(war.get("id"))))
-            touch(bot)
-            touch(defender)
-            dirty_wars[war["id"]] = war
-            if event:
-                events.append(event)
+            # Faster wars: two battle rounds in alliance wars
+            # (plain wars already get attacker + defender
+            # counter-attack rounds).
+            for _round in range(2 if _sides else 1):
+                if _battles_this_tick >= 3:
+                    break
+                _battles_this_tick += 1
+                if not (defender.get("owned_territories") or []):
+                    break
+                if war.get("result") not in (None, "ongoing"):
+                    break
+                event = _resolve_bot_battle(
+                    bot, defender, war, rng, now,
+                    dirty_territories, by_province, civs=civs,
+                    by_id=by_id, touch=touch, events=events,
+                    alliance_sides=alliance_sides.get(
+                        str(war.get("id"))))
+                touch(bot)
+                touch(defender)
+                dirty_wars[war["id"]] = war
+                if event:
+                    events.append(event)
         # Declare new wars (easy bots never attack players first,
         # unless settling a grudge against a provoker).
         _grudge_ready = bool(bot.get("grudge_target")) and str(
@@ -3826,8 +3876,8 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
     # Loot on a win.
     if attacker_won:
         d_res = defender.setdefault("resources", {})
-        loot = int((d_res.get("gold", 0) or 0) * 0.08
-                   / _shield_state["defence_mult"])
+        loot = min(1500, int((d_res.get("gold", 0) or 0) * 0.02
+                   / _shield_state["defence_mult"]))
         d_res["gold"] = (d_res.get("gold", 0) or 0) - loot
         a_res = bot.setdefault("resources", {})
         a_res["gold"] = (a_res.get("gold", 0) or 0) + loot

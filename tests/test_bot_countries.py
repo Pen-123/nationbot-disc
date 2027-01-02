@@ -246,9 +246,9 @@ def test_extra_bots_seed_near_historic_home(db):
 def test_anti_farm_loot():
     easy = {"is_bot": True, "bot_tier": "easy"}
     hard = {"is_bot": True, "bot_tier": "hard"}
-    assert bc.loot_multiplier(easy, 0) == 0.6
-    assert bc.loot_multiplier(easy, 3) < 0.2
-    assert bc.loot_multiplier(hard, 5) == 1.8
+    assert bc.loot_multiplier(easy, 0) == 0.3
+    assert bc.loot_multiplier(easy, 3) < 0.1
+    assert bc.loot_multiplier(hard, 5) == 0.8
 
 
 def test_easy_bots_never_declare_on_players(db):

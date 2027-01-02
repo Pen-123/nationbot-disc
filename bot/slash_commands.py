@@ -133,7 +133,7 @@ SLASH_GROUPS = {
         "buildplane", "tech", "trainboost",
         "rapidexpansion", "reclaim",
         # loop round 2: moving fleets/squadrons
-        "fleet", "squadron"]),
+        "fleet", "squadron", "autoattack"]),
     "commerce": ("Extra economy: jobs, coding, trading", [
         "extrainventory", "extrastore", "darkweb", "job",
         "extrawork", "code", "drill", "labor", "raidcaravan",
