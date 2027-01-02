@@ -554,9 +554,41 @@ def _context(db, civs):
                     str(m) for m in data.get("members") or []]
     except Exception:
         logger.exception("ai agent coalition scan failed")
+    # Pact wars: every member vs every enemy member.
+    alliance_sides = {}
+    wars = _ongoing_wars(db)
+    try:
+        from bot import alliance_wars as _aw
+        ongoing_ids = {str(w.get("id")) for w in wars}
+        for doc in db.client.collection(_aw.COLLECTION).stream():
+            data = doc.to_dict() or {}
+            if data.get("status") != "ongoing" or \
+                    str(data.get("war_id")) not in ongoing_ids:
+                continue
+            data["id"] = doc.id
+            s = _aw.sides(db, data)
+            alliance_sides[str(data["war_id"])] = {
+                str(data.get("attacker_leader_id")): s["attacker"],
+                str(data.get("defender_leader_id")): s["defender"]}
+    except Exception:
+        logger.exception("ai agent alliance war scan failed")
     return {"civs": civs, "by_id": by_id, "ally_map": ally_map,
-            "pacts": pact_list, "wars": _ongoing_wars(db),
-            "coalition_members": coalition_members}
+            "pacts": pact_list, "wars": wars,
+            "coalition_members": coalition_members,
+            "alliance_sides": alliance_sides}
+
+
+def _enemy_member_ids(ctx, nation_id):
+    """All enemy-pact members this nation is at war with."""
+    out = []
+    for sides in (ctx.get("alliance_sides") or {}).values():
+        for principal, members in sides.items():
+            if nation_id in members:
+                enemy = next(p for p in sides if p != principal)
+                for m in sides[enemy]:
+                    if m != nation_id and m not in out:
+                        out.append(m)
+    return out
 
 
 def _agent_wars(ctx, nation_id):
@@ -576,6 +608,17 @@ def _agent_wars(ctx, nation_id):
                 if nation_id in members:
                     enemy = dfn if principal == atk else atk
                     out.append((war, enemy, False))
+                    break
+            else:
+                # Pact member with no coalition doc: still at war
+                # with the whole enemy pact.
+                for principal, members in (
+                        ctx.get("alliance_sides") or {}).get(
+                            str(war.get("id")), {}).items():
+                    if nation_id in members:
+                        enemy = dfn if principal == atk else atk
+                        out.append((war, enemy, False))
+                        break
     return out
 
 
@@ -846,6 +889,7 @@ def _human_war_opportunity(agent, civ, ctx, meta, now):
     allies = ctx["ally_map"].get(nation_id, set())
     war_enemies = {enemy for _w, enemy, _p
                    in _agent_wars(ctx, nation_id)}
+    war_enemies.update(_enemy_member_ids(ctx, nation_id))
     persona = agent.get("persona")
     appetite = {"aggressive": 1.6, "economic": 0.95,
                 "diplomatic": 0.8}.get(persona, 1.15)
@@ -1273,7 +1317,27 @@ def _try_campaign(db, agent, civ, ctx, thinking, meta, now):
     from bot import adjacency
     from bot import province_campaign as _pc
     my_land = civ.get("owned_territories") or []
+    # Pact war: campaign against ANY bordering enemy pact member,
+    # not only the enemy leader.
+    targets = []
     for war, enemy_id, _principal in wars:
+        sides = (ctx.get("alliance_sides") or {}).get(
+            str(war.get("id")))
+        if sides:
+            for principal, members in sides.items():
+                if _uid(civ) in members:
+                    enemy_p = next(p for p in sides
+                                   if p != principal)
+                    targets.extend(
+                        (war, m) for m in sides[enemy_p])
+                    break
+        else:
+            targets.append((war, enemy_id))
+    seen = set()
+    for war, enemy_id in targets:
+        if enemy_id in seen:
+            continue
+        seen.add(enemy_id)
         enemy = ctx["by_id"].get(enemy_id) or {}
         enemy_land = enemy.get("owned_territories") or []
         province = next(

@@ -425,6 +425,17 @@ def accept_bot_peace_offer(db, offer_id, receiver_id, now=None):
     offer_doc = db.client.collection("peace_offers").document(
         str(offer_id)).get()
     offer = offer_doc.to_dict() or {} if offer_doc.exists else {}
+    # Capture any pact war BEFORE accepting ends the principal
+    # war (afterwards it lazily reads as ended).
+    _aw_doc = None
+    if offer.get("offerer_id"):
+        try:
+            from bot import alliance_wars as _aw
+            found = _aw.relation(
+                db, offer["offerer_id"], receiver_id)
+            _aw_doc = found[0] if found else None
+        except Exception:
+            logger.exception("alliance war pre-peace check failed")
     result = war_score.accept_peace_offer(db, offer_id, receiver_id)
     if result.get("status") == "accepted" and offer.get("offerer_id"):
         try:
@@ -434,6 +445,21 @@ def accept_bot_peace_offer(db, offer_id, receiver_id, now=None):
             result["truce_hours"] = hours
         except Exception:
             logger.exception("truce record after bot peace failed")
+        # Pact war peace (however it was offered): every member
+        # pair was at war, so every pair gets the truce and the
+        # alliance war ends — not just the leaders.
+        try:
+            from bot import alliance_wars as _aw
+            aw = _aw_doc
+            if aw is not None:
+                result["truced_pairs"] = _aw.truce_all_pairs(
+                    db, aw, now=now)
+                db.client.collection(_aw.COLLECTION).document(
+                    str(aw["war_id"])).update(
+                        {"status": "ended",
+                         "ended_at": _aw._now_iso()})
+        except Exception:
+            logger.exception("alliance peace truce-all failed")
     return result
 
 

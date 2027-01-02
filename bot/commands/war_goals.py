@@ -151,6 +151,15 @@ class WarGoalsCog(commands.Cog):
                     str(war.get("defender_id"))}
             if pair == {str(uid), str(oid)}:
                 return war
+        # Pact war: member-vs-member counts (every enemy pact
+        # member is already at war with you — no justify needed).
+        try:
+            from bot import coalition as _coal
+            found = _coal.war_between(self.db, uid, oid)
+            if found:
+                return found[0]
+        except Exception:
+            pass
         return None
 
     async def _ready_ping(self, channel, user_id, target_name, goal,
@@ -404,6 +413,14 @@ class WarGoalsCog(commands.Cog):
         tid, civ = await self._resolve(target)
         if not tid or not civ:
             await self._no_nation(ctx, target, ".justify <nation>")
+            return
+        if await asyncio.to_thread(
+                self._war_between, str(ctx.author.id), tid):
+            await ctx.send(
+                f"⚔️ You're already at war with "
+                f"**{civ.get('name')}** (pact wars cover every "
+                f"enemy pact member) — no justification needed. "
+                f"Next: `.attack {civ.get('name')} 5 flank`.")
             return
         if goal:
             msg, seconds = await self._start_justification(

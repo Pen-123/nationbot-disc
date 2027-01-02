@@ -262,6 +262,25 @@ class MilitaryCommands(commands.Cog):
                         theirs = sorted(set(theirs) | set(
                             self.db.get_player_territories(
                                 str(member)) or []))
+            # Pact front: whole pact sides count, including
+            # members with no coalition doc (legacy/mid-war).
+            from bot import alliance_wars as _aw
+            rel = _aw.relation(self.db, user_id, target_id)
+            if rel:
+                aw, my_side = rel
+                aw_sides = _aw.sides(self.db, aw)
+                enemy_side = ("defender" if my_side == "attacker"
+                              else "attacker")
+                for member in aw_sides[my_side]:
+                    if str(member) != str(user_id):
+                        mine = sorted(set(mine) | set(
+                            self.db.get_player_territories(
+                                str(member)) or []))
+                for member in aw_sides[enemy_side]:
+                    if str(member) != str(target_id):
+                        theirs = sorted(set(theirs) | set(
+                            self.db.get_player_territories(
+                                str(member)) or []))
         except Exception:
             pass
         has_navy = False
@@ -512,6 +531,12 @@ class MilitaryCommands(commands.Cog):
                 f"— you can't {verb} your own union partner. "
                 f"`.leave` the union first if you really mean it.")
             return False
+        # War state first: a pact war puts you at war with EVERY
+        # enemy pact member, and that relation overrides bilateral
+        # ally / truce / ceasefire blocks between individual
+        # members (otherwise half the enemy pact is untouchable).
+        at_war = await asyncio.to_thread(
+            self._check_war, user_id, target_id)
         # No friendly fire: coalition co-belligerents and alliance
         # allies are off-limits (break the alliance / leave the
         # coalition first if you really mean it).
@@ -523,13 +548,13 @@ class MilitaryCommands(commands.Cog):
                                           civ)))
         except Exception:
             same_side, allied = False, False
-        if same_side:
+        if same_side and not at_war:
             await ctx.send(
                 f"🤝 **{target_civ.get('name', 'They')}** fights on "
                 f"your side of this war (coalition) — no friendly "
                 f"fire. `.coalition leave` first if you really mean it.")
             return False
-        if allied:
+        if allied and not at_war:
             await ctx.send(
                 f"🤝 **{target_civ.get('name', 'They')}** is your "
                 f"ally — you can't {verb} an ally. `.break` the "
@@ -544,7 +569,7 @@ class MilitaryCommands(commands.Cog):
                 dict(target_civ or {}, user_id=target_id))
         except Exception:
             truce_until = None
-        if truce_until:
+        if truce_until and not at_war:
             await ctx.send(
                 f"🕊️ A truce with **{target_civ.get('name')}** is "
                 f"in effect — you can't {verb} them until it "
@@ -555,7 +580,7 @@ class MilitaryCommands(commands.Cog):
                 user_id, target_id)
         except Exception:
             ceasefire = None
-        if ceasefire:
+        if ceasefire and not at_war:
             expires = parse_iso_utc(ceasefire.get("expires_at"))
             when = (f" It expires <t:{int(expires.timestamp())}:R>."
                     if expires else "")
@@ -563,7 +588,6 @@ class MilitaryCommands(commands.Cog):
                 f"🕊️ A ceasefire with **{target_civ.get('name')}** is "
                 f"active — no hostilities until it ends.{when}")
             return False
-        at_war = await asyncio.to_thread(self._check_war, user_id, target_id)
         if require_war and not at_war:
             await ctx.send(
                 f"❌ You're not at war with **{target_civ.get('name')}** "

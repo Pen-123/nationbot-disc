@@ -2748,6 +2748,40 @@ def tick(db, rng=None, now=None, force=False):
                 str(m) for m in data.get("members") or []]
     except Exception:
         logger.exception("bot tick: coalitions read failed")
+    # Pact wars: EVERY member is at war with EVERY enemy member.
+    # Expand war_pairs + coalition sides from the alliance docs
+    # (stored + current pact members) so bot battles, grudge/
+    # declare guards and at-war checks see the whole enemy pact,
+    # not just its leader.
+    alliance_sides = {}  # war_id -> {principal_id: [all members]}
+    try:
+        from bot import alliance_wars as _aw
+        _ongoing_ids = {str(w.get("id")) for w in ongoing}
+        for doc in db.client.collection(
+                _aw.COLLECTION).stream():
+            data = doc.to_dict() or {}
+            if data.get("status") != "ongoing" or \
+                    str(data.get("war_id")) not in _ongoing_ids:
+                continue
+            data["id"] = doc.id
+            s = _aw.sides(db, data)
+            alliance_sides[str(data["war_id"])] = {
+                str(data.get("attacker_leader_id")): s["attacker"],
+                str(data.get("defender_leader_id")): s["defender"]}
+            for a in s["attacker"]:
+                for d in s["defender"]:
+                    if a != d:
+                        war_pairs.add(frozenset((a, d)))
+            for principal, members in \
+                    alliance_sides[str(data["war_id"])].items():
+                side = coalition_members.setdefault(
+                    str(data["war_id"]), {}).setdefault(
+                        principal, [])
+                for m in members:
+                    if m != principal and m not in side:
+                        side.append(m)
+    except Exception:
+        logger.exception("bot tick: alliance wars read failed")
 
     events = list(_migration.get("events") or [])
     dirty_civs = {}
@@ -3254,33 +3288,49 @@ def tick(db, rng=None, now=None, force=False):
         # this bot is the attacker (bot-vs-bot and bot-vs-player).
         for war in ongoing:
             bot_uid = str(bot["user_id"])
-            if str(war.get("attacker_id")) == bot_uid:
-                defender = by_id.get(str(war.get("defender_id")))
+            # Enemy candidates: pact war = every enemy pact member
+            # (principal first, then the rest); plain war keeps the
+            # old attacker-principal / coalition-vs-principal shape.
+            enemy_ids = []
+            _sides = alliance_sides.get(str(war.get("id")))
+            if _sides:
+                for principal, members in _sides.items():
+                    if bot_uid in members:
+                        enemy_principal = next(
+                            p for p in _sides if p != principal)
+                        enemy_ids = [enemy_principal] + [
+                            m for m in _sides[enemy_principal]
+                            if m != enemy_principal]
+                        break
+            elif str(war.get("attacker_id")) == bot_uid:
+                enemy_ids = [str(war.get("defender_id"))]
             else:
-                # Coalition member: attack the enemy principal.
-                defender = None
                 for principal, members in coalition_members.get(
                         str(war.get("id")), {}).items():
                     if bot_uid in members:
-                        enemy = (str(war.get("defender_id"))
-                                 if principal == str(
-                                     war.get("attacker_id"))
-                                 else str(war.get("attacker_id")))
-                        defender = by_id.get(enemy)
+                        enemy_ids = [
+                            str(war.get("defender_id"))
+                            if principal == str(
+                                war.get("attacker_id"))
+                            else str(war.get("attacker_id"))]
                         break
-                if defender is None:
+            defender = None
+            for enemy_id in enemy_ids:
+                cand = by_id.get(enemy_id)
+                if not cand or not (
+                        cand.get("owned_territories") or []):
                     continue
-            if not defender or not (defender.get("owned_territories")
-                                    or []):
-                continue
-            _land = adjacency.land_borders(
-                bot.get("owned_territories") or [],
-                defender.get("owned_territories") or [])
-            _sea = adjacency.sea_borders(
-                bot.get("owned_territories") or [],
-                defender.get("owned_territories") or [])
-            if not _land and not (_sea and _bot_has_navy(bot)):
-                continue  # no land border / no navy: no battles
+                _land = adjacency.land_borders(
+                    bot.get("owned_territories") or [],
+                    cand.get("owned_territories") or [])
+                _sea = adjacency.sea_borders(
+                    bot.get("owned_territories") or [],
+                    cand.get("owned_territories") or [])
+                if _land or (_sea and _bot_has_navy(bot)):
+                    defender = cand
+                    break
+            if defender is None:
+                continue  # no bordering enemy member: no battle
             event = _resolve_bot_battle(
                 bot, defender, war, rng, now, dirty_territories,
                 by_province, civs=civs, by_id=by_id, touch=touch,

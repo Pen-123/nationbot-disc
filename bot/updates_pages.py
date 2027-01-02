@@ -13,6 +13,13 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("⚔️ Pact war = EVERY enemy member",
+             "• `.pact war` now puts you at war with **every "
+             "member of the enemy pact** individually — nobody "
+             "skipped, mid-war joiners pulled in\n"
+             "• `.attack`, bots + AI agents hit **any** enemy "
+             "member (no extra justify); peace truces **every** "
+             "pair"),
             ("🧭 Free-text plans understood",
              "• `.pact discuss message the soviets... plan a "
              "counter attack... safe haven in north america` "

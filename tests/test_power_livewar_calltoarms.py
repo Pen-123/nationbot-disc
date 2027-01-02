@@ -102,8 +102,8 @@ def test_call_to_arms_targets_build_and_antispam():
     aw_doc = result["alliance_war"]
     targets = ac.call_to_arms_targets(
         db, aw_doc, result["joined"], declarer_id="111")
-    # Player members only: both leaders excluded, 777 (skipped
-    # auto-join) still called.
+    # Player members only: both leaders excluded, everyone else
+    # called (777 auto-joined like every pact member).
     assert {t["uid"] for t in targets} == {"222", "777", "888"}
     built = ac.build_call_to_arms(db, aw_doc, "222")
     assert built["already_joined"] is True
@@ -120,7 +120,7 @@ def test_call_to_arms_targets_build_and_antispam():
     # War log seeded with declaration + joins.
     doc = client.data["alliance_wars"][aw_doc["war_id"]]
     types = [e["type"] for e in doc["log"]]
-    assert types[0] == "declaration" and types.count("join") == 2
+    assert types[0] == "declaration" and types.count("join") == 3
     assert doc["call_to_arms"]["222"]["status"] == "called"
 
 

@@ -652,14 +652,20 @@ or pulls a bot out of an existing pact. Pact names resolve fuzzily
 `.pact war <pact>` (leader only) declares a pact-vs-pact war: the
 normal justification rule applies against the enemy leader
 (`.justify <leader> conquest` first; an existing leader-vs-leader
-war is attached to instead), then every member auto-joins as a
-co-belligerent under the usual coalition reachability rules —
-members who cannot join are named with the exact fix. Battles feed
+war is attached to instead), then **every member is at war with
+every member of the enemy pact individually** — all members
+auto-join as co-belligerents (nobody is skipped for lacking a
+border, a bilateral alliance with an enemy, or being an enemy's
+puppet; joining a pact mid-war pulls you in too), so `.attack`,
+bots and AI agents can hit any enemy member, no extra justify
+needed. Battles feed
 one **shared war score** (`.pact war` / `.pact info`). `.pact peace`
 (leader) offers coalition peace priced from that score — white
 peace when even, tribute from the losing leader at a ±30 lead —
 through the normal peace-offer transaction; bot leaders roll
-instantly, players answer `.pact peace accept|decline`.
+instantly, players answer `.pact peace accept|decline`. Peace
+ends the war for everyone and truces **every** cross-pact pair
+(3h), not just the leaders.
 
 ### Last territory & offline defence
 

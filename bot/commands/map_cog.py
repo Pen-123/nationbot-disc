@@ -167,10 +167,20 @@ class MapCog(commands.Cog):
                         id_to_map[member] = map_id
                 else:
                     id_to_map[map_id] = map_id
+            pairs = []
             for war in self.db.get_wars(
                     status="ongoing", resolve_names=False) or []:
-                a = id_to_map.get(str(war.get("attacker_id")))
-                d = id_to_map.get(str(war.get("defender_id")))
+                pairs.append((str(war.get("attacker_id")),
+                              str(war.get("defender_id"))))
+            # Pact wars: every member vs every enemy member.
+            try:
+                from bot import alliance_wars as _aw
+                pairs.extend(_aw.all_member_pairs(self.db))
+            except Exception:
+                pass
+            for a_id, d_id in pairs:
+                a = id_to_map.get(a_id)
+                d = id_to_map.get(d_id)
                 if a and d and a != d:
                     if d not in ownership[a]["at_war_with"]:
                         ownership[a]["at_war_with"].append(d)

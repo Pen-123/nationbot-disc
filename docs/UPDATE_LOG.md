@@ -6,6 +6,25 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2027-01-02 — Pact war = war with every enemy member
+
+- Bug fix: `.pact war` rode leader-vs-leader + coalition
+  auto-join, but members were skipped (no border, bilateral ally
+  of the enemy leader, puppet of the enemy), bots/agents only
+  fought the enemy leader, and ally/truce guards blocked
+  member-vs-member attacks — so you were NOT at war with most
+  of the enemy pact.
+- Now every member auto-joins (force, no skips) and the
+  member-vs-member war relation resolves from the alliance doc
+  (stored + current pact members, so legacy wars and mid-war
+  pact joiners count too): `.attack`/justify, bot battles, AI
+  agent campaigns, discussion counterattacks and map frontlines
+  all cover every enemy member. Pact-war relation overrides
+  bilateral ally/truce/ceasefire blocks between members.
+- Peace ends it for everyone and truces every cross-pact pair
+  (3h), whichever peace path the leaders use.
+- Host step: redeploy/restart only, no `.sync`.
+
 ## 2027-01-02 — Free-text pact discussion understands plans
 
 - Bug fix: a detailed free-text `.pact discuss message` (e.g.

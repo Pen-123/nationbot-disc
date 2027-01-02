@@ -4,12 +4,18 @@ A pact leader declares war on another pact (``.pact war <pact>``).
 This is NOT a parallel war system: it rides the existing pairwise
 principal war (leader vs leader, normal ``.justify`` first — the
 justification/annex/puppet/capital rules are untouched) plus the
-existing coalition machinery. Every pact member is auto-joined as a
-co-belligerent on their leader's side where the normal coalition
-rules allow (border/port/navy reachability); members who cannot
-join are reported with the exact command to fix it, never silently
-dropped. Battles feed the principal war's ``war_score`` as usual,
-so the SHARED alliance score is just the sum of each side's points.
+existing coalition machinery. A pact war is war with EVERY member
+of the enemy pact individually: every member of both pacts is
+auto-joined as a co-belligerent on their leader's side — nobody is
+skipped for lacking a border, a bilateral alliance with an enemy,
+or being an enemy's puppet — and ``at_war``/``enemy_member_ids``
+resolve member-vs-member relations from the alliance doc itself
+(stored members plus anyone who joined either pact since), so
+attack/justify/bot/agent eligibility covers the whole enemy pact
+even for wars declared before this rule. Battles feed the
+principal war's ``war_score`` as usual, so the SHARED alliance
+score is just the sum of each side's points. Peace ends the whole
+thing and truces every cross-pact pair, not just the leaders.
 
 Coalition peace (``.pact peace``): the leader offers terms priced
 from the shared score — white peace when even, tribute from the
@@ -175,6 +181,126 @@ def side_of(aw, pact_id):
     return None
 
 
+def _current_pact_members(db, pact_id):
+    try:
+        snap = db.client.collection("pacts").document(
+            str(pact_id)).get()
+        if snap.exists:
+            return [str(m) for m in
+                    (snap.to_dict() or {}).get("members") or []]
+    except Exception:
+        logger.exception("pact members read failed")
+    return []
+
+
+def sides(db, aw):
+    """{side: [member_ids]} — everyone at war on each side.
+
+    Stored declaration members plus current pact members, so a
+    nation that joins either pact mid-war is pulled into the war
+    (and one that left stays a belligerent until peace). Leaders
+    are always included."""
+    out = {}
+    for side in ("attacker", "defender"):
+        members = [str(m) for m in aw.get(f"{side}_members") or []]
+        for m in _current_pact_members(
+                db, aw.get(f"{side}_pact_id")):
+            if m not in members:
+                members.append(m)
+        leader = str(aw.get(f"{side}_leader_id") or "")
+        if leader and leader not in members:
+            members.insert(0, leader)
+        out[side] = members
+    # A nation somehow on both sides (switched pacts mid-war)
+    # fights for its current pact only.
+    atk_pact = set(_current_pact_members(
+        db, aw.get("attacker_pact_id")))
+    def_pact = set(_current_pact_members(
+        db, aw.get("defender_pact_id")))
+    out["attacker"] = [m for m in out["attacker"]
+                       if m not in def_pact or m in atk_pact]
+    out["defender"] = [m for m in out["defender"]
+                       if m not in atk_pact or m in def_pact]
+    return out
+
+
+def member_pairs(db, aw):
+    """Every (attacker_member, defender_member) war pair."""
+    s = sides(db, aw)
+    return [(a, d) for a in s["attacker"] for d in s["defender"]
+            if a != d]
+
+
+def relation(db, a_id, b_id):
+    """(alliance_war, side_of_a) when a/b are opposite members of
+    an ongoing pact war, else None. This is the member-vs-member
+    war relation: pact war means war with every enemy member."""
+    a_id, b_id = str(a_id), str(b_id)
+    if a_id == b_id:
+        return None
+    for aw in active_alliance_wars(db):
+        s = sides(db, aw)
+        if a_id in s["attacker"] and b_id in s["defender"]:
+            return aw, "attacker"
+        if a_id in s["defender"] and b_id in s["attacker"]:
+            return aw, "defender"
+    return None
+
+
+def at_war(db, a_id, b_id):
+    return relation(db, a_id, b_id) is not None
+
+
+def same_side(db, a_id, b_id):
+    a_id, b_id = str(a_id), str(b_id)
+    for aw in active_alliance_wars(db):
+        s = sides(db, aw)
+        if (a_id in s["attacker"] and b_id in s["attacker"]) or \
+                (a_id in s["defender"] and b_id in s["defender"]):
+            return True
+    return False
+
+
+def enemy_member_ids(db, user_id):
+    """Every enemy-pact member user_id is at war with (all pact
+    wars), leaders included, de-duplicated."""
+    user_id = str(user_id)
+    out = []
+    for aw in active_alliance_wars(db):
+        s = sides(db, aw)
+        for side, enemy in (("attacker", "defender"),
+                            ("defender", "attacker")):
+            if user_id in s[side]:
+                for m in s[enemy]:
+                    if m != user_id and m not in out:
+                        out.append(m)
+    return out
+
+
+def all_member_pairs(db):
+    """Set of frozenset pairs for every ongoing pact war."""
+    pairs = set()
+    for aw in active_alliance_wars(db):
+        for a, d in member_pairs(db, aw):
+            pairs.add(frozenset((a, d)))
+    return pairs
+
+
+def truce_all_pairs(db, aw, now=None):
+    """Record the post-peace truce for EVERY cross-pact pair.
+    Returns how many pairs were truced."""
+    from bot import bot_diplomacy as _bd
+    count = 0
+    for a, d in member_pairs(db, aw):
+        try:
+            _bd.record_truce(db, a, d, now=now)
+            count += 1
+        except Exception:
+            logger.exception("alliance peace truce failed %s/%s",
+                             a, d)
+    return count
+
+
 def shared_score(db, aw):
     """(attacker_points, defender_points, war) — sum of war_score
     points over each side's members (principals + co-belligerents
@@ -199,32 +325,25 @@ def shared_score(db, aw):
 # ---- declare -------------------------------------------------------------
 
 def _auto_join(db, war_id, pact, enemy_pact):
-    """Join every non-leader member to their leader's coalition.
-    Returns (joined_ids, skipped[(uid, reason)])."""
+    """Join EVERY non-leader member to their leader's coalition.
+
+    Pact war is war with every enemy member, so nobody is skipped:
+    no border, a bilateral alliance with an enemy, or being an
+    enemy's puppet does not exempt a pact member (the hostile
+    guard lets the pact-war relation override ally/truce blocks).
+    Returns (joined_ids, skipped[(uid, reason)]) — skipped only
+    for genuine failures (e.g. already principal of the war)."""
     from bot import coalition as _coal
     leader = str(pact.get("leader_id"))
-    enemy_leader = str(enemy_pact.get("leader_id"))
-    enemy_members = {str(m) for m in enemy_pact.get("members") or []}
     joined, skipped = [], []
-    eligible = []
-    for member in pact.get("members") or []:
-        member = str(member)
-        if member == leader:
-            continue
-        civ = db.get_civilization(member) or {}
-        if str(civ.get("puppet_of") or "") in enemy_members:
-            skipped.append((member, "puppet_of_enemy"))
-            continue
-        # A bilateral alliance with the enemy leader would make the
-        # member fight their own ally — skip, tell them the fix.
-        if enemy_leader in _coal.alliance_member_ids(db, member):
-            skipped.append((member, "allied_to_enemy"))
-            continue
-        eligible.append(member)
+    eligible = [str(m) for m in pact.get("members") or []
+                if str(m) != leader]
     # One batched transaction for the whole pact pile-in instead
-    # of a join transaction + war-name rescan per member.
+    # of a join transaction + war-name rescan per member. Force:
+    # the border precheck must not keep a pact member out of
+    # their own pact's war.
     results = _coal.join_coalition_many(
-        db, [(m, war_id, leader) for m in eligible])
+        db, [(m, war_id, leader) for m in eligible], force=True)
     for member, result in zip(eligible, results):
         if result.get("status") == "ok":
             joined.append(member)
@@ -351,12 +470,18 @@ def declare_alliance_war(db, attacker_pact, defender_pact):
                 "join", nation=civ.get("name") or uid,
                 seed=f"join:{war['id']}:{uid}"),
             actor_id=uid)
-    # Stamp the war doc so .wars/warpreview can tag it.
+    # Stamp the war doc so .wars/warpreview can tag it, with the
+    # full member lists: every member is at war with every enemy
+    # member, and surfaces reading only the war doc see that.
     try:
         db.client.collection("wars").document(str(war["id"])).update(
             {"alliance_war": {
                 "attacker_pact": atk_pact.get("name"),
-                "defender_pact": def_pact.get("name")}})
+                "defender_pact": def_pact.get("name"),
+                "attacker_members": aw["attacker_members"],
+                "defender_members": aw["defender_members"],
+                "member_pairs": [[a, d] for a, d in
+                                 member_pairs(db, aw)]}})
     except Exception:
         logger.exception("alliance war stamp failed")
     return {"status": "ok", "alliance_war": aw, "war": war,
@@ -460,6 +585,11 @@ def decide_alliance_peace(db, pact, accept):
         from bot import war_score as _ws
         result = _ws.decline_peace_offer(db, offer["id"], leader)
     if result.get("status") == "accepted":
+        # Peace ends the war for EVERY member pair and truces
+        # them all (3h), not just the two leaders — done inside
+        # accept_bot_peace_offer; belt-and-braces if it missed.
+        if not result.get("truced_pairs"):
+            result["truced_pairs"] = truce_all_pairs(db, aw)
         try:
             db.client.collection(COLLECTION).document(
                 str(aw["war_id"])).update(

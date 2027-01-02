@@ -252,14 +252,30 @@ def _ongoing_wars(db):
 
 def war_between(db, user_a, user_b):
     """Ongoing war where a and b are on OPPOSITE sides (counting
-    coalition membership), or None. Returns (war, coalitions)."""
+    coalition membership), or None. Returns (war, coalitions).
+
+    Pact wars count member-vs-member: every member of one pact is
+    at war with every member of the enemy pact, resolved from the
+    alliance-war doc even if a coalition join never landed (wars
+    declared before all-members auto-join, mid-war pact joiners)."""
     user_a, user_b = str(user_a), str(user_b)
     coalitions = active_coalitions(db)
-    for war in _ongoing_wars(db):
+    wars = _ongoing_wars(db)
+    for war in wars:
         side_a = side_principal(war, coalitions, user_a)
         side_b = side_principal(war, coalitions, user_b)
         if side_a and side_b and side_a != side_b:
             return war, coalitions
+    try:
+        from bot import alliance_wars as _aw
+        found = _aw.relation(db, user_a, user_b)
+        if found:
+            aw, _side = found
+            for war in wars:
+                if str(war.get("id")) == str(aw.get("war_id")):
+                    return war, coalitions
+    except Exception:
+        logger.exception("alliance war relation check failed")
     return None
 
 
@@ -274,7 +290,12 @@ def same_side(db, user_a, user_b):
         side_a = side_principal(war, coalitions, user_a)
         if side_a and side_a == side_principal(war, coalitions, user_b):
             return True
-    return False
+    try:
+        from bot import alliance_wars as _aw
+        return _aw.same_side(db, user_a, user_b)
+    except Exception:
+        logger.exception("alliance same-side check failed")
+        return False
 
 
 def coordination_buff(db, user_id, enemy_id):
@@ -543,19 +564,23 @@ def join_coalition(db, user_id, war_id, principal_id):
     return result
 
 
-def join_coalition_many(db, joins):
+def join_coalition_many(db, joins, force=False):
     """Batched join_coalition for [(user_id, war_id, principal_id)].
 
     All joins apply sequentially inside ONE transaction, so a tick
     where dozens of bot allies pile into a few wars pays one batched
     write pipeline instead of one transaction (plus one war-name
     rescan) per ally. Same per-join validation and result dicts,
-    aligned with ``joins``; war names upgrade once per war."""
+    aligned with ``joins``; war names upgrade once per war.
+    ``force`` skips the border precheck (pact-war auto-join: every
+    pact member is in, border or not); civil-war and duplicate
+    validation inside the transaction still applies."""
     joins = [(str(u), w, str(p)) for u, w, p in joins]
     results = [None] * len(joins)
     pending = []
     for i, (user_id, war_id, principal_id) in enumerate(joins):
-        pre = _join_border_precheck(db, user_id, war_id, principal_id)
+        pre = None if force else _join_border_precheck(
+            db, user_id, war_id, principal_id)
         if pre is not None:
             results[i] = pre
         else:

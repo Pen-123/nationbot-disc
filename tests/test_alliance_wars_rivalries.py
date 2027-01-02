@@ -37,8 +37,8 @@ def _world():
     pacts.add_member(db, iron, "777")
     enemy = pacts.create_pact(db, "Enemy Pact", "999")
     pacts.add_member(db, enemy, "888")
-    # 777 is bilaterally allied to the enemy leader: must be
-    # skipped (never fight your own ally), with the fix named.
+    # 777 is bilaterally allied to the enemy leader: pact war
+    # still pulls them in — war with every enemy member.
     client.seed("alliances", "a1", {
         "name": "secret", "leader_id": "777",
         "members": ["777", "999"]})
@@ -60,22 +60,24 @@ def test_alliance_war_needs_justification_then_piles_in():
     justify_ready(client, 111, 999)
     result = aw.declare_alliance_war(db, iron, enemy)
     assert result["status"] == "ok" and not result["attached"]
-    # Both members who can fight piled in; the ally-of-enemy skipped.
-    assert set(result["joined"]) == {"222", "888"}
-    assert result["skipped"] == [("777", "allied_to_enemy")]
+    # EVERY member piled in, ally-of-enemy included.
+    assert set(result["joined"]) == {"222", "777", "888"}
+    assert result["skipped"] == []
     war_id = result["war"]["id"]
     sides = coal.war_sides(
         dict(result["war"], id=war_id), coal.active_coalitions(db))
-    assert set(sides["111"]) == {"111", "222"}
+    assert set(sides["111"]) == {"111", "222", "777"}
     assert set(sides["999"]) == {"999", "888"}
     # Justification consumed; war doc tagged; one alliance war only.
     from bot import war_goals as wg
     state, _e, _l = wg.justification_status(
         db.get_civilization("111"), "999")
     assert state == "expired"  # tombstoned, not still-ready
-    assert client.data["wars"][war_id]["alliance_war"] == {
-        "attacker_pact": "Iron Bloc",
-        "defender_pact": "Enemy Pact"}
+    stamp = client.data["wars"][war_id]["alliance_war"]
+    assert stamp["attacker_pact"] == "Iron Bloc"
+    assert stamp["defender_pact"] == "Enemy Pact"
+    assert set(stamp["attacker_members"]) == {"111", "222", "777"}
+    assert ["777", "888"] in stamp["member_pairs"]
     again = aw.declare_alliance_war(db, enemy, iron)
     assert again["reason"] == "already_alliance_war"
     # Shared score sums member points.
@@ -152,7 +154,7 @@ def test_pact_war_peace_commands_and_fuzzy_names(monkeypatch):
         await cog.pact_cmd.callback(cog, ctx, "war",
                                     arg="enemy")
         assert "ALLIANCE WAR" in _last(ctx)
-        assert "couldn't pile in" in _last(ctx)  # 777 named
+        assert "couldn't pile in" not in _last(ctx)
         await cog.pact_cmd.callback(cog, ctx, "war")
         assert "Shared score" in _last(ctx)
         # Non-leader cannot negotiate.
