@@ -13,6 +13,13 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🛡️ Last territory bot-proof + offline defence",
+             "• Down to **one territory**? AI nations can "
+             "**never** take it — bots cannot wipe a player, "
+             "online or offline (campaign meter caps 92%)\n"
+             "• Multi-territory + **offline 30min+**: defence "
+             "**×1.30 scaling to ×1.80**, losses/loot shrink, "
+             "campaign gains halved. Online = normal"),
             ("✨ App slick polish — no buttons over text",
              "• `/app` panels: **close buttons in sticky headers**, "
              "toast/login banners push the map down instead of "
@@ -128,7 +135,7 @@ PAGES = [
              "and `.bots` odds — all exact mirrors\n"
              "• 🤖 AI agents act every **2 min** and now "
              "**justify/declare/campaign vs human nations** "
-             "(truce + 6h offline shield respected) — `.aiagents`"),
+             "(truce + last-territory/offline shield respected) — `.aiagents`"),
             ("📺 Live war fixed — both sides can win",
              "• Live wars no longer animate a **predetermined "
              "winner** sweeping to a 'WINS?' card — the front "
@@ -175,7 +182,7 @@ PAGES = [
              "names auto-normalized on boot, and respawns rise "
              "at their historic home (no more Bohemia in "
              "Turkmenistan)\n"
-             "• **Offline shield:** bots capture NO provinces "
+             "• **Offline shield (superseded 2027-01-02):** bots captured NO provinces "
              "from a player inactive **6h+** — no overnight "
              "capital fall, crumble or \"Free <name>\" rename "
              "while you can't defend. Capital = your real "

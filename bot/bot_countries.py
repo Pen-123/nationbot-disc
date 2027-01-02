@@ -3316,8 +3316,8 @@ def tick(db, rng=None, now=None, force=False):
                 # clear edge, HARD attacks near parity; rich or
                 # land-heavy humans are worth it. EASY never
                 # declares on a human first (grudge excepted).
-                # Offline shield still blocks captures in
-                # _resolve_bot_battle; truce checked above.
+                # Territory shield: last province bot-proof,
+                # offline defence buffed (see _resolve_bot_battle).
                 gold = (other.get("resources") or {}).get("gold", 0) or 0
                 edge = 0.95 if tier_of(bot) == "hard" else 1.25
                 if (gold >= 2500
@@ -3652,18 +3652,14 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
         tier_of(bot), defender_stance=_stance, rng=rng,
         strength_ratio=_strength(bot) / max(1, _strength(defender))))
     _capital = _bt.capital_of(defender)
-    # Offline shield: while a PLAYER has been inactive 6h+, bot
-    # battles capture NO provinces from them — no overnight
-    # steamroll, no capital fall/crumble/"Free <name>" while
-    # they can't defend. Battles still log/score (blowout peace
-    # can end it); conquest resumes when they're back.
-    # (Free Norge / half the land to Sicily overnight,
-    # 2026-12-30.)
-    _capital_shielded = False
-    if not is_bot(defender):
-        _last = parse_iso_utc(defender.get("last_active") or "")
-        if _last is None or now - _last >= timedelta(hours=6):
-            _capital_shielded = True
+    # Territory shield (bot/offline_shield.py): a PLAYER's
+    # LAST province can never be captured by a bot (no wipe,
+    # no capital fall off one province); multi-province
+    # humans can lose land, but offline defence scales up
+    # with absence. Bot-vs-bot unaffected.
+    from bot import offline_shield as _shield
+    _shield_state = _shield.shield_state(bot, defender, now)
+    _capital_shielded = _shield_state["capture_blocked"]
     _province = _bt.pick_capture_province(
         _def_land, _sea_bordering if _naval else _land_bordering,
         rng=rng, capital=_capital)
@@ -3690,7 +3686,8 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
     _home = 1.0 if is_bot(defender) else 1.10
     _a_eff = _strength(bot) * _atk_mult * _ideo_atk
     _d_eff = (_strength(defender) * _def_mult * _home
-              * _bt.morale_mult(defender) * _ideo_def)
+              * _bt.morale_mult(defender) * _ideo_def
+              * _shield_state["defence_mult"])
     a_str = _a_eff * rng.uniform(
         *_bt.TACTICS[tactic]["variance"])
     d_str = _d_eff * rng.uniform(*_bt.DEFENDER_ROLL) \
@@ -3703,7 +3700,8 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
                               * rng.uniform(0.03, 0.10))))
     d_losses = min(d_mil.get("soldiers", 0) or 0,
                    max(1, int((d_mil.get("soldiers", 0) or 0)
-                              * rng.uniform(0.03, 0.12))))
+                              * rng.uniform(0.03, 0.12)
+                              / _shield_state["defence_mult"])))
     a_mil["soldiers"] = (a_mil.get("soldiers", 0) or 0) - a_losses
     d_mil["soldiers"] = (d_mil.get("soldiers", 0) or 0) - d_losses
     # Province-by-province: one per won battle (blitz may take
@@ -3749,7 +3747,8 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
     # Loot on a win.
     if attacker_won:
         d_res = defender.setdefault("resources", {})
-        loot = int((d_res.get("gold", 0) or 0) * 0.08)
+        loot = int((d_res.get("gold", 0) or 0) * 0.08
+                   / _shield_state["defence_mult"])
         d_res["gold"] = (d_res.get("gold", 0) or 0) - loot
         a_res = bot.setdefault("resources", {})
         a_res["gold"] = (a_res.get("gold", 0) or 0) + loot
@@ -3774,6 +3773,8 @@ def _resolve_bot_battle(bot, defender, war, rng, now,
         "tactic": tactic, "stance": _stance,
         "province_captured": ", ".join(captured_list) or None,
         "level": None, "spoils": {},
+        "offline_shield": _shield_state["active"],
+        "last_territory_shield": _capital_shielded,
     })
     score["battles_log"] = log[-20:]
     score["last_battle"] = log[-1]

@@ -6,6 +6,25 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2027-01-02 — Last territory bot-proof + offline defence
+
+- A player down to **one territory** can never lose it to an
+  AI/bot nation — bots cannot wipe a player, online or
+  offline. Bot battles capture nothing from a one-province
+  human (no capital fall/crumble), AI-agent campaigns cap
+  the meter at **92%**, and agents won't start a conquest
+  war on a one-province human. Humans can still take it;
+  bot-vs-bot unchanged.
+- Multi-territory humans can still lose provinces to bots,
+  but **offline is much harder**: inactive 30min+ (or
+  unknown) gives defence **×1.30 scaling +0.05/hour away,
+  cap ×1.80**, defender losses and loot shrink by the same
+  factor, and campaign meter gains halve. Online = normal.
+  Shared logic in `bot/offline_shield.py`, wired into bot
+  tick battles and AI-agent war/campaign targeting.
+- This replaces the old 6h full offline shield. Host step:
+  redeploy/restart only, no `.sync`.
+
 ## 2027-01-02 — Pact discussion + AI leader memory
 
 - `.pact discuss` / `.pact talk`: author-only button menu with

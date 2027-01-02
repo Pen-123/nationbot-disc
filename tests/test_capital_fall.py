@@ -192,28 +192,29 @@ def test_crumble_db_refused_without_ongoing_war(db):
     assert db.get_civilization("42")["name"] == "Norge"
 
 
-def test_offline_player_capital_shielded_from_bot():
-    # Overnight scenario: Sicily at war with Norge, only the
-    # capital borders Sicily. Player inactive 12h: capital
-    # cannot be captured, no crumble/rename/half-land loss.
+def test_last_province_player_shielded_from_bot():
+    # Corrected rule (2027-01-02): a player's LAST province
+    # can never be taken by a bot (no wipe/capital fall),
+    # online or offline. Multi-province players can lose
+    # land; offline defence is buffed, not immunity.
     import random
     from datetime import timedelta
 
     from bot import bot_countries as bc
     from bot.utils import iso_utc, utcnow
     now = utcnow()
-    for last_active, shielded in (
-            (iso_utc(now - timedelta(hours=12)), True),
-            (iso_utc(now - timedelta(minutes=5)), False)):
+    for land, last_active, shielded in (
+            (["Sicily (Italy)"],
+             iso_utc(now - timedelta(hours=12)), True),
+            (["Sicily (Italy)"],
+             iso_utc(now - timedelta(minutes=5)), True),
+            (["Sicily (Italy)", "Norway", "Sweden",
+              "Finland", "Denmark", "Estonia"],
+             iso_utc(now - timedelta(minutes=5)), False)):
         bot = _civ("bot:sicily", "Kingdom of Sicily",
                    ["Southern Italy (Italy)"])
         bot["military"]["soldiers"] = 100000
-        # Capital is the ONLY province bordering Sicily —
-        # capital-last can't save it (the Free Norge setup).
-        player = _civ("42", "Norge",
-                      ["Sicily (Italy)", "Norway", "Sweden",
-                       "Finland", "Denmark", "Estonia"],
-                      bot=False,
+        player = _civ("42", "Norge", land, bot=False,
                       last_active=last_active)
         war = {"id": "w1", "attacker_id": "bot:sicily",
                "defender_id": "42", "result": "ongoing",
@@ -231,13 +232,12 @@ def test_offline_player_capital_shielded_from_bot():
             if war["result"] != "ongoing":
                 break
         if shielded:
-            assert "Sicily (Italy)" in \
-                player["owned_territories"]
+            assert player["owned_territories"] == ["Sicily (Italy)"]
             assert player["name"] == "Norge"
-            assert len(player["owned_territories"]) == 6
+            assert war["result"] != "capital_fall"
         else:
-            # Active player: capital can legitimately fall,
-            # battles logged, remnant + ping.
+            # Multi-province active player: capital can
+            # legitimately fall, remnant + ping.
             assert war["result"] == "capital_fall"
             assert player["name"] == "Free Norge"
             assert len(player["owned_territories"]) == 3

@@ -661,6 +661,18 @@ peace when even, tribute from the losing leader at a ±30 lead —
 through the normal peace-offer transaction; bot leaders roll
 instantly, players answer `.pact peace accept|decline`.
 
+### Last territory & offline defence
+
+A player down to **one territory** can never lose it to an
+AI/bot nation — bots cannot wipe a player, online or offline
+(campaign meter caps at 92% against them, agents won't start
+a conquest war on them). Multi-territory players can lose
+provinces to bots, but while **offline** (inactive 30min+) it
+is much harder: defence ×1.30 scaling +0.05/hour away (cap
+×1.80), defender losses/loot shrink, campaign gains halve.
+Human attackers and bot-vs-bot wars are unaffected
+(`bot/offline_shield.py`).
+
 ### Pact discussion & leader memory
 
 `.pact discuss` (alias `.pact talk`) opens a button menu with your

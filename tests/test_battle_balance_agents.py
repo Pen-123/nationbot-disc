@@ -181,7 +181,7 @@ def _human_world(last_active=None, truces=None):
     alpha["bot_tier"] = "hard"
     alpha["military"]["tech_level"] = 6
     make_civ(client, 111, "Playerland", gold=5000,
-             soldiers=1000, territories=("Belgium",))
+             soldiers=1000, territories=("Belgium", "Netherlands"))
     human = client.data["civilizations"]["111"]
     human["last_active"] = (last_active or ACTIVE).isoformat()
     if truces:
@@ -235,14 +235,17 @@ def test_agent_chooses_human_attack_justify_then_declare():
 
 
 def test_agent_respects_offline_shield_and_truce():
-    # Inactive 7h: shielded, never targeted.
+    # Multi-province offline human: still targetable, but
+    # the offline defence mult inflates their effective
+    # strength in the agent's ratio (harder, not immune).
     _c, _db, agent, civ, ctx = _human_world(
         last_active=ACTIVE - timedelta(hours=7))
-    assert aa._human_war_opportunity(
-        agent, civ, ctx, {}, ACTIVE) is None
-    # No last_active at all: also shielded.
+    opp = aa._human_war_opportunity(agent, civ, ctx, {}, ACTIVE)
+    assert opp is not None and opp["ratio"] > 0.25
+    # One-province human: last territory is bot-proof, so
+    # agents never start a conquest war on them.
     _c, _db, agent, civ, ctx = _human_world()
-    ctx["by_id"]["111"].pop("last_active", None)
+    ctx["by_id"]["111"]["owned_territories"] = ["Belgium"]
     assert aa._human_war_opportunity(
         agent, civ, ctx, {}, ACTIVE) is None
     # Live truce: blocked even though online and weaker.

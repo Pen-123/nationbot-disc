@@ -10,6 +10,13 @@ progress: 0-100 (honest estimate, shown as a bar)
 
 ROADMAP = [
     {"id": "done", "title": "✅ Done", "items": [
+        {"title": "Last territory bot-proof + offline defence",
+         "detail": "Bots can never take a player's final "
+                   "province (no AI wipe, meter cap 92%); "
+                   "multi-territory offline defence scales "
+                   "x1.30-x1.80, losses/loot shrink, campaign "
+                   "gains halved.",
+         "status": "done", "progress": 100},
         {"title": "Pact discussion + AI leader memory",
          "detail": ".pact discuss/.pact talk menu (war/peace/aid/"
                    "counterattack/trade/message) + /app Diplomacy "

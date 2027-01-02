@@ -6,6 +6,10 @@ Mirror changes here for contributors reading the repo.
 
 ## ✅ Done
 
+- **Last territory bot-proof + offline defence** — bots can
+  never take a player's final province; multi-territory
+  offline defence scales ×1.30–×1.80, campaign gains halved.
+
 - **Pact discussion + AI leader memory** — `.pact discuss` /
   `.pact talk` menu (war/peace/aid/counterattack/trade/message)
   plus the /app Diplomacy Discussion panel; bot leaders judge

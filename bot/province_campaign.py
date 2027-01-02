@@ -304,10 +304,16 @@ def strategy_gate(profile, strategy):
 
 def advance_meter(progress, *, won, margin=1.0, level=5,
                   strategy_score=0.8, repeat=0, strategy=None,
-                  final_stage_wins=0):
+                  final_stage_wins=0, meter_cap=100.0,
+                  gain_mult=1.0):
     """New progress after one offensive.  Much harder than before:
     capped at +25 (min 4 wins), stage resistance, final-stage gate,
-    repeat-strategy adaptation, defeat regresses."""
+    repeat-strategy adaptation, defeat regresses.
+
+    meter_cap/gain_mult implement the offline shield (bot
+    attacker vs offline human owner): gains shrink and the
+    meter can never reach capture while shielded. A meter
+    already above the cap is held, never pushed over it."""
     progress = max(0.0, min(100.0, float(progress or 0)))
     if not won:
         return max(0.0, progress - DEFEAT_REGRESS), \
@@ -335,19 +341,27 @@ def advance_meter(progress, *, won, margin=1.0, level=5,
             cap = min(100.0, FINAL_STAGE_STALL_CAP
                       + FINAL_STAGE_GRIND_STEP
                       * max(0, int(final_stage_wins or 0)))
+            cap = min(cap, meter_cap)
             new = min(cap, progress + max(
-                FINAL_STAGE_GRIND_STEP, delta))
-            if new <= progress:      # already at/over the cap
+                FINAL_STAGE_GRIND_STEP, delta * gain_mult))
+            if new <= progress and meter_cap >= 100.0:
+                # already at/over the stall cap: grind still
+                # advances (never 92 -> 92) unless shield-capped.
                 new = min(100.0,
                           progress + FINAL_STAGE_GRIND_STEP)
+            new = max(progress, min(meter_cap, new)) \
+                if progress < meter_cap else progress
             return new, new - progress
     elif stage >= 50:
         delta *= 0.92
-    delta = max(4.0, min(MAX_DELTA_PER_WIN, delta))
-    if progress >= 75 and margin >= 1.3 and level >= 7:
+    delta = max(4.0, min(MAX_DELTA_PER_WIN, delta)) * gain_mult
+    if progress >= 75 and margin >= 1.3 and level >= 7 \
+            and meter_cap >= 100.0:
         delta = max(delta, 100.0 - progress)  # decisive finish
         delta = min(MAX_DELTA_PER_WIN, delta)
-    new = min(100.0, progress + delta)
+    new = min(meter_cap, progress + delta)
+    if progress >= meter_cap:
+        new = progress  # held at/above shield cap, no capture
     return new, new - progress
 
 
@@ -440,7 +454,8 @@ def save_campaign(db, campaign):
 def record_offensive(db, attacker_id, defender_id, province, *,
                      won, margin=1.0, level=5, strategy=None,
                      strategy_score=0.8, attacker_name="Attacker",
-                     defender_name="Defender"):
+                     defender_name="Defender", meter_cap=100.0,
+                     gain_mult=1.0, shield_note=""):
     """Advance/regress the meter, persist, return result dict."""
     camp = load_campaign(db, attacker_id, defender_id, province)
     before = float(camp.get("progress") or 0)
@@ -451,7 +466,8 @@ def record_offensive(db, attacker_id, defender_id, province, *,
     after, delta = advance_meter(
         before, won=won, margin=margin, level=level,
         strategy_score=strategy_score, repeat=repeat,
-        strategy=strategy, final_stage_wins=final_wins)
+        strategy=strategy, final_stage_wins=final_wins,
+        meter_cap=meter_cap, gain_mult=gain_mult)
     camp["final_stage_wins"] = (
         final_wins + 1 if won and before >= 75 and after < 100
         else 0)
@@ -462,7 +478,7 @@ def record_offensive(db, attacker_id, defender_id, province, *,
     camp["losses"] = int(camp.get("losses") or 0) + (0 if won else 1)
     camp["operation"] = camp.get("operation") or operation_name(
         attacker_name, province)
-    camp["captured"] = bool(after >= 100)
+    camp["captured"] = bool(after >= 100 and meter_cap >= 100.0)
     story = story_beat(before, after, province=province,
                        attacker=attacker_name, defender=defender_name,
                        strategy=strategy, won=won)
@@ -477,7 +493,10 @@ def record_offensive(db, attacker_id, defender_id, province, *,
                 f"{max(1, int((100 - after + FINAL_STAGE_GRIND_STEP - 1) // FINAL_STAGE_GRIND_STEP))} "
                 f"more win(s).")
         story = story + "\n" + note
-    if after >= 100 and won:
+    if shield_note and won and after < 100:
+        story = story + "\n" + shield_note
+        note = shield_note
+    if after >= 100 and won and meter_cap >= 100.0:
         story = story + f"\n🏴 **{province} captured!** Campaign complete (100%)."
     camp.setdefault("history", []).append({
         "ts": time.time(), "won": bool(won), "before": before,
@@ -487,7 +506,8 @@ def record_offensive(db, attacker_id, defender_id, province, *,
     return {"campaign": camp, "before": before, "after": after,
             "delta": delta, "stage_before": stage_of(before),
             "stage_after": stage_of(after), "story": story,
-            "captured": after >= 100, "saved": saved,
+            "captured": bool(after >= 100 and meter_cap >= 100.0),
+            "saved": saved,
             "note": note, "meter": meter_bar(after)}
 
 

@@ -6,7 +6,7 @@ data). Every tick (default 2 min, AI_AGENTS_INTERVAL_MINUTES)
 each agent takes ONE action
 through the existing game mechanics — alliance wars, direct
 wars on HUMAN nations (justify -> declare -> campaign, truce +
-6h offline shield respected), coalition joins, province
+offline shield respected), coalition joins, province
 campaigns, recruiting/building, market/bonds, pact diplomacy,
 espionage — and publishes its thinking: current
 goal + progress, threat assessment, ranked optimal plan (top-3
@@ -71,7 +71,7 @@ RECRUIT_GOLD_CAP = 1800        # per 10 min, scaled by interval
 LOCKIN_RECRUIT_GOLD_CAP = 16000  # 800 soldiers/10min outnumbered
 DEFAULT_INTERVAL_MINUTES = 2
 HUMAN_WAR_COOLDOWN_HOURS = 4   # per agent, after declaring on a human
-OFFLINE_SHIELD_HOURS = 6       # never target a human inactive 6h+
+OFFLINE_SHIELD_HOURS = 0.5     # offline defence from 30min inactive; last province bot-proof (bot/offline_shield.py)
 SOLDIER_COST = 20               # .buysoldiers price
 
 
@@ -820,8 +820,8 @@ def _human_war_opportunity(agent, civ, ctx, meta, now):
     Agents hunt players, not just other bots/economy: justify
     first (1-min brew, same rule as humans), declare when
     ready, then campaign. Guards: never an ally/puppet/
-    overlord, never into a truce, never a human inactive 6h+
-    (offline shield — no overnight steamroll), never a second
+    overlord, never into a truce, never a one-province human
+    (last territory is bot-proof; offline defence buffed), never a second
     front vs the same human, per-agent declare cooldown, and
     persona appetite on the strength ratio (aggressive attacks
     near parity, economic/diplomatic only clear wins). Target
@@ -875,10 +875,13 @@ def _human_war_opportunity(agent, civ, ctx, meta, now):
         if str(target.get("puppet_of") or "") == nation_id \
                 or str(civ.get("puppet_of") or "") == target_id:
             continue
-        # Offline shield: inactive (or unknown) 6h+ = untouchable.
-        last = _parse(target.get("last_active") or "")
-        if last is None or now - last >= timedelta(
-                hours=OFFLINE_SHIELD_HOURS):
+        # Territory shield: a one-province human can never
+        # be wiped by AI, so don't start a conquest war on
+        # them; multi-province offline humans are harder
+        # (defence mult folded into the ratio below).
+        from bot import offline_shield as _shield
+        _shield_state = _shield.shield_state(civ, target, now)
+        if _shield_state["last_territory"]:
             continue
         if _bd.truce_active(civ, target, now):
             continue
@@ -888,7 +891,9 @@ def _human_war_opportunity(agent, civ, ctx, meta, now):
             or has_port
         if not reachable:
             continue
-        ratio = _bc._strength(target) / max(1.0, my_strength)
+        ratio = (_bc._strength(target)
+                 * _shield_state["defence_mult"]
+                 / max(1.0, my_strength))
         relations = _num((civ.get("relations") or {}).get(
             target_id, 0))
         grievance = relations <= -2
@@ -1284,7 +1289,11 @@ def _try_campaign(db, agent, civ, ctx, thinking, meta, now):
         strategy = profile.get("recommended")
         if not strategy:
             continue  # no feasible direct strategy: don't fake it
-        ratio = _soldiers(civ) / max(1, _soldiers(enemy))
+        from bot import offline_shield as _shield
+        _shield_state = _shield.shield_state(civ, enemy, now)
+        ratio = _soldiers(civ) / max(
+            1, _soldiers(enemy)
+            * _shield_state["defence_mult"])
         rng = _seeded_rng(agent, now)
         # Exact frontal battle odds for the strength ratio
         # (shared roll_probability; was a made-up 0.5*ratio
@@ -1302,7 +1311,11 @@ def _try_campaign(db, agent, civ, ctx, thinking, meta, now):
                             if strategy in profile["strategies"]
                             else 0.8),
             attacker_name=civ.get("name") or "Agent",
-            defender_name=enemy.get("name") or "Enemy")
+            defender_name=enemy.get("name") or "Enemy",
+            meter_cap=_shield_state["meter_cap"],
+            gain_mult=_shield_state["meter_gain_mult"],
+            shield_note=_shield.shield_note(
+                _shield_state, enemy.get("name") or "Enemy"))
         captured = bool(result.get("captured")) and _pc.resolve_capture(
             db, _uid(civ), enemy_id, province)
         losses = max(1, int(_soldiers(civ) * 0.02))
