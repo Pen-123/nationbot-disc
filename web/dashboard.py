@@ -92,7 +92,9 @@ _WRITE_POST_PATHS = (
     # session + CSRF + same-origin + rate limit checked in-handler.
     "/api/app/attack/preview", "/api/app/attack/action",
     # Authenticated /app command centre (bot/web_commands.py).
-    "/api/app/command")
+    "/api/app/command",
+    # Authenticated /app pact discussion (bot/web_discussion.py).
+    "/api/app/discussion")
 
 
 @app.before_request
@@ -1962,7 +1964,7 @@ def api_activity_token():
 _ATTACK_RATE = {}            # (kind, user_id, ip) -> [monotonic]
 _ATTACK_RATE_LOCK = threading.Lock()
 _ATTACK_RATE_LIMITS = {"preview": (30, 60), "action": (12, 60),
-                       "command": (30, 60)}
+                       "command": (30, 60), "discussion": (30, 60)}
 
 
 def _attack_rate_ok(kind, user_id):
@@ -2109,6 +2111,36 @@ def api_app_command():
         return jsonify({"error": "command failed — check "
                                   ".status in Discord before "
                                   "retrying"}), 500
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route('/api/app/discussion', methods=["POST"])
+def api_app_discussion():
+    """Pact discussion panel (bot/web_discussion.py): same login +
+    CSRF + same-origin + rate gate as attack/command, same
+    discussion core as `.pact discuss` in Discord."""
+    user, error = _attack_gate("discussion")
+    if error:
+        return error
+    payload = _attack_payload()
+    if payload is None:
+        return jsonify({"error": "JSON object required"}), 400
+    initialize_services()
+    if db is None:
+        return jsonify({"error": "database unavailable"}), 503
+    from bot import web_discussion
+    try:
+        result = web_discussion.handle(
+            db, civ_manager, user, payload,
+            bot=_BOT_RUNTIME.get("bot"),
+            loop=_BOT_RUNTIME.get("loop"))
+    except web_discussion.WebDiscussionError as exc:
+        return jsonify({"error": exc.message}), exc.status
+    except Exception:
+        logger.exception("web discussion failed")
+        return jsonify({"error": "discussion failed — try again"}), 500
     response = jsonify(result)
     response.headers["Cache-Control"] = "no-store"
     return response

@@ -46,6 +46,14 @@ COOLDOWNS = {
     "corporation": 0, "megaproject": 0, "policy": 0, "policieshelp": 0, "rename": 10,
 }
 
+# Pact discussion (.pact discuss): leader memory bounds. Mirrors
+# bot/pact_discussion.py constants; no attempt cooldown by design.
+PACT_DISCUSSION = {"log_cap": 50, "grievance_cap": 20,
+                   "promise_cap": 30, "relationship_min": -100,
+                   "relationship_max": 100, "proposal_ttl_hours": 24,
+                   "promise_due_hours": 24, "aid_gold_cap": 20000,
+                   "aid_soldier_cap": 5000, "llm_timeout_seconds": 4}
+
 # Attack-family cooldowns are SECONDS, not minutes: province-by-province
 # conquest (Soviet Union = 134 provinces, min 4 won battles each) made a
 # 2-minute attack cooldown hours of pure waiting. These are anti-spam

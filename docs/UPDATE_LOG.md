@@ -6,6 +6,58 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2027-01-02 — Pact discussion + AI leader memory
+
+- `.pact discuss` / `.pact talk`: author-only button menu with
+  your pact leader (war/peace/aid/counterattack/trade/message,
+  free-text modal), text forms, confirm-before-execute, timeout
+  disables. Bot leaders judge deterministically from
+  ideology/tier personality + persisted relationship, grievances
+  and promises made/kept/broken (memory moves the accept
+  threshold; caps/normalisation on every write); optional LLM
+  rephrase only (`PACT_DISCUSS_LLM=0` disables, 4s cap,
+  deterministic fallback). Human leaders get Accept/Decline
+  proposal buttons (channel + best-effort DM) or
+  `.pact discuss accept|decline|cancel [id]`.
+- Real effects only, existing machinery: alliance-war
+  declare/peace, `.pact aid` transfers, transactional trade
+  swaps. Counterattack plans assign members to fronts by
+  strength, simulate each front with `bot.tactics.plan_offense`
+  (win chance, expected losses, aid, now/after-recruit timing),
+  and Accept executes justify/declare/aid plus the requester's
+  real `.attack` — truce/ceasefire/ally/union/cooldown guards
+  all rerun and each step is reported. Counter-propose adjusts
+  intensity/target/aid and the leader re-evaluates.
+- /app Diplomacy tab gains a Discussion section wired to
+  `POST /api/app/discussion` (login + CSRF + same-origin + rate
+  limit, same core): open, topic buttons, proposal
+  accept/decline, counterattack plan view/accept/counter.
+- New collections `pact_discussions` + `pact_leader_memory`
+  (wiped by full reset). No new top-level command, so command
+  counts are unchanged. Host step: redeploy/restart only, no
+  `.sync` (`.pact` slash description updated; run `.sync` once
+  if you want the new description text live).
+
+## 2027-01-02 — App slick polish (no buttons over text)
+
+- `/app`: close buttons moved into sticky panel headers (in
+  flow, 40px); toast + login notice are layout banners that
+  push the map down instead of covering the top bar/panels;
+  zoom + legend share one reserved bottom bar panels never
+  enter; top bar wraps (More menu no longer clipped by
+  `overflow:hidden`, `.link` code box usable on tablet/mobile);
+  panels scroll internally, opening one closes the others
+  where they would stack (<=900px, Command Centre <=1228px);
+  ticker truncates with Terms/Privacy in the same row;
+  40px+ touch targets, focus-visible, safe-area, reduced
+  motion, pinch-zoom re-enabled.
+- Dashboard: `/map` nation panel scrolls internally with its
+  close button in a sticky header (was over the flag, panel
+  could clip off the map on phones); war overlay wraps;
+  shared nav/index get focus rings, 40px targets and
+  no-horizontal-scroll guards.
+- Host step: redeploy/restart only, no `.sync`.
+
 ## 2026-12-31 — Whole /app optimization (load, polls, rendering)
 
 - Load: province geometry (~160KB JSON / ~64KB gzip) and the

@@ -222,11 +222,13 @@ def test_app_navigation_and_live_defect_fixes(dash):
                  "../../updates", "../../app"):
         assert f'href="{href}"' in html, href
     assert "Dashboard › App" in html
-    # Layout defects: zoom centred (not under Active Fronts),
-    # tooltip below panels, top bar cannot scroll sideways.
-    assert ".zoom{position:absolute;left:50%" in html
-    assert "z-index:3;max-width:240px" in html
-    assert "overflow:hidden;white-space:nowrap" in html
+    # Layout defects: zoom/legend bar centred in its reserved
+    # strip (not under Active Fronts), tooltip below panels,
+    # top bar wraps instead of clipping/scrolling sideways.
+    assert ".map-controls{position:absolute;left:50%" in html
+    assert "z-index:3;max-width:min(260px" in html
+    assert "#top{position:relative;z-index:30;display:flex;" \
+        "flex-wrap:wrap" in html
     assert "@media(max-width:1024px)" in html
     # HUD is labelled world/your, never the clicked nation.
     assert 'id="r-gold-label">World gold' in html

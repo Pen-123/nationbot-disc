@@ -1,12 +1,17 @@
 <style>
 /* Mobile dashboard (loop round 3): included on every subpage */
+html,body{overflow-x:clip}
 img,canvas,svg{max-width:100%;height:auto}
-table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
+main{overflow-wrap:break-word}
+.nb-nav a,.nb-crumbs a{display:inline-flex;align-items:center;min-height:40px}
+a:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #ffe27a;outline-offset:2px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
 .nb-nav a{padding:10px 2px}
 .nb-nav a[aria-current="page"]{color:#fff;font-weight:700;text-decoration:underline}
-.nb-back{background:#132238;color:#eaf2ff;border:1px solid #20334d;border-radius:8px;padding:8px 10px;cursor:pointer}
+.nb-back{min-height:40px;background:#132238;color:#eaf2ff;border:1px solid #20334d;border-radius:8px;padding:8px 10px;cursor:pointer}
 .nb-crumbs{flex-basis:100%;color:#8fb8dd;font-size:13px}
-.nb-crumbs a{padding:2px}
+.nb-crumbs a{padding:2px 4px}
 @media (max-width:768px){
   body{font-size:15px}
   main{padding:18px 12px !important}

@@ -661,6 +661,33 @@ peace when even, tribute from the losing leader at a ±30 lead —
 through the normal peace-offer transaction; bot leaders roll
 instantly, players answer `.pact peace accept|decline`.
 
+### Pact discussion & leader memory
+
+`.pact discuss` (alias `.pact talk`) opens a button menu with your
+pact leader: **war, peace, aid, counterattack, trade**, or a
+free-text **message**. Text forms work too (`.pact discuss war
+NATO`, `.pact discuss aid 500 100`, `.pact discuss counterattack
+Warsaw Pact 7`, `.pact discuss message thank you`). A **bot
+leader** replies in character and judges deterministically from
+ideology/tier personality plus persisted memory — relationship
+score, grievances, and promises made/kept/broken — which moves
+its accept threshold; an optional LLM (`PACT_DISCUSS_LLM=0`
+disables) may only rephrase the reply, never decide. A **human
+leader** gets an Accept/Decline proposal (channel buttons + DM,
+or `.pact discuss accept|decline [id]`). Accepted proposals
+execute for real through the existing machinery (alliance-war
+declare/peace, `.pact aid` transfers, transactional trade) after
+a confirm step; cancelling after acceptance breaks the promise
+and is remembered. **Counterattack** planning picks the enemy
+(active alliance-war enemy first), assigns every member a front
+by strength, simulates each front with the real tactics engine
+(win chance + expected losses), proposes aid and timing (now /
+after recruit), and on Accept runs justify/declare/aid/attack
+with every truce/ally/cooldown guard intact — Counter-propose
+adjusts intensity/aid and the leader re-evaluates. The same
+discussion lives in the **/app Diplomacy tab** (login + CSRF +
+rate limit, `POST /api/app/discussion`).
+
 `.rivalry [nation]` shows the head-to-head record derived from all
 past wars (W-L-D, provinces, points). Lost your last war to them?
 `.rematch <nation>` starts a revenge justification in 30 seconds

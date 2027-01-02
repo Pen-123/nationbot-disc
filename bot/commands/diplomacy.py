@@ -839,6 +839,13 @@ class DiplomacyCommands(commands.Cog):
         "(leader) "
         "offers coalition peace priced from the shared score; "
         "enemy leader answers `.pact peace accept|decline`\n"
+        "🗣️ **Discuss:** `.pact discuss` / `.pact talk` — leader "
+        "menu (war/peace/aid/counterattack/trade/message); bot "
+        "leaders judge from ideology + memory (relationship/"
+        "grievances/promises), human leaders get Accept/Decline. "
+        "Text: `.pact discuss war <pact>` · `aid 500` · "
+        "`counterattack [pact] [level]` · `message <text>` · "
+        "`accept|decline|cancel [id]`.\n"
         "💰 **Aid:** `.pact aid <pact|member nation> <gold> "
         "[soldiers]` — e.g. `.pact aid NATO 1000 200` sends to "
         "that pact's leader; `.pact aid` alone opens buttons. "
@@ -927,7 +934,7 @@ class DiplomacyCommands(commands.Cog):
     @commands.cooldown(1, 5, commands.BucketType.user)
     @app_commands.describe(
         action="create/invite/join/decline/leave/kick/list/info/"
-               "color/flag/union/unionaccept/uniondecline/war/sneak/peace/aid",
+               "create/invite/join/leave/list/info/war/sneak/peace/aid/discuss/talk",
         arg="Name / nation / colour, depending on the action")
     async def pact_cmd(self, ctx, action: str = None, *, arg: str = None):
         from bot import pacts as _pacts
@@ -1340,6 +1347,10 @@ class DiplomacyCommands(commands.Cog):
         if action == "peace":
             await self._respond(
                 ctx, content=await self._pact_peace(ctx, civ, arg))
+            return
+
+        if action in ("discuss", "talk"):
+            await self._pact_discuss(ctx, civ, arg)
             return
 
         await self._respond(
@@ -1856,6 +1867,485 @@ class DiplomacyCommands(commands.Cog):
                 f"<@{result['enemy_leader_id']}> answer with "
                 "`.pact peace accept` / `.pact peace decline` "
                 "(or `.acceptpeace`).")
+
+    # ---- pact discussion + leader memory (.pact discuss/talk) ----
+    async def _discuss_edit(self, interaction, embed=None, view=None,
+                            content=None):
+        if interaction is None:
+            return None
+        kwargs = {"content": content, "embed": embed, "view": view}
+        try:
+            if not interaction.response.is_done():
+                await interaction.response.edit_message(**kwargs)
+            else:
+                await interaction.edit_original_response(**kwargs)
+        except Exception:
+            try:
+                await interaction.followup.send(
+                    content=content, embed=embed, view=view)
+            except Exception:
+                logger.exception("discussion edit failed")
+        return getattr(interaction, "message", None)
+
+    async def _discuss_defer(self, interaction):
+        if interaction is not None and \
+                not interaction.response.is_done():
+            try:
+                await interaction.response.defer()
+            except Exception:
+                pass
+
+    def _discuss_result_view(self, ctx, discussion):
+        from bot.pact_discussion_ui import DiscussResultView
+        return DiscussResultView(
+            ctx.author.id, discussion,
+            on_confirm=lambda i: self._discuss_confirm(
+                i, ctx, discussion),
+            on_counter=lambda i: self._discuss_counter(
+                i, ctx, discussion),
+            on_cancel=lambda i: self._discuss_cancel(
+                i, ctx, discussion),
+            on_again=lambda i: self._discuss_menu(ctx, i))
+
+    async def _discuss_show_result(self, ctx, discussion,
+                                   interaction=None):
+        from bot.pact_discussion_ui import discussion_embed
+        reply = discussion.get("reply")
+        if discussion.get("leader_is_bot") and reply:
+            from bot import pact_discussion as _pd
+            try:
+                reply = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        _pd.llm_rephrase, reply,
+                        f"{discussion.get('pact_name')} "
+                        f"{discussion.get('topic')} discussion"),
+                    timeout=6)
+            except Exception:
+                reply = discussion.get("reply")
+        embed = discussion_embed(discussion, reply_override=reply)
+        view = self._discuss_result_view(ctx, discussion)
+        if interaction is not None:
+            view.message = await self._discuss_edit(
+                interaction, embed=embed, view=view)
+        else:
+            view.message = await ctx.send(embed=embed, view=view)
+        if discussion.get("status") == "pending_leader":
+            await self._discuss_leader_proposal(ctx, discussion)
+        return view
+
+    async def _discuss_create_and_show(self, ctx, spec,
+                                       interaction=None):
+        from bot import pact_discussion as _pd
+        await self._discuss_defer(interaction)
+        discussion = await asyncio.to_thread(
+            _pd.create_proposal, self.db, str(ctx.author.id),
+            spec.get("topic"), target=spec.get("target") or "",
+            gold=spec.get("gold") or 0,
+            soldiers=spec.get("soldiers") or 0,
+            give=bool(spec.get("give")),
+            intensity=spec.get("intensity"),
+            message=spec.get("message") or "",
+            aid_gold=spec.get("aid_gold"),
+            timing=spec.get("timing"))
+        if discussion.get("error"):
+            text = discussion.get("text") or "❌ Discussion failed."
+            if interaction is not None:
+                await self._discuss_edit(interaction, content=text)
+            else:
+                await self._respond(ctx, content=text)
+            return discussion
+        await self._discuss_show_result(ctx, discussion, interaction)
+        return discussion
+
+    async def _discuss_preview(self, interaction, ctx, spec, summary):
+        from bot.pact_discussion_ui import DiscussConfirmView
+        embed = discord.Embed(
+            title="🗣️ Send this proposal to your leader?",
+            description=summary + "\n\nYour leader judges it from "
+                        "ideology, relationship, grievances and "
+                        "promises kept/broken. Nothing executes "
+                        "until you confirm after acceptance.",
+            color=discord.Color.teal())
+        view = DiscussConfirmView(
+            ctx.author.id, "📨 Send proposal",
+            on_confirm=lambda i: self._discuss_create_and_show(
+                ctx, spec, i),
+            on_cancel=lambda i: self._discuss_menu(ctx, i))
+        view.message = await self._discuss_edit(
+            interaction, embed=embed, view=view)
+
+    async def _discuss_topic(self, interaction, ctx, topic):
+        from bot import pact_discussion as _pd
+        from bot.pact_discussion_ui import (DiscussAidView,
+                                            DiscussTargetView)
+        if topic in ("war", "counterattack"):
+            data = await asyncio.to_thread(
+                _pd.open_discussion, self.db, str(ctx.author.id))
+            rivals = data.get("rivals") or []
+
+            async def _pick(i, target):
+                label = ("Declare alliance war on"
+                         if topic == "war" else "Counterattack plan vs")
+                await self._discuss_preview(
+                    i, ctx, {"topic": topic, "target": target},
+                    f"{label} **{target}**.")
+            view = DiscussTargetView(
+                ctx.author.id, rivals, _pick,
+                lambda i: self._discuss_menu(ctx, i))
+            embed = discord.Embed(
+                title=("⚔️ War on which pact?" if topic == "war"
+                       else "🧭 Counterattack which enemy?"),
+                description="Active alliance-war enemies first. "
+                            "The leader sees real strength/odds.",
+                color=discord.Color.teal())
+            view.message = await self._discuss_edit(
+                interaction, embed=embed, view=view)
+        elif topic == "aid":
+            async def _pick_aid(i, gold, soldiers, give):
+                summary = (f"{'Give' if give else 'Ask for'} "
+                           f"**{gold:,} gold**"
+                           + (f" + **{soldiers:,} soldiers**"
+                              if soldiers else "")
+                           + (" to your leader." if give
+                              else " from your leader."))
+                await self._discuss_preview(
+                    i, ctx, {"topic": "aid", "gold": gold,
+                             "soldiers": soldiers, "give": give},
+                    summary)
+            view = DiscussAidView(
+                ctx.author.id, _pick_aid,
+                lambda i: self._discuss_menu(ctx, i))
+            embed = discord.Embed(
+                title="💰 Aid — ask or give?",
+                description="Presets, or text form: "
+                            "`.pact discuss aid 750 100` / "
+                            "`.pact discuss aid give 500`.",
+                color=discord.Color.teal())
+            view.message = await self._discuss_edit(
+                interaction, embed=embed, view=view)
+        elif topic == "peace":
+            await self._discuss_preview(
+                interaction, ctx, {"topic": "peace"},
+                "Ask your leader to offer **coalition peace**, "
+                "priced from the shared alliance-war score.")
+        elif topic == "trade":
+            await self._discuss_preview(
+                interaction, ctx, {"topic": "trade"},
+                "Propose a **fair resource swap** with your leader "
+                "(terms priced from both stockpiles).")
+
+    async def _discuss_menu(self, ctx, interaction=None):
+        from bot import pact_discussion as _pd
+        from bot.pact_discussion_ui import DiscussMenuView, menu_embed
+        await self._discuss_defer(interaction)
+        data = await asyncio.to_thread(
+            _pd.open_discussion, self.db, str(ctx.author.id))
+        if data.get("error") == "is_leader":
+            pending = data.get("pending_for_leader") or []
+            if pending:
+                await self._discuss_leader_proposal(
+                    ctx, pending[0], interaction=interaction)
+                if len(pending) > 1:
+                    await ctx.send(
+                        f"⏳ {len(pending)} proposals waiting — "
+                        "answer this one, then `.pact discuss` "
+                        "again for the next.")
+            else:
+                text = data.get("text")
+                if interaction is not None:
+                    await self._discuss_edit(interaction, content=text)
+                else:
+                    await self._respond(ctx, content=text)
+            return
+        if data.get("error"):
+            text = data.get("text") or "❌ No pact discussion."
+            if interaction is not None:
+                await self._discuss_edit(interaction, content=text)
+            else:
+                await self._respond(ctx, content=text)
+            return
+
+        async def _pending(i):
+            pending = data.get("pending_for_member") or []
+            if pending:
+                await self._discuss_show_result(ctx, pending[-1], i)
+        view = DiscussMenuView(
+            ctx.author.id,
+            on_topic=lambda i, t: self._discuss_topic(i, ctx, t),
+            on_message=lambda i, text: self._discuss_create_and_show(
+                ctx, {"topic": "message", "message": text}, i),
+            on_pending=_pending,
+            has_pending=bool(data.get("pending_for_member")))
+        embed = menu_embed(data)
+        if interaction is not None:
+            view.message = await self._discuss_edit(
+                interaction, embed=embed, view=view)
+        else:
+            view.message = await ctx.send(embed=embed, view=view)
+        return view
+
+    async def _discuss_attack(self, ctx, discussion, request):
+        """Launch the requester's real .attack (all guards rerun);
+        capture its output for the execution report."""
+        military = self.bot.get_cog("MilitaryCommands") \
+            if hasattr(self.bot, "get_cog") else None
+        if military is None:
+            return False, ("❌ Military cog unavailable — run "
+                           f"`.attack {request['target_name']} "
+                           f"{request['level']} flank` yourself.")
+        captured = []
+        outer = ctx
+
+        class _CaptureCtx:
+            author = outer.author
+            channel = outer.channel
+            guild = getattr(outer, "guild", None)
+            interaction = None
+            bot = outer.bot if hasattr(outer, "bot") else None
+            message = getattr(outer, "message", None)
+            command = getattr(outer, "command", None)
+            prefix = "."
+
+            async def send(self, content=None, **kwargs):
+                captured.append({"content": content, **kwargs})
+                return getattr(outer, "message", None)
+
+            async def reply(self, content=None, **kwargs):
+                return await self.send(content, **kwargs)
+
+            def typing(self):
+                class _T:
+                    async def __aenter__(self):
+                        return self
+
+                    async def __aexit__(self, *exc):
+                        return False
+                return _T()
+
+        await military.attack_civilization.callback(
+            military, _CaptureCtx(),
+            target=request["target_name"], level=request["level"],
+            tactic=request.get("tactic") or "flank")
+        parts = []
+        for msg in captured:
+            if msg.get("content"):
+                parts.append(str(msg["content"]))
+            embed = msg.get("embed")
+            if embed is not None:
+                if embed.title:
+                    parts.append(str(embed.title))
+                if embed.description:
+                    parts.append(str(embed.description))
+        text = "\n".join(parts)[:900] or "⚔️ Attack launched."
+        blocked = any(marker in text for marker in (
+            "❌", "⛔", "🕊️", "🤝", "⏳", "🎭", "not at war",
+            "Not at war"))
+        return not blocked, text
+
+    async def _discuss_finish(self, ctx, result):
+        """Run a deferred attack, then finalise + report text."""
+        from bot import pact_discussion as _pd
+        if result.get("error"):
+            return result.get("text") or "❌ Discussion failed."
+        discussion = result["discussion"]
+        if result.get("attack_request"):
+            ok, text = await self._discuss_attack(
+                ctx, discussion, result["attack_request"])
+            result = await asyncio.to_thread(
+                _pd.finish_execution, self.db, discussion["id"],
+                text, ok)
+            discussion = result["discussion"]
+        self._invalidate(discussion["member_id"],
+                         discussion["leader_id"])
+        lines = [discussion.get("reply") or ""]
+        lines.extend(step["text"] for step in result.get("steps")
+                     or [])
+        return "\n".join(x for x in lines if x)[:1900]
+
+    async def _discuss_confirm(self, interaction, ctx, discussion):
+        from bot import pact_discussion as _pd
+        from bot.pact_discussion_ui import discussion_embed
+        await self._discuss_defer(interaction)
+        result = await asyncio.to_thread(
+            _pd.confirm_execution, self.db, discussion["id"],
+            str(ctx.author.id), None, True)
+        text = await self._discuss_finish(ctx, result)
+        done = result.get("discussion") or discussion
+        view = self._discuss_result_view(ctx, done)
+        view.message = await self._discuss_edit(
+            interaction, embed=discussion_embed(done), view=view,
+            content=None)
+        if text and done.get("status") == "blocked":
+            await ctx.send(text[:1900])
+
+    async def _discuss_cancel(self, interaction, ctx, discussion):
+        from bot import pact_discussion as _pd
+        from bot.pact_discussion_ui import discussion_embed
+        await self._discuss_defer(interaction)
+        result = await asyncio.to_thread(
+            _pd.cancel_accepted, self.db, discussion["id"],
+            str(ctx.author.id))
+        if result.get("error"):
+            await self._discuss_edit(
+                interaction, content=result.get("text"))
+            return
+        done = result["discussion"]
+        view = self._discuss_result_view(ctx, done)
+        view.message = await self._discuss_edit(
+            interaction, embed=discussion_embed(done), view=view,
+            content=result.get("text"))
+
+    async def _discuss_counter(self, interaction, ctx, discussion):
+        from bot.pact_discussion_ui import DiscussAdjustView
+        embed = discord.Embed(
+            title="↩️ Counter-propose",
+            description="Adjust the terms — your leader "
+                        "re-evaluates with the same memory.",
+            color=discord.Color.teal())
+        view = DiscussAdjustView(
+            ctx.author.id, discussion,
+            on_adjust=lambda i, adj: self._discuss_adjust(
+                i, ctx, discussion, adj),
+            on_back=lambda i: self._discuss_show_result(
+                ctx, discussion, i))
+        view.message = await self._discuss_edit(
+            interaction, embed=embed, view=view)
+
+    async def _discuss_adjust(self, interaction, ctx, discussion,
+                              adjust):
+        from bot import pact_discussion as _pd
+        await self._discuss_defer(interaction)
+        plan = discussion.get("plan") or {}
+        proposal = discussion.get("proposal") or {}
+        intensity = plan.get("intensity")
+        if adjust.get("intensity_delta") and intensity:
+            intensity = max(1, min(
+                10, intensity + adjust["intensity_delta"]))
+        aid_gold = plan.get("aid_gold")
+        if adjust.get("aid_mult") and aid_gold is not None:
+            aid_gold = int(aid_gold * adjust["aid_mult"])
+        gold = proposal.get("gold")
+        if adjust.get("gold_mult") and gold:
+            gold = int(gold * adjust["gold_mult"])
+        new = await asyncio.to_thread(
+            _pd.counter_propose, self.db, discussion["id"],
+            str(ctx.author.id), intensity=intensity,
+            aid_gold=aid_gold, gold=gold)
+        if new.get("error"):
+            await self._discuss_edit(
+                interaction, content=new.get("text"))
+            return
+        await self._discuss_show_result(ctx, new, interaction)
+
+    async def _discuss_leader_proposal(self, ctx, discussion,
+                                       interaction=None):
+        """Human leader: channel ping + Accept/Decline buttons
+        (leader-only), best-effort DM.  Guard failures never lose
+        the proposal — `.pact discuss accept|decline [id]` works."""
+        from bot import pact_discussion as _pd
+        from bot.pact_discussion_ui import discussion_embed
+        leader_id = str(discussion["leader_id"])
+
+        async def _decision(accept):
+            result = await asyncio.to_thread(
+                _pd.decide_human, self.db, discussion["id"],
+                leader_id, accept, None, True)
+            return await self._discuss_finish(ctx, result)
+
+        view = self._proposal_view(leader_id, _decision)
+        embed = discussion_embed(discussion)
+        ping = (f"<@{leader_id}> — 🗣️ **{discussion.get('member_name')}"
+                f"** proposes **{discussion.get('topic')}** to you "
+                f"as leader of **{discussion.get('pact_name')}**. "
+                "Accept executes it (all guards rerun); or answer "
+                f"`.pact discuss accept {discussion['id']}` / "
+                f"`.pact discuss decline {discussion['id']}`.")
+        sent = None
+        try:
+            if interaction is not None:
+                view.message = await self._discuss_edit(
+                    interaction, embed=embed, view=view, content=ping)
+                sent = view.message
+            else:
+                sent = await ctx.send(ping, embed=embed, view=view)
+                view.message = sent
+        except Exception:
+            logger.exception("leader proposal channel send failed")
+        await self._dm(
+            leader_id,
+            ping + "\n(Buttons are in the channel; DMs may be "
+                   "closed — the text commands always work.)")
+        return sent
+
+    async def _discuss_answer(self, ctx, answer, discussion_id):
+        from bot import pact_discussion as _pd
+        user_id = str(ctx.author.id)
+        leader_pending, member_pending = await asyncio.gather(
+            asyncio.to_thread(_pd.pending_for_leader, self.db,
+                              user_id),
+            asyncio.to_thread(_pd.pending_for_member, self.db,
+                              user_id))
+
+        def _pick(pending):
+            if discussion_id:
+                return next((d for d in pending
+                             if str(d["id"]) == str(discussion_id)),
+                            None)
+            return pending[-1] if pending else None
+
+        if answer in ("accept", "confirm"):
+            discussion = _pick(leader_pending)
+            if discussion:
+                result = await asyncio.to_thread(
+                    _pd.decide_human, self.db, discussion["id"],
+                    user_id, True, None, True)
+                text = await self._discuss_finish(ctx, result)
+                await self._respond(ctx, content=text)
+                return
+            discussion = _pick(member_pending)
+            if discussion:
+                result = await asyncio.to_thread(
+                    _pd.confirm_execution, self.db, discussion["id"],
+                    user_id, None, True)
+                text = await self._discuss_finish(ctx, result)
+                await self._respond(ctx, content=text)
+                return
+        elif answer in ("decline", "cancel"):
+            discussion = _pick(leader_pending)
+            if discussion:
+                result = await asyncio.to_thread(
+                    _pd.decide_human, self.db, discussion["id"],
+                    user_id, False)
+                await self._respond(
+                    ctx, content=(result.get("discussion") or {})
+                    .get("reply") or "✖ Declined.")
+                return
+            discussion = _pick(member_pending)
+            if discussion:
+                result = await asyncio.to_thread(
+                    _pd.cancel_accepted, self.db, discussion["id"],
+                    user_id)
+                await self._respond(
+                    ctx, content=result.get("text") or "💔 Cancelled.")
+                return
+        await self._respond(
+            ctx, content="❌ No pending discussion proposal for "
+                         "you. `.pact discuss` opens the menu.")
+
+    async def _pact_discuss(self, ctx, civ, arg):
+        """`.pact discuss|talk [topic ...]` — menu with no arg,
+        text proposal with a topic, accept/decline/cancel answers."""
+        from bot import pact_discussion as _pd
+        spec = _pd.parse_discussion_args(arg)
+        if spec.get("answer"):
+            await self._discuss_answer(
+                ctx, spec["answer"], spec.get("discussion_id"))
+            return
+        if not spec.get("topic"):
+            await self._discuss_menu(ctx)
+            return
+        await self._discuss_create_and_show(ctx, spec)
+
 
     async def _pact_invite_decision(self, user_id, invite_id, accept):
         from bot import pacts as _pacts

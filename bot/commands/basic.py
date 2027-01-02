@@ -265,7 +265,7 @@ HELP_CATEGORIES = {
         "rejectally": "Reject an alliance proposal (no ID needed)",
         "break": "Break one pact: .break <nation> (-10 happiness, other alliances untouched)",
         "leavealliance": "Leave a group alliance: .leavealliance [name] (-10 happiness)",
-        "pact": "Faction: create/join/war/sneak/peace/aid — alliance wars; kill leader = seize pact",
+        "pact": "Faction: create/join/war/sneak/peace/aid/discuss — alliance wars; .pact discuss = leader menu + memory",
         "coalition": "Join ally's war .coalition @ally; call allies into yours .coalition call [ally]; leave = separate peace",
         "acceptcall": "Answer a call to war (join your ally's war)",
         "rejectcall": "Decline a call to war",

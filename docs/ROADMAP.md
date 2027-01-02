@@ -6,6 +6,14 @@ Mirror changes here for contributors reading the repo.
 
 ## ✅ Done
 
+- **Pact discussion + AI leader memory** — `.pact discuss` /
+  `.pact talk` menu (war/peace/aid/counterattack/trade/message)
+  plus the /app Diplomacy Discussion panel; bot leaders judge
+  from ideology/personality and persisted relationship,
+  grievances and promises kept/broken, human leaders get
+  Accept/Decline proposals, counterattack plans come from the
+  real tactics simulation and execute through the normal guards.
+
 - **Dropshipping + niche companies** — `.dropship` AI-gated products/sponsors; `.corp` one company per niche, factories/staff/IPO/tax/tariffs/trade wars/sabotage; bots participate.
 
 - Alliance wars + call to arms (bots trigger them; Join / Send aid /

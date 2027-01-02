@@ -7,15 +7,15 @@
 <style>
 body{margin:0;background:#07111f;color:#eaf2ff;font-family:Inter,system-ui,sans-serif}
 main{max-width:1000px;margin:0 auto;padding:32px 22px}
-h1{font-size:32px;margin:0 0 6px}h2{margin:28px 0 10px}.muted{color:#91a4bd}
+h1{font-size:32px;margin:0 0 6px;overflow-wrap:anywhere}h2{margin:28px 0 10px}.muted{color:#91a4bd}
 .notice{padding:12px 16px;border:1px solid #5b4a1f;border-radius:12px;background:#241d0b;color:#ffd98a;margin:14px 0}
 a{color:#9ed0ff;text-decoration:none}a:hover{text-decoration:underline}
 .badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700}
 .live{background:#3a0d12;color:#ff8f9d;border:1px solid #7a2230}
 .ended{background:#16263f;color:#91a4bd;border:1px solid #2b4365}
 .alliance{background:#241a3d;color:#c4a8ff;border:1px solid #4a3673}
-.sides{display:grid;grid-template-columns:1fr auto 1fr;gap:14px;align-items:start;margin:18px 0}
-.side{border:1px solid #20334d;border-radius:14px;padding:16px;background:#0a1830}
+.sides{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:14px;align-items:start;margin:18px 0}
+.side{min-width:0;overflow-wrap:anywhere;border:1px solid #20334d;border-radius:14px;padding:16px;background:#0a1830}
 .side.def{text-align:right}
 .side h3{margin:0 0 8px;font-size:20px}
 .vs{font-size:22px;font-weight:800;color:#91a4bd;padding-top:18px}
@@ -32,19 +32,22 @@ ul.timeline .when{color:#91a4bd;font-size:13px}
 code{color:#9ed0ff}
 .player{border:1px solid #20334d;border-radius:16px;background:#050d18;padding:14px;margin:18px 0}
 .stage{position:relative;border-radius:12px;overflow:hidden;background:#12283f;min-height:220px}
-.stage-loading{position:absolute;inset:auto 0 38px;text-align:center;color:#cfe2ff;font-size:14px;text-shadow:0 1px 4px #000;pointer-events:none}
+.stage-loading{position:absolute;inset:auto 0 46px;padding:0 12px;overflow-wrap:anywhere;text-align:center;color:#cfe2ff;font-size:14px;text-shadow:0 1px 4px #000;pointer-events:none}
 .stage img,.stage canvas{width:100%;display:block}
 .overlay{position:absolute;left:0;right:0;padding:8px 12px;background:rgba(3,8,16,.72);font-size:14px}
-.overlay.top{top:0;display:flex;justify-content:space-between;gap:10px}
+.overlay.top{top:0;display:flex;justify-content:space-between;gap:6px 10px;flex-wrap:wrap}
+.overlay.top span{min-width:0;overflow-wrap:anywhere}
+.overlay.top #ov-live{flex:0 0 auto}
 .overlay.bottom{bottom:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
-.controls button,.controls select{background:#12263f;color:#eaf2ff;border:1px solid #2b4365;border-radius:8px;padding:7px 12px;cursor:pointer}
+.controls button,.controls select{min-height:40px;background:#12263f;color:#eaf2ff;border:1px solid #2b4365;border-radius:8px;padding:7px 12px;cursor:pointer}
 .controls input[type=range]{flex:1;min-width:140px}
 .minimeter{height:8px;border-radius:4px;background:#16263f;overflow:hidden;margin:3px 0 8px}
 .minimeter .fill{background:#e0a32e;height:100%;transition:width .5s}
 .chancebar{display:flex;height:26px;border-radius:13px;overflow:hidden;background:#7a2230;margin:8px 0 4px}
 .chancebar .atk{background:#2e7dd6;height:100%;transition:width .6s}
-.chancelabels{display:flex;justify-content:space-between;gap:10px;font-size:15px}
+.chancelabels{display:flex;justify-content:space-between;gap:10px;font-size:15px;flex-wrap:wrap}
+.chancelabels span{min-width:0;overflow-wrap:anywhere}
 @media(max-width:640px){.sides{grid-template-columns:1fr}.side.def{text-align:left}.vs{text-align:center;padding:0}}
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏛️%3C/text%3E%3C/svg%3E">

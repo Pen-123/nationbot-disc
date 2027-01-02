@@ -13,6 +13,13 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("✨ App slick polish — no buttons over text",
+             "• `/app` panels: **close buttons in sticky headers**, "
+             "toast/login banners push the map down instead of "
+             "covering text, zoom/legend get their own bar\n"
+             "• Top bar wraps (More menu + `.link` code work on "
+             "phones), panels scroll internally and never stack "
+             "over each other, 40px touch targets"),
             ("⚡ /app optimized — faster load + map",
              "• Map geometry + command catalogue **lazy/cached** "
              "instead of inlined every load; polls are **slim + "

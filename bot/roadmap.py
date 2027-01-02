@@ -10,6 +10,14 @@ progress: 0-100 (honest estimate, shown as a bar)
 
 ROADMAP = [
     {"id": "done", "title": "✅ Done", "items": [
+        {"title": "Pact discussion + AI leader memory",
+         "detail": ".pact discuss/.pact talk menu (war/peace/aid/"
+                   "counterattack/trade/message) + /app Diplomacy "
+                   "panel; bot leaders judge from ideology + "
+                   "relationship/grievance/promise memory, human "
+                   "leaders get Accept/Decline proposals, "
+                   "counterattack plans use the real tactics sim.",
+         "status": "done", "progress": 100},
         {"title": "Dropshipping + niche companies",
          "detail": ".dropship AI-gated products/sponsors/store "
                    "upgrades; .corp one company per niche, "
