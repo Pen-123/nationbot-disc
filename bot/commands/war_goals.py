@@ -123,11 +123,12 @@ class WarGoalsCog(commands.Cog):
         self.db = bot.db
 
     # ---------- helpers ----------
-    async def _resolve(self, raw):
+    async def _resolve(self, raw, for_user_id=None):
         from bot import bot_countries as bc
         if raw is None:
             return None, None
-        tid, civ = await asyncio.to_thread(bc.resolve_target, self.db, raw)
+        tid, civ = await asyncio.to_thread(bc.resolve_target, self.db, raw,
+            for_user_id=for_user_id)
         if tid and civ is None:
             civ = await self.bot.aciv.get_civilization(tid)
         return tid, civ
@@ -401,7 +402,7 @@ class WarGoalsCog(commands.Cog):
             return
         goal = None
         if not isinstance(target, str):
-            tid, civ = await self._resolve(target)
+            tid, civ = await self._resolve(target, for_user_id=str(ctx.author.id))
             if not tid:
                 await self._no_nation(ctx, target,
                                       ".justify <nation>")
@@ -410,7 +411,7 @@ class WarGoalsCog(commands.Cog):
         parts = target.rsplit(None, 1)
         if len(parts) == 2 and parts[1].lower() in wg.GOALS:
             target, goal = parts[0], parts[1].lower()
-        tid, civ = await self._resolve(target)
+        tid, civ = await self._resolve(target, for_user_id=str(ctx.author.id))
         if not tid or not civ:
             await self._no_nation(ctx, target, ".justify <nation>")
             return
@@ -488,7 +489,7 @@ class WarGoalsCog(commands.Cog):
             lines.append("Detail: `.rivalry <nation>`.")
             await ctx.send("\n".join(lines))
             return
-        tid, other = await self._resolve(target)
+        tid, other = await self._resolve(target, for_user_id=str(ctx.author.id))
         if not tid or not other:
             await self._no_nation(ctx, target, ".rivalry <nation>")
             return
@@ -546,7 +547,7 @@ class WarGoalsCog(commands.Cog):
                 "instead of 1 minute. `.rivalry` lists who "
                 "owes you one.")
             return
-        tid, other = await self._resolve(target)
+        tid, other = await self._resolve(target, for_user_id=str(ctx.author.id))
         if not tid or not other:
             await self._no_nation(ctx, target, ".rematch <nation>")
             return
@@ -642,7 +643,7 @@ class WarGoalsCog(commands.Cog):
             await ctx.send("\n".join(lines))
             return
         # Nation?
-        tid, other = await self._resolve(target)
+        tid, other = await self._resolve(target, for_user_id=str(ctx.author.id))
         if tid and other:
             provs = other.get("owned_territories") or []
             rows = _cities.top_cities(provs, 8)
@@ -679,7 +680,7 @@ class WarGoalsCog(commands.Cog):
                            "during a war you're winning.")
             return
         if not isinstance(target, str):
-            tid, civ = await self._resolve(target)
+            tid, civ = await self._resolve(target, for_user_id=str(ctx.author.id))
             if not tid:
                 await self._no_nation(ctx, target,
                                       ".annex <nation>")
@@ -692,7 +693,7 @@ class WarGoalsCog(commands.Cog):
             target = parts[0]
             amount = None if parts[1].lower() == "all" else \
                 "half" if parts[1].lower() == "half" else int(parts[1])
-            tid, civ = await self._resolve(target)
+            tid, civ = await self._resolve(target, for_user_id=str(ctx.author.id))
             if not tid:
                 await self._no_nation(ctx, target,
                                       ".annex <nation>")
@@ -700,7 +701,7 @@ class WarGoalsCog(commands.Cog):
             await ctx.send(await self._do_annex(
                 str(ctx.author.id), tid, amount))
             return
-        tid, civ = await self._resolve(target)
+        tid, civ = await self._resolve(target, for_user_id=str(ctx.author.id))
         if not tid:
             await self._no_nation(ctx, target, ".annex <nation>")
             return
@@ -716,7 +717,7 @@ class WarGoalsCog(commands.Cog):
                            "accept only when losing; players get "
                            "Accept/Refuse buttons.")
             return
-        tid, civ = await self._resolve(target)
+        tid, civ = await self._resolve(target, for_user_id=str(ctx.author.id))
         if not tid or not civ:
             await self._no_nation(ctx, target, ".puppet <nation>")
             return

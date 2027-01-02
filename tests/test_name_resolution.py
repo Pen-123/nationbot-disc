@@ -120,3 +120,52 @@ def test_match_name_prefix_for_multiword_commands(text, want, rest):
 def test_match_name_prefix_never_matches_polity_word(text):
     civ, _rest = bc.match_name_prefix(DB, text)
     assert civ is None
+
+
+class _DupDB:
+    """Live bug 2027-01-02: Mexican Empire declared on the HARD
+    Soviet Union, then `.attack soviet union 10` said not at war.
+    Two civs share the name and get_all_civilizations() sorts by
+    last_active, so the exact-name pick flipped between calls."""
+    def __init__(self, order):
+        self._civs = order
+        self._wars = [{"attacker_id": "111",  # Mexican Empire
+                       "defender_id": "bot:soviet-union",
+                       "result": "ongoing"}]
+    def get_all_civilizations(self):
+        return list(self._civs)
+    def get_wars(self, user_id=None, status="ongoing",
+                 resolve_names=True):
+        return list(self._wars)
+
+
+_BOT_SOVIET = {"name": "Soviet Union", "user_id": "bot:soviet-union",
+               "is_bot": True, "bot_tier": "hard",
+               "owned_territories": ["Russia", "Ukraine"]}
+_DUP_SOVIET = {"name": "Soviet Union", "user_id": "999",
+               "is_bot": False, "owned_territories": ["Russia"]}
+
+
+def test_declare_then_attack_same_soviet_union_any_order():
+    for order in ([_BOT_SOVIET, _DUP_SOVIET],
+                  [_DUP_SOVIET, _BOT_SOVIET]):
+        db = _DupDB(order)
+        # .declare Soviet Union and .attack soviet union 10
+        # (level token stripped by parse / resolver retry)
+        for query in ("Soviet Union", "soviet union",
+                      "soviet union 10"):
+            tid, civ = bc.resolve_target(
+                db, query, for_user_id="111")
+            assert tid == "bot:soviet-union", (order, query)
+            assert civ["bot_tier"] == "hard"
+        # Even without a caller, the pick is deterministic:
+        # the bot, never whichever was last_active.
+        assert bc.find_bot_by_name(
+            db, "Soviet Union")["user_id"] == "bot:soviet-union"
+
+
+def test_attack_level_parsing_multiword():
+    from bot import battle_tactics as bt
+    tokens, level, tactic = bt.parse_attack_args(
+        "soviet union 10".split())
+    assert tokens == ["soviet", "union"] and level == 10

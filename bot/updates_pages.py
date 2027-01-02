@@ -13,6 +13,11 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🎯 .declare → .attack same nation",
+             "• Duplicate nation names no longer flip between "
+             "commands — `.declare Soviet Union` then "
+             "`.attack soviet union 10` hits the **same** civ "
+             "(your war opponent wins the name)"),
             ("⚔️ Pact war = EVERY enemy member",
              "• `.pact war` now puts you at war with **every "
              "member of the enemy pact** individually — nobody "

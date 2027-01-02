@@ -279,7 +279,8 @@ def resolve_target(db, user_id, spec):
     civ = db.get_civilization(str(target_id)) if target_id else None
     if civ is None and spec.get("target_name"):
         from bot import bot_countries as bc
-        target_id, civ = bc.resolve_target(db, spec["target_name"])
+        target_id, civ = bc.resolve_target(db, spec["target_name"],
+                              for_user_id=user_id)
     if not target_id or civ is None:
         raise WebAttackError(
             "That province/nation has no civilization to attack.",

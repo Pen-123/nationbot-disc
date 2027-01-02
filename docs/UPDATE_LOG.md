@@ -6,6 +6,20 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2027-01-02 — .declare then .attack same nation (duplicate names)
+
+- Bug fix: `.declare Soviet Union` succeeded, then
+  `.attack soviet union 10` said "not at war". Two civs can
+  share a name and the civ list sorts by last_active, so the
+  exact-name pick flipped between calls — declare hit one id,
+  attack resolved the other.
+- Name resolution is now deterministic for duplicates (caller's
+  ongoing war opponent first, then bot, land-holding, most
+  land, id — never list order), wired through
+  attack/declare/justify/tactics/campaign and web attack.
+  War-id comparisons are string-normalised.
+- Host step: redeploy/restart only, no `.sync`.
+
 ## 2027-01-02 — Pact war = war with every enemy member
 
 - Bug fix: `.pact war` rode leader-vs-leader + coalition

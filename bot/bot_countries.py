@@ -3931,7 +3931,34 @@ def _normalized_name(text):
     return " ".join(_name_tokens(text))
 
 
-def find_bot_by_name(db, name):
+def _duplicate_rank(civ, prefer_ids=()):
+    """Deterministic pick among same-named civs.
+
+    get_all_civilizations() sorts by last_active, so two civs
+    sharing a name (a HARD bot "Soviet Union" plus a duplicate)
+    flipped order between .declare and .attack — declare hit
+    one id, attack resolved the other and said "not at war".
+    Rank never uses list order: caller's war opponent first,
+    then bots, then land-holding, then most land, then id."""
+    uid = str(civ.get("user_id") or "")
+    return (0 if uid in {str(x) for x in prefer_ids} else 1,
+            0 if is_bot(civ) else 1,
+            0 if (civ.get("owned_territories") or []) else 1,
+            -len(civ.get("owned_territories") or []),
+            uid)
+
+
+def _pick_duplicate(civs_found, prefer_ids=()):
+    seen = {}
+    for civ in civs_found:
+        seen[str(civ.get("user_id") or civ["name"])] = civ
+    if not seen:
+        return None
+    return sorted(seen.values(),
+                  key=lambda c: _duplicate_rank(c, prefer_ids))[0]
+
+
+def find_bot_by_name(db, name, prefer_ids=()):
     """Resolve a bot (or any civ) by nation name.
 
     Order: exact full name (absolute) -> exact old-name alias ->
@@ -3948,14 +3975,18 @@ def find_bot_by_name(db, name):
             if c.get("name")]
     by_exact = {}
     for civ in civs:
-        by_exact.setdefault(_normalized_name(civ["name"]), civ)
+        by_exact.setdefault(_normalized_name(civ["name"]),
+                            []).append(civ)
     # 1. Exact full name wins absolute, even over aliases.
+    #    Duplicates resolve deterministically (see
+    #    _duplicate_rank), never by last_active list order.
     if needle in by_exact:
-        return by_exact[needle]
+        return _pick_duplicate(by_exact[needle], prefer_ids)
     # 2. Exact old-roster alias ("brickistan", "kingdom of tamar").
     alias = OLD_NAME_ALIASES.get(needle)
     if alias and _normalized_name(alias) in by_exact:
-        return by_exact[_normalized_name(alias)]
+        return _pick_duplicate(
+            by_exact[_normalized_name(alias)], prefer_ids)
     query = _distinctive_tokens(name)
     if not query:
         return None  # only stopwords: "kingdom", "of", "empire"
@@ -3963,15 +3994,17 @@ def find_bot_by_name(db, name):
     candidates = [(civ, _distinctive_tokens(civ["name"]))
                   for civ in civs]
     for old, new_name in OLD_NAME_ALIASES.items():
-        civ = by_exact.get(_normalized_name(new_name))
-        if civ is not None:
-            candidates.append((civ, _distinctive_tokens(old)))
+        group = by_exact.get(_normalized_name(new_name))
+        if group:
+            candidates.append(
+                (_pick_duplicate(group, prefer_ids),
+                 _distinctive_tokens(old)))
 
     def unique(civs_found):
-        seen = {}
-        for civ in civs_found:
-            seen[str(civ.get("user_id") or civ["name"])] = civ
-        return next(iter(seen.values())) if len(seen) == 1 else None
+        names = {_normalized_name(c["name"]) for c in civs_found}
+        if len(names) != 1:
+            return None
+        return _pick_duplicate(civs_found, prefer_ids)
 
     # 3. Distinctive tokens exactly equal ("prussia",
     #    "kingdom of genoa" -> [genoa], "polish lithuanian").
@@ -3996,7 +4029,7 @@ def find_bot_by_name(db, name):
                           for q in query)])
 
 
-def match_name_prefix(db, text):
+def match_name_prefix(db, text, prefer_ids=()):
     """Longest leading word-run of `text` that resolves to a civ,
     for commands where a multi-word nation name is followed by
     other args (".ally Kingdom of Prussia Iron Pact",
@@ -4007,7 +4040,7 @@ def match_name_prefix(db, text):
     words = str(text or "").split()
     for cut in range(len(words), 0, -1):
         cand = " ".join(words[:cut])
-        civ = find_bot_by_name(db, cand)
+        civ = find_bot_by_name(db, cand, prefer_ids)
         if civ is None:
             continue
         if (_normalized_name(cand)
@@ -4080,7 +4113,7 @@ def did_you_mean(db, name):
         f"**{s}**" for s in suggestions) + "?")
 
 
-def resolve_target(db, raw):
+def resolve_target(db, raw, prefer_ids=(), for_user_id=None):
     """Resolve a command target: Member-like object, <@id> mention,
     raw Discord id, or nation name (bots have no Discord user).
     Trailing/leading level or tactic tokens are stripped and
@@ -4100,14 +4133,27 @@ def resolve_target(db, raw):
         return (bot_match.group(1), civ) if civ else (None, None)
     if text.isdigit() and len(text) >= 15:
         return text, None
-    civ = find_bot_by_name(db, text)
+    if for_user_id is not None and not prefer_ids:
+        # Attacking/declaring by name must land on the civ the
+        # caller is actually at war with when names duplicate.
+        try:
+            wars = db.get_wars(str(for_user_id), "ongoing",
+                               resolve_names=False) or []
+            prefer_ids = tuple(
+                str(w.get("defender_id"))
+                if str(w.get("attacker_id")) == str(for_user_id)
+                else str(w.get("attacker_id"))
+                for w in wars)
+        except Exception:
+            prefer_ids = ()
+    civ = find_bot_by_name(db, text, prefer_ids)
     if civ:
         return str(civ.get("user_id")), civ
     # Retry without level/tactic tokens in any position.
     from bot import battle_tactics as _bt
     tokens, _lvl, _tac = _bt.parse_attack_args(text.split())
     if tokens and " ".join(tokens) != text:
-        civ = find_bot_by_name(db, " ".join(tokens))
+        civ = find_bot_by_name(db, " ".join(tokens), prefer_ids)
         if civ:
             return str(civ.get("user_id")), civ
     return None, None

@@ -207,8 +207,8 @@ class DiplomacyCommands(commands.Cog):
 
     def _check_war(self, a_id: str, b_id: str) -> bool:
         for war in self.db.get_wars(status="ongoing", resolve_names=False):
-            a, d = war.get("attacker_id"), war.get("defender_id")
-            if (a == a_id and d == b_id) or (a == b_id and d == a_id):
+            a, d = str(war.get("attacker_id")), str(war.get("defender_id"))
+            if (a == str(a_id) and d == str(b_id)) or (a == str(b_id) and d == str(a_id)):
                 return True
         try:
             from bot import coalition as _coal

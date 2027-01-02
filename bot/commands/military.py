@@ -200,9 +200,9 @@ class MilitaryCommands(commands.Cog):
         coalition co-belligerents (bot/coalition.py)."""
         wars = self.db.get_wars(status="ongoing", resolve_names=False)
         for war in wars:
-            a = war.get("attacker_id")
-            d = war.get("defender_id")
-            if (a == attacker_id and d == defender_id) or (a == defender_id and d == attacker_id):
+            a = str(war.get("attacker_id"))
+            d = str(war.get("defender_id"))
+            if (a == str(attacker_id) and d == str(defender_id)) or (a == str(defender_id) and d == str(attacker_id)):
                 return True
         try:
             from bot import coalition as _coal
@@ -494,7 +494,7 @@ class MilitaryCommands(commands.Cog):
                     or (civ or {}).get("discord_username"))
         return f"{name} (@{username})" if username else name
 
-    async def _resolve_target(self, raw):
+    async def _resolve_target(self, raw, for_user_id=None):
         """Member / <@id> / nation name -> (member_like, target_id).
         Bot countries have no Discord user, so they are targeted by
         nation name: .declare Kingdom of Prussia / .attack Kingdom of Prussia 5."""
@@ -504,7 +504,8 @@ class MilitaryCommands(commands.Cog):
         if hasattr(raw, "id"):
             return raw, str(raw.id)
         target_id, civ = await asyncio.to_thread(
-            bc.resolve_target, self.db, raw)
+            bc.resolve_target, self.db, raw,
+            for_user_id=for_user_id)
         if not target_id:
             return None, None
         if civ is not None and bc.is_bot(civ):
@@ -591,7 +592,9 @@ class MilitaryCommands(commands.Cog):
         if require_war and not at_war:
             await ctx.send(
                 f"❌ You're not at war with **{target_civ.get('name')}** "
-                f"— declare war first with `.declare @user`.")
+                f"— justify + declare first: `.justify "
+                f"{target_civ.get('name')}` then `.declare "
+                f"{target_civ.get('name')}`.")
             return False
         if require_war is False and at_war:
             await ctx.send(
@@ -792,7 +795,8 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("⚔️ **Declaration of War**\nUsage: `.declare @user` or `.declare <nation name>` (bot countries: `.bots`)\nNote: War must be declared before attacking, and can't be declared on your union partner or during a ceasefire.")
                 return
             _raw_target = target
-            target, _tid = await self._resolve_target(target)
+            target, _tid = await self._resolve_target(
+                target, for_user_id=str(ctx.author.id))
             if target is None:
                 from bot import bot_countries as _bc
                 _hint = await asyncio.to_thread(
@@ -946,7 +950,8 @@ class MilitaryCommands(commands.Cog):
                 await ctx.send("⚔️ **Direct Attack**\nUsage: `.attack <nation/@user> [level 1-10] [tactic]` — e.g. `.attack Kingdom of Prussia 5 flank`\nTactics: frontal, flank, siege, blitz, guerrilla, naval, air (matrix: `.tactics`). Winning captures ONE bordering province. War must be declared first!")
                 return
             _raw_target = target
-            target, _tid = await self._resolve_target(target)
+            target, _tid = await self._resolve_target(
+                target, for_user_id=str(ctx.author.id))
             if target is None:
                 from bot import bot_countries as _bc
                 _hint = await asyncio.to_thread(
@@ -2330,7 +2335,8 @@ class MilitaryCommands(commands.Cog):
                            "capture meters, stage story, and the "
                            "direct strategy each province needs.")
             return
-        resolved, target_id = await self._resolve_target(target)
+        resolved, target_id = await self._resolve_target(
+                target, for_user_id=str(ctx.author.id))
         if resolved is None:
             await ctx.send("❌ No civilization by that name.")
             return
@@ -2383,7 +2389,8 @@ class MilitaryCommands(commands.Cog):
         if not target:
             await ctx.send("🎬 Usage: `.warfilm <nation/@user>`")
             return
-        resolved, target_id = await self._resolve_target(target)
+        resolved, target_id = await self._resolve_target(
+                target, for_user_id=str(ctx.author.id))
         if resolved is None:
             await ctx.send("❌ No civilization by that name.")
             return
@@ -2444,7 +2451,8 @@ class MilitaryCommands(commands.Cog):
                     await ctx.send(f"❌ {parsed['error']}")
                     return
         if isinstance(target, str) and target.strip():
-            _resolved, _tid = await self._resolve_target(target)
+            _resolved, _tid = await self._resolve_target(
+                target, for_user_id=str(ctx.author.id))
             if _resolved is None:
                 from bot import bot_countries as _bc
                 _hint = await asyncio.to_thread(
@@ -2548,7 +2556,8 @@ class MilitaryCommands(commands.Cog):
     @_user_locked
     async def stealth_battle(self, ctx, *, target: str = None):
         if isinstance(target, str) and target.strip():
-            _resolved, _tid = await self._resolve_target(target)
+            _resolved, _tid = await self._resolve_target(
+                target, for_user_id=str(ctx.author.id))
             if _resolved is None:
                 await ctx.send('❌ No civilization by that name — check `.bots`.')
                 return
@@ -2672,7 +2681,8 @@ class MilitaryCommands(commands.Cog):
     @_user_locked
     async def siege_city(self, ctx, *, target: str = None):
         if isinstance(target, str) and target.strip():
-            _resolved, _tid = await self._resolve_target(target)
+            _resolved, _tid = await self._resolve_target(
+                target, for_user_id=str(ctx.author.id))
             if _resolved is None:
                 await ctx.send('❌ No civilization by that name — check `.bots`.')
                 return
@@ -2924,7 +2934,8 @@ class MilitaryCommands(commands.Cog):
     @_user_locked
     async def make_peace(self, ctx, *, target: str = None):
         if isinstance(target, str) and target.strip():
-            _resolved, _tid = await self._resolve_target(target)
+            _resolved, _tid = await self._resolve_target(
+                target, for_user_id=str(ctx.author.id))
             if _resolved is None:
                 await ctx.send('❌ No civilization by that name — check `.bots`.')
                 return
@@ -3068,7 +3079,8 @@ class MilitaryCommands(commands.Cog):
     @_user_locked
     async def accept_peace(self, ctx, *, target: str = None):
         if isinstance(target, str) and target.strip():
-            _resolved, _tid = await self._resolve_target(target)
+            _resolved, _tid = await self._resolve_target(
+                target, for_user_id=str(ctx.author.id))
             if _resolved is None:
                 await ctx.send('❌ No civilization by that name — check `.bots`.')
                 return
@@ -3917,7 +3929,8 @@ class MilitaryCommands(commands.Cog):
     @_user_locked
     async def naval_attack(self, ctx, *, target: str = None):
         if isinstance(target, str) and target.strip():
-            _resolved, _tid = await self._resolve_target(target)
+            _resolved, _tid = await self._resolve_target(
+                target, for_user_id=str(ctx.author.id))
             if _resolved is None:
                 await ctx.send('❌ No civilization by that name — check `.bots`.')
                 return
@@ -4045,7 +4058,8 @@ class MilitaryCommands(commands.Cog):
     @_user_locked
     async def air_attack(self, ctx, *, target: str = None):
         if isinstance(target, str) and target.strip():
-            _resolved, _tid = await self._resolve_target(target)
+            _resolved, _tid = await self._resolve_target(
+                target, for_user_id=str(ctx.author.id))
             if _resolved is None:
                 await ctx.send('❌ No civilization by that name — check `.bots`.')
                 return
@@ -4137,7 +4151,8 @@ class MilitaryCommands(commands.Cog):
     @_user_locked
     async def naval_blockade(self, ctx, *, target: str = None):
         if isinstance(target, str) and target.strip():
-            _resolved, _tid = await self._resolve_target(target)
+            _resolved, _tid = await self._resolve_target(
+                target, for_user_id=str(ctx.author.id))
             if _resolved is None:
                 await ctx.send('❌ No civilization by that name — check `.bots`.')
                 return
