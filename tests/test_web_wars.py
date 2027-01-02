@@ -399,9 +399,9 @@ def test_updates_pages_latest_entry():
     from bot.updates_pages import build_embeds
     for embed in build_embeds():
         assert len(embed.fields) <= 25
-    assert "App slick polish" in latest["fields"][0][0]
-    assert "/app optimized" in latest["fields"][1][0]
-    assert "Error 1016" in latest["fields"][2][0]
+    assert "Leader says" in latest["fields"][0][0]
+    assert "Last territory" in latest["fields"][1][0]
+    assert "App slick polish" in latest["fields"][2][0]
     name, value = latest["fields"][0]
     assert len(value) < 1024 and len(name) <= 256
     titles = [name for name, _v in latest["fields"]]

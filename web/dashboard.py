@@ -629,7 +629,7 @@ def _render_country_overview(slug):
 @app.route('/<slug>')
 def country_overview(slug):
     """Public country page, e.g. /united-sqr-cosmo-republic."""
-    if slug.lower() in {"api", "map", "map.png", "static", "favicon.ico", "country", "health", "wars", "logs", "updates", "agents", "app", "activity", "auth", "sdk"}:
+    if slug.lower() in {"api", "map", "map.png", "static", "favicon.ico", "country", "health", "wars", "logs", "updates", "agents", "leaders", "app", "activity", "auth", "sdk"}:
         return not_found(None)
     return _render_country_overview(slug)
 
@@ -4689,6 +4689,87 @@ def api_agents():
             and not payload["filter"]["matched"]:
         return jsonify({**payload, "error": "agent not found",
                         "notice": notice}), 404
+    return jsonify({**payload, "notice": notice})
+
+
+# ---- AI pact leaders ------------------------------------------------
+# bot/web_leaders.py: every pact + leader personality/greeting,
+# latest discussion log and aggregate leader memory (no member
+# ids).  Same 10s single-flight bundle pattern as _wars_bundle:
+# stale served on quota/error, honest empty + notice when down.
+_LEADERS_CACHE = {"value": None, "ts": 0.0, "db_id": None}
+_LEADERS_LOCK = threading.Lock()
+LEADERS_CACHE_TTL = 10  # seconds; matches WARS_CACHE_TTL
+
+
+def _leaders_bundle():
+    """(payload, notice) for /leaders + /api/leaders."""
+    from bot import web_leaders
+    initialize_services()
+    empty = web_leaders.empty_payload(False)
+    if db is None:
+        return empty, "Database unavailable — pact leaders will " \
+                      "appear once the database reconnects."
+    now = time.monotonic()
+    cached = _LEADERS_CACHE["value"]
+    fresh = (cached is not None and _LEADERS_CACHE["db_id"] == id(db)
+             and now - _LEADERS_CACHE["ts"] < LEADERS_CACHE_TTL)
+    if fresh:
+        return copy.deepcopy(cached), (QUOTA_NOTICE
+                                        if _quota_open() else None)
+    if _quota_open():
+        if cached is not None and _LEADERS_CACHE["db_id"] == id(db):
+            return copy.deepcopy(cached), QUOTA_NOTICE
+        return empty, QUOTA_NOTICE
+    with _LEADERS_LOCK:
+        cached = _LEADERS_CACHE["value"]
+        if (cached is not None and _LEADERS_CACHE["db_id"] == id(db)
+                and time.monotonic() - _LEADERS_CACHE["ts"]
+                < LEADERS_CACHE_TTL):
+            return copy.deepcopy(cached), None
+        try:
+            payload = web_leaders.build(db)
+        except Exception as e:
+            quota = _log_db_error("leaders bundle", e)
+            if cached is not None \
+                    and _LEADERS_CACHE["db_id"] == id(db):
+                return copy.deepcopy(cached), (QUOTA_NOTICE
+                                                if quota else None)
+            return empty, (QUOTA_NOTICE if quota else
+                           "Pact leaders temporarily unavailable.")
+        _LEADERS_CACHE.update(value=copy.deepcopy(payload),
+                              ts=time.monotonic(), db_id=id(db))
+        notice = None if payload["database_available"] else \
+            "Database unavailable — pact leaders will appear " \
+            "once the database reconnects."
+        return payload, notice
+
+
+@app.route('/leaders')
+def leaders_page():
+    """Every pact's leader: AI/human, tier, ideology, personality
+    traits, greeting voice, member count, recent discussion log
+    and aggregate leader memory.  Logged-in members get a talk
+    form posting to the existing /api/app/discussion endpoint
+    (same login + CSRF + rate gate as /app); logged out, a
+    login/.link hint pointing at /app."""
+    payload, notice = _leaders_bundle()
+    user = _current_web_user()
+    csrf = _csrf_token() or secrets.token_urlsafe(32)
+    response = make_response(render_template(
+        'leaders.html', notice=notice, web_user=user,
+        csrf_token=csrf, **payload))
+    if not _csrf_token():
+        # Same value the talk form just rendered with.
+        _set_cookie(response, _CSRF_COOKIE, csrf,
+                    web_login_core.SESSION_TTL_SECONDS)
+    return response
+
+
+@app.route('/api/leaders')
+def api_leaders():
+    """JSON pact leaders (bot/web_leaders.py shape + notice)."""
+    payload, notice = _leaders_bundle()
     return jsonify({**payload, "notice": notice})
 
 

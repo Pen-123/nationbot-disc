@@ -71,6 +71,9 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-acti
 .war strong,.war div{overflow-wrap:anywhere}
 .flag{display:block;width:100%;height:auto;max-height:120px;object-fit:contain;background:#10160f;border:1px solid #8a7a45}
 .muted{color:#b7ad8d}
+.leader-quote{border-left:4px solid #c9a227;background:#10160f;padding:10px 12px;margin:4px 0;font-size:16px;line-height:1.45;overflow-wrap:anywhere}
+.leader-quote .who{display:block;font-size:12px;font-weight:700;letter-spacing:.06em;color:#f0d98c;margin-bottom:4px}
+.discuss-log{display:grid;gap:5px;font-size:13px;background:#10160f;border:1px solid #45452f;padding:8px;overflow-wrap:anywhere}
 .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px}
 .stat{background:#10160f;border:1px solid #45452f;padding:8px;min-width:0}
 .stat b{display:block;font-size:18px;overflow-wrap:anywhere}
@@ -138,7 +141,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-acti
 }
 {% endraw %}</style></head><body>
 <div id="app">
-<header id="top"><nav class="site-nav" aria-label="Site navigation"><a href="../../" title="Back to dashboard">← 🏛 Dashboard</a><a class="nav-optional" href="../../map">🗺 Map</a><a class="nav-optional" href="../../wars">🔴 Wars</a><details><summary>More ▾</summary><div class="menu"><a href="../../">🏠 Home / Dashboard</a><a href="../../app">⚔ App</a><a href="../../map">🗺 World map</a><a href="../../wars">🔴 Wars</a><a href="../../agents">🤖 AI agents</a><a href="../../logs">📜 Logs</a><a href="../../market">🛒 Marketplace</a><a href="../../auctions">🔨 Auctions</a><a href="../../roadmap">🧭 Roadmap</a><a href="../../updates">🆕 Updates</a><a href="../../tos">📜 Terms</a><a href="../../pp">🔒 Privacy</a></div></details></nav><span class="crumbs" aria-label="Breadcrumb">Dashboard › App</span><b>⚔ NATIONBOT</b><div class="auth"><button id="nation-toggle" type="button" aria-controls="nation" aria-expanded="true">🗺 Nation</button><button id="wars-toggle" type="button" aria-controls="wars-panel" aria-expanded="true">🔴 Wars</button><button id="cmd-toggle" type="button" aria-controls="commands-panel" aria-expanded="false">⌨ Commands</button></div><div class="res"><span id="r-gold-label">World gold</span> <strong id="r-gold">—</strong></div><div class="res"><span id="r-man-label">World manpower</span> <strong id="r-man">—</strong></div><div class="res"><span id="r-prov-label">World provinces</span> <strong id="r-prov">—</strong></div><div class="res"><span>Wars</span> <strong id="r-wars">—</strong></div><div id="discord-status">{% if web_user %}Discord: {{web_user.display_name or web_user.username}}{% if my_nation %} · {{my_nation}}{% endif %}{% else %}Web mode{% endif %}</div>
+<header id="top"><nav class="site-nav" aria-label="Site navigation"><a href="../../" title="Back to dashboard">← 🏛 Dashboard</a><a class="nav-optional" href="../../map">🗺 Map</a><a class="nav-optional" href="../../wars">🔴 Wars</a><details><summary>More ▾</summary><div class="menu"><a href="../../">🏠 Home / Dashboard</a><a href="../../app">⚔ App</a><a href="../../map">🗺 World map</a><a href="../../wars">🔴 Wars</a><a href="../../agents">🤖 AI agents</a><a href="../../leaders">👑 Pact leaders</a><a href="../../logs">📜 Logs</a><a href="../../market">🛒 Marketplace</a><a href="../../auctions">🔨 Auctions</a><a href="../../roadmap">🧭 Roadmap</a><a href="../../updates">🆕 Updates</a><a href="../../tos">📜 Terms</a><a href="../../pp">🔒 Privacy</a></div></details></nav><span class="crumbs" aria-label="Breadcrumb">Dashboard › App</span><b>⚔ NATIONBOT</b><div class="auth"><button id="nation-toggle" type="button" aria-controls="nation" aria-expanded="true">🗺 Nation</button><button id="wars-toggle" type="button" aria-controls="wars-panel" aria-expanded="true">🔴 Wars</button><button id="cmd-toggle" type="button" aria-controls="commands-panel" aria-expanded="false">⌨ Commands</button></div><div class="res"><span id="r-gold-label">World gold</span> <strong id="r-gold">—</strong></div><div class="res"><span id="r-man-label">World manpower</span> <strong id="r-man">—</strong></div><div class="res"><span id="r-prov-label">World provinces</span> <strong id="r-prov">—</strong></div><div class="res"><span>Wars</span> <strong id="r-wars">—</strong></div><div id="discord-status">{% if web_user %}Discord: {{web_user.display_name or web_user.username}}{% if my_nation %} · {{my_nation}}{% endif %}{% else %}Web mode{% endif %}</div>
 {% if web_user %}<form class="auth" method="post" action="../../auth/logout"><input type="hidden" name="csrf_token" value="{{csrf_token}}"><button class="ghost" type="submit">Logout</button></form>
 {% else %}<div class="auth">{% if oauth_enabled %}<a href="../../auth/discord">Login with Discord</a>{% endif %}<form class="auth" method="post" action="../../auth/code"><input type="hidden" name="csrf_token" value="{{csrf_token}}"><input name="code" placeholder=".link code" aria-label="One-time login code from .link in Discord" autocomplete="one-time-code" maxlength="9"><button type="submit">Use code</button></form></div>{% endif %}
 <div id="clock"></div></header>
@@ -320,6 +323,10 @@ async function discussRun(body){if(discussState.busy)return;discussState.busy=tr
    toast((data.discussion&&data.discussion.reply)||data.text||"Discussion updated")}}
  catch(e){discussState.error=e.message;toast("⛔ "+e.message)}
  discussState.busy=false;if(activeTab==="diplomacy")renderTab()}
+function leaderQuote(name,text){const q=el("blockquote",undefined,"leader-quote");q.append(el("span","💬 "+(name||"Your leader")+" says","who"),document.createTextNode("“"+(text||"")+"”"));return q}
+function discussionLog(entries){const rows=(entries||[]).filter(e=>e&&(typeof e==="string"?e.trim():e.text));if(!rows.length)return null;
+ const box=el("div",undefined,"discuss-log");box.append(el("strong","📜 Discussion log"));
+ for(const e of rows)box.append(el("div",typeof e==="string"?e:((e.who||"leader")+": "+e.text)));return box}
 function discussionPanel(){const w=el("div",undefined,"atk");w.append(el("h2","🗣️ Pact discussion"));
  if(!WEB_USER){w.append(el("p","Log in (top bar) to discuss with your pact leader. Same memory and guards as .pact discuss in Discord.","muted"));return w}
  const d=discussState.data,r=discussState.result;
@@ -329,8 +336,10 @@ function discussionPanel(){const w=el("div",undefined,"atk");w.append(el("h2","�
  if(discussState.error)w.append(el("p","⛔ "+discussState.error));
  if(d&&!d.ok)w.append(el("p",d.text||"No pact discussion available.","muted"));
  if(d&&d.ok){const m=d.memory||{},p=m.personality||{};
-  w.append(el("p",`${d.leader.name} leads ${d.pact.name} — “${d.greeting||""}”`));
+  w.append(el("p",`${d.leader.name} leads ${d.pact.name}`,"muted"));
+  if(d.greeting)w.append(leaderQuote(d.leader.name,d.greeting));
   w.append(el("p",`🧠 Relationship ${m.relationship>=0?"+":""}${m.relationship} · threshold ${d.threshold} · ${p.ideology||"no ideology"}/${p.tier} · aggression ${p.aggression} generosity ${p.generosity} caution ${p.caution}`,"muted"));
+  const memLog=discussionLog(m.recent_log);if(memLog)w.append(memLog);
   const rivals=d.rivals||[];
   if(!discussState.target&&rivals.length)discussState.target=rivals[0].name;
   const fields=[["target","Enemy pact (war / counterattack)",discussState.target],["amount","Aid gold",discussState.amount],["message","Free-text message",discussState.message]];
@@ -350,9 +359,12 @@ function discussionPanel(){const w=el("div",undefined,"atk");w.append(el("h2","�
    w.append(row)}
  }
  const disc=r&&r.discussion;
- if(disc){w.append(el("h2",disc.title));w.append(el("p",disc.reply||disc.description||""));
+ if(disc){w.append(el("h2",disc.title));
+  const replyText=disc.reply||disc.description||"";
+  if(replyText)w.append(leaderQuote((d&&d.leader&&d.leader.name)||"Your leader",replyText));
   for(const f of (disc.fields||[]))w.append(el("p",`${f.name}: ${f.value}`,"muted"));
   for(const s of (r.steps||[]))w.append(el("p",s.text));
+  const discLog=discussionLog(disc.log||r.log||r.recent_log);if(discLog)w.append(discLog);
   if(["accepted_pending_confirm","counter_proposed"].includes(disc.status)){
    const row=el("div",undefined,"tab-actions");
    const confirm=el("button",discussState.confirming?"✅ CONFIRM EXECUTE":"✅ Accept plan / execute");
@@ -370,6 +382,7 @@ function discussionPanel(){const w=el("div",undefined,"atk");w.append(el("h2","�
   if(disc.status==="pending_leader")w.append(el("p","⏳ Sent to your leader — they accept/decline here or in Discord.","muted"))}
  return w}
 function diplomacyPanel(){const f=document.createDocumentFragment();
+ f.append(discussionPanel());
  f.append(actionForm("🤝 Diplomacy actions",[["target","Nation / pact","e.g. France or NATO"],["amount","Gold (aid/send)","1000"],["extra","Extra (soldiers / trade terms)","200 or gold 500 food 300"]],[
   ["🤝 Ally","ally",i=>i.target.value],["👥 Allies","allies",()=>""],
   ["💰 Pact aid","pact",i=>`aid ${i.target.value} ${i.amount.value||0} ${i.extra.value||""}`.trim()],
@@ -378,7 +391,7 @@ function diplomacyPanel(){const f=document.createDocumentFragment();
   ["✅ Accept ally","acceptally",i=>i.target.value],["🕊 Peace","simplepeace",i=>i.target.value],
   ["⏸ Ceasefire","ceasefire",i=>i.target.value],["📬 Inbox","inbox",()=>""]]));
  f.append(tabActions([["🤝 Pact menu","pact",""],["🎭 Advisor","advisor",""],["🌐 Global trade","globaltrade",""]]));
- f.append(discussionPanel());return f}
+ return f}
 function economyPanel(){const f=document.createDocumentFragment();
  f.append(actionForm("💰 Economy actions",[["amount","Amount / rate","1000 or tax rate 0-30"],["item","Product / niche / ticker","Sunset Lamp | cozy lamp · tech · TICKER"]],[
   ["🌾 Gather","gather",()=>"gold"],["⛏ Mine","mine",()=>""],

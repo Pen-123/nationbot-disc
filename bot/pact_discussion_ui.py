@@ -18,20 +18,104 @@ TOPIC_BUTTONS = (
 )
 
 
+def _fit_fields(embed, fields, footer=""):
+    """Add fields within Discord limits: <=25 fields, name <=256,
+    value <=1024, whole embed <6000 chars (description, which
+    opens with the leader quote, is never trimmed to fit fields)."""
+    budget = (5900 - len(embed.title or "")
+              - len(embed.description or "") - len(footer))
+    for field in (fields or [])[:25]:
+        name = str(field["name"])[:256]
+        value = str(field["value"])[:1024]
+        room = budget - len(name)
+        if room <= 0:
+            break
+        value = value[:room]
+        embed.add_field(name=name, value=value, inline=False)
+        budget -= len(name) + len(value)
+    return embed
+
+
 def discussion_embed(discussion, reply_override=None):
+    """Result embed: description opens with 💬 **<leader> says:**
+    quoted reply + status/verdict line (see discussion_view)."""
+    from bot import pact_discussion as _pd
+    view = _pd.discussion_view(discussion,
+                               reply_override=reply_override)
+    embed = discord.Embed(
+        title=view["title"][:256],
+        description=view["description"][:4096],
+        color=discord.Color.teal())
+    footer = (f"Discussion {view['id']} · status {view['status']} · "
+              "`.pact discuss` reopens the menu")[:2048]
+    _fit_fields(embed, view["fields"], footer)
+    embed.set_footer(text=footer)
+    return embed
+
+
+def leader_content(discussion, reply_override=None, extra=None):
+    """Message content carrying the leader quote + verdict
+    alongside the embed, so the reply shows even if the embed is
+    collapsed/not rendered.  Capped under Discord's 2000 limit."""
+    from bot import pact_discussion as _pd
+    view = _pd.discussion_view(discussion,
+                               reply_override=reply_override)
+    content = f"{view['leader_quote']}\n{view['status_line']}"
+    if extra:
+        content += f"\n\n{extra}"
+    return content[:1900]
+
+
+def counter_embed(discussion):
+    """Counter-propose screen: keeps the leader's words on top
+    instead of dropping them for a bare 'adjust the terms'."""
     from bot import pact_discussion as _pd
     view = _pd.discussion_view(discussion)
-    embed = discord.Embed(
-        title=view["title"],
-        description=(reply_override or view["description"])[:4096],
+    description = (
+        f"{view['leader_quote']}\n\n{view['status_line']}\n"
+        f"📋 Proposal: {view['proposal_summary']}\n\n"
+        "↩️ Adjust the terms below — your leader re-evaluates "
+        "with the same memory.")[:4096]
+    return discord.Embed(
+        title="↩️ Counter-propose"[:256],
+        description=description,
         color=discord.Color.teal())
-    for field in view["fields"]:
-        embed.add_field(name=field["name"][:256],
-                        value=field["value"][:1024], inline=False)
-    embed.set_footer(
-        text=f"Discussion {view['id']} · status {view['status']} · "
-             "`.pact discuss` reopens the menu")
-    return embed
+
+
+def _leader_label(ctx_data):
+    leader = (ctx_data or {}).get("leader") or {}
+    from bot import bot_countries as _bc
+    return (_bc.bot_label(leader) if leader.get("is_bot")
+            else leader.get("name") or "Your leader")
+
+
+def menu_content(ctx_data):
+    """Menu message content: the leader's greeting, quoted."""
+    from bot import pact_discussion as _pd
+    return _pd.leader_quote(
+        _leader_label(ctx_data),
+        (ctx_data or {}).get("greeting"))[:1900]
+
+
+def preview_embed(summary, ctx_data=None):
+    """Send-proposal preview: shows the leader's greeting words
+    (what they said when you opened the menu) above the terms."""
+    from bot import pact_discussion as _pd
+    lines = []
+    if ctx_data and ctx_data.get("greeting"):
+        lines.append(_pd.leader_quote(
+            _leader_label(ctx_data), ctx_data["greeting"]))
+        lines.append("")
+    lines.append(summary)
+    lines.append(
+        "\nYour leader judges it from ideology, relationship, "
+        "grievances and promises kept/broken, and replies in "
+        "their own words. Nothing executes until you confirm "
+        "after acceptance.")
+    return discord.Embed(
+        title="🗣️ Send this proposal to your leader?",
+        description="\n".join(lines)[:4096],
+        color=discord.Color.teal())
 
 
 def menu_embed(ctx_data):
@@ -39,12 +123,13 @@ def menu_embed(ctx_data):
     leader = ctx_data["leader"]
     memory = ctx_data.get("memory") or {}
     personality = memory.get("personality") or {}
-    from bot import bot_countries as _bc
-    leader_label = (_bc.bot_label(leader) if leader.get("is_bot")
-                    else leader.get("name") or "?")
+    from bot import pact_discussion as _pd
+    leader_label = _leader_label(ctx_data)
     lines = [
+        _pd.leader_quote(leader_label,
+                         ctx_data.get("greeting") or ""),
+        "",
         f"**{leader_label}** leads **{pact.get('name')}**.",
-        f"“{ctx_data.get('greeting') or ''}”",
         "",
         f"🧠 Relationship **{memory.get('relationship', 0):+d}** · "
         f"accept threshold **{ctx_data.get('threshold')}** · "

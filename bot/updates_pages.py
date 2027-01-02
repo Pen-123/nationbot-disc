@@ -13,6 +13,14 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("👑 Leader says it out loud + /leaders page",
+             "• `.pact discuss` now opens every result with "
+             "**💬 <leader> says:** + their quoted reply — in "
+             "the embed **and** the message, counter-propose "
+             "included\n"
+             "• New **/leaders** website page: every pact "
+             "leader, personality, memory, discussion log + "
+             "talk form when logged in"),
             ("🛡️ Last territory bot-proof + offline defence",
              "• Down to **one territory**? AI nations can "
              "**never** take it — bots cannot wipe a player, "

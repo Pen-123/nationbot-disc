@@ -698,7 +698,11 @@ after recruit), and on Accept runs justify/declare/aid/attack
 with every truce/ally/cooldown guard intact — Counter-propose
 adjusts intensity/aid and the leader re-evaluates. The same
 discussion lives in the **/app Diplomacy tab** (login + CSRF +
-rate limit, `POST /api/app/discussion`).
+rate limit, `POST /api/app/discussion`), and every pact leader
+is listed at **[/leaders](/leaders)** (personality, memory,
+discussion log, talk form when logged in). The leader's reply
+is always shown as a **💬 <leader> says:** quote in Discord,
+the app and on /leaders.
 
 `.rivalry [nation]` shows the head-to-head record derived from all
 past wars (W-L-D, provinces, points). Lost your last war to them?

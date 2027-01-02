@@ -10,6 +10,10 @@ Mirror changes here for contributors reading the repo.
   never take a player's final province; multi-territory
   offline defence scales ×1.30–×1.80, campaign gains halved.
 
+- **Leader reply visible + /leaders page** — quoted
+  "leader says" reply on every discussion result; /leaders
+  lists pact leaders with personality/memory/log + talk form.
+
 - **Pact discussion + AI leader memory** — `.pact discuss` /
   `.pact talk` menu (war/peace/aid/counterattack/trade/message)
   plus the /app Diplomacy Discussion panel; bot leaders judge

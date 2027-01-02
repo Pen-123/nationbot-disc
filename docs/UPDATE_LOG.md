@@ -6,6 +6,24 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2027-01-02 — Leader reply visible + /leaders website page
+
+- Bug fix: `.pact discuss` buried the AI leader's reply as a
+  plain embed description (and the counter-propose screen
+  dropped it), so players couldn't see what the leader said.
+  Now every result opens with **💬 <leader> says:** + the
+  quoted reply and verdict line in the embed **and** in the
+  message content; menu greeting, preview, counter-propose,
+  confirm and cancel all keep the leader's words on screen.
+- New website page **[/leaders](/leaders)** (+ `/api/leaders`):
+  every pact leader (AI/human, tier, ideology), personality
+  traits, greeting, aggregate memory (relationship, counters,
+  grievances, promises) and recent discussion log — no member
+  ids exposed. Logged-in players get a talk form posting to
+  the existing `/api/app/discussion`; the /app Diplomacy tab
+  now puts the discussion panel first with quote-block replies.
+- Host step: redeploy/restart only, no `.sync`.
+
 ## 2027-01-02 — Last territory bot-proof + offline defence
 
 - A player down to **one territory** can never lose it to an

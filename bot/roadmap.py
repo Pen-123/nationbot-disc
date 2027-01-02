@@ -17,6 +17,13 @@ ROADMAP = [
                    "x1.30-x1.80, losses/loot shrink, campaign "
                    "gains halved.",
          "status": "done", "progress": 100},
+        {"title": "Leader reply visible + /leaders page",
+         "detail": "Discord/app results open with a quoted "
+                   "'leader says' reply (embed + content); "
+                   "/leaders + /api/leaders list every pact "
+                   "leader with personality, memory, discussion "
+                   "log and a logged-in talk form.",
+         "status": "done", "progress": 100},
         {"title": "Pact discussion + AI leader memory",
          "detail": ".pact discuss/.pact talk menu (war/peace/aid/"
                    "counterattack/trade/message) + /app Diplomacy "

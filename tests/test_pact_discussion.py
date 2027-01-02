@@ -12,7 +12,9 @@ from bot import pact_discussion as pd
 from bot import pacts
 from bot.commands.diplomacy import DiplomacyCommands
 from bot.database import Database
-from bot.pact_discussion_ui import discussion_embed, menu_embed
+from bot.pact_discussion_ui import (counter_embed, discussion_embed,
+                                    leader_content, menu_content,
+                                    menu_embed, preview_embed)
 from bot.slash_commands import organize_app_commands
 from conftest import FakeFirestoreClient
 from test_integration_local import (FakeBot, FakeCtx, FakeInteraction,
@@ -536,3 +538,164 @@ def test_war_counter_propose_not_blocked_by_request_cooldown():
     assert discussion["status"] == "accepted_pending_confirm"
     new = pd.counter_propose(db, discussion["id"], "111")
     assert new["status"] == "accepted_pending_confirm", new
+
+
+def _assert_embed_limits(embed):
+    assert len(embed.description or "") <= 4096
+    assert len(embed.fields) <= 25
+    assert all(len(f.name) <= 256 and len(f.value) <= 1024
+               for f in embed.fields)
+    total = len(embed.title or "") + len(embed.description or "")
+    total += sum(len(f.name) + len(f.value) for f in embed.fields)
+    total += len((embed.footer.text if embed.footer else "") or "")
+    assert total < 6000, total
+
+
+def _button(view, label):
+    return next(c for c in view.children
+                if isinstance(c, discord.ui.Button)
+                and c.label == label)
+
+
+def _last_edit(interaction):
+    # FakeInteraction has no response.is_done, so _discuss_edit
+    # lands in followup.send.
+    return interaction.followup.sent[-1]
+
+
+def test_leader_reply_unmissable_text_form(monkeypatch):
+    monkeypatch.setenv("PACT_DISCUSS_LLM", "0")
+    _c, db, bot, pact, _e, _leader = _world()
+    _seed_relationship(db, pact, 60)
+    cog = DiplomacyCommands(bot)
+
+    async def run():
+        ctx = FakeCtx(FakeUser(111, "alice"))
+        await cog.pact_cmd.callback(
+            cog, ctx, "discuss", arg="aid 500")
+        sent = ctx.sent[-1]
+        discussion = pd.pending_for_member(db, "111")[-1]
+        reply = discussion["reply"]
+        assert reply
+        # Reply text in BOTH embed description and message
+        # content, quoted as the leader speaking, verdict after.
+        assert sent["embed"].description.startswith(
+            "💬 **Leaderland says:**")
+        assert reply in sent["embed"].description
+        assert "✅ **Accepted**" in sent["embed"].description
+        assert sent["content"].startswith(
+            "💬 **Leaderland says:**")
+        assert reply in sent["content"]
+        _assert_embed_limits(sent["embed"])
+        # discussion_view carries the names/log/summary for web.
+        view = pd.discussion_view(discussion)
+        assert view["leader_name"] == "Leaderland"
+        assert view["member_name"] == "Memberland"
+        assert view["pact_name"] == "Iron Bloc"
+        assert view["log"] and any(
+            reply in entry["text"] for entry in view["log"])
+        assert "500 gold" in view["proposal_summary"]
+        assert view["description"].startswith(
+            "💬 **Leaderland says:**")
+        assert reply in view["leader_quote"]
+        assert reply in leader_content(discussion)
+
+    asyncio.run(run())
+
+
+def test_leader_reply_unmissable_menu_flow(monkeypatch):
+    monkeypatch.setenv("PACT_DISCUSS_LLM", "0")
+    _c, db, bot, pact, _e, _leader = _world()
+    _seed_relationship(db, pact, 60)
+    greeting = pd.open_discussion(db, "111")["greeting"]
+    cog = DiplomacyCommands(bot)
+
+    async def run():
+        ctx = FakeCtx(FakeUser(111, "alice"))
+        await cog.pact_cmd.callback(cog, ctx, "discuss")
+        menu = ctx.sent[-1]
+        # Menu greeting quoted as leader says, embed + content.
+        assert "says:**" in menu["embed"].description
+        assert greeting in menu["embed"].description
+        assert greeting in menu["content"]
+        assert "says:**" in menu["content"]
+        _assert_embed_limits(menu["embed"])
+        assert greeting in menu_content(pd.open_discussion(db, "111"))
+        # Aid topic -> picker keeps greeting in content.
+        i1 = FakeInteraction(FakeUser(111, "alice"))
+        await _button(menu["view"], "💰 Aid").callback(i1)
+        picker = _last_edit(i1)
+        assert greeting in picker["content"]
+        # Ask 500 -> preview shows leader words + terms.
+        i2 = FakeInteraction(FakeUser(111, "alice"))
+        await _button(picker["view"],
+                      "💰 Ask 500 gold").callback(i2)
+        preview = _last_edit(i2)
+        assert greeting in preview["embed"].description
+        assert "says:**" in preview["embed"].description
+        assert "500 gold" in preview["embed"].description
+        assert greeting in preview["content"]
+        _assert_embed_limits(preview["embed"])
+        _assert_embed_limits(preview_embed(
+            "Ask for **500 gold**.", pd.open_discussion(db, "111")))
+        # Send -> result reply in embed description AND content.
+        i3 = FakeInteraction(FakeUser(111, "alice"))
+        await _button(preview["view"],
+                      "📨 Send proposal").callback(i3)
+        result = _last_edit(i3)
+        discussion = pd.pending_for_member(db, "111")[-1]
+        reply = discussion["reply"]
+        assert result["embed"].description.startswith(
+            "💬 **Leaderland says:**")
+        assert reply in result["embed"].description
+        assert reply in result["content"]
+        _assert_embed_limits(result["embed"])
+        # Counter-propose screen keeps the leader's reply.
+        i4 = FakeInteraction(FakeUser(111, "alice"))
+        await _button(result["view"],
+                      "↩️ Counter-propose").callback(i4)
+        counter = _last_edit(i4)
+        assert counter["embed"].description.startswith(
+            "💬 **Leaderland says:**")
+        assert reply in counter["embed"].description
+        assert reply in counter["content"]
+        _assert_embed_limits(counter["embed"])
+
+    asyncio.run(run())
+
+
+def test_counter_embed_and_confirm_cancel_keep_reply(monkeypatch):
+    monkeypatch.setenv("PACT_DISCUSS_LLM", "0")
+    _c, db, bot, pact, _e, _leader = _world()
+    _seed_relationship(db, pact, 60)
+    discussion = pd.create_proposal(db, "111", "aid", gold=500)
+    reply = discussion["reply"]
+    embed = counter_embed(discussion)
+    assert embed.description.startswith("💬 **Leaderland says:**")
+    assert reply in embed.description
+    _assert_embed_limits(embed)
+    _assert_embed_limits(discussion_embed(discussion))
+    _assert_embed_limits(menu_embed(pd.open_discussion(db, "111")))
+    cog = DiplomacyCommands(bot)
+
+    async def run():
+        ctx = FakeCtx(FakeUser(111, "alice"))
+        # Cancel keeps quote in content + embed, plus the
+        # broken-promise line.
+        i1 = FakeInteraction(FakeUser(111, "alice"))
+        await cog._discuss_cancel(i1, ctx, discussion)
+        cancelled = _last_edit(i1)
+        assert reply in cancelled["content"]
+        assert "Cancelled" in cancelled["content"]
+        assert reply in cancelled["embed"].description
+        # Confirm (fresh proposal) keeps quote + executed verdict.
+        fresh = pd.create_proposal(db, "111", "aid", gold=250)
+        i2 = FakeInteraction(FakeUser(111, "alice"))
+        await cog._discuss_confirm(i2, ctx, fresh)
+        done = _last_edit(i2)
+        assert fresh["reply"] in done["content"]
+        assert fresh["reply"] in done["embed"].description
+        assert "Executed" in done["embed"].description
+        _assert_embed_limits(done["embed"])
+
+    asyncio.run(run())

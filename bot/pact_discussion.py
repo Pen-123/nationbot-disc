@@ -1827,13 +1827,121 @@ def llm_rephrase(reply, context="", llm_fn=None):
 
 
 # ------------------------------------------------------------- presentation
-def discussion_view(discussion):
-    """JSON/embed-safe view: bounded title/description/fields."""
+_STATUS_VERDICTS = {
+    "accepted_pending_confirm":
+        "✅ **Accepted** — confirm to execute it.",
+    "counter_proposed":
+        "↩️ **Counter-proposed** — confirm these terms, or "
+        "counter-propose again.",
+    "declined": "❌ **Declined** by your leader.",
+    "replied": "💬 **Replied** — your leader heard you.",
+    "pending_leader":
+        "⏳ **Waiting** for your leader to accept or decline.",
+    "executed": "✅ **Executed**.",
+    "cancelled":
+        "💔 **Cancelled** after acceptance — broken promise.",
+    "superseded": "↻ **Superseded** by a counter-proposal.",
+    "blocked": "⛔ **Blocked** by a guard — see Execution below.",
+}
+
+
+def leader_quote(leader_name, reply, status=None, max_chars=1400):
+    """The leader's own words, quoted so they can't be missed:
+    ``💬 **<leader> says:**`` + blockquoted reply.  Used as the
+    embed-description opener AND as message content alongside the
+    embed (visible even if the embed is collapsed)."""
+    name = str(leader_name or "Your leader").strip()[:80] \
+        or "Your leader"
+    text = str(reply or "").strip()
+    if status == "pending_leader":
+        # Human leader hasn't spoken yet — don't put the system
+        # "proposal sent" line in their mouth.
+        head = f"⏳ **{name}** hasn't answered yet."
+        return (head + (f"\n> {text}" if text else ""))[:max_chars]
+    if not text:
+        text = "(no reply recorded)"
+    quoted = "\n> ".join(text.splitlines())
+    return f"💬 **{name} says:**\n> {quoted}"[:max_chars]
+
+
+def status_verdict_line(discussion):
+    """One-line verdict under the leader quote."""
+    status = discussion.get("status")
+    line = _STATUS_VERDICTS.get(
+        status, f"Status: **{status or 'unknown'}**")
+    score, threshold = (discussion.get("score"),
+                        discussion.get("threshold"))
+    if score is not None and threshold is not None:
+        line += f" (score {score} vs threshold {threshold})"
+    return line
+
+
+def proposal_summary(discussion):
+    """Short human summary of what was proposed (bounded)."""
+    proposal = discussion.get("proposal") or {}
+    plan = discussion.get("plan") or {}
+    topic = discussion.get("topic") or proposal.get("topic")
+    target = (proposal.get("target_pact_name")
+              or proposal.get("enemy_name")
+              or proposal.get("target") or "")
+    if topic == "war":
+        summary = f"Declare alliance war on **{target or '?'}**"
+    elif topic == "peace":
+        summary = "Offer coalition peace"
+    elif topic == "aid":
+        gold, soldiers = (_int(proposal.get("gold")),
+                          _int(proposal.get("soldiers")))
+        summary = (f"{'Give' if proposal.get('give') else 'Ask for'} "
+                   f"**{gold:,} gold**"
+                   + (f" + **{soldiers:,} soldiers**"
+                      if soldiers else "")
+                   + (" to the leader." if proposal.get("give")
+                      else " from the leader."))
+    elif topic == "trade":
+        terms = proposal.get("terms") or {}
+        summary = (
+            f"Swap **{terms['offer_amount']:,} "
+            f"{terms['offer_resource']}** ⇄ "
+            f"**{terms['request_amount']:,} "
+            f"{terms['request_resource']}**"
+            if terms.get("offer_amount") else
+            "Fair resource swap with the leader")
+    elif topic == "counterattack":
+        enemy = plan.get("enemy_name") or target or "?"
+        summary = f"Counterattack plan vs **{enemy}**"
+        if plan:
+            summary += (f" — level {plan.get('intensity')}, "
+                        f"aid {_int(plan.get('aid_gold')):,} gold, "
+                        f"win chance "
+                        f"{plan.get('win_probability', 0):.0%}")
+    elif topic == "message":
+        summary = f"Message: “{str(proposal.get('message') or '')[:200]}”"
+    else:
+        summary = f"{topic or 'discussion'} proposal"
+    if proposal.get("block_reason"):
+        summary += f" (blocked: {proposal['block_reason']})"
+    return summary[:400]
+
+
+def discussion_view(discussion, reply_override=None):
+    """JSON/embed-safe view: bounded title/description/fields.
+
+    The description OPENS with the leader's quoted reply
+    (``💬 **<leader> says:**``) followed by the status/verdict
+    line and the proposal summary, so what the AI leader said is
+    the first thing read — never buried in a field."""
     proposal = discussion.get("proposal") or {}
     plan = discussion.get("plan") or {}
     title = (f"🗣️ {discussion.get('pact_name')} discussion — "
              f"{discussion.get('topic')}")[:256]
-    description = str(discussion.get("reply") or "")[:3500]
+    reply = (reply_override if reply_override is not None
+             else discussion.get("reply"))
+    quote = leader_quote(discussion.get("leader_name"), reply,
+                         status=discussion.get("status"))
+    verdict = status_verdict_line(discussion)
+    summary = proposal_summary(discussion)
+    description = (f"{quote}\n\n{verdict}\n"
+                   f"📋 Proposal: {summary}")[:3500]
     fields = []
     factors = discussion.get("factors") or []
     if factors:
@@ -1878,11 +1986,23 @@ def discussion_view(discussion):
         fields.append({
             "name": "Execution",
             "value": "\n".join(s["text"] for s in steps)[:1000]})
+    log = [{"at": entry.get("at"),
+            "who": str(entry.get("who") or "")[:40],
+            "text": str(entry.get("text") or "")[:500]}
+           for entry in (discussion.get("log") or [])[-10:]
+           if isinstance(entry, dict)]
     return {"id": discussion.get("id"), "title": title,
             "description": description, "fields": fields[:10],
             "status": discussion.get("status"),
             "topic": discussion.get("topic"),
-            "reply": discussion.get("reply"),
+            "reply": reply,
+            "leader_quote": quote,
+            "status_line": verdict,
+            "proposal_summary": summary,
+            "leader_name": discussion.get("leader_name"),
+            "member_name": discussion.get("member_name"),
+            "pact_name": discussion.get("pact_name"),
+            "log": log,
             "score": discussion.get("score"),
             "threshold": discussion.get("threshold"),
             "proposal": {k: v for k, v in proposal.items()

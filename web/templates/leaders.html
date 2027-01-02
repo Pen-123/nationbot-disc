@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="{{ lang|default('en') }}" dir="{{ lang_dir|default('ltr') }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pact Leaders | NationBot</title>
+<style>
+body{margin:0;background:#07111f;color:#eaf2ff;font-family:Inter,system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:32px 22px}
+h1{font-size:36px;margin:0 0 6px}h2{margin:28px 0 10px}h4{margin:18px 0 6px;font-size:15px}
+.muted{color:#91a4bd}
+.notice{padding:12px 16px;border:1px solid #5b4a1f;border-radius:12px;background:#241d0b;color:#ffd98a;margin:14px 0}
+a{color:#9ed0ff;text-decoration:none}a:hover{text-decoration:underline}
+.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700}
+.bot{background:#241a3d;color:#c4a8ff;border:1px solid #5b439e}
+.human{background:#0d2b16;color:#7fe6a3;border:1px solid #1f6b3a}
+.card{border:1px solid #20334d;border-radius:14px;padding:18px;background:#0a1830;margin:14px 0}
+.card h3{margin:0 0 4px;font-size:23px}
+.persona{color:#c4a8ff;font-weight:600}
+.leader-quote{border-left:4px solid #c9a227;background:#101c33;border-radius:0 12px 12px 0;padding:12px 16px;margin:12px 0;font-size:17px;line-height:1.45}
+.leader-quote .who{display:block;font-size:13px;font-weight:700;color:#ffd98a;margin-bottom:4px}
+.traits{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 18px;margin:10px 0}
+.trait{font-size:13px;color:#cfe2ff}
+.progress{height:10px;border-radius:999px;background:#16263f;border:1px solid #2b4365;overflow:hidden;margin:4px 0}
+.progress>div{height:100%;background:#c4a8ff}
+ul.plain{list-style:none;padding:0;margin:6px 0}
+ul.plain li{margin:5px 0}
+ul.log{list-style:none;padding:0;margin:8px 0}
+ul.log li{border-left:3px solid #2b4365;padding:5px 0 5px 12px;margin-left:4px;font-size:14px}
+ul.log .when{color:#91a4bd;font-size:12px}
+code{color:#9ed0ff}
+.talk-form{display:grid;gap:10px;margin-top:12px}
+.talk-form label{display:block;font-size:13px;color:#9ed0ff;margin-bottom:4px}
+.talk-form input,.talk-form select,.talk-form textarea{width:100%;box-sizing:border-box;background:#07111f;color:#eaf2ff;border:1px solid #2b4365;border-radius:8px;padding:9px 10px;min-height:40px;font:inherit}
+.talk-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.talk-actions{display:flex;flex-wrap:wrap;gap:8px}
+.talk-actions button{background:#17406e;color:#fff;border:1px solid #9ed0ff;border-radius:8px;padding:9px 16px;min-height:44px;cursor:pointer;font:inherit}
+.talk-actions button.alt{background:#0a1830;color:#cfe2ff;border-color:#2b4365}
+.talk-actions button:disabled{opacity:.45;cursor:not-allowed}
+</style>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🏛️%3C/text%3E%3C/svg%3E">
+</head>
+<body><main>
+{% include "_nav.html" %}
+<h1>👑 Pact Leaders</h1>
+<p class="muted">Every pact and the leader you negotiate with — AI bot leaders judge proposals from their ideology, tier and personality, and remember how each member treats them. Human leaders get your proposal to accept or decline. Talk to <strong>your own</strong> pact leader below, or with <code>.pact discuss</code> in Discord — same memory, same guards. The <a href="/agents">AI agents</a> running the top bot nations are a separate roster.</p>
+{% if notice %}<div class="notice">{{ notice }}</div>{% endif %}
+
+<section class="card" aria-label="Talk to your pact leader">
+<h3>💬 Talk to your pact leader</h3>
+{% if web_user %}
+<p class="muted">Logged in as {{ web_user.display_name or web_user.username }}. Open the discussion to hear your leader's greeting and what they remember about you, then send a proposal — war, peace, aid, a counterattack plan, trade, or a plain message.</p>
+<form class="talk-form" id="talk-form">
+<div class="talk-row">
+<div>
+<label for="talk-topic">Topic</label>
+<select id="talk-topic" name="topic">
+<option value="message">💬 Message</option>
+<option value="war">⚔️ War</option>
+<option value="peace">🕊️ Peace</option>
+<option value="aid">💰 Aid</option>
+<option value="counterattack">🧭 Counterattack</option>
+<option value="trade">🔁 Trade</option>
+</select>
+</div>
+<div>
+<label for="talk-target">Enemy pact / nation (war, counterattack, trade)</label>
+<input id="talk-target" name="target" maxlength="120" placeholder="e.g. Enemy Pact">
+</div>
+<div>
+<label for="talk-gold">Aid gold</label>
+<input id="talk-gold" name="gold" type="number" min="0" max="20000" value="500">
+</div>
+</div>
+<div>
+<label for="talk-message">Message</label>
+<textarea id="talk-message" name="message" maxlength="500" rows="3" placeholder="Say it like you mean it — your leader remembers tone."></textarea>
+</div>
+<div class="talk-actions">
+<button type="button" class="alt" id="talk-open">🗣️ Open discussion</button>
+<button type="submit" id="talk-send">💬 Send to leader</button>
+</div>
+</form>
+<div id="talk-result" aria-live="polite"></div>
+{% else %}
+<p class="muted">Log in to talk to your pact leader from the website: head to the <a href="/app">⚔️ App</a> and log in with Discord, or run <code>.link</code> in Discord for a one-time login code, then come back here. No login? <code>.pact discuss</code> in Discord reaches the same leader.</p>
+<p><a href="/app">⚔️ Open the App to log in →</a></p>
+{% endif %}
+</section>
+
+{% if not database_available and not leaders %}
+<div class="notice">Database unavailable — pact leaders will appear once the database reconnects.</div>
+{% elif not leaders %}
+<div class="notice">No pacts yet. Found one with <code>.pact create &lt;name&gt;</code> in Discord, or join a bot-led faction with <code>.pact list</code> — its leader will appear here.</div>
+{% else %}
+<h2>Leaders ({{ count }})</h2>
+<p class="muted">🤖 {{ bot_count }} AI bot leader{% if bot_count != 1 %}s{% endif %} · 🧑 {{ human_count }} human leader{% if human_count != 1 %}s{% endif %}</p>
+{% for row in leaders %}
+<article class="card">
+<div>
+{% if row.leader.is_bot %}<span class="badge bot">🤖 AI leader{% if row.leader.tier %} · {{ row.leader.tier|upper }}{% endif %}</span>{% else %}<span class="badge human">🧑 Human leader</span>{% endif %}
+<span class="muted">{{ row.member_count }} member{% if row.member_count != 1 %}s{% endif %}</span>
+</div>
+<h3>{{ row.leader.name }}</h3>
+<div class="persona">👑 Leads {{ row.pact_name }}{% if row.leader.ideology %} · 🏛️ {{ row.leader.ideology|capitalize }}{% endif %}{% if row.leader.is_bot and row.leader.tier %} · {{ row.leader.tier }} tier{% endif %}</div>
+<blockquote class="leader-quote"><span class="who">💬 {{ row.leader.name }} says</span>“{{ row.greeting }}”</blockquote>
+
+<h4>🧠 Personality</h4>
+<div class="traits">
+{% for trait in row.traits %}
+<div class="trait">{{ trait.name|capitalize }} {{ trait.value }}<div class="progress"><div style="width:{{ trait.pct }}%"></div></div></div>
+{% endfor %}
+</div>
+
+<h4>📚 Leader memory</h4>
+{% if row.memory.records %}
+<div>{{ row.memory.counters.discussions }} discussion{% if row.memory.counters.discussions != 1 %}s{% endif %} remembered · {{ row.memory.counters.accepted }} accepted · {{ row.memory.counters.declined }} declined · {{ row.memory.counters.countered }} countered · {{ row.memory.counters.executed }} executed · {{ row.memory.counters.messages }} message{% if row.memory.counters.messages != 1 %}s{% endif %}</div>
+<div class="muted">Relationship across members: average {% if row.memory.relationship.average is not none %}{{ "%+g"|format(row.memory.relationship.average) }}{% else %}—{% endif %}{% if row.memory.relationship.min is not none %} ({{ "%+d"|format(row.memory.relationship.min) }} to {{ "%+d"|format(row.memory.relationship.max) }}){% endif %} · {{ row.memory.grievances }} grievance{% if row.memory.grievances != 1 %}s{% endif %} · promises {{ row.memory.promises.kept }} kept / {{ row.memory.promises.broken }} broken</div>
+{% else %}
+<div class="muted">No discussions remembered yet — be the first member to talk to this leader.</div>
+{% endif %}
+
+<h4>🗣️ Recent discussion</h4>
+{% if row.recent_discussions %}
+{% for discussion in row.recent_discussions %}
+<div style="margin:10px 0">
+<div><strong>{{ discussion.topic|capitalize }}</strong>{% if discussion.status %} <span class="muted">· {{ discussion.status.replace('_', ' ') }}</span>{% endif %}{% if discussion.created_at %} <span class="muted">· {{ discussion.created_at[:16].replace('T', ' ') }}</span>{% endif %}</div>
+{% if discussion.reply %}<blockquote class="leader-quote"><span class="who">💬 {{ row.leader.name }} says</span>“{{ discussion.reply }}”</blockquote>{% endif %}
+{% if discussion.log %}
+<ul class="log">
+{% for entry in discussion.log %}
+<li><strong>{{ entry.who }}:</strong> {{ entry.text }}{% if entry.at %}<div class="when">{{ entry.at[:16].replace('T', ' ') }}</div>{% endif %}</li>
+{% endfor %}
+</ul>
+{% endif %}
+</div>
+{% endfor %}
+{% else %}
+<div class="muted">No discussions logged yet.</div>
+{% endif %}
+</article>
+{% endfor %}
+{% endif %}
+</main>
+{% if web_user %}
+<script>
+"use strict";
+const CSRF_TOKEN={{ csrf_token|tojson }};
+{% raw %}
+const talkResult=document.getElementById("talk-result");
+const talkButtons=[document.getElementById("talk-open"),
+                   document.getElementById("talk-send")];
+let talkBusy=false,talkConfirming=false;
+function talkEl(tag,text,cls){const e=document.createElement(tag);
+ if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
+function leaderQuote(name,text){const q=talkEl("blockquote",undefined,"leader-quote");
+ q.append(talkEl("span","💬 "+(name||"Your leader")+" says","who"),
+          document.createTextNode("“"+(text||"")+"”"));return q}
+function setTalkBusy(busy){talkBusy=busy;
+ talkButtons.forEach(b=>{if(b)b.disabled=busy})}
+async function talkFetch(body){
+ const r=await fetch("/api/app/discussion",{method:"POST",
+  headers:{"Content-Type":"application/json",
+           "X-CSRF-Token":CSRF_TOKEN},
+  body:JSON.stringify(body)});
+ const data=await r.json().catch(()=>({}));
+ if(!r.ok)throw new Error(data.error||("HTTP "+r.status));
+ return data}
+function renderTalkOpen(data){talkResult.replaceChildren();
+ if(!data.ok){talkResult.append(talkEl("p",data.text||
+   "No pact discussion available.","muted"));return}
+ const leader=data.leader||{},pact=data.pact||{},
+       memory=data.memory||{},personality=memory.personality||{};
+ talkResult.append(talkEl("p",(leader.name||"Your leader")+
+   " leads "+(pact.name||"your pact")+".","muted"));
+ if(data.greeting)talkResult.append(
+   leaderQuote(leader.name,data.greeting));
+ const rel=memory.relationship;
+ talkResult.append(talkEl("p","🧠 Relationship "+
+   (rel>=0?"+":"")+rel+" · threshold "+data.threshold+" · "+
+   (personality.ideology||"no ideology")+"/"+personality.tier+
+   " · aggression "+personality.aggression+" generosity "+
+   personality.generosity+" caution "+personality.caution,"muted"));
+ const log=memory.recent_log||[];
+ if(log.length){talkResult.append(talkEl("h4","📜 Discussion log"));
+  const list=talkEl("ul",undefined,"log");
+  log.forEach(entry=>list.append(talkEl("li",String(entry))));
+  talkResult.append(list)}
+ const pending=data.pending_for_leader||[];
+ if(pending.length)talkResult.append(talkEl("p","⏳ "+
+   pending.length+" proposal(s) waiting for your decision — "+
+   "answer in the App diplomacy panel or Discord.","muted"))}
+function renderTalkResult(data){talkResult.replaceChildren();
+ const disc=data.discussion||{};
+ if(disc.title)talkResult.append(talkEl("h4",disc.title));
+ const reply=disc.reply||disc.description||data.text||"";
+ if(reply)talkResult.append(leaderQuote(null,reply));
+ (disc.fields||[]).forEach(f=>talkResult.append(
+   talkEl("p",f.name+": "+f.value,"muted")));
+ (data.steps||disc.steps||[]).forEach(s=>talkResult.append(
+   talkEl("p",s.text||String(s))));
+ const log=disc.log||data.log||[];
+ if(log.length){talkResult.append(talkEl("h4","📜 Discussion log"));
+  const list=talkEl("ul",undefined,"log");
+  log.forEach(entry=>list.append(talkEl("li",
+    typeof entry==="string"?entry:
+    ((entry.who||"leader")+": "+(entry.text||"")))));
+  talkResult.append(list)}
+ if(["accepted_pending_confirm","counter_proposed"]
+     .includes(disc.status)){
+  const row=talkEl("div",undefined,"talk-actions");
+  const confirm=talkEl("button",talkConfirming?
+    "✅ CONFIRM EXECUTE":"✅ Accept plan / execute");
+  confirm.type="button";
+  confirm.onclick=()=>{if(!talkConfirming){talkConfirming=true;
+     renderTalkResult(data)}
+    else talkRun({action:"confirm",discussion_id:disc.id})};
+  const counter=talkEl("button","↩️ Counter-propose (safer)","alt");
+  counter.type="button";
+  counter.onclick=()=>talkRun({action:"counter",
+    discussion_id:disc.id,intensity_delta:-2,aid_mult:1,
+    gold_mult:0.5});
+  const cancel=talkEl("button","💔 Cancel","alt");
+  cancel.type="button";
+  cancel.onclick=()=>talkRun({action:"cancel",
+    discussion_id:disc.id});
+  row.append(confirm,counter,cancel);talkResult.append(row);
+  if(talkConfirming)talkResult.append(talkEl("p",
+    "Confirm: real effects run with every guard (truce, ally, "+
+    "cooldown, costs) exactly as in Discord.","muted"))}
+ if(disc.status==="pending_leader")talkResult.append(talkEl("p",
+   "⏳ Sent to your leader — they accept/decline in the App "+
+   "or Discord.","muted"))}
+async function talkRun(body){if(talkBusy)return;setTalkBusy(true);
+ try{const data=await talkFetch(body);
+  if(body.action==="open")renderTalkOpen(data);
+  else{talkConfirming=false;renderTalkResult(data)}}
+ catch(e){talkResult.replaceChildren(
+   talkEl("p","⛔ "+e.message))}
+ setTalkBusy(false)}
+document.getElementById("talk-open").onclick=
+  ()=>talkRun({action:"open"});
+document.getElementById("talk-form").addEventListener(
+  "submit",event=>{event.preventDefault();
+   talkRun({action:"create",
+     topic:document.getElementById("talk-topic").value,
+     target:document.getElementById("talk-target").value,
+     gold:parseInt(document.getElementById("talk-gold").value)||0,
+     message:document.getElementById("talk-message").value})});
+{% endraw %}
+</script>
+{% endif %}
+</body>
+</html>
