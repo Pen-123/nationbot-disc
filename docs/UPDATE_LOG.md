@@ -6,6 +6,24 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2027-01-02 — Free-text pact discussion understands plans
+
+- Bug fix: a detailed free-text `.pact discuss message` (e.g.
+  "the soviets own nearly everything we have to plan a counter
+  attack ... safe haven in north america then rebuild with the
+  atlantic protecting us") only got the leader's greeting back,
+  tone +0. Free text is now parsed for intent
+  (counterattack/war/peace/aid/trade), target (nation/pact by
+  name or demonym — "the soviets" → Soviet Union / its pact),
+  regions (North America, Atlantic, ...) and strategic tone.
+- A clear intent routes into the real machinery: counterattack
+  plans with fronts, simulated odds/losses, aid and timing,
+  Accept/Counter-propose as usual; the leader's reply names the
+  enemy, the haven strategy and the fronts. Strategic detail
+  scores positive tone. Ambiguous/missing target asks a
+  clarification with options instead of a dead "replied".
+- Host step: redeploy/restart only, no `.sync`.
+
 ## 2027-01-02 — Leader reply visible + /leaders website page
 
 - Bug fix: `.pact discuss` buried the AI leader's reply as a

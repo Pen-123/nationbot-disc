@@ -699,3 +699,82 @@ def test_counter_embed_and_confirm_cancel_keep_reply(monkeypatch):
         _assert_embed_limits(done["embed"])
 
     asyncio.run(run())
+
+
+def test_free_text_counterattack_montenegro_scenario():
+    """Exact live bug: Montenegro/NATO leader only repeated the
+    greeting (score 45.0, tone +0) to a detailed counterattack
+    plan vs the Soviets with a North America safe haven."""
+    client = FakeFirestoreClient()
+    db = Database(client=client, cache_ttl=0)
+    make_civ(client, "bot:montenegro", "Kingdom of Montenegro",
+             gold=20000, soldiers=2500, territories=("Montenegro",),
+             is_bot=True, bot_tier="easy", ideology="socialism")
+    make_civ(client, 111, "Memberland", gold=6000, soldiers=3000,
+             territories=("Germany", "France"))
+    make_civ(client, "bot:soviet", "Soviet Union", gold=50000,
+             soldiers=2000, territories=("Russia", "Ukraine"),
+             is_bot=True, bot_tier="hard", ideology="communism")
+    nato = pacts.create_pact(db, "NATO", "bot:montenegro")
+    pacts.add_member(db, nato, "111")
+    soviet_pact = pacts.create_pact(db, "Warsaw Pact", "bot:soviet")
+    message = ("the soviets own nearly everything we have to plan "
+               "a counter attack using everything to create safe "
+               "haven in north america then rebuild with the "
+               "atlantic protecting us")
+    parsed = pd.parse_free_text(db, nato, message)
+    assert parsed["intent"] == "counterattack"
+    assert parsed["target_name"] == "Soviet Union"
+    assert parsed["target_pact_name"] == "Warsaw Pact"
+    assert "North America" in parsed["regions"]
+    assert "Atlantic" in parsed["regions"]
+    assert parsed["tone"] > 0 and parsed["strategic"] >= 3
+
+    discussion = pd.create_proposal(db, "111", "message",
+                                    message=message)
+    # Routed into the real counterattack planner, not "replied".
+    assert discussion["topic"] == "counterattack"
+    assert discussion["status"] in (
+        "accepted_pending_confirm", "counter_proposed", "declined")
+    assert discussion["plan"]["enemy_name"] == "Warsaw Pact"
+    assert discussion["plan"]["assignments"]
+    assert discussion["plan"]["win_probability"] >= 0
+    assert "aid_gold" in discussion["plan"]
+    assert discussion["proposal"]["regions"] == parsed["regions"]
+    # Substantive reply: no greeting repeat, names the enemy,
+    # the haven strategy, fronts/odds; tone factor positive.
+    reply = discussion["reply"]
+    assert "looks after its own — speak" not in reply
+    assert "Warsaw Pact" in reply
+    assert "North America" in reply and "Atlantic" in reply
+    assert "win chance" in reply
+    tone_factors = [d for name, d in discussion["factors"]
+                    if "tone" in name or "strategic" in name]
+    assert tone_factors and all(d > 0 for d in tone_factors)
+    view = pd.discussion_view(discussion)
+    assert reply in view["description"]
+    assert "Counterattack plan" in view["fields"][1]["name"] or \
+        any("Counterattack plan" in f["name"]
+            for f in view["fields"])
+
+
+def test_free_text_ambiguous_target_asks_clarification():
+    _c, db, _bot, pact, _e, _leader = _world()
+    discussion = pd.create_proposal(
+        db, "111", "message",
+        message="we have to plan a counter attack using "
+                "everything to create a safe haven then rebuild")
+    assert discussion["status"] == "clarification_needed"
+    assert discussion["topic"] == "counterattack"
+    assert discussion["plan"] is None
+    assert "Enemy Pact" in \
+        discussion["proposal"]["clarification_options"]
+    assert "Who exactly do we hit?" in discussion["reply"]
+    assert "Enemy Pact" in discussion["reply"]
+    # Plain chat still replies substantively, tone scored.
+    chat = pd.create_proposal(db, "111", "message",
+                              message="thank you loyal friend")
+    assert chat["topic"] == "message"
+    assert chat["status"] == "replied"
+    assert "noted" in chat["reply"]
+    assert chat["proposal"]["tone"] > 0

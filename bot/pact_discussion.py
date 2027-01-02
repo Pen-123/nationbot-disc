@@ -512,6 +512,194 @@ def _resolve_nation(db, name):
     return None, None
 
 
+# ------------------------------------------------- free-text understanding
+# A free-text message is not small talk by default: "the soviets own
+# nearly everything we have to plan a counter attack ... safe haven
+# in north america then rebuild with the atlantic protecting us" is
+# a counterattack proposal against the Soviet Union with a regional
+# strategy, and the leader must answer THAT — never just repeat the
+# greeting.  parse_free_text extracts intent / target / regions /
+# strategic tone deterministically; create_proposal routes a clear
+# intent into the real topic machinery (counterattack planner etc).
+_INTENT_PATTERNS = (
+    ("counterattack", (
+        r"counter[\s-]?attack", r"counter[\s-]?offensive",
+        r"plan\w*\b[^.]{0,40}\b(attack|offensive|invasion|strike)",
+        r"\b(attack|invade|strike|offensive|reclaim|retake|"
+        r"liberate|push back|fight back)\b",
+        r"safe haven", r"\brebuild\b[^.]{0,60}\b(attack|war|fight)",
+    )),
+    ("war", (r"declare war", r"\bwar (on|against|with)\b",
+             r"go to war")),
+    ("peace", (r"\bpeace\b", r"cease[\s-]?fire", r"\btruce\b",
+               r"end the war", r"stop (the )?war")),
+    ("aid", (r"\baid\b", r"send (us )?(gold|soldiers|troops|help)",
+             r"need (gold|soldiers|troops|help|reinforcements)",
+             r"reinforcements")),
+    ("trade", (r"\btrade\b", r"\bswap\b", r"resource deal")),
+)
+_REGION_NAMES = (
+    "North America", "South America", "Central America", "Europe",
+    "Asia", "Africa", "Oceania", "Middle East", "Atlantic",
+    "Pacific", "Mediterranean", "Arctic", "Indian Ocean",
+    "Western North America", "Central North America",
+    "Eastern North America", "Western Europe", "Eastern Europe",
+    "Northern Europe", "Southern Europe", "East Asia",
+    "Southeast Asia", "South Asia", "Central Asia", "West Africa",
+    "East Africa", "North Africa", "Southern Africa",
+)
+# Demonym / shorthand -> name fragment to match against live civs.
+_TARGET_ALIASES = {
+    "soviets": "soviet", "soviet": "soviet", "ussr": "soviet",
+    "russians": "russia", "russian": "russia",
+    "british": "britain", "english": "britain",
+    "french": "france", "germans": "germany", "german": "germany",
+    "ottomans": "ottoman", "turks": "ottoman",
+    "americans": "united states", "yankees": "united states",
+    "spanish": "spain", "italians": "italy", "italian": "italy",
+    "chinese": "china", "japanese": "japan", "indians": "india",
+    "mongols": "mongol", "vikings": "norse", "romans": "roman",
+    "persians": "persia", "egyptians": "egypt",
+    "austrians": "austria", "prussians": "prussia",
+    "byzantines": "byzantine", "napoleon": "napoleonic",
+}
+_STRATEGIC_WORDS = (
+    "plan", "strategy", "counter", "attack", "safe haven",
+    "rebuild", "protecting", "defend", "front", "flank",
+    "everything", "together", "using", "create", "hold",
+    "retreat", "regroup", "alliance", "coordinate", "timing",
+    "before", "then", "because", "nearly everything",
+)
+_WARM_WORDS = ("thank", "please", "ally", "friend", "support",
+               "help", "together", "loyal", "respect", "we have to",
+               "we need", "our")
+_COLD_WORDS = ("hate", "stupid", "weak", "coward", "betray",
+               "idiot", "useless", "traitor")
+
+
+def _tone_of(text):
+    """(tone, strategic) — a detailed strategic proposal is a
+    positive, serious message even with no warm filler words."""
+    low = str(text or "").lower()
+    warm = sum(low.count(w) for w in _WARM_WORDS)
+    cold = sum(low.count(w) for w in _COLD_WORDS)
+    strategic = sum(1 for w in _STRATEGIC_WORDS if w in low)
+    if len(low.split()) >= 12:
+        strategic += 1
+    tone = warm - cold + (2 if strategic >= 3 else
+                          1 if strategic >= 1 else 0)
+    return tone, strategic
+
+
+def parse_free_text(db, pact, message):
+    """Understand a free-text discussion message.
+
+    Returns {intent, target_id, target_name, target_pact_id,
+    target_pact_name, regions[], tone, strategic, ambiguous[],
+    gold, soldiers}.  intent is a TOPICS entry or "message" when
+    no actionable intent is present.  ambiguous lists candidate
+    names when an actionable intent has no unique target."""
+    from bot import pacts as _pacts
+    text = " ".join(str(message or "").split())
+    low = text.lower()
+    tone, strategic = _tone_of(text)
+    out = {"intent": "message", "target_id": None,
+           "target_name": "", "target_pact_id": None,
+           "target_pact_name": "", "regions": [], "tone": tone,
+           "strategic": strategic, "ambiguous": [],
+           "gold": 0, "soldiers": 0}
+    for region in _REGION_NAMES:
+        if region.lower() in low and region not in out["regions"]:
+            # "North America" already covers its subregions in the
+            # reply; keep the most specific mention only.
+            if any(region in kept for kept in out["regions"]):
+                continue
+            out["regions"] = [r for r in out["regions"]
+                              if r not in region]
+            out["regions"].append(region)
+    intent = "message"
+    for name, patterns in _INTENT_PATTERNS:
+        if any(re.search(p, low) for p in patterns):
+            intent = name
+            break
+    out["intent"] = intent
+    if intent == "message":
+        return out
+    nums = [int(n.replace(",", "")) for n in
+            re.findall(r"\b\d[\d,]*\b", text)]
+    if intent == "aid":
+        out["gold"] = nums[0] if nums else 500
+        out["soldiers"] = nums[1] if len(nums) > 1 else 0
+    if intent == "trade":
+        out["gold"] = nums[0] if nums else 0
+    if intent in ("peace", "aid", "trade"):
+        return out
+    # war / counterattack need a target: rival pact named in the
+    # text first, then a nation (by name, stem, or demonym alias).
+    own_members = {str(m) for m in (pact or {}).get("members") or []}
+    for rival in _pacts.all_pacts(db):
+        name = str(rival.get("name") or "")
+        if name and name.lower() in low and \
+                str(rival.get("id")) != str((pact or {}).get("id")):
+            out.update(target_pact_id=str(rival.get("id")),
+                       target_pact_name=name,
+                       target_id=str(rival.get("leader_id")),
+                       target_name=name)
+            return out
+    try:
+        civs = db.get_all_civilizations() or []
+    except Exception:
+        civs = []
+    hits = []
+    for civ in civs:
+        uid = str(civ.get("user_id"))
+        if uid in own_members:
+            continue
+        name = str(civ.get("name") or "")
+        if not name:
+            continue
+        name_low = name.lower()
+        stem = re.sub(r"^(kingdom|empire|republic|union|"
+                      r"federation|state) of ", "", name_low)
+        stem = re.sub(r" (union|empire|kingdom|republic)$", "",
+                      stem)
+        matched = (name_low in low or
+                   (len(stem) >= 4 and stem in low) or
+                   any(alias in low and fragment in name_low
+                       for alias, fragment in
+                       _TARGET_ALIASES.items()))
+        # A region mention is not a target ("safe haven in north
+        # america" must not declare war on America).
+        if matched and name_low in (
+                "united states", "america") and \
+                "north america" in low and \
+                "americans" not in low:
+            matched = False
+        if matched:
+            hits.append((uid, civ))
+    # Prefer the longest name match (Soviet Union over a civ whose
+    # stem merely appears inside another word).
+    hits.sort(key=lambda item: -len(str(item[1].get("name") or "")))
+    if len(hits) > 1 and len(str(hits[0][1].get("name") or "")) == \
+            len(str(hits[1][1].get("name") or "")):
+        out["ambiguous"] = [str(c.get("name")) for _u, c in hits[:5]]
+        return out
+    if hits:
+        uid, civ = hits[0]
+        out.update(target_id=uid,
+                   target_name=str(civ.get("name") or uid))
+        rival = _pacts.pact_for(db, uid)
+        if rival and str(rival.get("id")) != \
+                str((pact or {}).get("id")):
+            out.update(target_pact_id=str(rival.get("id")),
+                       target_pact_name=rival.get("name"))
+        return out
+    out["ambiguous"] = [p.get("name") for p in
+                        active_enemy_pacts(db, pact or {})[:5]
+                        if p.get("name")]
+    return out
+
+
 def active_enemy_pacts(db, pact):
     """Enemy pacts from live alliance wars first (counterattack
     picker order), then other pacts by size."""
@@ -882,15 +1070,23 @@ def _evaluate(db, pact, member, leader, memory, topic, proposal,
             if plan.get("at_war"):
                 add("already at war — counterattack, not new war", 8)
     elif topic == "message":
-        text = str(proposal.get("message") or "").lower()
-        warm = sum(text.count(w) for w in (
-            "thank", "please", "ally", "friend", "support", "help",
-            "together", "loyal", "respect"))
-        cold = sum(text.count(w) for w in (
-            "hate", "stupid", "weak", "coward", "betray", "idiot",
-            "useless", "traitor"))
-        add("tone of your message", _clamp((warm - cold) * 6, -24, 24))
-        proposal["tone"] = warm - cold
+        tone, strategic = _tone_of(proposal.get("message"))
+        add("tone of your message", _clamp(tone * 6, -24, 24))
+        if strategic:
+            add("strategic detail in your plan",
+                min(12.0, strategic * 2.0))
+        proposal["tone"] = tone
+        proposal["strategic"] = strategic
+    if topic != "message" and proposal.get("parsed_from_message"):
+        tone = _int(proposal.get("tone"))
+        strategic = _int(proposal.get("strategic"))
+        add("tone of your message", _clamp(tone * 4, -16, 16))
+        if strategic:
+            add("strategic detail in your plan",
+                min(12.0, strategic * 2.0))
+        if proposal.get("regions"):
+            add("regional strategy ("
+                + ", ".join(proposal["regions"][:3]) + ")", 6)
     return round(score, 1), factors, hard_block, counter
 
 
@@ -900,11 +1096,17 @@ def _reply_text(leader, member, pact, topic, status, proposal, plan,
     fmt = {"leader": _label(leader),
            "member": member.get("name") or "?",
            "pact": pact.get("name")}
+    # "replied"/clarification must answer the message itself —
+    # the greeting is the menu opener, never the reply.
     head = {"accepted_pending_confirm": voice[1],
             "counter_proposed": voice[3],
             "declined": voice[2],
             "pending_leader": "Proposal sent to your leader.",
-            "replied": voice[0]}.get(status, voice[0]).format(**fmt)
+            "clarification_needed":
+                "I hear the plan — but I need the target named "
+                "before I commit {pact}.",
+            "replied": "I hear you, {member}."}.get(
+                status, voice[1]).format(**fmt)
     detail = ""
     if topic == "war" and proposal.get("target_pact_name"):
         detail = f" War on **{proposal['target_pact_name']}**."
@@ -939,12 +1141,48 @@ def _reply_text(leader, member, pact, topic, status, proposal, plan,
                   f"{plan['intensity']}, timing "
                   f"{plan['timing'].replace('_', ' ')}, aid "
                   f"{plan['aid_gold']:,} gold.")
+        regions = proposal.get("regions") or []
+        if regions:
+            detail += (" Your regional strategy is in the plan: "
+                       + " + ".join(regions[:3])
+                       + " — fall back, hold the haven, rebuild "
+                         "behind it, then strike back together.")
+        fronts = "; ".join(
+            f"{a['member_name']} {a['front']} "
+            f"({a['win_probability']:.0%})"
+            for a in (plan.get("assignments") or [])[:4])
+        if fronts:
+            detail += f" Fronts: {fronts}."
     elif topic == "message":
         tone = _int(proposal.get("tone"))
-        detail = (" Your words are noted — and remembered."
-                  if tone >= 0 else
-                  " Careful. Insults are remembered too.")
-    return (head + detail)[:900]
+        if status == "clarification_needed":
+            options = proposal.get("clarification_options") or []
+            detail = (" Who exactly do we hit? "
+                      + ("Options: " + ", ".join(
+                          f"**{o}**" for o in options)
+                          + ". Reply `.pact discuss counterattack "
+                            "<name>` or tap Discuss again."
+                          if options else
+                          "Name the enemy pact or nation."))
+        elif _int(proposal.get("strategic")) >= 2:
+            detail = (" That's a real plan, not talk — noted and "
+                      "remembered. Name the enemy with "
+                      "`.pact discuss counterattack <name>` and "
+                      "I'll judge it on the real odds.")
+        else:
+            detail = (" Your words are noted — and remembered."
+                      if tone >= 0 else
+                      " Careful. Insults are remembered too.")
+    if status == "clarification_needed" and topic != "message":
+        options = proposal.get("clarification_options") or []
+        detail += (" Who exactly do we hit? "
+                   + ("Options: " + ", ".join(
+                       f"**{o}**" for o in options)
+                       + ". Reply `.pact discuss "
+                       f"{topic} <name>` or tap Discuss again."
+                       if options else
+                       "Name the enemy pact or nation."))
+    return (head + detail)[:1200]
 
 
 def _trade_terms(db, leader, member, gold_wanted):
@@ -1006,7 +1244,43 @@ def create_proposal(db, member_id, topic, target="", gold=0,
     proposal = {"topic": topic, "target": str(target or "")[:120],
                 "_counter": bool(_counter)}
     plan = None
-    if topic == "war":
+    clarification = False
+    if topic == "message" and str(message or "").strip():
+        # Free text with a clear intent IS that proposal: route it
+        # into the real machinery instead of a greeting reply.
+        parsed = parse_free_text(db, pact, message)
+        proposal.update(
+            message=str(message)[:MESSAGE_MAX],
+            original_message=str(message)[:MESSAGE_MAX],
+            parsed_from_message=True, intent=parsed["intent"],
+            regions=parsed["regions"], tone=parsed["tone"],
+            strategic=parsed["strategic"])
+        if parsed["intent"] != "message":
+            topic = parsed["intent"]
+            proposal["topic"] = topic
+            if parsed["target_pact_name"]:
+                target = parsed["target_pact_name"]
+            elif parsed["target_name"]:
+                target = parsed["target_name"]
+            proposal["target"] = str(target or "")[:120]
+            if topic == "aid":
+                gold = gold or parsed["gold"]
+                soldiers = soldiers or parsed["soldiers"]
+            elif topic == "trade":
+                gold = gold or parsed["gold"]
+            elif topic in ("war", "counterattack") and not target:
+                clarification = True
+                proposal["clarification_options"] = \
+                    parsed["ambiguous"][:5]
+            elif topic == "war" and not parsed["target_pact_name"]:
+                # War is pact-vs-pact; a lone nation target needs
+                # the member to name its pact (or counterattack it).
+                clarification = True
+                proposal["clarification_options"] = \
+                    parsed["ambiguous"] or [parsed["target_name"]]
+    if clarification:
+        pass  # leader asks who to hit; no plan is built yet
+    elif topic == "war":
         enemy, candidates = _pacts.find_pact(db, target)
         if not enemy:
             hint = (" Did you mean: " + ", ".join(
@@ -1075,7 +1349,12 @@ def create_proposal(db, member_id, topic, target="", gold=0,
 
     threshold = accept_threshold(memory)
     human_leader = not leader.get("is_bot")
-    if human_leader and topic != "message":
+    if clarification:
+        score, factors, hard_block, _counter = _evaluate(
+            db, pact, member, leader, memory, "message",
+            proposal, None, rng)
+        status = "clarification_needed"
+    elif human_leader and topic != "message":
         # Human leader decides; still score it so they see the
         # relationship context, but never auto-decide for them.
         score, factors, hard_block, _counter = _evaluate(
@@ -1835,6 +2114,9 @@ _STATUS_VERDICTS = {
         "counter-propose again.",
     "declined": "❌ **Declined** by your leader.",
     "replied": "💬 **Replied** — your leader heard you.",
+    "clarification_needed":
+        "❓ **Needs the target** — name who to hit and the "
+        "leader will judge the real plan.",
     "pending_leader":
         "⏳ **Waiting** for your leader to accept or decline.",
     "executed": "✅ **Executed**.",
@@ -1914,6 +2196,13 @@ def proposal_summary(discussion):
                         f"aid {_int(plan.get('aid_gold')):,} gold, "
                         f"win chance "
                         f"{plan.get('win_probability', 0):.0%}")
+        if proposal.get("regions"):
+            summary += (" · haven/strategy: "
+                        + " + ".join(proposal["regions"][:3]))
+        if proposal.get("clarification_options"):
+            summary += (" · target? "
+                        + "/".join(
+                            proposal["clarification_options"][:5]))
     elif topic == "message":
         summary = f"Message: “{str(proposal.get('message') or '')[:200]}”"
     else:

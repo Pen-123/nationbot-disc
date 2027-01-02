@@ -13,6 +13,13 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🧭 Free-text plans understood",
+             "• `.pact discuss message the soviets... plan a "
+             "counter attack... safe haven in north america` "
+             "now routes into the **real counterattack "
+             "planner** — fronts, odds, aid, timing\n"
+             "• Leader replies to your actual plan (no greeting "
+             "repeat); unclear target asks who to hit"),
             ("👑 Leader says it out loud + /leaders page",
              "• `.pact discuss` now opens every result with "
              "**💬 <leader> says:** + their quoted reply — in "

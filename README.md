@@ -679,7 +679,13 @@ Human attackers and bot-vs-bot wars are unaffected
 pact leader: **war, peace, aid, counterattack, trade**, or a
 free-text **message**. Text forms work too (`.pact discuss war
 NATO`, `.pact discuss aid 500 100`, `.pact discuss counterattack
-Warsaw Pact 7`, `.pact discuss message thank you`). A **bot
+Warsaw Pact 7`, `.pact discuss message thank you`). Free text with a clear
+intent is understood, not just noted: `.pact discuss message
+the soviets own nearly everything, plan a counter attack,
+safe haven in north america, rebuild behind the atlantic`
+routes into the real counterattack planner against the
+Soviet Union's pact with that regional strategy in the reply;
+an unclear target gets a clarification with options. A **bot
 leader** replies in character and judges deterministically from
 ideology/tier personality plus persisted memory — relationship
 score, grievances, and promises made/kept/broken — which moves
