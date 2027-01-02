@@ -6,6 +6,28 @@ the top under a `## YYYY-MM-DD — Title` heading. This file is
 rendered on the website at [/updates](/updates) and summarised
 in-game by `.updates`.
 
+## 2027-01-02 — Tactics province picker for huge nations
+
+- Bug: `.tactics` province select was `provinces[:25]` — when a
+  nation owns everything (200+ provinces) most provinces were
+  simply unpickable, no paging or search.
+- Picker now sorts border/front provinces first (most fronts,
+  then campaign progress), then capital, then coastal, and
+  pages inside Discord's 25-option cap (21 provinces + prev/
+  next/search/filter rows). 🔎 opens a search modal (partial
+  names), filter cycles all/front/capital/coastal/progress,
+  clear restores the full list. Placeholder shows shown/total
+  and page x/y.
+- Text `province=` accepts partial fragments (`province=mosc`,
+  `province=new_yor`) resolved exact > prefix > substring;
+  `.attack` campaign province resolves the same way.
+- /app Attack tab: province search box + filter over the same
+  fronts-first list from the preview campaign.
+- Shared helpers in `bot/province_campaign.py`
+  (`sort/filter/resolve_province_*`); tests cover a
+  250-province nation, every province reachable by paging.
+- Host step: redeploy/restart only, no `.sync`.
+
 ## 2027-01-02 — .declare then .attack same nation (duplicate names)
 
 - Bug fix: `.declare Soviet Union` succeeded, then

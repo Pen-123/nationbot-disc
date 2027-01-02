@@ -13,6 +13,9 @@ import inspect
 
 import discord
 
+from bot.province_campaign import (PROVINCE_FILTERS,
+                                   filter_province_entries,
+                                   resolve_province_query)
 from bot.tactics import FORMATIONS
 from bot.views import AuthorOnlyView
 
@@ -140,6 +143,27 @@ class TacticsTargetView(AuthorOnlyView):
         self.stop()
 
 
+
+class ProvinceSearchModal(discord.ui.Modal,
+                          title="🔎 Search provinces"):
+    """Partial-name search for huge nations (200+ provinces)."""
+
+    query = discord.ui.TextInput(
+        label="Province name (partial is fine)",
+        placeholder="e.g. mosc, new yor, siberia…",
+        required=False, max_length=80)
+
+    def __init__(self, view):
+        super().__init__()
+        self.menu_view = view
+        if view.prov_query:
+            self.query.default = view.prov_query
+
+    async def on_submit(self, interaction):
+        await self.menu_view.apply_province_search(
+            interaction, str(self.query.value or "").strip())
+
+
 class TacticsMenuView(AuthorOnlyView):
     """Domain/formation/level selects + compare/recalc/launch."""
 
@@ -152,6 +176,11 @@ class TacticsMenuView(AuthorOnlyView):
         self.plan_fn = plan_fn
         self.embed_fn = embed_fn
         self.launch_fn = launch_fn
+        # Province picker state (huge nations): paging + search +
+        # filter inside Discord's 25-option select cap.
+        self.prov_page = 0
+        self.prov_filter = "all"
+        self.prov_query = ""
         self._rebuild()
 
     # -- state transitions (unit-testable without Discord) ----------
@@ -198,6 +227,81 @@ class TacticsMenuView(AuthorOnlyView):
                 default=key == self.state.get("formation")))
         return options[:25]
 
+
+    # -- province picker (200+ provinces, 25-option cap) -------
+    PROV_PAGE_SIZE = 21  # + prev/next/search/filter pseudo-rows
+
+    def province_entries(self):
+        campaign = self.plan.get("campaign") or {}
+        return filter_province_entries(
+            campaign.get("provinces") or [],
+            query=self.prov_query, filter_name=self.prov_filter)
+
+    def prov_page_count(self):
+        return max(1, -(-len(self.province_entries())
+                        // self.PROV_PAGE_SIZE))
+
+    def province_options(self):
+        """<=25 options: page of provinces + control rows."""
+        entries = self.province_entries()
+        self.prov_page = max(0, min(self.prov_page,
+                                    self.prov_page_count() - 1))
+        start = self.prov_page * self.PROV_PAGE_SIZE
+        page = entries[start:start + self.PROV_PAGE_SIZE]
+        options = []
+        if self.prov_page > 0:
+            options.append(discord.SelectOption(
+                label=f"◀ Prev provinces ({start} before)",
+                value="__prov_prev__"))
+        for pr in page:
+            icons = ("👑" if pr.get("capital") else "") + \
+                ("⚓" if pr.get("coastal") else "") + \
+                ("⚔️" if pr.get("bordering") else "")
+            options.append(discord.SelectOption(
+                label=(f"{icons} {pr['province']} — "
+                       f"{pr.get('progress', 0):.0f}%")[:100],
+                value=pr["province"][:100],
+                description=(pr.get("hint") or "")[:100] or None,
+                default=pr["province"] == self.state.get(
+                    "province")))
+        if not page:
+            options.append(discord.SelectOption(
+                label="No provinces match — clear search/filter",
+                value="__prov_clear__"))
+        if start + self.PROV_PAGE_SIZE < len(entries):
+            options.append(discord.SelectOption(
+                label=(f"Next provinces ▶ "
+                       f"({len(entries) - start - len(page)} more)"),
+                value="__prov_next__"))
+        options.append(discord.SelectOption(
+            label=("🔎 Search provinces…"
+                   + (f" (now: {self.prov_query})"
+                      if self.prov_query else ""))[:100],
+            value="__prov_search__"))
+        options.append(discord.SelectOption(
+            label=f"🎚️ Filter: {self.prov_filter} (tap to change)",
+            value="__prov_filter__"))
+        if self.prov_query or self.prov_filter != "all":
+            options.append(discord.SelectOption(
+                label="✖ Clear search/filter (show all)",
+                value="__prov_clear__"))
+        return options[:25]
+
+    async def apply_province_search(self, interaction, query):
+        self.prov_query = query or ""
+        self.prov_page = 0
+        entries = self.province_entries()
+        exact = resolve_province_query(
+            [e["province"] for e in entries], query) if query else None
+        # Unique/exact hit: jump straight to that province.
+        if exact and (len(entries) == 1 or
+                      exact.lower() == query.lower()):
+            await self.apply(province=exact, strategy=None,
+                             confirming=False, refetch=True)
+        else:
+            self._rebuild()
+        await self._refresh(interaction)
+
     # -- components ---------------------------------------------------
     def _rebuild(self):
         self.clear_items()
@@ -222,17 +326,17 @@ class TacticsMenuView(AuthorOnlyView):
 
         campaign = self.plan.get("campaign") or {}
         if campaign.get("provinces"):
+            total = campaign.get("province_total") or len(
+                campaign["provinces"])
+            shown = len(self.province_entries())
             prov_select = discord.ui.Select(
-                placeholder="🗺️ Province to capture (direct "
-                            "strategy required)", row=2, options=[
-                    discord.SelectOption(
-                        label=(f"{pr['province']} — "
-                               f"{pr.get('progress', 0):.0f}%")[:100],
-                        value=pr["province"],
-                        description=(pr.get("hint") or "")[:100],
-                        default=pr["province"] == self.state.get(
-                            "province"))
-                    for pr in campaign["provinces"][:25]])
+                placeholder=(
+                    f"🗺️ Province {self.state.get('province')} · "
+                    f"{shown}/{total} shown · page "
+                    f"{self.prov_page + 1}/{self.prov_page_count()}"
+                    + (f" · 🔎{self.prov_query}"
+                       if self.prov_query else ""))[:100],
+                row=2, options=self.province_options())
             prov_select.callback = self._on_province
             self.add_item(prov_select)
             strat_select = discord.ui.Select(
@@ -353,9 +457,33 @@ class TacticsMenuView(AuthorOnlyView):
         self.add_item(cancel)
 
     async def _on_province(self, interaction):
-        await self.apply(province=interaction.data["values"][0],
-                         strategy=None, confirming=False,
-                         refetch=True)
+        value = interaction.data["values"][0]
+        if value == "__prov_search__":
+            await interaction.response.send_modal(
+                ProvinceSearchModal(self))
+            return
+        if value in ("__prov_prev__", "__prov_next__"):
+            self.prov_page += -1 if value == "__prov_prev__" else 1
+            self._rebuild()
+            await self._refresh(interaction)
+            return
+        if value == "__prov_filter__":
+            idx = PROVINCE_FILTERS.index(self.prov_filter) \
+                if self.prov_filter in PROVINCE_FILTERS else 0
+            self.prov_filter = PROVINCE_FILTERS[
+                (idx + 1) % len(PROVINCE_FILTERS)]
+            self.prov_page = 0
+            self._rebuild()
+            await self._refresh(interaction)
+            return
+        if value == "__prov_clear__":
+            self.prov_query, self.prov_filter = "", "all"
+            self.prov_page = 0
+            self._rebuild()
+            await self._refresh(interaction)
+            return
+        await self.apply(province=value, strategy=None,
+                         confirming=False, refetch=True)
         await self._refresh(interaction)
 
     async def _on_strategy(self, interaction):

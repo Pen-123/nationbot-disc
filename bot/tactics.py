@@ -208,7 +208,7 @@ def parse_tactics_options(text):
                     return out
                 continue
             elif name == "province":
-                out["province"] = value.replace("_", " ").title()
+                out["province"] = value.replace("_", " ")  # partial ok, resolved later
                 continue
             else:
                 out["error"] = f"Unknown option `{token}`"

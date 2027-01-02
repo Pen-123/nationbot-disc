@@ -13,6 +13,14 @@ PAGES = [
         "title": "🆕 Latest Updates",
         "color": discord.Color.green(),
         "fields": [
+            ("🗺️ Tactics province picker — huge nations",
+             "• Enemy owns **everything (200+ provinces)**? "
+             "`.tactics` province list now **pages** past "
+             "Discord's 25 cap, with **🔎 search** (partial "
+             "names) + filter front/capital/coastal/progress\n"
+             "• Fronts first, then capital/coastal; text "
+             "`province=mosc` resolves partials; /app Attack "
+             "tab gets the same search picker"),
             ("🎯 .declare → .attack same nation",
              "• Duplicate nation names no longer flip between "
              "commands — `.declare Soviet Union` then "

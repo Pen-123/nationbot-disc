@@ -415,7 +415,7 @@ function renderTab(){const box=document.getElementById("tab-body");box.replaceCh
   box.append(tabActions([["🔴 Live war","livewar",""],["⚔ Wars","wars",""],["🗺 Campaign","campaign",""]]))}
  if(activeTab==="attack")renderAttack(box)}
 
-let attackState={domain:"land",formation:null,strategy:null,level:5,goal:"conquest",confirming:false},attackPreview=null,attackLog=[],attackBusy=false,attackKey=null;
+let attackState={domain:"land",formation:null,strategy:null,level:5,goal:"conquest",confirming:false,provQuery:"",provFilter:"all"},attackPreview=null,attackLog=[],attackBusy=false,attackKey=null;
 function toast(msg){const t=document.getElementById("toast");document.getElementById("toast-text").textContent=msg;t.style.display="flex";clearTimeout(t._h);resizeDebounced();t._h=setTimeout(()=>t.style.display="none",7000)}
 function attackPayload(){return{province:selectedProvince,target_id:selectedOwner?selectedOwner.id:null,target_name:selectedOwner?selectedOwner.name:null,domain:attackState.domain,formation:attackState.formation,strategy:attackState.strategy,level:attackState.level,goal:attackState.goal}}
 async function attackFetch(path,body){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":CSRF_TOKEN},body:JSON.stringify(body)});const data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.error||("HTTP "+r.status));return data}
@@ -428,6 +428,23 @@ function renderAttack(box){const wrap=el("div",undefined,"atk");
  const key=selectedProvince+"|"+selectedOwner.id;
  if(key!==attackKey&&!attackBusy){attackPreview=null;attackState.confirming=false;loadPreview()}
  wrap.append(el("p",`Target: ${selectedOwner.name} · ${selectedProvince}`));
+ // Province picker search/filter (huge nations, 200+ provinces):
+ // list comes sorted fronts-first from the preview campaign.
+ const provs=((attackPreview&&attackPreview.campaign&&attackPreview.campaign.provinces)||[]);
+ if(provs.length>1){const prow=el("div",undefined,"row");
+  const sWrap=el("div");sWrap.append(el("label",`Province (${provs.length} — fronts first)`));
+  const search=document.createElement("input");search.type="search";search.placeholder="🔎 Search province (partial ok)…";search.value=attackState.provQuery;search.setAttribute("aria-label","Search provinces");
+  const psel=document.createElement("select");psel.setAttribute("aria-label","Province to capture");
+  const fillProvs=()=>{const q=attackState.provQuery.trim().toLowerCase(),f=attackState.provFilter;psel.innerHTML="";
+   const list=provs.filter(x=>(!q||x.province.toLowerCase().includes(q))&&(f==="all"||(f==="front"&&x.bordering)||(f==="capital"&&x.capital)||(f==="coastal"&&x.coastal)||(f==="progress"&&x.progress>0)));
+   if(!list.length){const o=document.createElement("option");o.value="";o.textContent="No provinces match";psel.append(o)}
+   for(const x of list.slice(0,300)){const o=document.createElement("option");o.value=x.province;o.textContent=`${x.capital?"👑":""}${x.coastal?"⚓":""}${x.bordering?"⚔️":""} ${x.province} — ${Math.round(x.progress||0)}%${x.hint?" · "+x.hint:""}`;if(x.province===selectedProvince)o.selected=true;psel.append(o)}
+   psel.dataset.shown=list.length};
+  search.oninput=()=>{attackState.provQuery=search.value;fillProvs()};
+  psel.onchange=()=>{if(psel.value&&psel.value!==selectedProvince){attackState.confirming=false;attackState.strategy=null;selectProvince(psel.value);setTab("attack")}};
+  sWrap.append(search,psel);prow.append(sWrap);
+  prow.append(selectField("Filter",attackState.provFilter,[["all","🌍 All"],["front","⚔️ Front / bordering"],["capital","👑 Capital"],["coastal","⚓ Coastal"],["progress","🟩 In progress"]],v=>{attackState.provFilter=v;fillProvs()}));
+  fillProvs();wrap.append(prow)}
  const row1=el("div",undefined,"row");
  row1.append(selectField("Domain",attackState.domain,[["land","🪖 Land"],["sea","🚢 Sea"],["air","✈ Air"],["combined","🧩 Combined"]],v=>{attackState.domain=v;attackState.formation=null;attackState.confirming=false;loadPreview()}));
  const forms=((attackPreview&&attackPreview.formation_options)||[]).filter(f=>attackState.domain==="combined"||f.native_domain===attackState.domain);

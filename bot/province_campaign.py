@@ -83,6 +83,91 @@ def normalize_strategy(word):
     return STRATEGY_ALIASES.get(key)
 
 
+
+# -- province picker (huge nations: 200+ provinces) ----------------
+# Discord selects cap at 25 options, so every picker surface shares
+# these helpers: sort fronts first, filter, partial search, resolve
+# a typed fragment to one province. Entries are dicts with at least
+# "province"; bordering/capital/coastal/progress/fronts optional.
+PROVINCE_FILTERS = ("all", "front", "capital", "coastal", "progress")
+
+
+def normalize_province_query(query):
+    """Lowercase, underscores/hyphens/punctuation -> single spaces."""
+    q = re.sub(r"[^a-z0-9]+", " ", str(query or "").lower())
+    return " ".join(q.split())
+
+
+def province_matches(name, query):
+    q = normalize_province_query(query)
+    if not q:
+        return True
+    n = normalize_province_query(name)
+    return q in n or all(tok in n for tok in q.split())
+
+
+def sort_province_entries(entries):
+    """Border/front provinces first (most fronts, then most
+    campaign progress), then capital, then coastal, then the
+    rest by progress; alphabetical inside each tier so paging
+    is stable for a 200+ province empire."""
+    def key(e):
+        return (
+            0 if e.get("bordering") else 1,
+            -int(e.get("fronts") or 0),
+            -float(e.get("progress") or 0),
+            0 if e.get("capital") else 1,
+            0 if e.get("coastal") else 1,
+            normalize_province_query(e.get("province")),
+        )
+    return sorted(entries or [], key=key)
+
+
+def filter_province_entries(entries, query="", filter_name="all"):
+    """Search + filter, sorted fronts-first. Never truncates:
+    callers paginate (Discord) or scroll/search (app)."""
+    out = []
+    for e in entries or []:
+        if filter_name == "front" and not e.get("bordering"):
+            continue
+        if filter_name == "capital" and not e.get("capital"):
+            continue
+        if filter_name == "coastal" and not e.get("coastal"):
+            continue
+        if filter_name == "progress" and not float(
+                e.get("progress") or 0) > 0:
+            continue
+        if not province_matches(e.get("province"), query):
+            continue
+        out.append(e)
+    return sort_province_entries(out)
+
+
+def resolve_province_query(names, query):
+    """Typed fragment -> exact province name or None.
+
+    Exact match wins, then unique prefix, then best-ranked
+    substring match (shortest name, then alphabetical) so
+    province=moscow / province=new_yor both land. Ambiguous
+    fragments still resolve deterministically; pickers show
+    the resolved name so the player sees what was chosen."""
+    q = normalize_province_query(query)
+    if not q:
+        return None
+    cands = [str(n) for n in names or [] if n]
+    for n in cands:
+        if normalize_province_query(n) == q:
+            return n
+    prefix = [n for n in cands
+              if normalize_province_query(n).startswith(q)]
+    pool = prefix or [n for n in cands if province_matches(n, q)]
+    if not pool:
+        return None
+    return sorted(pool, key=lambda n: (
+        len(normalize_province_query(n)),
+        normalize_province_query(n)))[0]
+
+
 def stage_of(progress):
     progress = max(0.0, min(100.0, float(progress or 0)))
     stage = 0

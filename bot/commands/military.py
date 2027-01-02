@@ -1068,6 +1068,8 @@ class MilitaryCommands(commands.Cog):
             _camp_strategy = _pc.normalize_strategy(
                 _kw.get("campaign_strategy")) or \
                 _pc.TACTIC_STRATEGY.get(tactic)
+            _camp_province = _pc.resolve_province_query(
+                _def_land, _camp_province) or _camp_province
             if _camp_province and _camp_province in _def_land:
                 _province = _camp_province
                 if _province not in _bordering:
@@ -1847,13 +1849,36 @@ class MilitaryCommands(commands.Cog):
                 stance=stance, has_port=_port)
         bordering = [pr for pr in def_land
                      if profiles[pr]["bordering"]]
-        ordered = bordering + [pr for pr in def_land
-                               if pr not in bordering]
-        # Default: bordering non-capital with most existing progress.
         campaigns = {pr: pc.load_campaign(self.db, user_id,
                                           target_id, pr)
-                     for pr in ordered}
+                     for pr in def_land}
+        # Huge nations (200+ provinces): picker order is fronts
+        # first, then capital/coastal — never raw land order, and
+        # every province stays reachable via paging/search.
+        entries = [{
+            "province": pr,
+            "progress": float(campaigns[pr].get("progress") or 0),
+            "bordering": bool(profiles[pr]["bordering"]),
+            "capital": bool(profiles[pr]["capital"]),
+            "coastal": bool(profiles[pr]["coastal"]),
+            "fronts": len(profiles[pr].get("fronts") or []),
+            "terrain": profiles[pr]["terrain"],
+            "hint": (f"{profiles[pr]['terrain']}"
+                     + (" · 👑 capital" if profiles[pr]["capital"]
+                        else "")
+                     + (" · ⚓ coastal" if profiles[pr]["coastal"]
+                        else "")
+                     + (" · borders you"
+                        if profiles[pr]["bordering"]
+                        else " · ⚓ port reach" if _port
+                        else " · NO border yet")),
+        } for pr in def_land]
+        entries = pc.sort_province_entries(entries)
+        ordered = [e["province"] for e in entries]
+        # province= accepts a partial fragment (province=mosc).
         selected = state.get("province")
+        if selected not in profiles:
+            selected = pc.resolve_province_query(def_land, selected)
         if selected not in profiles:
             pool = [pr for pr in bordering
                     if not profiles[pr]["capital"]] or bordering
@@ -1878,17 +1903,8 @@ class MilitaryCommands(commands.Cog):
         gate_ok, gate_msg = pc.strategy_gate(profile, strategy)
         state["province"], state["strategy"] = selected, strategy
         return {
-            "provinces": [{
-                "province": pr,
-                "progress": float(campaigns[pr].get("progress") or 0),
-                "hint": (f"{profiles[pr]['terrain']}"
-                         + (" · capital" if profiles[pr]["capital"]
-                            else "")
-                         + (" · borders you"
-                            if profiles[pr]["bordering"]
-                            else " · ⚓ port reach" if _port
-                            else " · NO border yet")),
-            } for pr in ordered],
+            "provinces": entries,
+            "province_total": len(entries),
             "strategies": profile["ranked"],
             "profile": profile, "province": selected,
             "strategy": strategy, "gate_ok": gate_ok,

@@ -393,7 +393,12 @@ Achievements live in the `achievements` collection, same deal.
   needs a DIRECT strategy fitting its geography (land border vs sea
   link, terrain, capital, fronts, supply) or the attack is blocked
   before charging, with the needed strategy named. `.tactics` menu
-  gains province + strategy selects; `.campaign <nation>` shows
+  gains province + strategy selects — the province picker pages
+  past Discord's 25-option cap with 🔎 partial-name search and
+  front/capital/coastal/progress filters (fronts first), so a
+  200+ province empire stays fully pickable; text
+  `province=mosc` resolves partials and the /app Attack tab has
+  the same search picker; `.campaign <nation>` shows
   persistent **0/25/50/75/100% capture meters** (collection
   `province_campaigns`). A won offensive advances at most +25
   (minimum 4 wins), the 75→100 stage needs a convincing margin or
